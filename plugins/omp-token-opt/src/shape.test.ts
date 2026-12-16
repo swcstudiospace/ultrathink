@@ -156,4 +156,12 @@ describe("shapeToolText and shapeAndShrink", () => {
 		expect(over.text).toContain("[base64 400 chars elided]");
 		expect(hasElisionMarker(over.text, longKey)).toBe(true);
 	});
+	test("F-30: a line identical to the marker in the original input is preserved", () => {
+		const marker = "token-opt: 1 blob(s) elided; full text: read_span path=k30";
+		const text = `${marker}\n${b64(600)}\nend`;
+		const r = shapeAndShrink(text, { normalizeOutput: false, blobElision: true }, 12000, "k30");
+		expect(r.elided).toBe(1);
+		expect(r.text.split(marker)).toHaveLength(3);
+		expect(hasElisionMarker(r.text, "k30")).toBe(true);
+	});
 });

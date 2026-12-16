@@ -168,22 +168,22 @@ export function shapeAndShrink(
 	// Strip our marker BEFORE the cap and re-append it afterwards (F-16): the
 	// cap's head/tail assembly can place tail content after a marker or clip
 	// it to a prefix/suffix, so final-line detection after shrinking cannot
-	// be trusted. Removing exact marker lines (ours or planted with the same
-	// key) before shrinking makes the appended marker the sole final line.
+	// be trusted. Remove only the suffix elideBlobs appended by construction
+	// (F-30): never filter lines by content, since an identical line in the
+	// original input is legitimate content that must survive shrinking.
 	let markerKept = false;
 	let out: string;
 	if (shaped.elided > 0 && recoveryKey.length > 0) {
 		const marker = elisionMarker(shaped.elided, recoveryKey);
-		const baseText = shaped.text
-			.split("\n")
-			.filter((line) => line !== marker)
-			.join("\n")
-			.replace(/\s+$/, "");
+		const suffix = `\n${marker}`;
+		const baseText = shaped.text.endsWith(suffix)
+			? shaped.text.slice(0, -suffix.length)
+			: shaped.text;
 		const shrunk = shrinkToolText(baseText, cap);
 		const base = (shrunk.saved > 0 ? shrunk.text : baseText).replace(/\s+$/, "");
 		if (base.length > 0) {
 			out = `${base}\n${marker}`;
-			markerKept = true;
+			markerKept = hasElisionMarker(out, recoveryKey);
 		} else {
 			out = base;
 		}

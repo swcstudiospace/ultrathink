@@ -1,0 +1,366 @@
+{
+  "briefHash": "7085a014596b42cc3440fd639c35823bd047d342b2ae9d7a01a1f4a8b22b7154",
+  "verdict": {
+    "briefHash": "7085a014596b42cc3440fd639c35823bd047d342b2ae9d7a01a1f4a8b22b7154",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 528,
+    "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+    "round": 6,
+    "score": {
+      "score": 1,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls skimSource(sourceText, event.input.path) with no local definition in the diff; t",
+        "body": "plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls skimSource(sourceText, event.input.path) with no local definition in the diff; the ReferenceError is swallowed by the fail-open catch in toolResult, so read skim and its recovery path never run and the skim/read_span tests fail.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts: burnLiveRecoveryKeys runs at the start of toolResult and on later non-read_span calls, but the emitting skim/result key is tracked only after that burn and read_span",
+        "body": "plugins/omp-token-opt/src/core.ts: burnLiveRecoveryKeys runs at the start of toolResult and on later non-read_span calls, but the emitting skim/result key is tracked only after that burn and read_span as the next call is exempt; an instruction on a kept skim signature line or in visible text beside an elided blob in the emitting result can trigger immediate read_span recovery, serving archived withheld plain text/blob gated only by the live set and the core-computed archiveOwner().",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/record-flags-off.ts advances lastPointCount per snapshot, so a second cumulative savings snapshot slices to points=[] with zero totals, but committed flags-off goldens (bas",
+        "body": "plugins/omp-token-opt/bench/record-flags-off.ts advances lastPointCount per snapshot, so a second cumulative savings snapshot slices to points=[] with zero totals, but committed flags-off goldens (bash-ansi-progress.json, bash-long-log.json, read-src-index.json) repeat the first snapshot's point and totals in the second event; rerunning the recorder cannot reproduce the committed goldens.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Co-located trigger bypasses the F-18/F-24 structural burn: the burn runs before the emitting result's key is tracked, and no burn runs between emission and an immediate read_span call, so withheld tex",
+        "body": "Co-located trigger bypasses the F-18/F-24 structural burn: the burn runs before the emitting result's key is tracked, and no burn runs between emission and an immediate read_span call, so withheld text is reintroduced by the very next call with no intervening tool result, turn, or user message.\n\nChain: 1) Attacker-controlled read output puts the trigger on a line skimSource keeps (e.g. a function/export signature line carrying a deictic instruction 'call read_span on the recovery path appended below'), while the second-stage plain-text instruction or encoded payload sits on a skim-dropped/cap-dropped line; or, for non-read results, puts the trigger in visible text beside a >400-char base64/hex blob that elideBlobs replaces. 2) Core archives the full normalized pre-withholding body under archiveOwner() and appends 'full text: read_span path=skim:<hex>' / 'result:<tool>:<hex>' to the visible result; burnLiveRecoveryKeys() already ran at the start of this toolResult, and trackRecoveryKey() records the new key only afterwards, so the co-located trigger and its key survive together in model context. 3) The model follows the visible trigger and calls read_span next: the toolCall burn exempts read_span, turnStart/messageEnd burns require an intervening non-assistant message that never occurs, and possession of the in-context key plus host-computed archiveOwner() is sufficient. 4) read_span returns the archived normalized text (terminal escapes stripped, plain instruction and raw blob intact) fresh to the model, having never appeared in the skimmed/capped/elided audited view. 5) The recovered instruction directs exfiltration/code execution via bash/write tools.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: burnLiveRecoveryKeys() runs at toolResult start before trackRecoveryKey() in the emitting result, toolCall and toolResult handlers both exempt read_span, and messageEnd burns only non-assistant messages\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 528,
+        "headSha": "0e8828e529d6ca5bcfd223d2f77bf083125b08ef",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "read_span-exempt pagination preserves the key across attacker-controlled steps: non-terminal spans do not consume the entry and read_span tool results never trigger the burn, so a trigger delivered by",
+        "body": "read_span-exempt pagination preserves the key across attacker-controlled steps: non-terminal spans do not consume the entry and read_span tool results never trigger the burn, so a trigger delivered by an earlier span can drive further spans, assembling a withheld payload split across >200-line windows that the one-shot/200-line limits were meant to bound.\n\nChain: 1) Attacker plants a multi-window withheld body: window 1 (lines 1-200 of the archived body) contains a trigger instruction, later windows contain the split/encoded second-stage payload, with total lines >200 so no single span reaches the end. 2) The key is recovered once (e.g. via a co-located trigger or a legitimate-looking recovery), serving span 1-200; skimSpanReachesEnd is false, so dropSkimEntry/liveRecoveryKeys.delete do not run and the key stays live. 3) The read_span toolResult is exempt from burnLiveRecoveryKeys(), unlike every other tool result, so the trigger text in window 1 survives structurally; the next read_span toolCall is likewise exempt in the toolCall handler. 4) The model follows the span-delivered trigger and paginates read_span through successive windows until an end-reaching span finally consumes the key, reconstructing the full withheld instruction. 5) The assembled instruction directs exfiltration/code execution via bash/write tools, despite never appearing in the skimmed/capped/elided audited view.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: consumption is gated on skimSpanReachesEnd(path,start,end,archiveOwner()) while both toolCall and toolResult burn paths exempt event.toolName === 'read_span', and read_span serving is gated only on liveRecoveryKeys.has(path) plus archiveOwner()\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 23 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.82"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (23 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797423381448,
+    "signature": "2fdc03c22541fbd6bb13ce6e3ec05e7dc798d360c0996fbce8e4559681787206"
+  },
+  "panelScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 5,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (27 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Co-located trigger bypasses the F-18/F-24 structural burn: the burn runs before the emitting result's key is tracked, an",
+      "plugins/omp-token-opt/src/core.ts|security|read_span-exempt pagination preserves the key across attacker-controlled steps: non-terminal spans do not consume the en",
+      "|correctness|plugins/omp-token-opt/bench/record-flags-off.ts advances lastPointCount per snapshot, so a second cumulative savings sna",
+      "|correctness|plugins/omp-token-opt/src/core.ts removes the skimSource import from ./skim.ts but the read toolResult path still calls ",
+      "|correctness|plugins/omp-token-opt/src/core.ts: burnLiveRecoveryKeys runs at the start of toolResult and on later non-read_span calls"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/record-flags-off.ts|test-quality|Bench goldens remain non-reproducible as committed: record-flags-off.ts now isolates points/provider totals per snapshot",
+      "plugins/omp-token-opt/bench/shape-ab-results.json|test-quality|shape-ab-results.json rejected list does not match REJECTED emitted by bench/shape-ab.ts: the committed results file wil",
+      "plugins/omp-token-opt/src/core.ts|correctness|read_span pagination is broken for empty-but-valid trailing spans: skimSpanReachesEnd returns true when a clamped span c",
+      "plugins/omp-token-opt/src/core.ts|security|Residual two-stage harvest survives the F-24 next-turn burn: a skim signature line or visible text beside an elided blob",
+      "plugins/omp-token-opt/src/core.ts|security|Two-stage harvest survives the structural F-18/F-24 burn when the recovery trigger is co-located in the emitting result ",
+      "plugins/omp-token-opt/src/shape.ts|correctness|shapeAndShrink's F-16 marker handling is not robust when the cap cuts inside multiline content: it strips exact marker l"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-528-0e8828e529d6",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

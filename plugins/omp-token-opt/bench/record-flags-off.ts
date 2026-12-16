@@ -227,6 +227,8 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 	// skim archive for the whole sequence, as in bench/run.ts: dedupe,
 	// budget, savings points and provider totals carry across fixtures, so
 	// the goldens prove flags-off behaviour in a single session sequence.
+	// repeat-second's dedupe-omission golden exists only because of this
+	// carryover from repeat-first on the same instance (sorted order).
 	const emitted: EmittedEvent[] = [];
 	const hooks = instantiate(emitted, home);
 	emitted.length = 0;
@@ -269,12 +271,14 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 			// provider totals. A snapshot with no provider delta is a record
 			// event, so carried provider/cache fields are dropped from it.
 			const events: EmittedEvent[] = [];
-			// Running baselines advance per snapshot, not per fixture: each
-			// snapshot's deltas are against the previous snapshot in this
-			// fixture (or the fixture-start state for the first), never the
-			// fixture-start state repeated for every snapshot.
-			let lastPointCount = prevPointCount;
-			const lastProvider = { ...prevProvider };
+			// Per-fixture isolation (F-31): every snapshot in this fixture is
+			// sliced against the fixture-start state, so the provider-update
+			// snapshot repeats the same points/totals as the record snapshot,
+			// matching the committed goldens. Final cumulative state is
+			// tracked separately only to advance the next fixture's baseline;
+			// advancing per snapshot would slice that snapshot to empty.
+			let finalPointCount = prevPointCount;
+			const finalProvider = { ...prevProvider };
 			for (const ev of emitted) {
 				const payload = ev.payload;
 				if (
@@ -287,7 +291,7 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				}
 				const snap = payload as Record<string, unknown>;
 				const allPoints = Array.isArray(snap.points) ? snap.points : [];
-				const pts = allPoints.slice(lastPointCount);
+				const pts = allPoints.slice(prevPointCount);
 				const sum = (key: string) =>
 					pts.reduce((acc, p) => {
 						const v = (p as Record<string, unknown>)[key];
@@ -304,10 +308,10 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 				for (const key of Object.keys(prevProvider)) {
 					const v = snap[key];
 					if (typeof v === "number") {
-						const d = v - (lastProvider[key] ?? 0);
+						const d = v - (prevProvider[key] ?? 0);
 						iso[key] = d;
 						if (d !== 0) providerChanged = true;
-						lastProvider[key] = v;
+						finalProvider[key] = v;
 					}
 				}
 				if (!providerChanged) {
@@ -331,11 +335,11 @@ async function replayInProcess(): Promise<FixtureReplay[]> {
 										denom,
 								);
 				}
-				lastPointCount = allPoints.length;
+				finalPointCount = allPoints.length;
 				events.push({ event: ev.event, payload: iso });
 			}
-			prevPointCount = lastPointCount;
-			Object.assign(prevProvider, lastProvider);
+			prevPointCount = finalPointCount;
+			Object.assign(prevProvider, finalProvider);
 			replays.push({
 				fixture: file,
 				tokens: {

@@ -387,7 +387,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * skim archive TTL. Keys are pruned against the archive on every use, so
 	 * expiry/eviction (8 per owner, 64 global) bounds this map in step with
 	 * the archive instead of growing for the whole session (F-20). */
-	const liveRecoveryKeys = new Map<string, number>();
+	const liveRecoveryKeys = new Map<
+		string,
+		{ expiresAt: number; armed: boolean; origin: string }
+	>();
+	/** Set only by the user's own `/token-opt recover` command (F-28). */
+	let recoveryConfirmed = false;
 	const LIVE_RECOVERY_MAX = 8;
 	const LIVE_RECOVERY_TTL_MS = 15 * 60 * 1000;
 	let turnStartedAt: number | null = null;
@@ -433,6 +438,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		clearSkimArchive(previousOwner);
 		if (nextOwner !== previousOwner) clearSkimArchive(nextOwner);
 		liveRecoveryKeys.clear();
+		recoveryConfirmed = false;
 	}
 
 	function loadSnapshot(sessionId: string): void {
@@ -486,19 +492,23 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function pruneLiveRecoveryKeys(): void {
 		const now = Date.now();
 		const archived = new Set(liveSkimKeys(archiveOwner()));
-		for (const [key, expiresAt] of [...liveRecoveryKeys]) {
-			if (expiresAt <= now || !archived.has(key)) liveRecoveryKeys.delete(key);
+		for (const [key, live] of [...liveRecoveryKeys]) {
+			if (live.expiresAt <= now || !archived.has(key)) liveRecoveryKeys.delete(key);
 		}
 	}
 
-	/** Track a just-archived key, bounded to the archive's per-owner cap. */
-	function trackRecoveryKey(key: string): void {
+	/** Track a just-archived key, bounded to the archive's per-owner cap. Keys start dormant (F-28). */
+	function trackRecoveryKey(key: string, origin: string): void {
 		pruneLiveRecoveryKeys();
 		// F-25: rememberSkim may have evicted its own just-added entry (global
 		// or per-owner cap); never track a key with no archive entry.
 		if (!liveSkimKeys(archiveOwner()).includes(key)) return;
 		liveRecoveryKeys.delete(key);
-		liveRecoveryKeys.set(key, Date.now() + LIVE_RECOVERY_TTL_MS);
+		liveRecoveryKeys.set(key, {
+			expiresAt: Date.now() + LIVE_RECOVERY_TTL_MS,
+			armed: false,
+			origin,
+		});
 		while (liveRecoveryKeys.size > LIVE_RECOVERY_MAX) {
 			const oldest = liveRecoveryKeys.keys().next().value;
 			if (oldest === undefined) break;
@@ -512,6 +522,34 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			liveRecoveryKeys.delete(key);
 			dropSkimEntry(key, archiveOwner());
 		}
+	}
+
+	/**
+	 * Burn only armed keys (F-28): pending keys are dormant and unusable, so
+	 * an instruction in the emitting result cannot harvest them as the next
+	 * call, and ordinary later traffic need not destroy them before the user
+	 * confirms recovery.
+	 */
+	function burnArmedRecoveryKeys(): void {
+		for (const [key, live] of [...liveRecoveryKeys]) {
+			if (!live.armed) continue;
+			liveRecoveryKeys.delete(key);
+			dropSkimEntry(key, archiveOwner());
+		}
+	}
+
+	/** Arm every pending key; only the user's own command calls this (F-28). */
+	function armRecoveryKeys(): number {
+		pruneLiveRecoveryKeys();
+		let armed = 0;
+		for (const live of liveRecoveryKeys.values()) {
+			if (!live.armed) {
+				live.armed = true;
+				armed += 1;
+			}
+		}
+		recoveryConfirmed = true;
+		return armed;
 	}
 
 	async function runGraph(args: string[], call: ToolCall): Promise<ToolOutput> {
@@ -604,12 +642,28 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				// Only a still-live key this instance tracked may recover (F-18/F-20):
-				// burned, expired or evicted keys fail even if asked for by name.
+				// Only a still-live, user-armed key this instance tracked may
+				// recover (F-18/F-20/F-28): burned, expired, evicted or merely
+				// dormant keys fail even if asked for by name. Dormancy breaks
+				// the two-stage harvest in which text beside the elided blob
+				// instructs read_span as the very next call; the key is also
+				// bound to its originating tool result (stored origin).
 				pruneLiveRecoveryKeys();
-				if (!liveRecoveryKeys.has(path)) {
+				const live = liveRecoveryKeys.get(path);
+				if (!live) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
+						isError: true,
+					};
+				}
+				if (!live.armed) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: "token-opt: recovery dormant; ask the user to run /token-opt recover",
+							},
+						],
 						isError: true,
 					};
 				}
@@ -621,10 +675,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				// Consume only on a valid, non-empty span that reaches the end of
-				// the archived body (F-19): empty/malformed spans never consume,
-				// and earlier pagination windows keep the entry live.
-				if (skimSpanReachesEnd(path, start, end, archiveOwner())) {
+				// Consume only when text was actually returned and the span
+				// reaches the end (F-19/F-29): an empty trailing window (e.g.
+				// the blank line after a final newline) consumes nothing, so
+				// that window can legitimately be served again.
+				if (text.length > 0 && skimSpanReachesEnd(path, start, end, archiveOwner())) {
 					dropSkimEntry(path, archiveOwner());
 					liveRecoveryKeys.delete(path);
 				}
@@ -724,6 +779,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		handler: async (args, ctx) => {
 			const sub = (args ?? "").trim().split(/\s+/)[0] ?? "";
 			try {
+				if (sub === "recover") {
+					// The user's own command is the F-28 confirmation that arms
+					// dormant recovery keys; no tool result can arm them.
+					const armed = armRecoveryKeys();
+					notifySafe(ctx, `token-opt: recovery armed (${armed} key(s))`, "info");
+					return;
+				}
 				if (sub === "compact") {
 					if (typeof ctx.compact !== "function") {
 						ctx.notify("compact unavailable", "info");
@@ -764,9 +826,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	});
 
 	host.on("turnStart", () => {
-		// F-24: a new turn (user/injected message) burns live keys; recovery
-		// is only valid as the next tool call within the emitting turn.
-		burnLiveRecoveryKeys();
+		// F-28: a new turn closes any armed window unless the user's own
+		// /token-opt recover just confirmed it; dormant keys stay dormant.
+		if (recoveryConfirmed) {
+			for (const live of liveRecoveryKeys.values()) live.armed = true;
+			recoveryConfirmed = false;
+		} else {
+			burnArmedRecoveryKeys();
+		}
 		try {
 			const now = Date.now();
 			if (lastMessageEndAt !== null) {
@@ -785,8 +852,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	if (caps.rewriteToolInput && caps.inProcess) {
 		host.on("toolCall", async (event) => {
 			try {
-				// F-24: any tool call other than read_span itself burns live keys.
-				if (event.toolName !== "read_span") burnLiveRecoveryKeys();
+				// F-24/F-28: any tool call other than read_span itself burns armed keys.
+				if (event.toolName !== "read_span") burnArmedRecoveryKeys();
 				if (event.toolName !== "bash") return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
@@ -811,7 +878,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// burn), and read_span's own results are exempt so pagination
 			// windows survive. Legitimate recovery must therefore be the
 			// next tool call after emission.
-			if (event.toolName !== "read_span") burnLiveRecoveryKeys();
+			if (event.toolName !== "read_span") burnArmedRecoveryKeys();
 			if (event.isError) return undefined;
 			// A host that cannot apply a replacement gets none, and no saving is booked for one.
 			if (!caps.rewriteToolResult) return undefined;
@@ -894,7 +961,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						skimmed.replace(/\s+$/, "").endsWith(`full text: read_span path=${skimKey}`)
 					) {
 						rememberSkim(skimKey, archivedText, archiveOwner());
-						trackRecoveryKey(skimKey);
+						trackRecoveryKey(skimKey, `read:${event.input.path}`);
 					}
 					compressRecord(baseline, current, skimmed);
 					return rewrite(skimmed);
@@ -915,7 +982,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// marker is honoured even when it pushes current back to baseline.
 			if (shaped.elided > 0) {
 				rememberSkim(recoveryKey, shaped.archivableText, archiveOwner());
-				trackRecoveryKey(recoveryKey);
+				trackRecoveryKey(
+					recoveryKey,
+					`${toolName}:${str(event.input?.path) || str(event.input?.command)}`,
+				);
 			}
 			if (shaped.baseline > shaped.current)
 				compressRecord(shaped.baseline, shaped.current, shaped.text);
@@ -929,9 +999,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.on("messageEnd", (event) => {
 		try {
 			const message = event.message;
-			// F-24: a user/injected (non-assistant) message burns live keys.
-			if (message && typeof message.role === "string" && message.role !== "assistant")
-				burnLiveRecoveryKeys();
+			// F-28: a user/injected message closes an armed window unless the
+			// user's own recover command just confirmed it; dormant keys stay dormant.
+			if (
+				message &&
+				typeof message.role === "string" &&
+				message.role !== "assistant" &&
+				!recoveryConfirmed
+			)
+				burnArmedRecoveryKeys();
 			if (!message || message.role !== "assistant") return;
 			lastMessageEndAt = Date.now();
 			// Assistant messages carry `responseId` (the provider's id, may be absent) but no `id`.

@@ -289,6 +289,7 @@ describe("tokenOpt", () => {
 		}) as { content?: Array<{ text?: string }> };
 		const skimKey = /read_span path=(\S+)/.exec(skimReply?.content?.[0]?.text ?? "")?.[1];
 		expect(skimKey).toBeDefined();
+		await commands.get("token-opt")?.("recover", { ui: { notify() {} } });
 		const byPath = await tools
 			.get("read_span")
 			?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
@@ -298,8 +299,8 @@ describe("tokenOpt", () => {
 			?.execute("1", { path: skimKey, start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
-		// F-23: a valid span on the trailing blank line returns "" but still
-		// consumes the key when it reaches the end of the archived body.
+		// F-29: a valid span on the trailing blank line returns "" and
+		// consumes nothing, so that window can legitimately be served again.
 		const blank = await tools
 			.get("read_span")
 			?.execute("3", { path: skimKey, start: 4, end: 4 });
@@ -307,7 +308,8 @@ describe("tokenOpt", () => {
 		const replay = await tools
 			.get("read_span")
 			?.execute("4", { path: skimKey, start: 4, end: 4 });
-		expect(replay?.isError).toBe(true);
+		expect(replay?.isError).toBeUndefined();
+		expect(replay?.content[0]?.text).toBe("");
 		const root = tempDir("token-opt-span-");
 		const secret = "SECRET_FILE_BODY_SHOULD_NOT_LEAK";
 		writeFileSync(join(root, "kept.ts"), `${secret}\n`);

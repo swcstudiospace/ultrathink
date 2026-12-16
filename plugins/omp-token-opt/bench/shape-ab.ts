@@ -104,6 +104,8 @@ for (const fx of load()) {
 		});
 	}
 }
+// F-32: shape-ab-results.json's "rejected" list is this array verbatim;
+// keep the committed results file byte-identical to the script output.
 const REJECTED = [
 	"toolProfiles (tail-weighted cap): 0 token change.",
 	"skimExtended (md/yaml/json skim): 82-92% cuts, but review rounds kept finding lossy-skim edge cases (fences, YAML block scalars, JSON pins); removed pending a design with a real parser.",
