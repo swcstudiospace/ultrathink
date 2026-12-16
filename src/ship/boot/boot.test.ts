@@ -888,6 +888,7 @@ describe("offline assembly proof: all three legs", () => {
 			prNumber: 1,
 			headSha: "x",
 			changedFiles: [],
+			diff: "",
 			now: NOW,
 			readSnapshot: () => "{oops SECRET-SNAPSHOT-TEXT",
 			spawn: async () => "ok",
