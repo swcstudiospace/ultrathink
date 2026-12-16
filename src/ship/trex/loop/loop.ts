@@ -616,7 +616,7 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 		} catch { /* mirror remains a validation source */ }
 		return mirrorSecret;
 	}
-	if (existing && mirrorSecret) return existing;
+	if (create && existing && mirrorSecret) return existing;
 	// F-52: validation path (create=false) must not return an
 	// uncorroborated primary -- trexQuarantineMarkerExists'
 	// anySecretPresent and marker validation would then trust a
@@ -1006,18 +1006,12 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	// (real file, 0600, >=32-byte hex) -- a 0644/rejected copy written
 	// pre-fix must not count as present and clear quarantine after the
 	// primary is deleted while anchors survive.
-	const perCwdSecretPresent = ((): boolean => {
-		try {
-			const p = join(trexQuarantineBaseDir(), `.host-secret-${trexQuarantineCwdHash(cwd)}`);
-			const st = lstatSync(p);
-			if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o777) !== 0o600) return false;
-			const euid3 = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-			if (euid3 !== undefined && st.uid !== euid3) return false;
-			return Buffer.from(readFileSync(p, "utf8").trim(), "hex").length >= 32;
-		} catch { return false; }
-	})();
-	const anySecretPresent = [trexQuarantineSecret(false), readTrexQuarantineMirrorSecret()].some((s) => s !== null)
-		|| perCwdSecretPresent;
+	// F-45: only a corroborated secret (trexQuarantineSecret(false) non-null,
+	// i.e. mirror-equal AND per-cwd-corroborated) suppresses the fresh-anchor
+	// fallback. A merely present but uncorroborated secret -- e.g. per-cwd +
+	// primary surviving after the mirror secret alone was deleted, which
+	// validation rejects -- must not clear quarantine while fresh anchors remain.
+	const anySecretPresent = trexQuarantineSecret(false) !== null;
 	if (!anySecretPresent) {
 		const anchors = [
 			trexQuarantineMarkerPath(cwd), trexQuarantineMirrorPath(cwd), trexQuarantineGitPointerPath(cwd),
@@ -1087,16 +1081,11 @@ export function trexFinishTreeDigestFor(cwd: string): string | undefined {
 }
 export function killSurvivingTrexFixerProcesses(): boolean {
 	if (!lastFixerPidsBefore) return false;
-	// F-49: this is the final sweep -- clear ALL module state (snapshot,
-	// window cwd, owned records) so repeated post-redact/late sweeps and a
-	// later no-fixer round never re-sweep against a stale snapshot/cwd.
-	const before = lastFixerPidsBefore;
-	try { return killFixerSpawnedProcesses(before); }
-	finally {
-		fixerOwnedPids.clear();
-		lastFixerPidsBefore = undefined;
-		fixerWindowCwd = undefined;
-	}
+	// F-50: do NOT clear state here -- callers sweep repeatedly (post-redact,
+	// late after writeArtifact, patch-collection gate) and every sweep must
+	// kill/flag survivors. Stale state is cleared by a no-fixer finish() and
+	// overwritten when the next fixer session records its before-set.
+	return killFixerSpawnedProcesses(lastFixerPidsBefore);
 }
 /** F-46: fingerprint-only tree digest (path+fp, sorted) so the outer driver
  * can detect any file written during its redact/write gap, even by a
@@ -1268,7 +1257,10 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 			for (const [pid, start] of live) {
 				if (pid === process.pid || ancestors.has(pid) || before.get(pid) === start) continue;
 				const supervisor = pidPpid(pid);
-				if (supervisor === null || supervisor === 1 || supervisor === process.pid) continue;
+				// F-48: ppid 1/null (double-fork reparented to init before any
+				// poll) is unattributed, not exempt -- flagged (never killed on
+				// this evidence) so patch collection fails closed.
+				if (supervisor === process.pid) continue;
 				try {
 					const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
 					if (euid !== undefined && m && Number(m[1]) !== euid) continue;
@@ -3510,7 +3502,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// re-audit/round/stability sweep and in finish() -- never refreshed
 	// (a fresh set would exempt helpers spawned in an earlier window).
 	let firstFixerPidsBefore: Map<number, string> | undefined;
-	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+	const finish = async (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): Promise<TrexLoopArtefact> => {
 		let killSurvivors = false;
 		if (firstFixerPidsBefore) {
 			// F-48: last kill inside the loop, after every audit/restore --
@@ -3543,11 +3535,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-49 (round 6): capture the finish-time digest from the latest
 		// snapshot before releasing it (same format as trexTreeDigest).
 		try {
-			const latest = runSnapshots[runSnapshots.length - 1];
-			if (latest && !latest.truncated && !latest.enumerationTruncated) {
+			// F-47: fresh post-restore snapshot of the final tree -- the last
+			// retained snapshot is pre-restore (allowed writes since restored,
+			// dir mtimes changed), so its digest mismatches a fresh trexTreeDigest.
+			const fresh = await snap();
+			if (!fresh.truncated && !fresh.enumerationTruncated) {
 				const h = createHash("sha256");
 				h.update("F\n");
-				for (const p of [...latest.fingerprints.keys()].sort()) h.update(`${p}\0${latest.fingerprints.get(p)}\n`);
+				for (const p of [...fresh.fingerprints.keys()].sort()) h.update(`${p}\0${fresh.fingerprints.get(p)}\n`);
 				lastFinishTreeDigest = { cwd: input.cwd, digest: h.digest("hex") };
 				lastFinishDigestUnavailable = undefined;
 			} else { lastFinishTreeDigest = undefined; lastFinishDigestUnavailable = { cwd: input.cwd }; }
@@ -4196,26 +4191,61 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// alnum-normalised texts so separator-interleaved forms also tile.
 		// The before-text guard (caller) suppresses pre-existing coincidences.
 		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
-			// F-49: 1-char fragments count (labelled 1-char splits of a
-			// long credential must tile), and each candidate text is
-			// used AT MOST ONCE in traversal order (snapshot DP -- the
-			// previous multi-pass reachable set let one text be reused
-			// repeatedly to tile a form it alone could not). Raw and
-			// alnum candidates are distinct texts, each used once.
+			// F-46: a candidate may contribute MANY labelled fragments (not
+			// one snapshot jump), but each occurrence in it is consumed at
+			// most once (non-overlapping ranges per tiling path), so a lone
+			// short substring cannot be reused to tile a repeated form.
 			if (!form) return false;
 			const present = texts.filter((t): t is string => !!t);
 			const candidates = [...present, ...present.map(alnum)];
 			let reachable = new Set<number>([0]);
 			for (const t of candidates) {
-				const prev = reachable;
-				const next = new Set(prev);
-				for (const pos of prev) {
+				if (reachable.has(form.length)) return true;
+				const occCache = new Map<string, number[]>();
+				const occOf = (sub: string): number[] => {
+					const hit = occCache.get(sub);
+					if (hit) return hit;
+					const starts: number[] = [];
+					for (let i = t.indexOf(sub); i >= 0; i = t.indexOf(sub, i + 1)) starts.push(i);
+					occCache.set(sub, starts);
+					return starts;
+				};
+				type Used = readonly (readonly [number, number])[];
+				const queue: { pos: number; used: Used }[] = [...reachable].map((pos) => ({ pos, used: [] as Used }));
+				const seen = new Set(queue.map((s) => `${s.pos}:`));
+				let expanded = 0;
+				let capped = false;
+				for (let qi = 0; qi < queue.length; qi += 1) {
+					if (++expanded > 4000) { capped = true; break; }
+					const { pos, used } = queue[qi] as { pos: number; used: Used };
 					for (let len = 1; len <= form.length - pos; len += 1) {
-						if (t.includes(form.slice(pos, pos + len))) next.add(pos + len);
+						for (const start of occOf(form.slice(pos, pos + len))) {
+							const end = start + len;
+							if (used.some(([a, b]) => start < b && a < end)) continue;
+							const npos = pos + len;
+							if (npos === form.length) return true;
+							const nused: Used = [...used, [start, end] as const];
+							const key = `${npos}:${nused.map(([a, b]) => `${a}-${b}`).sort().join(",")}`;
+							if (seen.has(key)) continue;
+							seen.add(key);
+							reachable.add(npos);
+							queue.push({ pos: npos, used: nused });
+						}
 					}
 				}
-				reachable = next;
-				if (reachable.has(form.length)) return true;
+				if (capped) {
+					// Fail closed: closure ignoring occurrence reuse for this text.
+					let changed = true;
+					while (changed) {
+						changed = false;
+						for (const pos of [...reachable]) {
+							for (let len = 1; len <= form.length - pos; len += 1) {
+								if (!reachable.has(pos + len) && t.includes(form.slice(pos, pos + len))) { reachable.add(pos + len); changed = true; }
+							}
+						}
+					}
+					if (reachable.has(form.length)) return true;
+				}
 			}
 			return reachable.has(form.length);
 		};
