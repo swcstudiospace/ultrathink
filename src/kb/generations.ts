@@ -35,9 +35,11 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
+	constants,
 	existsSync,
 	fstatSync,
 	fsyncSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -338,8 +340,19 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// blob; genuinely smudge-filtered bytes fail closed as a mismatch
 	// (as sanitized status already refuses them) instead of running a
 	// checkout-supplied driver.
-	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
+	// F-18: judge symlink targets against the MAIN root (rootAbs), not the
+	// submodule root the link sits in: a submodule link escaping to a
+	// parent-level target (link.ts -> ../real.ts) is in-tree for the walk,
+	// which resolves against the main root. Returns a main-root-relative
+	// path (or null when out-of-tree); callers convert via toRepoRel.
+	const symlinkTargetRel = (
+		_repoRoot: string,
+		linkRel: string,
+		target: string,
+		mainPrefix = "",
+	): string | null => {
 		if (target === "") return null;
+		const prefixSegs = mainPrefix === "" ? [] : mainPrefix.split("/");
 		// OS resolution first: `..` after a symlinked component (e.g.
 		// aliasdir/../real.ts) resolves through the symlink, not lexically.
 		if (!isAbsolute(target)) {
@@ -347,8 +360,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/")
 				: [];
 			const osRel = osResolvedSymlinkTarget(
-				repoRoot,
-				rawJoinAbs(resolve(repoRoot), [...dirSegs, ...target.split("/")]),
+				rootAbs,
+				rawJoinAbs(rootAbs, [...prefixSegs, ...dirSegs, ...target.split("/")]),
 			);
 			// F-19: no lexical fallback when OS resolution is undefined
 			// (unresolvable root): fail closed (null) instead of mapping
@@ -359,15 +372,23 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			// F-19: OS resolution is authoritative for absolute targets
 			// too (null = definitively out-of-tree, undefined = fail
 			// closed); no lexical/suffix fallback below is reached.
-			const osAbs = osResolvedSymlinkTarget(repoRoot, target);
+			const osAbs = osResolvedSymlinkTarget(rootAbs, target);
 			return osAbs ?? null;
 		}
+	};
+	// Mainrel -> repo-of-`prefix` rel: "" when mainRel is the prefix root
+	// itself, null when it escapes that repo into the main tree.
+	const toRepoRel = (mainRel: string, prefix: string): string | null => {
+		if (prefix === "") return mainRel;
+		if (mainRel === prefix) return "";
+		return mainRel.startsWith(`${prefix}/`) ? mainRel.slice(prefix.length + 1) : null;
 	};
 	const resolveInTree = (
 		repoRoot: string,
 		commit: string,
 		relPath: string,
 		seen: ReadonlySet<string>,
+		prefix = "",
 	): string | null => {
 		const tree = treeOf(repoRoot, commit);
 		const entry = tree.get(relPath);
@@ -378,9 +399,15 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				if (seen.has(key)) return null;
 				const linkText = blobText(repoRoot, entry.oid);
 				if (linkText === null) return null;
-				const targetRel = symlinkTargetRel(repoRoot, relPath, linkText);
-				if (targetRel === null) return null;
-				return resolveInTree(repoRoot, commit, targetRel, new Set([...seen, key]));
+				const targetMainRel = symlinkTargetRel(repoRoot, relPath, linkText, prefix);
+				if (targetMainRel === null) return null;
+				const nextSeen = new Set([...seen, key]);
+				const repoRel = toRepoRel(targetMainRel, prefix);
+				// F-18: target escaping this submodule resolves in the main tree.
+				if (repoRel === null)
+					return resolveInTree(rootAbs, headSha, targetMainRel, nextSeen, "");
+				if (repoRel === "") return null;
+				return resolveInTree(repoRoot, commit, repoRel, nextSeen, prefix);
 			}
 			return blobText(repoRoot, entry.oid);
 		}
@@ -406,15 +433,15 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			if (seen.has(key)) return null;
 			const linkText = blobText(repoRoot, linkEntry.oid);
 			if (linkText === null) return null;
-			const targetRel = symlinkTargetRel(repoRoot, linkPath, linkText);
-			if (targetRel === null) return null;
+			const targetMainRel = symlinkTargetRel(repoRoot, linkPath, linkText, prefix);
+			if (targetMainRel === null) return null;
 			const rest = relPath.slice(linkPath.length + 1);
-			return resolveInTree(
-				repoRoot,
-				commit,
-				rest === "" ? targetRel : `${targetRel}/${rest}`,
-				new Set([...seen, key]),
-			);
+			const combined = rest === "" ? targetMainRel : `${targetMainRel}/${rest}`;
+			const nextSeen = new Set([...seen, key]);
+			const repoRel = toRepoRel(combined, prefix);
+			if (repoRel === null) return resolveInTree(rootAbs, headSha, combined, nextSeen, "");
+			if (repoRel === "") return null;
+			return resolveInTree(repoRoot, commit, repoRel, nextSeen, prefix);
 		}
 		let bestPath = "";
 		let best: HeadTreeEntry | undefined;
@@ -432,7 +459,13 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (best === undefined) return null;
 		const subRoot = join(repoRoot, ...bestPath.split("/"));
 		if (!existsSync(join(subRoot, ".git"))) return null;
-		return resolveInTree(subRoot, best.oid, relPath.slice(bestPath.length + 1), seen);
+		return resolveInTree(
+			subRoot,
+			best.oid,
+			relPath.slice(bestPath.length + 1),
+			seen,
+			prefix === "" ? bestPath : `${prefix}/${bestPath}`,
+		);
 	};
 	// F-19: sorted-key prefix index per tree, built once (WeakMap keyed by
 	// the cached tree map): keys under a prefix are a binary-search range,
@@ -497,20 +530,66 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			// submodule targets (bare gitlink or under a gitlink prefix) by
 			// recursing into the submodule tree under the alias prefix.
 			const linkBlob = blobText(repoRoot, entry.oid);
-			let targetRel = linkBlob === null ? null : symlinkTargetRel(repoRoot, p, linkBlob);
-			const seenLinks = new Set<string>([p]);
-			while (
-				targetRel !== null &&
-				tree.get(targetRel)?.mode === "120000" &&
-				!seenLinks.has(targetRel)
-			) {
-				seenLinks.add(targetRel);
-				const nextEntry = tree.get(targetRel) as HeadTreeEntry;
-				// Chain links are same-tree paths; their own linkRel is targetRel.
-				const nextBlob = blobText(repoRoot, nextEntry.oid);
-				targetRel = nextBlob === null ? null : symlinkTargetRel(repoRoot, targetRel, nextBlob);
+			let targetMainRel =
+				linkBlob === null ? null : symlinkTargetRel(repoRoot, p, linkBlob, prefix);
+			const seenLinks = new Set<string>([prefix === "" ? p : `${prefix}/${p}`]);
+			while (targetMainRel !== null && !seenLinks.has(targetMainRel)) {
+				seenLinks.add(targetMainRel);
+				const chainRepoRel = toRepoRel(targetMainRel, prefix);
+				const inRepo = chainRepoRel !== null && chainRepoRel !== "";
+				const chainTree = inRepo ? tree : treeOf(rootAbs, headSha);
+				const chainRel = inRepo ? (chainRepoRel as string) : targetMainRel;
+				const chainEntry = chainTree.get(chainRel);
+				if (chainEntry?.mode !== "120000") break;
+				const nextBlob = blobText(inRepo ? repoRoot : rootAbs, chainEntry.oid);
+				targetMainRel =
+					nextBlob === null
+						 ? null
+						: symlinkTargetRel(
+								inRepo ? repoRoot : rootAbs,
+								chainRel,
+								nextBlob,
+								inRepo ? prefix : "",
+							);
 			}
-			if (targetRel === null) continue;
+			if (targetMainRel === null) continue;
+			// F-18: target escaping this submodule into the main tree:
+			// expand main-tree keys under the alias prefix.
+			const escapedRepoRel = toRepoRel(targetMainRel, prefix);
+			if (escapedRepoRel === null || escapedRepoRel === "") {
+				const mainTree = treeOf(rootAbs, headSha);
+				const tEntry = mainTree.get(targetMainRel);
+				if (tEntry?.mode === "160000") {
+					paths.add(full);
+					const sr = join(rootAbs, ...targetMainRel.split("/"));
+					if (existsSync(join(sr, ".git"))) collect(sr, tEntry.oid, full);
+					continue;
+				}
+				for (const q of keysUnder(mainTree, `${targetMainRel}/`)) {
+					let skip = false;
+					const qSegs = q.split("/");
+					for (let i = 1; i <= qSegs.length; i += 1) {
+						const gp = qSegs.slice(0, i).join("/");
+						if (
+							mainTree.get(gp)?.mode === "160000" &&
+							!existsSync(join(join(rootAbs, ...gp.split("/")), ".git"))
+						) {
+							skip = true;
+							break;
+						}
+					}
+					if (skip) continue;
+					paths.add(`${full}/${q.slice(targetMainRel.length + 1)}`);
+					const qe = mainTree.get(q) as HeadTreeEntry;
+					if (qe.mode === "160000") {
+						const nestedFull = `${full}/${q.slice(targetMainRel.length + 1)}`;
+						const nestedRoot = join(rootAbs, ...q.split("/"));
+						if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, qe.oid, nestedFull);
+					}
+				}
+				continue;
+			}
+			const targetRel = escapedRepoRel;
 			const targetEntry = tree.get(targetRel);
 			if (targetEntry?.mode === "160000") {
 				paths.add(full);
@@ -1018,6 +1097,37 @@ function gitOut(repoRoot: string, args: string[]): string {
 		},
 	);
 }
+/**
+ * F-17: fd-bound regular-file read for untrusted-checkout git metadata
+ * (HEAD/index/sharedindex.*/info/exclude/config): O_NONBLOCK so a crafted
+ * FIFO fails fstat fast instead of blocking readFileSync indefinitely,
+ * then read exactly the fstat size from the opened fd.
+ */
+function readRegularFileBytes(path: string): Buffer {
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+		const st = fstatSync(fd);
+		if (!st.isFile()) throw new Error(`not a regular file: ${path}`);
+		const buf = Buffer.alloc(st.size);
+		let total = 0;
+		while (total < st.size) {
+			const n = readSync(fd, buf, total, st.size - total, null);
+			if (n <= 0) break;
+			total += n;
+		}
+		return Buffer.from(buf.subarray(0, total));
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Already closed.
+			}
+		}
+	}
+}
+
 /** Allowlisted scalar core/extensions keys copied into the sanitized config. */
 function sanitizedGitConfig(commonDir: string): string {
 	const coreAllowed = new Set([
@@ -1078,7 +1188,7 @@ function sanitizedGitConfig(commonDir: string): string {
 	}
 	try {
 		let section = "";
-		for (const line of readFileSync(join(commonDir, "config"), "utf8").split("\n")) {
+		for (const line of readRegularFileBytes(join(commonDir, "config")).toString("utf8").split("\n")) {
 			const header =
 				/^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
 			if (header) {
@@ -1181,7 +1291,7 @@ function configuredExcludesFile(root: string, commonDir: string): string | null 
 	for (const path of [xdg, join(home, ".gitconfig"), join(commonDir, "config")]) {
 		try {
 			let section = "";
-			for (const line of readFileSync(path, "utf8").split("\n")) {
+			for (const line of readRegularFileBytes(path).toString("utf8").split("\n")) {
 				const header =
 					/^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
 				if (header) {
@@ -1278,9 +1388,9 @@ function gitStatusPorcelain(repoRoot: string): string {
 			symlinkSync(join(commonDir, "reftable"), join(fakeCommon, "reftable"), "dir");
 		if (existsSync(join(commonDir, "packed-refs")))
 			symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
-		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
+		writeFileSync(join(statusGitDir, "HEAD"), readRegularFileBytes(join(gitDir, "HEAD")));
 		if (existsSync(join(gitDir, "index"))) {
-			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+			writeFileSync(join(statusGitDir, "index"), readRegularFileBytes(join(gitDir, "index")));
 			// F-25: age the copied index to the epoch so every entry is
 			// racily clean (entry mtime >= index timestamp): git must
 			// re-hash worktree content instead of trusting a crafted
@@ -1316,7 +1426,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 					const dest = join(destDir, name);
 					if (existsSync(dest)) continue;
 					try {
-						writeFileSync(dest, readFileSync(join(srcDir, name)));
+						writeFileSync(dest, readRegularFileBytes(join(srcDir, name)));
 					} catch {
 						// Unreadable sharedindex: status fails closed below.
 					}
@@ -1330,7 +1440,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 			const excludeSrc = join(commonDir, "info", "exclude");
 			if (existsSync(excludeSrc)) {
 				mkdirSync(join(fakeCommon, "info"), { recursive: true });
-				writeFileSync(join(fakeCommon, "info", "exclude"), readFileSync(excludeSrc));
+				writeFileSync(join(fakeCommon, "info", "exclude"), readRegularFileBytes(excludeSrc));
 			}
 		} catch {
 			// Unreadable exclude file: status falls back to tracked-files-only view.
@@ -1356,7 +1466,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 					const src = expandExcludesPath(configured, root, commonDir);
 					const st = statSync(src);
 					if (st.isFile() && st.size <= 10 * 1024 * 1024) {
-						writeFileSync(dest, readFileSync(src));
+						writeFileSync(dest, readRegularFileBytes(src));
 						copied = true;
 					}
 				} catch {
@@ -3406,6 +3516,36 @@ export async function applyGeneration(
 					throw new GenerationError(
 						`file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`,
 					);
+				// F-16: oversize HEAD blobs also read as null text (like
+				// gitlinks/dangling symlinks), so probe the on-disk entry
+				// like the full builder (code-index F-17/F-21): an oversize
+				// regular file (or contained oversize symlink target)
+				// refuses as OverBudget, a missing entry fails closed, and
+				// only a dangling symlink/gitlink stays exempt.
+				const refused = `file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`;
+				let probe: ReturnType<typeof lstatSync>;
+				try {
+					probe = lstatSync(join(root, ...item.entry.path.split("/")));
+				} catch {
+					throw new GenerationError(refused);
+				}
+				if (probe.isSymbolicLink()) {
+					const targetSize = statContainedRepoFileSize(root, item.entry.path);
+					if (targetSize !== null && targetSize > DEFAULT_MAX_FILE_BYTES)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${item.entry.path} is ${targetSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
+						);
+					if (targetSize !== null) throw new GenerationError(refused);
+					continue;
+				}
+				if (!probe.isFile()) continue;
+				if (probe.size > DEFAULT_MAX_FILE_BYTES)
+					throw new OverBudgetError(
+						"file-too-large",
+						`${item.entry.path} is ${probe.size} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
+					);
+				throw new GenerationError(refused);
 			}
 
 			const applyTx = db.transaction(() => {

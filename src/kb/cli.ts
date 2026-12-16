@@ -734,8 +734,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			// elements under an already-credential context, never recurse
 			// into indices/prototype structures of array values.
 			if (Array.isArray(o)) {
-				if (cred)
-					for (const el of o) if (typeof el === "string" && harvestable(el)) pushHarvested(el);
+				// F-19: recurse into object elements too, so credential keys
+				// nested in arrays of objects ({items:[{apiKey:...}]}) are
+				// harvested, not only direct strings under a cred context.
+				for (const el of o) {
+					if (typeof el === "string") {
+						if (cred && harvestable(el)) pushHarvested(el);
+					} else if (typeof el === "object" && el !== null) walk(el, depth + 1, cred);
+				}
 				return;
 			}
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
@@ -761,7 +767,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				);
 				const isCred =
 					cred ||
-					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
+					/token|secret|pass|credential|bearer|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
 				// F-16: data-only harvesting: never invoke getters (desc.get) on
 				// the injected client/config - a getter can hang or run side
