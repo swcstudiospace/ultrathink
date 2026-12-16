@@ -1887,9 +1887,9 @@ describe("offline assembly proof: all three legs", () => {
 			/now must be a function/,
 		);
 		for (const bad of [42, 0, "", false] as const)
-			await expect(runBootPipeline({ ...base, now: NOW, readSnapshot: bad as never })).rejects.toThrow(
-				/readSnapshot must be a function/,
-			);
+			await expect(
+				runBootPipeline({ ...base, now: NOW, readSnapshot: bad as never }),
+			).rejects.toThrow(/readSnapshot must be a function/);
 		const hostile: Record<string, unknown> = { ...base, now: NOW };
 		Object.defineProperty(hostile, "readSnapshot", {
 			enumerable: true,
