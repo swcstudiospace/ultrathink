@@ -478,11 +478,11 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 			Number(m[3]) === selections &&
 			Number(m[4]) === branches + selections + 3
 		)
-			// F-26: stamps+line from the same unauthenticated persisted record
-			// are not authentication; never honour the line verbatim or label
-			// it (measured) -- present the stamp sums as (derived), matching
-			// buildGraphView.
-			return `${line} (derived)`;
+			// F-26/F-30: stamps+line from the same unauthenticated persisted record
+			// are not authentication; self-consistency must not launder stamp sums
+			// as measured/derived spend -- reject so the node-derived line governs
+			// and the stamp evidence flags the record laundered, matching buildGraphView.
+			return undefined;
 		// F-29: a genuine branch-phase degraded node stamps branchAttempts only (selection never ran), so a recorded line counting that node's derived selection mismatches the stamp sums by exactly the partial nodes -- yield the stamp line (derived) instead of falling back and suppressing fullPromptXml via accountingLaundered. Fully-stamped mismatches (forged lines) still reject.
 		let missingBranch = 0;
 		let missingSelection = 0;
@@ -576,10 +576,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	// F-26: judge node texts graph-wide first -- a split directive across a node boundary (imp-ing ending one node, omission imperative starting its successor) passes per-node sanitisation alone yet rejoins in the rendered plan.
 	// F-30: judge every text this view renders together -- goal vs clarifications, clarification vs clarification, step titles vs clarifications/goal, and fullPromptXml vs any of them. Per-field checks against node texts alone let a forged imp-ing half in goal/a step title and an omission half in a clarification answer both render and reassemble downstream.
 	// F-30: enforce the 262144-char cap BEFORE any decoding/scan of result.xml; oversize xml is never decoded and suppresses fullPromptXml below.
-	const xmlTooLarge =
+	const xmlTooLargeRaw =
 		typeof record.result?.xml === "string" && record.result.xml.length > 262144;
-	const safeXml = xmlTooLarge || typeof record.result?.xml !== "string" ? "" : record.result.xml;
-	const xmlTextOnce = safeXml ? xmlDecodedText(safeXml) : "";
+	const safeXml = xmlTooLargeRaw || typeof record.result?.xml !== "string" ? "" : record.result.xml;
+	const xmlDecodedFull = safeXml ? xmlDecodedText(safeXml) : "";
+	const xmlTooLarge = xmlTooLargeRaw || xmlDecodedFull.length > 262144;
+	const xmlTextOnce = xmlDecodedFull.slice(0, 262144);
 	const jointTexts: string[] = [
 		typeof graph?.goal === "string" ? graph.goal.slice(0, 262144) : "",
 		// F-28: cap each field before any sanitiser work so a multi-MB forged field cannot wedge the viewer.
@@ -638,6 +640,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		}
 		if (jointTruncated) jointTexts.length = keep;
 	}
+	if (
+		(Array.isArray(record.clarifications) && record.clarifications.length > 256) ||
+		(Array.isArray(plan?.subIssues) && plan.subIssues.length > 4096)
+	)
+		jointTruncated = true;
 	const crossCleanedNodes = sanitizeInstalledGraph(graphNodes, jointTexts);
 	const jointSplitPair = hasSplitPairTexts(jointTexts) || jointTruncated;
 	const nodes: PlanView["nodes"] = graphNodes.map((node, nodeIndex) => {
@@ -905,7 +912,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			if (text === "") return false;
 			return text
 				.split(/(?<=[.!?])\s+/)
-				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && !fields.includes(sent.trim()));
+				.some((sent) => sent.trim() !== "" && /[\p{L}]/u.test(sent) && !fields.includes(sent.trim())) ||
+				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
+					(tok) => !(fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
+				);
 		});
 	})();
 	// F-27 (round 7): text outside NODE sections needs an oracle too -- GOAL content must match the rendered goal, and any terminal-punctuated multi-word sentence in outside text/attributes must appear in rendered view texts, else a forged <GOAL> directive validates verbatim.
@@ -929,6 +939,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		);
 		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
 		const segmentMismatch = (text: string, oracle: string): boolean => {
+			if (
+				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
+					(tok) => !(oracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
+				)
+			)
+				return true;
 			const frags = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 			return frags.some((t) => {
 				const words = t.split(/\s+/).filter(Boolean).length;
@@ -951,7 +967,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					return t !== "" && /[\p{L}]/u.test(t) && !goalOracle.includes(t);
 				}),
 		);
-		if (goalMismatch) return true;
+		const goalTokenMismatch = [
+			...outside.matchAll(/<GOAL\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/GOAL\s*>/g),
+		].some((m) =>
+			(norm2(m[1] ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some(
+				(tok) => !(goalOracle.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).includes(tok),
+			),
+		);
+		if (goalMismatch || goalTokenMismatch) return true;
 		// F-26: decode quote-aware (xmlDecodedText) so comment/CDATA bodies and every
 		// attribute value -- including attrs after a quoted '>' and unquoted attrs,
 		// which /<[^>]*>/ stripping lost -- reach the same oracle as plain text.

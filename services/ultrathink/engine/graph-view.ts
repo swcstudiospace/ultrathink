@@ -340,7 +340,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			: []),
 		// F-30: cap before decoding (mirroring buildPlanView's safeXml gate) so oversize xml is never decoded.
 		typeof record.result?.xml === "string" && record.result.xml.length <= 262144
-			? xmlDecodedText(record.result.xml.slice(0, 262144))
+			? xmlDecodedText(record.result.xml.slice(0, 262144)).slice(0, 262144)
 			: "",
 	];
 	let jointTruncated = false;
@@ -365,6 +365,13 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			jointTexts.length = keep;
 			ctx.truncated = true;
 		}
+	}
+	if (
+		(Array.isArray(record.clarifications) && record.clarifications.length > 256) ||
+		(Array.isArray(record.plan?.subIssues) && record.plan.subIssues.length > 4096)
+	) {
+		jointTruncated = true;
+		ctx.truncated = true;
 	}
 	const cleanRead = sanitizeInstalledGraph(cappedRead, jointTexts);
 	for (const [i, item] of cleanRead.entries()) sourceById.set(ids[i]!, item);
@@ -556,7 +563,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				Number(m[2]) === branches + missingBranch &&
 				Number(m[3]) === selections + missingSelection &&
 				Number(m[4]) === branches + missingBranch + selections + missingSelection + 3;
-			if (!exactMatch && !adjustedMatch) return undefined;
+			if (exactMatch || !adjustedMatch) return undefined;
 		}
 		return `1 graph + ${seenStampIds.size} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();

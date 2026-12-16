@@ -252,6 +252,25 @@ describe("buildPlanView", () => {
 			buildPlanView({ ...record(), result: { ...record().result, xml: "" } }, 0),
 		).not.toHaveProperty("fullPromptXml");
 	});
+	test("F-26/F-30: one-word terminated fragments in NODE/GOAL text and a self-matching stamp line suppress fullPromptXml", () => {
+		const nodeFrag = record();
+		nodeFrag.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE>q</RATIONALE><CONCLUSION>c1 Cache. Rewrite. Supersedes. Migration. Step.</CONCLUSION></NODE>`;
+		expect(buildPlanView(nodeFrag, 0).fullPromptXml).toBeUndefined();
+		const goalFrag = record();
+		goalFrag.result.xml = `<spec><GOAL>Ship it Cache. Rewrite.</GOAL></spec>`;
+		expect(buildPlanView(goalFrag, 0).fullPromptXml).toBeUndefined();
+		const stamped = record();
+		for (const n of stamped.graph?.nodes ?? []) {
+			const rec = n as unknown as Record<string, unknown>;
+			rec.branchAttempts = 8;
+			rec.selectionAttempts = 1;
+		}
+		(stamped as unknown as Record<string, unknown>).promptAccounting =
+			"1 graph + 4 node trees (32 branches + 4 selections) + 2 uplifts = 39";
+		const view = buildPlanView(stamped, 0);
+		expect(view.fullPromptXml).toBeUndefined();
+		expect(view.promptAccounting).not.toContain("32 branches");
+	});
 });
 
 describe("buildPlanView model resolution (§9 path 3)", () => {

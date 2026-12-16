@@ -654,6 +654,18 @@ describe("grok-bot validators", () => {
 			false,
 		);
 		expect(validateBranchSelection("<selection><selected>9</selected></selection>").ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason>x</reason></selection>", {
+				user: '<candidates><candidate index="2">a</candidate><candidate index="5">b</candidate><candidate index="7">c</candidate></candidates>',
+				candidateCount: 5,
+			}).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>7</selected><reason>x</reason></selection>", {
+				user: '<candidates><candidate index="2">a</candidate><candidate index="5">b</candidate><candidate index="7">c</candidate></candidates>',
+				candidateCount: 5,
+			}).ok,
+		).toBe(true);
 		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
 		// F-27: injected `<candidate` text in untrusted conclusions must not

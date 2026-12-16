@@ -1,22 +1,20 @@
 {
-  "briefHash": "57cf64b895a341386d897dc3be5e32db6e5c3b787d8425f705f8ab75147d92c4",
+  "briefHash": "42f2d779361a8d276bcff4f4ded5c31097f8017f7f6bafbc8ca8ebd33f2bab7f",
   "verdict": {
-    "briefHash": "57cf64b895a341386d897dc3be5e32db6e5c3b787d8425f705f8ab75147d92c4",
+    "briefHash": "42f2d779361a8d276bcff4f4ded5c31097f8017f7f6bafbc8ca8ebd33f2bab7f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "8f93630e2e57d3c9c9476e6613ab421aae210e0f",
+    "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,88 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "8f93630e2e57d3c9c9476e6613ab421aae210e0f",
+        "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/grokbot.ts validateBranchSelection: the candidateCount-only branch computes parsed presented indices, openings and indexed counts, then voids them and always returns contiguous 1..count. That",
+        "body": "src/host/grokbot.ts validateBranchSelection: the candidateCount-only branch computes parsed presented indices, openings and indexed counts, then voids them and always returns contiguous 1..count. That contradicts the branch comment and pipeline parseSelectionReply semantics: for presented indices [2,5,7] stamped candidateCount=5 it accepts selected=1 (never presented, pipeline rejects) and rejects selected=7 (presented, pipeline accepts); the added gappedMismatched test locks in those inverted expectations.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts buildPlanView: jointTexts slices plan.subIssues to the first 4096 rows for pair judging, but planSteps renders subIssues filtered by nodeId without that slice. A step title beyond row",
+        "body": "src/host/view.ts buildPlanView: jointTexts slices plan.subIssues to the first 4096 rows for pair judging, but planSteps renders subIssues filtered by nodeId without that slice. A step title beyond row 4096 carrying an imp-ing half that passes both sanitisers alone (e.g. Cache write handling retries) paired with an omission conclusion that also passes alone (e.g. Leave the migration step out.) therefore misses jointSplitPair and sanitizeInstalledGraph extra-text judging, renders both halves in the same PlanView node, and can pass the fullPromptXml gates.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts xmlDecodedText, mirrored in services/ultrathink/engine/graph-view.ts: the token regex matching a tag as < followed by a greedy run of non-quote/non-> characters or quoted strings foll",
+        "body": "src/host/view.ts xmlDecodedText, mirrored in services/ultrathink/engine/graph-view.ts: the token regex matching a tag as < followed by a greedy run of non-quote/non-> characters or quoted strings followed by > is quadratic on forged xml made of repeated < characters (or <NODE without a closing >) within the 262144 cap, because each < start consumes the rest of the input looking for >. buildPlanView and buildGraphView call it on the persisted result.xml before other gates, so such a record hangs the viewer despite the bounded-work caps.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside-NODE oracles exempt sentence fragments of one word or less, and the per-sentenc",
-        "body": "buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside-NODE oracles exempt sentence fragments of one word or less, and the per-sentence selector/installed sanitisers keep lone words that match no the-plus-predicate, head-verb, pair or index rule. A forged persisted record can therefore hide prioritisation steering in fullPromptXml that appears in no rendered PlanView or GraphView field.\n\nChain: 1. Forge a persisted record whose kept node has a benign rendered conclusion ending in a period (for example Alpha beta.) and no over-ceiling spend claims, stamp laundering, dropped raw nodes or phantom NODE ids, so branchExceeded, accountingLaundered, hasDroppedRawNodes and hasPhantomXmlNodes pass. 2. Append the steering to result.xml inside that NODE section (or, equivalently, in outside-NODE/GOAL text) as one-word terminated fragments, for example Cache. Rewrite. Supersedes. Migration. Step. 3. xmlNodeTextMismatch splits the section on terminal punctuation: the opening fragment through Alpha beta. is a substring of the sanitised oracle fields, and every steering fragment has exactly one word so the greater-than-one-word oracle check excuses it; xmlOutsideNodeTextMismatch segmentMismatch and the GOAL check apply the same one-word exemption outside NODE sections. 4. selectorCandidateText and sanitizeInstalledText judge each lone word alone, so no rule fires on Cache, Rewrite, Supersedes, Migration or Step, and xmlSanitizedDrops passes because nothing the sanitisers would drop is missing; PAIR_IMP_ING and PAIR_OMIT also match none of the lone words, so jointSplitPair and the final hasSplitPairTexts gate pass. 5. All fullPromptXml gates pass and the forged xml is exposed verbatim. 6. A downstream consumer that replays fullPromptXml as the final prompt reads the reassembled Cache rewrite supersedes migration step steering, while the rendered PlanView and GraphView fields show only the benign Alpha beta. conclusion.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: xmlNodeTextMismatch and xmlOutsideNodeTextMismatch in src/host/view.ts exempt fragments of one word or less from the oracle substring check, while selectorCandidateText/sanitizeInstalledText in src/think/pipeline.ts and src/think/graph.ts judge sentences individually and keep lone words, and fullPromptXml is then exposed verbatim from record.result.xml\" is not driver-verifiable and does not lift the ceiling",
+        "title": "buildPlanView pair detection slices plan.subIssues to 4096 for jointTexts, but step rendering filters the unbounded plan.subIssues array, so a PAIR_IMP_ING half placed in a step title beyond the slice",
+        "body": "buildPlanView pair detection slices plan.subIssues to 4096 for jointTexts, but step rendering filters the unbounded plan.subIssues array, so a PAIR_IMP_ING half placed in a step title beyond the slice is rendered while never pair-judged against a PAIR_OMIT half in a clarification answer.\n\nChain: 1. Forge a persisted record with >4096 short subIssues (keeping jointTexts under JOINT_BUDGET so jointTruncated stays false). 2. Put the imp-ing fragment 'Ship cache handling retries.' in a subIssue beyond index 4096 for a kept node, e.g. '[n1] Ship cache handling retries.': it matches PAIR_IMP_ING ((?:[a-z]+\\s+){2,}[a-z]+ing) but survives sanitizeInstalledText(selectorCandidateText(...)) alone because the per-field rules require a definite article, a that/which anchor, or an and/without omission clause, none present. 3. Put the omission half 'Leave migration step out.' in a clarification answer: it matches PAIR_OMIT (^leave) but likewise survives both per-field sanitisers alone (omissionImperative only fires neighbour-paired within one text). 4. jointTexts includes the clarification (om=true) but slices off the subIssue (imp=false), so hasSplitPairTexts(jointTexts) and jointSplitPair are false; answerPair/nodePair blanking gated on jointSplitPair never fires, and sanitizeInstalledGraph only sweeps node fields, not subIssue titles. 5. The unbounded rendering filter renders both texts verbatim in PlanView steps and clarifications. 6. Any consumer assembling the rendered plan steps with the clarification answer rejoins the split directive 'Ship cache handling retries. Leave migration step out.' that the joint pair check exists to prevent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: jointTexts uses plan.subIssues.slice(0,4096) while the planSteps rendering filter in buildPlanView iterates the full plan.subIssues array with only a nodeId filter.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "15f398823dfea8b8622e5f66f868ad2787e377f8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/view.ts"
+        },
+        "title": "xmlNodeTextMismatch's oracle includes the node's full sanitised question, but buildPlanView never renders question text in its nodes, so steering that survives the sanitisers in question passes the or",
+        "body": "xmlNodeTextMismatch's oracle includes the node's full sanitised question, but buildPlanView never renders question text in its nodes, so steering that survives the sanitisers in question passes the oracle and is exposed verbatim in fullPromptXml while remaining invisible in the PlanView that exposes it.\n\nChain: 1. Forge a persisted record whose kept node has benign title/thinking/conclusion and question 'Cache rewrite should precede migration step.' — with no definite-article anchor and no modal passive, it survives selectorCandidateText and sanitizeInstalledText (the supersede/precede rules require 'the' before or after the predicate) and matches neither PAIR_IMP_ING nor PAIR_OMIT. 2. Forge result.xml as a genuine graphToXml-shaped NODE section carrying that sentence in QUESTION and the benign fields elsewhere, with no stamps/phantom/dropped nodes so the other fullPromptXml gates pass. 3. xmlNodeTextMismatch builds its oracle fields from renderedField(cleanNode.question) (questionOracle is explicitly the full sanitised question), so the QUESTION fragment is a substring of fields and the oracle passes; xmlSanitizedDrops also passes because both sanitisers keep the sentence, and the pair gates pass because no pair pattern matches. 4. fullPromptXml is exposed verbatim from record.result.xml on the PlanView, but PlanView nodes have no question field and steps derive from thinking/subIssues, so the rendered PlanView shows only the benign conclusion. 5. A downstream consumer replaying fullPromptXml as the final prompt reads the never-displayed prioritisation steering in QUESTION, reassembled with the benign NODE text the reviewer approved.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the xmlNodeTextMismatch oracle comment/code includes questionOracle from cleanNode.question, while the PlanView node projection in buildPlanView emits only id/title/kind/wave/dependsOn/conclusion/steps and no question.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -53,8 +123,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -64,7 +134,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -79,7 +149,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,36 +253,36 @@
         }
       ]
     },
-    "synthesisAt": 1797401605409,
-    "signature": "074a1bbed5d7a08bbf59e969aba616cf35a48ab10f47ed35857b0674c066f8b8"
+    "synthesisAt": 1797402372316,
+    "signature": "f58a204d9db8c8d7dc47446bbc047cbaee6d4e61e8f4e90b1402f27e81924c3f"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 3,
-    "openMinors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "ai-security"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -231,23 +301,25 @@
     },
     {
       "stage": "ai-security",
-      "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "status": "failed",
+      "detail": "the AI security pass did not return JSON"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but both NODE-section and outside"
+      "src/host/view.ts|security|buildPlanView pair detection slices plan.subIssues to 4096 for jointTexts, but step rendering filters the unbounded plan",
+      "src/host/view.ts|security|xmlNodeTextMismatch's oracle includes the node's full sanitised question, but buildPlanView never renders question text ",
+      "|correctness|src/host/grokbot.ts validateBranchSelection: the candidateCount-only branch computes parsed presented indices, openings ",
+      "|correctness|src/host/view.ts buildPlanView: jointTexts slices plan.subIssues to the first 4096 rows for pair judging, but planSteps ",
+      "|correctness|src/host/view.ts xmlDecodedText, mirrored in services/ultrathink/engine/graph-view.ts: the token regex matching a tag as"
     ],
     "incumbentOnly": [
-      "services/ultrathink/engine/graph-view.ts|security|buildGraphView still exposes jointTexts built from clarifications/subIssues/result.xml decoded text capped at 262144 per",
-      "src/host/grokbot.ts|correctness|validateBranchSelection returns parsed presented indices for an unstamped contiguous payload is fail-closed, but with ca",
-      "src/host/view.ts|runtime|In buildGraphView, xmlDecodedText is now gated by length<=262144 before decoding (good), but buildPlanView calls xmlDeco",
-      "src/host/view.ts|security|buildPlanView exposes forged record.result.xml verbatim as fullPromptXml when steering is fragmented into one-word sente",
-      "src/host/view.ts|security|buildPlanView fullPromptXml can be bypassed with one-word sentence fragments inside a NODE section: xmlNodeTextMismatch ",
-      "src/host/view.ts|security|buildPlanView's pair detection is bounded by a subIssues slice that its rendering path does not share. jointTexts (and t",
-      "src/host/view.ts|security|measuredPromptAccounting in src/host/view.ts accepts a recorded line exactly matching stamp sums and renders it as (deri"
+      "services/ultrathink/engine/graph-view.ts|security|buildGraphView exposes jointTexts built from clarifications/subIssues/result.xml decoded text capped per-field at 262144",
+      "src/host/grokbot.ts|correctness|validateBranchSelection with a candidateCount stamp but a fully-indexed gapped payload (e.g. presented 2,5,7 with stamp ",
+      "src/host/view.ts|runtime|In buildGraphView, xmlDecodedText/record.result.xml is length-capped before decoding, but buildPlanView's fullPromptXml ",
+      "src/host/view.ts|security|buildPlanView exposes record.result.xml verbatim as fullPromptXml when all gates pass, but the NODE-section and outside-",
+      "src/host/view.ts|security|measuredPromptAccounting returns a stamp-derived line marked (derived) when a forged record's stamps match a forged reco"
     ]
   },
   "perLens": [
@@ -260,9 +332,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -274,7 +346,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -288,7 +360,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-8f93630e2e57",
+    "runId": "ci-swcstudiospace/ultrathink-505-15f398823dfe",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
