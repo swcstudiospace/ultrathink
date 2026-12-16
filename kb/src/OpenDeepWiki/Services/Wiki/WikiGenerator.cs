@@ -395,11 +395,18 @@ Execute the workflow now. The runtime context already contains the directory tre
                 _options.ParallelCount);
         }
         var persistedDocumentPaths = await GetPersistedDocumentPathsAsync(branchLanguage.Id, cancellationToken);
-        var skippedCount = catalogItems.Count(item => persistedDocumentPaths.Contains(item.Path));
-        var itemsToGenerate = skippedCount == 0
-            ? catalogItems
-            : catalogItems
-                .Where(item => !persistedDocumentPaths.Contains(item.Path))
+        // F-2: scout-created leaves pending review are excluded from
+        // unrestricted full generation.
+        var pendingReviewPaths = await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                        && r.Status == WikiPageGenerationRecordStatus.Pending && r.Error == "scout-review-pending")
+            .Select(r => r.CatalogPath).ToListAsync(cancellationToken);
+        var excludedPaths = new HashSet<string>(persistedDocumentPaths, StringComparer.OrdinalIgnoreCase);
+        excludedPaths.UnionWith(pendingReviewPaths);
+        var skippedCount = catalogItems.Count(item => excludedPaths.Contains(item.Path));
+        var itemsToGenerate = catalogItems
+                .Where(item => !excludedPaths.Contains(item.Path))
                 .ToList();
 
         _logger.LogInformation(
@@ -702,6 +709,7 @@ Execute the workflow now. The runtime context already contains the directory tre
         var scoutRan = false;
         var leavesAfterScout = leavesBefore;
         var droppedPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scoutRetainedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // F-4: no run-long transaction. Each page SaveChanges commits
         // independently, so no locks are held across LLM calls and one
@@ -900,6 +908,15 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // lost on baseline advance or later generated unrestricted.
                 if (correspondingLeaves.Count > 0)
                 {
+                    // F-2: persist review-pending state for scout leaves so
+                    // they never become ordinary leaves on baseline advance
+                    // or get unrestricted full-regeneration.
+                    foreach (var leaf in correspondingLeaves)
+                    {
+                        scoutRetainedPaths.Add(leaf.Path);
+                        recordService.Append("scout:" + runId, branchLanguage.RepositoryBranchId, branchLanguage.Id, workspace.CommitId, workspace.PreviousCommitId, changedPathsJson, leaf.Path, ImpactReason.OrphanAddition, WikiPageGenerationRecordStatus.Pending, error: "scout-review-pending");
+                    }
+                    await _context.SaveChangesAsync(cancellationToken);
                     pageImpacts = OrderImpactsForRun(pageImpacts
                         .Concat(correspondingLeaves.Select(l => new PageImpact(l.Path, l.DocFileId, ImpactReason.OrphanAddition))).ToList());
                     _logger.LogInformation(
@@ -1084,7 +1101,12 @@ Execute the workflow now. The runtime context already contains the directory tre
                     var provenanceFiles = FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
-                    await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
+                    // F-2: scout-created pages must not gain permanent
+                    // SourceFiles attribution from the orphan add.
+                    if (!(impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null))
+                    {
+                        await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
+                    }
                 }
 
                 recordService.Append(
@@ -1131,6 +1153,34 @@ Execute the workflow now. The runtime context already contains the directory tre
                 // Separate-context generation may already have committed: restore
                 // every page's pre-run content/catalog link via this context.
                 await RestorePageContentsAsync(pageContentsBeforeRun, branchLanguage.Id, CancellationToken.None);
+
+                // F-1: earlier pages of this run already committed (separate
+                // context / per-page SaveChanges). Remove their Written
+                // ledger rows and any scout-retained catalogs so a failed
+                // scoped run leaves no published, legitimized partial state.
+                var runWrittenRows = await _context.WikiPageGenerationRecords
+                    .Where(r => !r.IsDeleted && r.RunId == runId && r.BranchLanguageId == branchLanguage.Id
+                                && r.Status == WikiPageGenerationRecordStatus.Written)
+                    .ToListAsync(CancellationToken.None);
+                foreach (var row in runWrittenRows)
+                {
+                    row.IsDeleted = true;
+                    row.DeletedAt = DateTime.UtcNow;
+                    row.UpdateTimestamp();
+                }
+                if (scoutRetainedPaths.Count > 0)
+                {
+                    var scoutCatalogs = await _context.DocCatalogs.IgnoreQueryFilters()
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && scoutRetainedPaths.Contains(c.Path))
+                        .ToListAsync(CancellationToken.None);
+                    foreach (var catalog in scoutCatalogs)
+                    {
+                        catalog.IsDeleted = true;
+                        catalog.DeletedAt = DateTime.UtcNow;
+                        catalog.UpdateTimestamp();
+                    }
+                }
+                await _context.SaveChangesAsync(CancellationToken.None);
 
                 recordService.Append(
                     runId,

@@ -556,8 +556,7 @@ public static class IncrementalUpdateEndpoints
             // gets the same uniform 404 as a missing task, so a guessed GUID
             // reveals neither existence nor activity, and not-found is never
             // conflated with forbidden.
-            var limitedToPublicStatus = !isOwnerOrAdmin && repositoryAccess?.IsPublic == true;
-            if (!isOwnerOrAdmin && !limitedToPublicStatus)
+            if (!isOwnerOrAdmin)
             {
                 return TaskNotFound();
             }
@@ -566,20 +565,20 @@ public static class IncrementalUpdateEndpoints
             {
                 Success = true,
                 TaskId = task.Id,
-                RepositoryId = limitedToPublicStatus ? null : task.RepositoryId,
-                RepositoryName = limitedToPublicStatus ? null : (task.Repository != null
+                RepositoryId = task.RepositoryId,
+                RepositoryName = task.Repository != null
                     ? $"{task.Repository.OrgName}/{task.Repository.RepoName}"
-                    : null),
-                BranchId = limitedToPublicStatus ? null : task.BranchId,
-                BranchName = limitedToPublicStatus ? null : task.Branch?.BranchName,
+                    : null,
+                BranchId = task.BranchId,
+                BranchName = task.Branch?.BranchName,
                 Status = task.Status.ToString(),
                 Priority = task.Priority,
                 IsManualTrigger = task.IsManualTrigger,
-                PreviousCommitId = limitedToPublicStatus ? null : task.PreviousCommitId,
-                TargetCommitId = limitedToPublicStatus ? null : task.TargetCommitId,
-                MergeCommitSha = limitedToPublicStatus ? null : task.MergeCommitSha,
-                ChangedPathsCount = limitedToPublicStatus ? 0 : WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
-                AffectedPages = limitedToPublicStatus ? [] : (await context.WikiPageGenerationRecords
+                PreviousCommitId = task.PreviousCommitId,
+                TargetCommitId = task.TargetCommitId,
+                MergeCommitSha = task.MergeCommitSha,
+                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
+                AffectedPages = (await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
                         .OrderBy(r => r.CreatedAt)
@@ -595,7 +594,7 @@ public static class IncrementalUpdateEndpoints
                     })
                     .ToList(),
                 RetryCount = task.RetryCount,
-                ErrorMessage = limitedToPublicStatus ? null : task.ErrorMessage,
+                ErrorMessage = task.ErrorMessage,
                 CreatedAt = task.CreatedAt,
                 StartedAt = task.StartedAt,
                 CompletedAt = task.CompletedAt

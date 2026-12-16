@@ -47,7 +47,7 @@ public class GitTool
             .Replace("</untrusted_source>", "< /untrusted_source>", StringComparison.OrdinalIgnoreCase)
             .Replace("<untrusted_source", "< untrusted_source", StringComparison.OrdinalIgnoreCase)
             .Replace("<", "＜");
-        var safePath = path.Replace('<', '＜').Replace('\n', ' ').Replace('\r', ' ');
+        var safePath = path.Replace('<', '＜').Replace('"', '＂').Replace('\n', ' ').Replace('\r', ' ');
         return $"<untrusted_source path=\"{safePath}\">\n{cleaned}\n</untrusted_source>";
     }
 

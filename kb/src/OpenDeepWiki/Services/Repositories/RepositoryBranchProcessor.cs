@@ -123,6 +123,22 @@ public sealed class RepositoryBranchProcessor(
                     workspace.CommitId,
                     cancellationToken);
 
+                // F-3: union pending Skipped paths from a capped run that
+                // withheld the baseline — a byte-for-byte revert would
+                // otherwise net to an empty diff and strand them.
+                var pendingSkipped = await LoadPendingSkippedChangedPathsAsync(
+                    context, languages.Select(l => l.Id).ToList(), workspace.CommitId, workspace.PreviousCommitId, cancellationToken);
+                if (pendingSkipped.Count > 0)
+                {
+                    var union = changedPaths.ToList();
+                    var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.OrdinalIgnoreCase);
+                    foreach (var pending in pendingSkipped)
+                    {
+                        if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}")) union.Add(pending);
+                    }
+                    changedPaths = union;
+                }
+
                 // Deterministic affected-page mapping per language (Phase 192 /
                 // DESIGN §1.3) — same contract the incremental task path uses.
                 var mapper = new WikiImpactMapper();
@@ -141,7 +157,7 @@ public sealed class RepositoryBranchProcessor(
                     // F-3: any orphan addition runs the scout; withholding the
                     // baseline for sub-threshold orphans stranded a single
                     // orphan forever when no further orphan merges arrived.
-                    scoutMayRunByLanguage[language.Id] = topLevelRename || orphans.Count > 0;
+                    scoutMayRunByLanguage[language.Id] = WikiImpactMapper.ShouldRunStructuralScout(orphans.Count, topLevelRename, (incrementalOptions?.Value ?? new IncrementalUpdateOptions()).MaxOrphanAddsBeforeScout);
                     metadataLessByLanguage[language.Id] = WikiImpactMapper.HasMetadataLessDocPage(leaves);
                 }
                 scoutMayRunAny = scoutMayRunByLanguage.Values.Any(v => v);
@@ -340,6 +356,29 @@ public sealed class RepositoryBranchProcessor(
             ProcessingStep.Workspace,
             $"Resolved scan plan: {scanPlan.Source}, directoryDepth={scanPlan.DirectoryTreeDepth}, fileDepth={scanPlan.FileListDepth}, maxNodes={scanPlan.MaxTreeNodes}, maxFilesPerDirectory={scanPlan.MaxFilesPerDirectory}, maxTotalFiles={scanPlan.MaxTotalFiles}, profileHash={scanPlan.ProfileHash ?? "none"}",
             cancellationToken);
+    }
+
+    private async Task<List<ChangedPath>> LoadPendingSkippedChangedPathsAsync(
+        IContext context, IReadOnlyList<string> languageIds, string? currentCommitId, string? previousCommitId, CancellationToken cancellationToken)
+    {
+        var result = new List<ChangedPath>();
+        if (string.IsNullOrEmpty(currentCommitId) || languageIds.Count == 0) return result;
+        var skippedRows = await context.WikiPageGenerationRecords.AsNoTracking()
+            .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Skipped
+                        && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                        && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
+            .Select(r => r.ChangedPathsJson!).ToListAsync(cancellationToken);
+        if (skippedRows.Count == 0) return result;
+        var writtenJsons = await context.WikiPageGenerationRecords.AsNoTracking()
+            .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
+                        && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                        && languageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
+            .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
+        foreach (var json in skippedRows.Concat(writtenJsons).Distinct())
+        {
+            result.AddRange(WikiImpactMapper.DeserializeChangedPaths(json));
+        }
+        return result;
     }
 
     private async Task DetectOutOfBandMutationAsync(IContext context, List<BranchLanguage> languages, Dictionary<string, IReadOnlyList<PageImpact>> impactsByLanguage, CancellationToken cancellationToken)

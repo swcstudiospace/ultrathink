@@ -365,7 +365,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // withhold the baseline pending accumulation (a single orphan
             // would otherwise strand LastCommitId forever).
             var scoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
-                || orphansByLanguage.Values.Any(o => o.Count > 0);
+                || orphansByLanguage.Values.Any(o => WikiImpactMapper.ShouldRunStructuralScout(o.Count, false, _options.MaxOrphanAddsBeforeScout));
             var hasUnhandledOrphans = false;
 
             // §3.1.4 hash-ledger detector: a page the last run wrote whose stored
@@ -420,8 +420,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 impacts ??= Array.Empty<PageImpact>();
 
                 orphansByLanguage.TryGetValue(branchLanguage.Id, out var orphans);
-                var languageScoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
-                    || (orphans?.Count ?? 0) > 0;
+                var languageScoutMayRun = WikiImpactMapper.ShouldRunStructuralScout(orphans?.Count ?? 0, WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths), _options.MaxOrphanAddsBeforeScout);
 
                 // Re-check recorded drift per language before deciding to skip:
                 // a zero-impact language must still escalate rather than silently
@@ -864,10 +863,11 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     /// records the run, and escalates two consecutive NeedsFollowUp runs to drift
     /// (DESIGN §2 step 3 / §3.1.1 / §3.3).
     /// </summary>
-    /// <summary>F-1: a capped run that wrote pages made progress — only a
-    /// follow-up run with zero pages written counts toward escalation.</summary>
+    /// <summary>Any capped (NeedsFollowUp) run counts toward drift escalation,
+    /// even one that wrote pages: resetting on progress let a capped chain
+    /// re-derive the full diff/ledger work unboundedly.</summary>
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten) =>
-        needsFollowUp && pagesWritten <= 0;
+        needsFollowUp;
 
     /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
     internal static bool IsDriftEscalationThresholdReached(int consecutiveFailures, int threshold) =>
