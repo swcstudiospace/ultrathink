@@ -35,11 +35,10 @@ export function readSkimSpan(path: string, start: number, end: number): string |
 	if (body === undefined) return null;
 	const from = start - 1;
 	const to = Math.min(end, start + SPAN_MAX_LINES - 1);
-	// The integer walk below is only equivalent to Array.slice for validated
-	// integer ranges; anything else (fractional, negative-end, non-finite)
-	// keeps the original whole-body slice semantics.
-	if (!Number.isInteger(start) || !Number.isInteger(end) || from < 0 || to < 0)
-		return body.split("\n").slice(from, to).join("\n");
+	// Only validated integer ranges are served. A negative, fractional or non-finite bound returns nothing,
+	// so no argument can pull more than SPAN_MAX_LINES lines out of the archive.
+	if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start)
+		return "";
 	let pos = 0;
 	for (let skipped = 0; skipped < from; skipped += 1) {
 		const nl = body.indexOf("\n", pos);

@@ -69,10 +69,6 @@ describe("readSkimSpan matches the split-based reference", () => {
 				[449, 460],
 				[451, 460],
 				[900, 901],
-				[1, 1.5],
-				[1.5, 3],
-				[1, -1],
-				[2, -1],
 			] as const) {
 				expect(readSkimSpan("src/ref.ts", start, end)).toBe(reference(body, start, end));
 			}
@@ -94,11 +90,20 @@ describe("readSkimSpan bounds", () => {
 		}
 	});
 
-	test("a negative end preserves Array.slice semantics (all but the last line)", () => {
+	test("a negative, fractional or reversed bound returns nothing instead of a whole-body slice", () => {
 		clearSkimArchive();
-		const body = Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n");
-		rememberSkim("src/big.ts", body);
-		expect(readSkimSpan("src/big.ts", 1, -1)).toBe(body.split("\n").slice(0, -1).join("\n"));
-		expect(readSkimSpan("src/big.ts", 1, -1)?.split("\n").length).toBe(249);
+		rememberSkim("src/big.ts", Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"));
+		for (const [start, end] of [
+			[1, -1],
+			[5, -2],
+			[1.5, 900],
+			[1, 2.5],
+			[-3, 900],
+			[0, 10],
+			[10, 5],
+			[1, Number.NaN],
+		] as const) {
+			expect(readSkimSpan("src/big.ts", start, end)).toBe("");
+		}
 	});
 });
