@@ -2188,9 +2188,12 @@ function closeSessionsPins(): void {
 	poisonedPins.clear();
 	// F-6: clear stale anchor-failure so a later symlink failure cannot surface it.
 	sessionsPinFailure = undefined;
-	// F-8: do NOT clear anchorResetConsumed here - the one-shot reset stays consumed
-	// for the process while the env var remains set; runShip clears it only when the
-	// env var is no longer "1" at invocation start (fresh operator action in a new process).
+	// F-8: burn any still-armed one-shot reset at the invocation boundary - an
+	// invocation that surfaced no failure must not leave an inherited env var
+	// armed for a later swapped-mirror re-anchor in a long-lived importer.
+	// runShip clears it only when the env var is no longer "1" at invocation
+	// start (fresh operator action in a new process).
+	burnAnchorReset();
 }
 /** Operator-explicit anchor recovery (F-6): a legit delete/recreate or migration in a fresh process re-anchors only when the operator opts in for one run. */
 function sessionsAnchorReset(): boolean {
@@ -3118,6 +3121,33 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
 				if (!verifyEntry(h.pr)) return false;
 				const e = h.entry;
+				// F-5: a merged claim needs GitHub-corroborated merge provenance (exact
+				// mergedAt + a passed merge attempt for this head, token matching the
+				// merge SHA when GitHub reports one); ref fields alone never verify it.
+				if (e.phase === "merged") {
+					if (status?.state !== "MERGED") return false;
+					const ghMsM = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
+					if (
+						typeof e.mergedAt !== "number" ||
+						!Number.isFinite(e.mergedAt) ||
+						!Number.isFinite(ghMsM) ||
+						e.mergedAt !== ghMsM
+					)
+						return false;
+					const ghShaM = status?.mergeSha ?? status?.mergeCommitSha;
+					const attemptsM = Array.isArray(e.attempts)
+						? (e.attempts as Record<string, unknown>[])
+						: [];
+					const proof = attemptsM.some((a) => {
+						if (a?.step !== "merge" || a?.outcome !== "passed" || !headsCompatible(a?.headSha, h.pr.head))
+							return false;
+						if (!ghShaM) return true;
+						const tokM =
+							typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						return tokM !== undefined && /^[0-9a-f]{7,64}$/i.test(tokM) && headsCompatible(tokM, ghShaM);
+					});
+					if (!proof) return false;
+				}
 				if (e.mergedAt !== undefined) {
 					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
 					if (
@@ -3222,9 +3252,9 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(boundRecord, boundRepo) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			authUser === undefined ||
-			status.author.toLowerCase() !== authUser.toLowerCase() ||
-			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
+			(pr.author !== undefined
+				? status.author.toLowerCase() !== pr.author.toLowerCase()
+				: authUser === undefined || status.author.toLowerCase() !== authUser.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
 			!headMatches

@@ -654,12 +654,18 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	const kept = cleanPriorShip(entry);
-	return {
+	// F-6: a carried-over entry makes no finished claim: phase resets to neutral
+	// (never apparent merged/blocked history), and block/wait stamps drop with
+	// the provenance cleanPriorShip already strips.
+	const cleaned: ShipHistoryEntry = {
 		...kept,
-		phase: kept.phase ?? entry.phase,
+		phase: "not-done",
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
 	};
+	delete cleaned.blockedReason;
+	delete cleaned.nudgedAt;
+	return cleaned;
 }
 
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
@@ -750,7 +756,14 @@ export function bindShip(
 					// stamp never carries (markShipMerged alone sets it, under GitHub
 					// verification), and history is carried stripped like every other
 					// path (priorForHead).
-					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+					// F-7: never spread the prior ship verbatim here - its rounds/attempts/waiver/pending/waiting are unauthenticated and a forged same-head rewrite would be laundered under this verified rebind; reset via priorForHead like every other path.
+					const ship: ShipState = {
+						phase: "not-done",
+						rounds: [],
+						...priorForHead(prior, pr.head, pr),
+						pr,
+						updatedAt: now,
+					};
 					delete ship.mergedAt;
 					const keptHistory = priorForHead(prior, pr.head, pr).history;
 					if (keptHistory) ship.history = keptHistory;
@@ -817,6 +830,9 @@ export function bindShip(
 			if (priorPr) {
 				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
 				delete finished.history;
+				// F-6: the stripped archived entry claims no finished state.
+				finished.phase = "not-done";
+				delete finished.blockedReason;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
