@@ -1,9 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "bun:test";
 import { ALL_FLAGS_OFF } from "../flags.ts";
-import { drainCleanups, useHome } from "../index-test-helpers.ts";
+import { drainCleanups, tempDir, useHome } from "../index-test-helpers.ts";
 import { MUSE_CAPABILITIES, runMuseHook } from "./muse.ts";
 
 afterEach(drainCleanups);
@@ -182,5 +184,108 @@ describe("muse binding", () => {
 			deps(),
 		);
 		expect(out).toBeNull();
+	});
+});
+
+// End-to-end coverage for the shell hook scripts and the muse-cli.ts entry point, which
+// runMuseHook tests above bypass: they are exercised as real subprocesses over stdin/stdout.
+const hostDir = dirname(fileURLToPath(import.meta.url));
+const pluginRoot = join(hostDir, "..", "..");
+const cliPath = join(hostDir, "muse-cli.ts");
+const bunDir = dirname(process.execPath);
+
+function runProcess(
+	cmd: string,
+	args: string[],
+	input: string,
+	options: { cwd?: string; env?: Record<string, string> } = {},
+): { status: number | null; stdout: string; stderr: string } {
+	const res = spawnSync(cmd, args, {
+		input,
+		encoding: "utf8",
+		cwd: options.cwd,
+		env: {
+			...process.env,
+			PATH: `${bunDir}:${process.env.PATH ?? ""}`,
+			...(options.env ?? {}),
+		},
+	});
+	return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+/** A minimal stand-in plugin root whose cli prints a sentinel and exits non-zero. */
+function fakePluginRoot(scriptName: string): string {
+	const root = tempDir("token-opt-fake-plugin-");
+	mkdirSync(join(root, "hooks"), { recursive: true });
+	mkdirSync(join(root, "src", "host"), { recursive: true });
+	// Copy the real script verbatim so the absolute-$0 gate under test is the shipped one.
+	writeFileSync(
+		join(root, "hooks", scriptName),
+		readFileSync(join(pluginRoot, "hooks", scriptName), "utf8"),
+	);
+	writeFileSync(
+		join(root, "src", "host", "muse-cli.ts"),
+		'process.stdout.write("sentinel-from-fake-cli"); process.exit(3);\n',
+	);
+	return root;
+}
+
+describe("muse hook scripts and cli entry point", () => {
+	for (const scriptName of ["muse-pre-tool", "muse-prompt"]) {
+		test(`${scriptName}: absolute $0 delegates to the cli and still exits 0 when it exits non-zero`, () => {
+			const root = fakePluginRoot(scriptName);
+			const { status, stdout } = runProcess("sh", [join(root, "hooks", scriptName)], "{}");
+			expect(status).toBe(0);
+			expect(stdout).toBe("sentinel-from-fake-cli");
+		});
+
+		test(`${scriptName}: relative $0 is rejected before the cli runs`, () => {
+			const root = fakePluginRoot(scriptName);
+			const { status, stdout } = runProcess("sh", [`hooks/${scriptName}`], "{}", {
+				cwd: root,
+			});
+			expect(status).toBe(0);
+			expect(stdout).toBe("");
+		});
+	}
+
+	test("muse-cli.ts reads the payload on stdin, flushes the reply on stdout, and exits 0", () => {
+		const home = tempDir("token-opt-cli-home-");
+		const cwd = tempDir("token-opt-cli-cwd-");
+		mkdirSync(join(cwd, "graphify-out"));
+		writeFileSync(join(cwd, "graphify-out", "graph.json"), "{}");
+		const payload = JSON.stringify({
+			hook_event_name: "UserPromptSubmit",
+			session_id: "s",
+			cwd,
+		});
+		const { status, stdout } = runProcess(process.execPath, [cliPath], payload, {
+			env: { HOME: home, TOKEN_OPT_FF_GRAPH_POINTER: "1" },
+		});
+		expect(status).toBe(0);
+		// A complete parse proves writeStdout flushed before process.exit(0) truncated the pipe.
+		const out = JSON.parse(stdout) as {
+			additionalContext: string;
+			hookSpecificOutput: { additionalContext: string };
+		};
+		expect(out.additionalContext).toContain("graphify-out/graph.json");
+		expect(out.hookSpecificOutput.additionalContext).toBe(out.additionalContext);
+	});
+
+	test("muse-cli.ts prints nothing and exits 0 for a payload with no reply", () => {
+		const payload = JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s", cwd: "/tmp" });
+		const { status, stdout } = runProcess(process.execPath, [cliPath], payload, {
+			env: { HOME: tempDir("token-opt-cli-home-") },
+		});
+		expect(status).toBe(0);
+		expect(stdout).toBe("");
+	});
+
+	test("muse-cli.ts prints nothing and exits 0 on malformed stdin", () => {
+		const { status, stdout } = runProcess(process.execPath, [cliPath], "not json{", {
+			env: { HOME: tempDir("token-opt-cli-home-") },
+		});
+		expect(status).toBe(0);
+		expect(stdout).toBe("");
 	});
 });
