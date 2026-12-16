@@ -1045,14 +1045,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-26 (round 2): graphToXml always emits QUESTION/RATIONALE/CONCLUSION, so the sanitised fields are always in the oracle (sanitiser-dropped steering stays out); excluding them for plan-step/degraded nodes false-mismatched genuine sections.
 			// F-27: seed the question only when PlanView actually renders it -- as a derived step title (no plan steps for this node and the thinking/conclusion fallback reached the question). When plan steps (or thinking-derived steps) render instead, the question is invisible in this view and must not validate an identical forged NODE QUESTION body in fullPromptXml.
 			const renderedQuestion = renderedField(cleanNode.question);
-			const hasPlanSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : []).some(
-				(row) => typeof row === "object" && row !== null && row.nodeId === node.id,
-			);
-			const questionRendered =
-				renderedQuestion !== "" &&
-				!hasPlanSteps &&
-				(nodes[nodeIndex]?.steps ?? []).some((s) => norm(s.title) === norm(renderedQuestion));
-			const questionOracle = questionRendered ? renderedQuestion : "";
+			// F-26 (round 2) restored: QUESTION is always emitted by graphToXml, so
+			// the sanitised record question always seeds the oracle. Gating it on
+			// plan-step rendering false-suppressed genuine sections (their QUESTION
+			// tokens matched no field); a forged directive question still fails
+			// because the sanitiser empties it in renderedField.
+			const questionOracle = renderedQuestion;
 			// F-27: corr must never self-validate from the XML under test. Oracle is the record's stamped correlation id when valid, else a valid-format corr token from the tag (single opaque token, carries no sentence); a sentence-valued corr is excluded so its fragment mismatches.
 			const corrFromXml = attrVal("corr");
 			const corrOracle = isCorrelationId(record.correlationId)

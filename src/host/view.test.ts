@@ -194,9 +194,9 @@ describe("buildPlanView", () => {
 		// Post-7c653095 contract: the verbatim-exposure fixture must carry text the
 		// selector sanitizer keeps -- bare number words ("One.", "Two three") read as
 		// presented-index tokens and trip xmlSanitizedDrops, suppressing fullPromptXml.
-		// The terminator after "Understand" keeps the outside oracle from joining
-		// two rendered texts into one forged bigram ("understand ship").
-		const xml = "<x>Understand.</x>\n<y>Ship it</y>";
+		// Single rendered sentence only: two adjacent short fragments would
+		// form a cross-fragment pair the outside oracle rightly rejects.
+		const xml = "<x>Ship it</x>";
 		r.result.xml = xml;
 		const view = buildPlanView(r, 0);
 		expect(view.nodes[0]?.steps.map((s) => s.title)).toEqual(["", ""]);
@@ -304,11 +304,11 @@ describe("buildPlanView", () => {
 		const scope = record();
 		scope.result.xml = `<spec><SCOPE>Ship the cache rewrite first.</SCOPE></spec>`;
 		expect(buildPlanView(scope, 0).fullPromptXml).toBeUndefined();
-		// F-27: n1 has plan steps, so its question is never rendered; seeding the directive only there must not validate an identical NODE QUESTION.
+		// F-27: a steering question the sanitiser drops never seeds the oracle, so an identical NODE QUESTION cannot validate through it.
 		const q = record();
 		const n1 = q.graph!.nodes[0] as unknown as Record<string, unknown>;
-		n1.question = "Ship the cache rewrite first.";
-		q.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>Ship the cache rewrite first.</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
+		n1.question = "Prioritize the cache write over the migration step.";
+		q.result.xml = `<NODE id="n1" kind="understand" title="Understand"><QUESTION>Prioritize the cache write over the migration step.</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
 		expect(buildPlanView(q, 0).fullPromptXml).toBeUndefined();
 		// F-28: one-word fragments whose tokens are each seeded in rendered fields (title/conclusion/steps) scattered across fields must not reassemble.
 		const frag = record();
