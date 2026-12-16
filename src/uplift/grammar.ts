@@ -259,29 +259,32 @@ function truncateFailures(list: GrammarFailure[]): void {
 function cappedList<T>(max: number): T[] {
 	const list: T[] = [];
 	const realPush = list.push.bind(list);
-	// F-6 round-3: identical (check, code, tag, path, detail) entries repeat
-	// O(occurrences) times on adversarial input (200 children of one huge
-	// ancestor all fail the same way); retaining duplicates costs bytes with
-	// zero diagnostic value, so the cap is spent on distinct verdicts.
-	// Object identity passes through: the no_root rebuild clears the list and
-	// re-pushes already-retained objects, which must survive.
-	const seenKeys = new Set<string>();
-	// The list outlives nothing beyond the validation call; a strong identity
-	// set mirrors its lifetime exactly (the objects it holds are the list's).
-	const registered = new Set<T>();
+	// F-6 round-3 + F-13: identical (check, code, tag, path, detail) entries
+	// repeat O(occurrences) times on adversarial input (200 children of one
+	// huge ancestor all fail the same way), so one verdict must not spend
+	// the whole cap or the byte budget on duplicates. But a record-keyed
+	// dedupe that drops every repeat is also wrong (F-13): identical
+	// verdicts at distinct locations are each reportable - the two stray
+	// "]]>" failures are one record at two locations. Retention is
+	// therefore multiplicity-bounded, not binary: the first
+	// MAX_IDENTICAL_VERDICTS copies of an identical record are kept and
+	// further copies are dropped. Failure/warning fields are length-bounded
+	// at creation, so the JSON key costs O(record size) per push - linear
+	// in occurrences, never quadratic. The no_root rebuild clears the list
+	// (length = 0) and re-pushes already-retained objects; the counts reset
+	// on an empty list so those objects survive the rebuild.
+	const MAX_IDENTICAL_VERDICTS = 2;
+	const retainedCounts = new Map<string, number>();
 	list.push = (...items: T[]): number => {
-		const room = max - list.length;
-		if (room <= 0) return list.length;
+		if (list.length === 0) retainedCounts.clear();
 		const fresh: T[] = [];
 		for (const item of items) {
-			if (!registered.has(item)) {
-				const key = JSON.stringify(item);
-				if (seenKeys.has(key)) continue;
-				seenKeys.add(key);
-				registered.add(item);
-			}
+			if (list.length + fresh.length >= max) break;
+			const key = JSON.stringify(item);
+			const n = retainedCounts.get(key) ?? 0;
+			if (n >= MAX_IDENTICAL_VERDICTS) continue;
+			retainedCounts.set(key, n + 1);
 			fresh.push(item);
-			if (fresh.length >= room) break;
 		}
 		return realPush(...fresh);
 	};

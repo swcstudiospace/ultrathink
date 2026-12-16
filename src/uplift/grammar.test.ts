@@ -232,6 +232,16 @@ describe("the deliberately malformed fixture (GRAMMAR §8.2)", () => {
 });
 
 describe("validator mechanics", () => {
+	test("F-13: identical verdicts at distinct locations are each reported, up to the cap", () => {
+		// Each stray "]]>" is its own location; the record-keyed dedupe collapsed them.
+		const two = validateSpecGrammar("<ROOT>a]]>b]]>c</ROOT>");
+		expect(two.failures.filter((f) => f.detail.includes("]]>")).length).toBe(2);
+		// Adversarial volume stays bounded by the cap instead of growing without limit.
+		const many = validateSpecGrammar(`<ROOT>${"]]>".repeat(5000)}</ROOT>`);
+		expect(many.failures.length).toBeGreaterThan(2);
+		expect(many.failures.length).toBeLessThan(5000);
+	});
+
 	test("a rendered plan-text fragment fails parse with no_root (F6 is diagnosable)", () => {
 		const v = validateSpecGrammar("<SYSTEM_ROLE>r</SYSTEM_ROLE><SCOPE>s</SCOPE>");
 		expect(v.ok).toBe(false);
