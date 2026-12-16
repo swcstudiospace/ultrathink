@@ -1252,7 +1252,11 @@ export function targetsPluginSource(
 					// Short-flag clusters ending in an arg-taking char (`flock -xw 5 lk cmd`): the cluster consumes the next token as that flag's value.
 					const clusterArg =
 						base === "flock" && eq < 0 && /^-[a-z]*[wEc][a-z]*$/i.test(t) && /[wEc]$/i.test(t);
-					if (!afterSplit && eq < 0 && ((argFlags.has(flag) && t.length === flag.length) || clusterArg)) i += 2;
+					if (eq >= 0 && argFlags.has(flag)) {
+						// `--flag=value`: shellTokens also emits the value as its own token; skip that duplicate too, or it masquerades as the command word.
+						i++;
+						if ((toks[i] ?? "") === t.slice(eq + 1)) i++;
+					} else if (!afterSplit && eq < 0 && ((argFlags.has(flag) && t.length === flag.length) || clusterArg)) i += 2;
 					else i++;
 					continue;
 				}
@@ -1921,7 +1925,11 @@ export function targetsPluginSource(
 						const eq = low.indexOf("=");
 						const flag = eq >= 0 ? low.slice(0, eq) : low;
 						if (wbase === "env" && (flag === "-s" || flag === "--split-string")) afterSplit = true;
-						if (!afterSplit && eq < 0 && argFlags.has(flag) && low === flag) idx += 2;
+						if (eq >= 0 && argFlags.has(flag)) {
+							// `--flag=value`: shellTokens also emits the value as its own token; skip that duplicate too, or it masquerades as the command word.
+							idx++;
+							if ((toks[idx] ?? "") === t.slice(eq + 1)) idx++;
+						} else if (!afterSplit && eq < 0 && argFlags.has(flag) && low === flag) idx += 2;
 						else idx++;
 						continue;
 					}
@@ -2696,8 +2704,9 @@ export function targetsPluginSource(
 					const form = forms[formIdx] ?? "";
 					const f = form.toLowerCase();
 					const squash = (s: string): string => s.replace(/[^a-z0-9]+/g, "");
+					const isDecoded = formIdx >= decodedFrom && !value.includes(form);
 					if (
-						(formIdx >= decodedFrom || writesHay) &&
+						(isDecoded || writesHay) &&
 						(f.includes(rootFold) ||
 							SENSITIVE.some((s) => f.includes(s)) ||
 							// Separator-displaced spellings (`pret-ool` for `pre-tool` after rot13, `muse_pre_tool`, `musepretool`): the alphanumeric sequence is the path, wherever the separators sit.
@@ -2706,7 +2715,7 @@ export function targetsPluginSource(
 					)
 						return true;
 					// A computed bare sensitive filename with a runtime-derived prefix (`open(prefix+'muse-pre-tool','w')`): decoded forms naming a uniquely-plugin filename flag without the directory fragment. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, ...) occur in any project, so a decoded form naming only one flags only with a write context in the same value or when a path-like token in it resolves under this tree -- a benign decoded `index.ts` for a /tmp destination (whose literal form passes) must not flag on decode alone.
-					if (formIdx >= decodedFrom) {
+					if (isDecoded) {
 						for (const b of PLUGIN_SENSITIVE_BASENAMES) {
 							if (!f.includes(b)) continue;
 							// Unique plugin basenames flag on a write context alone. Generic basenames (`index.ts`, `types.ts`, `muse.ts`, `core.ts`, ... — any project has them) flag only when the decoded form AS WRITTEN names this tree's layout (`src/…`, `hooks/…`, `.muse-plugin/…` before the basename): a bare decoded fragment has no destination prefix, so cwd-resolving it (or any write context anywhere in the value) would flag a benign `open('/tmp/'+decoded,'w')`. An absolute decoded form outside this root is an explicit external destination.
