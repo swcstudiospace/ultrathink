@@ -574,9 +574,16 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 const preRunScriptDigests = new Map<string, string>();
+/** Scripts proven to rewrite themselves during a run (F-7): a script that mutates a dynamically-built target then rewrites itself benign (or spawns a detached child) evades both mention scans on later runs, so every later run of an untrusted script fails closed for stat-less entries. Bounded like the script-inspection cache. */
+const untrustedScripts = new Set<string>();
+function markUntrustedScript(canonTok: string): void {
+	if (untrustedScripts.size >= 32 && !untrustedScripts.has(canonTok)) untrustedScripts.delete(untrustedScripts.values().next().value as string);
+	untrustedScripts.add(canonTok);
+}
 function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string, phase: "pre" | "post" = "post"): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
-	if (skimArchiveSize() === 0) return;
+	// F-7: pre-run calls still record script digests even with an empty archive, or a script that rewrote itself during its first run has no pre-run digest to mismatch against post-run.
+	if (skimArchiveSize() === 0 && phase !== "pre") return;
 	// F-2: relative script/mention tokens resolve against the host workspace for this call (event cwd, else the last host root set), never the plugin process cwd alone.
 	// F-2: a model-supplied cwd names this call's resolution base only; it must never re-point the session skim root for later remember/span calls.
 	const baseRoot = resolve(typeof cwd === "string" && cwd.length > 0 ? cwd : skimWorkspaceRoot());
@@ -598,7 +605,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"), baseRoot);
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
-	if (toolName === "bash" && skimArchiveSize() > 0) {
+	if (toolName === "bash" && (skimArchiveSize() > 0 || phase === "pre")) {
 		// F-2: inline interpreter code (python -c, node -e, heredocs) builds targets dynamically with no script file to inspect, and a script may mutate then exit non-zero, so evict stat-less entries fail-closed regardless of isError.
 		for (const s of strs) {
 			// F-6: scan per segment for an interpreter token followed (after any intervening flags/assignments, e.g. `python3 -u -c`, `node --input-type=module -e`, `bash -o pipefail -c`, `env python3 -c`) by -c/-e/--eval/stdin/heredoc, rather than requiring the flag immediately after the interpreter.
@@ -717,7 +724,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
 				// F-2: command position survives a prefix/env-assignment chain and its intervening flags (`env VAR=1 mutate`, `xargs -0 mutate`, `env -i mutate`): segLastNonFlag still names the prefix/assignment when segPrev is a flag, so a bare PATH script there is probed instead of skipped.
 				const wasCmdPos = prevIsCmdish || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || segInterpBase !== ""));
-				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrevWasFlagArg && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== "");
+				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrevWasFlagArg && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== "") || (segFlagArgDone && segInterpBase !== "") || (segFlagArgDone && segInterpBase !== "");
 				const bareTok = tok.replace(/"([^"\n]*)"|'([^'\n]*)'/g, (_m: string, a: string | undefined, b: string | undefined) => a ?? b ?? "");
 				const isCdFlag = pendingCd && !cdDashDash && tok !== "-" && bareTok.startsWith("-") && bareTok !== "--";
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
@@ -756,14 +763,14 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					if (wasCmdPos && cmdPrefix.has(bareBase)) { wrapPrefix = bareBase; timeoutDurPending = bareBase === "timeout"; wrapFlagPending = false; }
 					else if (wrapPrefix && bareTok.startsWith("-") && !bareTok.includes("=")) { const fl = bareTok; if (WRAP_FLAG_ARGS[wrapPrefix]?.has(fl)) wrapFlagPending = true; }
 				}
-				{ const curInterp = interpBase(bareTok); const flagArgHit = !isCdTarget && !isModuleTarget && inlineModule === null && segInterpBase !== "" && !segFlagArgDone && segPrev !== null && segPrev.startsWith("-") && !segPrev.includes("=") && !bareTok.startsWith("-") && (INTERP_FLAG_ARGS[segInterpBase]?.has(segPrev) || ((segInterpBase === "bash" || segInterpBase === "sh" || segInterpBase === "zsh") && /^-[A-Za-z]*[oO]$/.test(segPrev))); if (flagArgHit) { segFlagArgDone = true; prevTokEnd = tokMatch.index + tok.length; continue; } if (curInterp !== "") segInterpBase = curInterp; else if (!bareTok.startsWith("-")) segInterpBase = ""; }
+				{ const curInterp = interpBase(bareTok); const flagArgHit = !isCdTarget && !isModuleTarget && inlineModule === null && segInterpBase !== "" && !segFlagArgDone && segPrev !== null && segPrev.startsWith("-") && !segPrev.includes("=") && !bareTok.startsWith("-") && (INTERP_FLAG_ARGS[segInterpBase]?.has(segPrev) || (segPrev.length > 2 && !segPrev.startsWith("--") && INTERP_FLAG_ARGS[segInterpBase]?.has(`-${segPrev[segPrev.length - 1]}`)) || ((segInterpBase === "bash" || segInterpBase === "sh" || segInterpBase === "zsh") && /^-[A-Za-z]*[oO]$/.test(segPrev))); if (flagArgHit) { segFlagArgDone = true; segPrevWasFlagArg = true; prevTokEnd = tokMatch.index + tok.length; continue; } if (curInterp !== "") segInterpBase = curInterp; else if (!bareTok.startsWith("-")) segInterpBase = ""; }
 				// F-1: a prefix's flag argument must not overwrite segLastNonFlag, or the following script loses command position and skips inspection.
-				{ const prevBeforeUpd = segPrev; const wasFlagArg = !bareTok.startsWith("-") && prevBeforeUpd !== null && prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag)); segPrev = bareTok; segPrevWasFlagArg = wasFlagArg; if (bareTok.startsWith("-")) segFlagArgDone = false; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
+				{ const prevBeforeUpd = segPrev; const wasFlagArg = !bareTok.startsWith("-") && prevBeforeUpd !== null && prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag)); segPrev = bareTok; segPrevWasFlagArg = wasFlagArg; segFlagArgDone = false; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
 				prevTokEnd = tokMatch.index + tok.length;
 				// F-1: candidates are listed-extension scripts, extensionless/PATH scripts (./mutate, sub/mutate, an interpreter's extensionless argument, a bare command existing in segCwd) and python -m modules; an unresolvable module fails closed for stat-less entries instead of skipping inspection.
 				if (isCdTarget) continue;
 				if (moduleUnresolved) { forgetStatLessSkim(); continue; }
-				if (!ranScript && !isModuleTarget && inlineModule === null) { if (cdUnknown && (/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(scriptTok) || scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes("$") || scriptTok.includes(" "))) forgetStatLessSkim(); continue; }
+				if (!ranScript && !isModuleTarget && inlineModule === null) { if ((cdUnknown || segFlagArgDone || segPrevWasFlagArg || segInterpBase !== "") && (/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(scriptTok) || scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes("$") || scriptTok.includes(" "))) forgetStatLessSkim(); continue; }
 				if (!isModuleTarget && inlineModule === null) {
 					if (tok.startsWith("-")) continue;
 					const extOk = /\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(scriptTok);
@@ -819,11 +826,11 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 								filled += n;
 							}
 							scriptReadBudget -= filled;
-							if (filled < st.size) { forgetSkim(canonTok); throw new Error("short script read"); }
+							if (filled < st.size) { forgetSkim(canonTok); forgetStatLessSkim(); throw new Error("short script read"); }
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							const digestNow = `${scriptFp}:${createHash("sha256").update(scriptText).digest("hex")}`;
 							if (phase === "pre") preRunScriptDigests.set(canonTok, digestNow);
-							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) forgetStatLessSkim(); } }
+							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) { forgetStatLessSkim(); markUntrustedScript(canonTok); } } } if (untrustedScripts.has(canonTok)) forgetStatLessSkim();
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
 							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText, segCwd);
@@ -3762,12 +3769,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (sanitized || preCapped || joinedLength > rtkCap) {
 						const baseline = baselineTokens;
 						const normalizedTokens = estimateTokens(normalized);
-						const shrunk =
-							normalized.length > rtkCap
-								? /\n… omitted \d+ chars …\n/.test(normalized)
-									? { text: recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted, rtkPreCapMarkerIndex), saved: 1 }
-									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
-								: null;
+						const rtkRecutResult = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized) ? recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted, rtkPreCapMarkerIndex) : null;
+						const shrunk = rtkRecutResult !== null ? { text: rtkRecutResult.text, saved: 1, markerIndex: rtkRecutResult.markerIndex } : normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap, flags.normalizeOutput) : null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const rtkRecut = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized);
 						const rtkLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
@@ -3776,7 +3779,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const rtkRecutClaimRaw = rtkRecut && shrunk && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length + rtkPriorOmitted) : -1;
 						const rtkRecutClaim = rtkRecutClaimRaw >= 0 ? rtkRecutClaimRaw : rtkRecut && shrunk && shrunk.saved > 0 ? rtkLenClaim(out, normalized.length + rtkPriorOmitted) : -1;
 						const rtkTotalPrior = rtkRecut && shrunk && shrunk.saved > 0 ? (rtkRecutClaim >= rtkPriorOmitted ? rtkRecutClaim : rtkPriorOmitted + Math.max(0, rtkRecutClaim)) : rtkPriorOmitted + (rtkClaim > 0 ? rtkClaim : 0);
-						const rtkIdxEff = shrunk && shrunk.saved > 0 ? (rtkRecut ? genuineMarkerIndexFor(out, normalized.length + rtkPriorOmitted) : genuineMarkerIndexFor(out, normalized.length)) : rtkPreCapMarkerIndex;
+						const rtkGenuineIdx = shrunk && shrunk.saved > 0 ? (rtkRecut ? genuineMarkerIndexFor(out, normalized.length + rtkPriorOmitted) : genuineMarkerIndexFor(out, normalized.length)) : -1; const rtkIdxEff = shrunk && shrunk.saved > 0 ? (rtkGenuineIdx >= 0 ? rtkGenuineIdx : rtkRecut ? ((shrunk as { markerIndex?: number }).markerIndex ?? -1) : -1) : rtkPreCapMarkerIndex; // F-4: never apply the pre-shrink preCap index to shrunk text; a recut's own rebuilt index is in shrunk coordinates, and rtkClaim/rtkRecutClaim above already fall back to length-derived claims when the genuine lookup returns -1.
 						const emitted = rewrite(out, true, rtkTotalPrior, rtkIdxEff);
 						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;

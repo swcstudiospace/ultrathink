@@ -257,6 +257,15 @@ export function forgetSkimArchiveEntry(path: string): void {
 	invalidateCanonTokensFor(new Set([key]));
 }
 
+/** Mention tokens with backslash-escaped spaces kept whole (F-3): `my\ file.ts` is one shell token, so sentinel-protect `\`+space before the whitespace split and restore it after, instead of yielding `my\` and `file.ts`. */
+function splitMentionTokens(scanText: string): string[] {
+	const ESCAPED_SPACE = "\u0000";
+	return scanText
+		.replace(/\\ /g, ESCAPED_SPACE)
+		.split(/[\s"'`;<>()[\]{}|&]+/)
+		.map((t) => t.split(ESCAPED_SPACE).join(" "));
+}
+
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
 export function forgetSkimMentioned(text: string, baseDir?: string): void {
 	if (typeof text !== "string" || skimArchive.size === 0) return;
@@ -279,8 +288,15 @@ export function forgetSkimMentioned(text: string, baseDir?: string): void {
 		canonical.add(cachedCanonicalSkimPath(t, baseDir));
 		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
+	// F-3: a lone path passed as the whole text (e.g. a redirection target core already unquoted/unescaped, `my file.ts`) is one candidate token even though it contains a space; the whitespace split below would mangle it into fragments that neither canonicalize to the archive key nor basename-match it.
+	const wholeText = text.trim();
+	if (wholeText.length > 0 && wholeText.length <= 1024 && !/[\n;|&<>]/.test(wholeText) && !seenTokens.has(wholeText)) {
+		seenTokens.add(wholeText);
+		canonical.add(cachedCanonicalSkimPath(wholeText, baseDir));
+		tokenBasenames.add(wholeText.slice(Math.max(wholeText.lastIndexOf("/"), wholeText.lastIndexOf("\\")) + 1));
+	}
 	// F-3: cap distinct canonicalizations per scan well below the old 1024; overflow fails closed below instead of paying a realpath per attacker token.
-	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
+	for (const t of splitMentionTokens(scanText)) {
 		if (t.length > 1024) scanOverflow = true;
 		if (t.length === 0 || t.length > 1024 || seenTokens.size >= 256) { if (seenTokens.size >= 256) scanOverflow = true; continue; }
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
@@ -347,7 +363,7 @@ export function skimMentionSets(text: string, baseDir?: string): { canonical: Se
 		basenames.add(c.slice(c.lastIndexOf("/") + 1));
 		basenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
-	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
+	for (const t of splitMentionTokens(scanText)) {
 		if (t.length > 1024) overflow = true;
 		// F-3: 256 distinct canonicalizations per script scan (was 1024); overflow fails closed in forgetSkimByMentionSets.
 		if (t.length === 0 || t.length > 1024 || seen.size >= 256) { if (seen.size >= 256) overflow = true; continue; }

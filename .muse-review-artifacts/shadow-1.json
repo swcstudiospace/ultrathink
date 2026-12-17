@@ -1,22 +1,23 @@
 {
-  "briefHash": "3119c8d3cb9bcdb78f91bb55315f9d9548a88c609e2639a1bf5c3ce98277c026",
+  "briefHash": "6a1ef08cfbb70e2e33cdb8e3d4419968f7c3b5026c0801f2075f6ac4ffe07d6e",
   "verdict": {
-    "briefHash": "3119c8d3cb9bcdb78f91bb55315f9d9548a88c609e2639a1bf5c3ce98277c026",
+    "briefHash": "6a1ef08cfbb70e2e33cdb8e3d4419968f7c3b5026c0801f2075f6ac4ffe07d6e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+    "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 6,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
-        "incumbent"
+        "incumbent",
+        "opengrep"
       ],
       "stagesComplete": false
     },
@@ -25,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): for an interpreter flag with a separate argument (bash -o pipefail ./mutate.sh, python3 -W ignore ./mutate.py) segLastNonFlag correctly stays the",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): for an interpreter flag with a separate argument (bash -o pipefail ./mutate.sh, python3 -W ignore ./mutate.py) segLastNonFlag correctly stays the interpreter but segPrev becomes the flag argument (pipefail/ignore), and ranScript/inInterpCtx only use an interpreter in segLastNonFlag when segPrev starts with '-'; the script token is skipped with no inspection and no forgetStatLessSkim(), so a stat-less skim entry for a target named by that script survives.",
+        "title": "plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): whitespace split regex does not handle backslash-escaped spaces, so my\\ file.ts tokenizes as my\\ and file.ts and neither cano",
+        "body": "plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): whitespace split regex does not handle backslash-escaped spaces, so my\\ file.ts tokenizes as my\\ and file.ts and neither canonicalizes nor basename-matches my file.ts; core.ts only special-cases redirection targets, so cp/mv/sed -i with an escaped-space target does not evict a stat-less skim entry.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts toolResult rtk path: when shrinkToolText saves (saved>0), it is not a recut, and genuineMarkedOmittedFor(out, normalized.length) returns -1, the marker index falls ba",
-        "body": "plugins/omp-token-opt/src/core.ts toolResult rtk path: when shrinkToolText saves (saved>0), it is not a recut, and genuineMarkedOmittedFor(out, normalized.length) returns -1, the marker index falls back to rtkPreCapMarkerIndex in pre-shrink normalized coordinates applied to the shrunk out text, and the prior passed to rewrite is rtkPriorOmitted without the shrink claim (no length-derived fallback like the main/skim paths); finalizeAlreadyNormalized()/repairGraphemeBoundaries() then miss or neutralize the genuine marker and omission is understated.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): INTERP_FLAG_ARGS is keyed by python/node/etc. but interpBase() returns the full basename (python3, python3.11, node18), so the lookup misses for ",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): INTERP_FLAG_ARGS is keyed by python/node/etc. but interpBase() returns the full basename (python3, python3.11, node18), so the lookup misses for python3 -W ignore; the flag argument falls through to script inspection, clears segInterpBase, and a nonexistent token then calls forgetStatLessSkim() despite the adjacent comment that a nonexistent script cannot have run, causing inconsistent over-eviction versus python -W.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): tokenisation splits on whitespace without handling backslash-escaped spaces, so echo x > my\\ file.ts yields tokens 'my\\' and ",
-        "body": "plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): tokenisation splits on whitespace without handling backslash-escaped spaces, so echo x > my\\ file.ts yields tokens 'my\\' and 'file.ts', neither of which canonicalizes to the archive key nor basename-matches 'my file.ts'; the quoted-space case is handled but this redirection mutation does not evict a stat-less entry.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): empty-input fail-closed is bash-only (toolName === bash && strs.length === 0); a non-bash mutating tool whose host-omitted input yields zero stri",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): empty-input fail-closed is bash-only (toolName === bash && strs.length === 0); a non-bash mutating tool whose host-omitted input yields zero strings skips mention/script scans and never calls forgetStatLessSkim(), and toolCall pre-run eviction likewise returns for non-bash tools, so a stat-less entry can survive such a mutation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +77,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked {} placeholder in the same diff that adds bench/.gitignore listing normalize-ab-results.json as a generated output not to be",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked {} placeholder in the same diff that adds bench/.gitignore listing normalize-ab-results.json as a generated output not to be committed (normalize-ab.ts: regenerate outside the repo); the tracked file defeats the ignore rule and carries no {method,rows} gate data.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput() + plugins/omp-token-opt/src/skim.ts readSkimSpan(): a readable script that ran is evicted only by literal mention sets or digest change on rewrite",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput() + plugins/omp-token-opt/src/skim.ts readSkimSpan(): a readable script that ran is evicted only by literal mention sets or digest change on rewrite; a script constructing its target dynamically (concatenation/join/env) or spawning a delayed detached child produces no literal target mention, is not re-inspected after tool_result, and skim.ts still serves stat-less entries while skimStat() is null under the expectedHash pin, allowing the pre-mutation body to be served in that unresolved configuration.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +94,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Stat-less skim entries survive bash mutations when eviction is skipped or evades mention scans, and readSkimSpan can still serve the pre-mutation body under the published hash while skimStat stays nul",
-        "body": "Stat-less skim entries survive bash mutations when eviction is skipped or evades mention scans, and readSkimSpan can still serve the pre-mutation body under the published hash while skimStat stays null. The diff adds pre-run toolCall eviction but does not close the remaining fail-open branches, so multiple independent evasion primitives reach the same stale-serve impact.\n\nChain: 1) Host session without cwd or plugin cwd != workspace leaves skimBaseDir unset; agent reads src/target.ts, skimStat() returns null for relative path (skim.ts), rememberSkim archives stat-less entry, skimSource publishes hash marker. 2) Attacker-influenced mutation via any evasion below: (a) host omits bash input at tool_result/toolCall so evictSkimForInput collects zero strings and, in the version shown, mention/script scans are skipped; (b) interpreter flag with separate arg e.g. bash -o pipefail ./mutate.sh / python3 -W ignore ./mutate.py loses ranScript context so script token skipped with no forgetStatLessSkim; (c) quoted space-containing redirection echo x > 'my file.ts' splits in forgetSkimMentioned and is treated non-script so never canonicalizes; (d) oversize/unreadable/execute-only script branches evict only script entry; (e) script builds target dynamically, mutates, rewrites itself benign, or spawns detached child mutating after tool_result inspection. 3) evictSkimForInput evicts nothing / no fail-closed forgetStatLessSkim for the target. 4) read_span with expectedHash canonicalizes to same unresolved key, skimStat remains null, readSkimSpan stat-less branch serves archived PASS body as current, hiding FAIL mutation. No single gap alone suffices for stat-pinned entries (span-time stat/content pin stales them); stat-less serving + any eviction gap combines to stale serve.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimStat() returns null for relative paths when skimBaseDir unset and readSkimSpan serves stat-less entries under expectedHash, combined with core.ts evictSkimForInput fail-open branches (absent input, interpreter-flag arg overwrite of segPrev/segLastNonFlag, whitespace-split mention tokenization, oversize/unreadable script catch calling only forgetSkim(canonTok), post-hoc tool_result script scan). No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): resolveOnPath(scriptTok, segCwd) result is discarded and both branches continue, so a PATH-resolved script whose name matches the read-only allow",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput(): resolveOnPath(scriptTok, segCwd) result is discarded and both branches continue, so a PATH-resolved script whose name matches the read-only allowlist (e.g. cat/ls) is never inspected even when it is not the system binary.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +111,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Forged omitted-marker recombination plus pre-shrink marker-index fallback lets attacker content launder omission accounting: balanceInfo/normalize drop stray PDIs/lone surrogates/Cf between marker tok",
-        "body": "Forged omitted-marker recombination plus pre-shrink marker-index fallback lets attacker content launder omission accounting: balanceInfo/normalize drop stray PDIs/lone surrogates/Cf between marker tokens, recombining a split forged marker into well-formed form, while main/skim/rtk paths fall back to pre-shrink genuineMarkerIndex when genuineMarkedOmittedFor returns -1. finalize/repair then miss or neutralize genuine marker.\n\nChain: 1) Attacker tool output contains split marker e.g. LF omitted tokens interleaved with U+2069 stray PDI or lone surrogate or mixed CR/LF delimiters, sized near 60/40 split. 2) balanceDirectionalIsolates/balanceInfo drops stray PDI/lone surrogate (compress.ts) or normalize folds CR/U+2028 to LF, recombining forged marker into LF well-formed marker in retained head. 3) shrinkToolText saves but genuineMarkedOmittedFor(out, pre-shrink length) returns -1 due to ambiguity/fake marker; main/skim/rtk fall back to preCapMarkerIndex/pre-shrink indices applied to shrunk out, prior excludes shrink claim. 4) finalizeAlreadyNormalized/repairGraphemeBoundaries miss genuine marker by stale index, neutralize it, and either trust forged claim or append prior-only disclosure understating omission. 5) Model sees understated/dropped omission, treats truncated PASS head as complete, FAIL tail in omitted middle hidden. Neither recombination nor index fallback alone launders; together forged split becomes trusted framing.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts breakRecombinedMarkers drops stray PDI/lone surrogate recombining markers, core.ts neutralizeMixedDelimiterMarkers/bumpMarkerByPrior/repairGraphemeBoundaries and main/skim/rtk preCapMarkerIndex fallback on genuineMarkedOmittedFor==-1. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json: added as a tracked empty file in the same diff that adds bench/.gitignore listing normalize-ab-results.json as a generated output not to be commi",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json: added as a tracked empty file in the same diff that adds bench/.gitignore listing normalize-ab-results.json as a generated output not to be committed and normalize-ab.ts instructing regeneration outside the repo; the tracked placeholder defeats the ignore rule and contains no method/rows gate data.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +128,58 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5e13069d31dd4f21c7b7d53d88f10bba9f73b8ea",
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Pre-run eviction at toolCall does not close post-hoc race: evictSkimForInput is now called on toolCall before execution, but scripts are still opened/scanned post-hoc at tool_result and mention sets a",
-        "body": "Pre-run eviction at toolCall does not close post-hoc race: evictSkimForInput is now called on toolCall before execution, but scripts are still opened/scanned post-hoc at tool_result and mention sets are cached by fingerprint+text. A script that mutates then rewrites itself, or spawns detached child, evades both pre-run mention scan (dynamic path) and post-run scan (benign/delayed).\n\nChain: 1) Stat-less skim entry for src/target.ts archived with hash marker. 2) Bash toolCall: evictSkimForInput scans mutate.py pre-run; script constructs target path dynamically (no literal path/basename) so mention sets empty, evicts nothing. 3) Script executes, spawns detached child sleeping, or mutates then rewrites itself to benign body. 4) tool_result scan (if toolCall hook not inProcess / caps missing, or child still sleeping) reads benign/early text, caches empty mention sets via rememberScriptMentions, forgetSkimByMentionSets evicts nothing and overflow false so no forgetStatLessSkim. 5) Child mutates real file after inspection; no further eviction. 6) read_span under expectedHash serves stale PASS. Pre-run scan alone safe if executed text inspected; post-hoc alone safe if stat-pinned; detached/self-rewriting bridges timing gap to stat-less serve.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts toolCall evictSkimForInput(event.input) added but script inspection opens files at tool_result via openSync/fstat and depends on skimMentionSets literal mentions, combined with skim.ts stat-less serving. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Stat-less skim entries can serve a pre-mutation PASS body after evasion of bash eviction: skimStat returns null for unresolved/relative paths without a host root and readSkimSpan serves such entries u",
+        "body": "Stat-less skim entries can serve a pre-mutation PASS body after evasion of bash eviction: skimStat returns null for unresolved/relative paths without a host root and readSkimSpan serves such entries under the published expectedHash while skimStat stays null, while evictSkimForInput in core.ts fails open for interpreter flags with separate arguments (bash -o pipefail ./mutate.sh, python3 -W ignore ./mutate.py loses ranScript context), whitespace tokenisation of backslash-escaped-space redirections (echo x > my\\ file.ts splits to my\\ and file.ts in forgetSkimMentioned/skimMentionSets), and dynamically constructed or detached-child mutations.\n\nChain: 1) Agent reads src/target.ts in a host session without cwd/root; rememberSkim archives a stat-less entry and skimSource publishes its hash. 2) Attacker-influenced bash mutation uses an evasion primitive: interpreter flag-arg overwrites segPrev so the script token is skipped with no forgetStatLessSkim, or an escaped-space redirection token never canonicalises/basename-matches the archive key, or a script builds the target dynamically. 3) evictSkimForInput evicts nothing for the target. 4) read_span with expectedHash resolves to the same unresolved key, skimStat remains null, and readSkimSpan serves the archived pre-mutation PASS body, hiding the on-disk FAIL mutation. Stat-pinned entries alone revalidate at span time; stat-less serving plus any eviction gap combines to the stale serve.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimStat() null for relative paths when skimBaseDir is unset and readSkimSpan serves stat-less entries under expectedHash, combined with core.ts evictSkimForInput fail-open interpreter-flag and mention-tokenisation branches. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Pre-run eviction at toolCall does not close the post-hoc race when combined with interpreter-flag evasion: a script missed pre-run is also missed post-run, its preRunScriptDigest is never captured, an",
+        "body": "Pre-run eviction at toolCall does not close the post-hoc race when combined with interpreter-flag evasion: a script missed pre-run is also missed post-run, its preRunScriptDigest is never captured, and a self-rewriting or detached-child script evades the tool_result mention scan, after which stale stat-less skim entries remain servable.\n\nChain: 1) Stat-less skim entry for a target is archived with its hash marker. 2) Bash toolCall runs evictSkimForInput pre-execution, but an interpreter flag with a separate argument (or dynamic path construction) loses ranScript context, so no script is inspected and no preRunScriptDigest is stored. 3) The script executes, mutates the target, then rewrites itself benign or spawns a detached child that sleeps and mutates after tool_result. 4) Post-hoc tool_result inspection scans benign/absent text, caches empty mention sets, and evicts nothing. 5) read_span under expectedHash serves the stale PASS body. Pre-run inspection alone would be safe if the script were identified; post-hoc alone would be safe for stat-pinned entries; the flag-evasion plus timing race bridges both to stat-less serve.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts stores preRunScriptDigests only for scripts actually opened pre-run and re-opens scripts post-hoc at tool_result via skimMentionSets literal mentions, combined with skim.ts stat-less serving under expectedHash. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "b88a91d577b4e15905d685cbaaf03432c1f1732a",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Forged omitted-marker recombination plus the rtk/main shrink index fallback launders omission accounting: balanceInfo/normalize drop stray PDIs, lone surrogates and Cf points between marker tokens or ",
+        "body": "Forged omitted-marker recombination plus the rtk/main shrink index fallback launders omission accounting: balanceInfo/normalize drop stray PDIs, lone surrogates and Cf points between marker tokens or fold CR/U+2028 delimiters, recombining a split forged marker, while the rtk path falls back to a pre-shrink marker index when genuineMarkedOmittedFor returns -1 and passes rtkPriorOmitted without the shrink claim, so finalize/repair miss or neutralise the genuine marker and understate omission.\n\nChain: 1) Attacker tool output contains a split forged marker interleaved with a stray PDI/lone surrogate/Cf or mixed CR/LF delimiters, sized near the 60/40 split, beside genuine truncated content whose FAIL tail is in the omitted middle. 2) balanceDirectionalIsolates/balanceInfo drops the stray PDI/lone surrogate or normalize folds CR/U+2028 to LF, recombining the forged marker into a well-formed LF marker in the retained head. 3) shrinkToolText saves (saved>0) but genuineMarkedOmittedFor(out, normalised.length) returns -1 from ambiguity; the rtk path falls back to rtkPreCapMarkerIndex in pre-shrink coordinates applied to shrunk text with a prior excluding the shrink claim. 4) finalizeAlreadyNormalized/repairGraphemeBoundaries miss or neutralise the genuine marker and emit a prior-only disclosure understating omission. 5) The model treats the truncated PASS head as complete. Recombination alone is neutralised and the index fallback alone only mislocates a marker; together the forged split becomes trusted omission framing.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts balanceInfo drops stray PDI/lone-surrogate code units recombining markers, combined with core.ts rtk genuineMarkedOmittedFor==-1 fallback to preCapMarkerIndex and prior without shrink claim. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +197,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.7"
+        "detail": "score 2 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -171,7 +206,7 @@
       },
       {
         "stage": "security",
-        "status": "ran",
+        "status": "failed",
         "detail": "3 trio findings"
       },
       {
@@ -181,8 +216,8 @@
       },
       {
         "stage": "opengrep",
-        "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:716:\n `)` was unexpected"
       },
       {
         "stage": "ai-security",
@@ -291,20 +326,21 @@
         }
       ]
     },
-    "synthesisAt": 1797483220881,
-    "signature": "2511d09b5820514a1b667febd7c67709a5e2be6fd3a12280351233ea8a4c8bc8"
+    "synthesisAt": 1797483765489,
+    "signature": "ea5fd56053ca5fbb84a05f711c08832bfa2bc56bceb4458aaa3ad32f75817823"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
-      "incumbent"
+      "incumbent",
+      "opengrep"
     ],
     "stagesComplete": false
   },
@@ -312,13 +348,15 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 10,
-    "openMinors": 0,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1.5,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -332,37 +370,39 @@
     },
     {
       "stage": "opengrep",
-      "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:716:\n `)` was unexpected"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker recombination plus pre-shrink marker-index fallback lets attacker content launder omission account",
-      "plugins/omp-token-opt/src/core.ts|security|Pre-run eviction at toolCall does not close post-hoc race: evictSkimForInput is now called on toolCall before execution,",
-      "plugins/omp-token-opt/src/core.ts|security|Stat-less skim entries survive bash mutations when eviction is skipped or evades mention scans, and readSkimSpan can sti",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked {} placeholder in the same diff that adds be",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput(): for an interpreter flag with a separate argument (bash -o pipefai",
-      "|correctness|plugins/omp-token-opt/src/core.ts toolResult rtk path: when shrinkToolText saves (saved>0), it is not a recut, and genui",
-      "|correctness|plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): tokenisation splits on whitespace without han"
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker recombination plus the rtk/main shrink index fallback launders omission accounting: balanceInfo/no",
+      "plugins/omp-token-opt/src/core.ts|security|Pre-run eviction at toolCall does not close the post-hoc race when combined with interpreter-flag evasion: a script miss",
+      "plugins/omp-token-opt/src/core.ts|security|Stat-less skim entries can serve a pre-mutation PASS body after evasion of bash eviction: skimStat returns null for unre",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json: added as a tracked empty file in the same diff that adds bench/.g",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput() + plugins/omp-token-opt/src/skim.ts readSkimSpan(): a readable scr",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput(): INTERP_FLAG_ARGS is keyed by python/node/etc. but interpBase() re",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput(): empty-input fail-closed is bash-only (toolName === bash && strs.l",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput(): resolveOnPath(scriptTok, segCwd) result is discarded and both bra",
+      "|correctness|plugins/omp-token-opt/src/skim.ts forgetSkimMentioned()/skimMentionSets(): whitespace split regex does not handle backsl"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is tracked as {} (no rows) in the same change that adds bench/.gitignore ignoring normal",
-      "plugins/omp-token-opt/src/core.ts|correctness|In toolResult main/skim/rtk paths, when shrinkToolText saves (saved>0) but genuineMarkedOmittedFor(out, pre-shrink lengt",
-      "plugins/omp-token-opt/src/core.ts|correctness|Oversize/unreadable script eviction is inconsistent: the scriptTok.length>1024 path and the unreadable-script catch were",
-      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput still fails open for interpreter/wrapper flags with separate arguments: segPrev becomes the flag argum",
-      "plugins/omp-token-opt/src/core.ts|security|A forged omitted marker beside the genuine marker, combined with the rtk path's fallback to a pre-shrink marker index wh",
-      "plugins/omp-token-opt/src/core.ts|security|A mutator using dynamic path construction plus a delayed detached child defeats both the new pre-execution toolCall insp",
-      "plugins/omp-token-opt/src/core.ts|security|Host-omitted input for a non-bash mutating tool evades the bash-only empty-input fail-close in evictSkimForInput, so the",
-      "plugins/omp-token-opt/src/core.ts|security|Script inspection at tool_result time is post-hoc: a script that builds its target path dynamically, mutates it, then re",
-      "plugins/omp-token-opt/src/core.ts|security|Wrapper/interpreter flag arguments blind the script parser at both inspection times, and the missed script's stat-less t",
-      "plugins/omp-token-opt/src/skim.ts|correctness|Mention eviction tokenizes on whitespace/quotes and redirection targets are treated as non-script tokens, so echo x > 'm"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is committed as an empty tracked file while bench/.gitignore in the same diff lists it a",
+      "plugins/omp-token-opt/src/core.ts|correctness|In the toolResult rtk path, when shrinkToolText saves and genuineMarkedOmittedFor(out, normalized.length) returns -1, th",
+      "plugins/omp-token-opt/src/core.ts|correctness|Oversize and unreadable script handling is inconsistent and fail-open for mentioned targets: the scriptTok.length>1024 p",
+      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput fails open for interpreter flags with a separate argument (e.g. bash -o pipefail ./mutate.sh, python3 ",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omitted-marker recombination combined with genuine-marker lookup failure and pre-shrink/length-derived fallback p",
+      "plugins/omp-token-opt/src/core.ts|security|Post-hoc tool_result script inspection does not close the race left by pre-run toolCall eviction: a script that builds i",
+      "plugins/omp-token-opt/src/core.ts|security|Pre-run eviction at toolCall does not close the post-hoc race for scripts: evictSkimForInput() now runs before execution",
+      "plugins/omp-token-opt/src/skim.ts|correctness|Mention tokenisation in forgetSkimMentioned/skimMentionSets splits on whitespace without handling backslash-escaped spac",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries can serve a pre-mutation body because skimStat() returns null for paths unresolved from the plugi",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim entries can still be served stale after a bash mutation: when skimBaseDir is unset skimStat() returns nul"
     ]
   },
   "perLens": [
@@ -375,7 +415,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -403,7 +443,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-5e13069d31dd",
+    "runId": "ci-swcstudiospace/ultrathink-530-b88a91d577b4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

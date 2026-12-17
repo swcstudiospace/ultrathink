@@ -14,6 +14,7 @@ import {
 	setSkimWorkspaceRoot,
 	skimArchiveSize,
 	skimHashOf,
+	skimMentionSets,
 	skimSource,
 } from "./skim.ts";
 
@@ -216,6 +217,19 @@ describe("skimSource", () => {
 		forgetSkimMentioned("echo x > 'src/my file.ts'");
 		expect(readSkimSpan("src/my file.ts", 1, 1)).toBeNull();
 		clearSkimArchive();
+	});
+
+	test("a backslash-escaped space-containing redirection target evicts by mention (F-3)", () => {
+		clearSkimArchive();
+		rememberSkim("src/my file.ts", "export const a = 1;\nbody\n");
+		expect(readSkimSpan("src/my file.ts", 1, 1)).toBe("export const a = 1;");
+		forgetSkimMentioned("echo x > src/my\\ file.ts");
+		expect(readSkimSpan("src/my file.ts", 1, 1)).toBeNull();
+		clearSkimArchive();
+	});
+
+	test("skimMentionSets keeps backslash-escaped spaces whole (F-3)", () => {
+		expect(skimMentionSets("echo x > src/my\\ file.ts").basenames.has("my file.ts")).toBe(true);
 	});
 
 	test("mention evictions invalidate script cache entries (F-3)", () => {
