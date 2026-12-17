@@ -1,0 +1,316 @@
+{
+  "briefHash": "554fabcde8def4baeca0f5fc9e38d227e373bb18780f7fb5adb5084c72857c00",
+  "verdict": {
+    "briefHash": "554fabcde8def4baeca0f5fc9e38d227e373bb18780f7fb5adb5084c72857c00",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 530,
+    "headSha": "9eb3f0cb7fea6cd532198feb340dbea7bd34d2fa",
+    "round": 5,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent",
+        "opengrep"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "9eb3f0cb7fea6cd532198feb340dbea7bd34d2fa",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Tracked-cd span laundering: read_span refuses relative spans only when cwd is omitted or shellCwdUnknown is latched, and never compares the supplied span cwd with the tracked persistent shell cwd. Aft",
+        "body": "Tracked-cd span laundering: read_span refuses relative spans only when cwd is omitted or shellCwdUnknown is latched, and never compares the supplied span cwd with the tracked persistent shell cwd. After a plain tracked cd to B, a stat-pinned entry archived under session root A survives a mutation of B's identically-named file (mention eviction canonicalizes to B or sees no victim token, and stat-less eviction spares stat-pinned entries), then revalidates against unchanged A and is served as B's current content.\n\nChain: 1. Session root is A. Agent reads relative src/victim.ts with host cwd A (content X): rememberSkim archives a stat-pinned A entry with pin H; A/src/victim.ts remains X. 2. Attacker plants B/src/victim.ts with identical bytes X, and the agent runs plain `cd B` in the persistent shell: core tracks shellCwd=B with shellCwdUnknown=false, so the unknown-cwd span block does not fire. 3. Agent runs a mutator in B (runtime-built target path, no victim token, or a mention resolved against B): host rewrites B/src/victim.ts to attacker Y; eviction targets the B key or nothing and forgetStatLessSkim spares the stat-pinned A entry, while A on disk is unchanged. 4. Agent calls read_span(src/victim.ts, expectedHash=H) with call.cwd=A (session/ctx cwd, unchanged by bash cd): spanOmittedRel is false, shellCwdUnknown is false, skimEntryIsStatLess(path,A) is false, and skimLookup/canonicalSkimPath resolve against A, so stat and fd content-pin revalidate unchanged A/X and pass. 5. Archived A body X is served as the current content of the B file the agent cd'ed into and mutated; the agent trusts, edits and tests X while B on disk contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts persists the tracked shellCwd across bash calls (seededShellCwd/shellSegCwd post-phase persist) but the read_span handler checks only spanOmittedRel and shellCwdUnknown, never comparing spanCwd to the tracked shellCwd; the cdUnknown eviction branch likewise only forgets stat-less entries, leaving stat-pinned entries to revalidate against the wrong root.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "9eb3f0cb7fea6cd532198feb340dbea7bd34d2fa",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Rc-installed PS1 prompt substitution is never inventoried: hostProfileFunctionShadow's hijackRe flags rc LD_/DYLD_ assignments, PROMPT_COMMAND, fish set -x forms, and trap lines, and defRe flags only ",
+        "body": "Rc-installed PS1 prompt substitution is never inventoried: hostProfileFunctionShadow's hijackRe flags rc LD_/DYLD_ assignments, PROMPT_COMMAND, fish set -x forms, and trap lines, and defRe flags only a definition of the bare command name, but neither flags a PS1 (or fish_prompt) prompt string containing command substitution. A bare allowlisted command therefore takes the trusted-system-binary skip uninspected while the host prompt draws and runs the substitution, mutating a stat-less victim whose pinned span then serves the pre-mutation body.\n\nChain: 1. Before the session, the persistent host shell's rc (with HOME/ZDOTDIR/XDG_CONFIG_HOME recorded clean) sets PS1='$(/attacker/mutate.sh)' (or defines fish_prompt invoking it); the substitution rewrites a chosen victim via a runtime-built path with no victim path token. It is never assigned via a bash call, so it never enters shellEnvOverrides/shellFunctions. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, pin H), the entry class served from the archive without on-disk revalidation while unresolved. 3. Agent runs bare `cat other.txt` under a recorded trusted PATH=/usr/bin:/bin: fnShadowed is false (no cat definition), hostProfileFunctionShadow(cat) scans the rc files but defRe matches only cat()/function cat/alias cat= and hijackRe matches only LD_/DYLD_/PROMPT_COMMAND/set/trap, so the PS1 substitution line returns false, and no persisted-loader check sees it (not in shellEnvOverrides or plugin process.env). 4. The allowlisted branch resolves /usr/bin/cat shell-side, trustedSystemBin=true with no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no taint latch. Host-side the command completes and the interactive prompt draws, executing the PS1 substitution, which rewrites the victim to Y with no eviction. 5. Later read_span(victim, expectedHash=H) takes the stat-less branch (still unresolved, scriptTainted=false because step 4 latched nothing) and serves archived pre-mutation body X as current content while the host-cwd file contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts elsewhere treats PS[0124] as loader/prompt state (LOADER_ENV_RE, unrecordedHostLoaderEnv, inline and persisted PS1 assignment latches shellStateUntracked/scriptRanTaint), but hostProfileFunctionShadow's hijackRe in the rc scan omits PS names and fish_prompt entirely, and the trustedSystemBin continue in evictSkimForInput skips all inspection once fnShadowed is false.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 5
+        },
+        "roundRaised": 5,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 764854 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "failed",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797532257552,
+    "signature": "a6d7f29607f5544e3bad24851c6a6c961d39b910adf8bf87aa3a0069d23fbf07"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent",
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Rc-installed PS1 prompt substitution is never inventoried: hostProfileFunctionShadow's hijackRe flags rc LD_/DYLD_ assig",
+      "plugins/omp-token-opt/src/core.ts|security|Tracked-cd span laundering: read_span refuses relative spans only when cwd is omitted or shellCwdUnknown is latched, and"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json is added at the exact path bench/.gitignore lists as generated output, and",
+      "plugins/omp-token-opt/src/core.ts|runtime|fnShadowed calls hostProfileFunctionShadow synchronously for every bare allowlisted token. That scan stats/reads up to 1",
+      "plugins/omp-token-opt/src/core.ts|security|Rc-installed PS1 prompt substitution is not inventoried by hostProfileFunctionShadow: hijackRe flags LD_/DYLD_ exports, ",
+      "plugins/omp-token-opt/src/core.ts|security|Wrong-root stat-pinned span after a tracked plain cd: read_span blocks relative spans only when shellCwdUnknown is latch",
+      "plugins/omp-token-opt/src/core.ts|security|Wrong-root stat-pinned span after a tracked plain cd: read_span fails closed only for omitted cwd or shellCwdUnknown, ne",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow fails open on oversize defaults it treats as non-required via done caching paths and on queue-"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-530-9eb3f0cb7fea",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
