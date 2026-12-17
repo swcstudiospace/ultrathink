@@ -611,19 +611,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			comments = undefined;
 		}
-		// F-6 prune, but only on a successful read (F-4): undefined means the
-		// reader failed, not that no comments exist; pruning then would erase
-		// one-shot history and let ignored markers replay next run.
-		if (comments !== undefined) {
-			ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter(
-				(id) =>
-					comments.some(
-						(c) =>
-							c.id === id &&
-							allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
-					),
-			);
-		}
+		// F-5: never prune one-shot history here. A successful read may
+		// still be partial/empty, and ids recorded for ignored markers
+		// (non-allowlisted authors, verdict comments) are exactly the
+		// history that must survive; pruning to present allowlisted
+		// comments would erase it and let a consumed ignored marker
+		// replay on a later round. rederiveImportedDispositions drops
+		// only ids it proves forged.
 		// F-3: never trust imported closures from the blob verbatim; re-derive
 		// waived/false-positive/disputed against the live marker comments and
 		// reopen superseded for this run's readjudication snapshot.

@@ -698,7 +698,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			],
 			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
-		expect(fenceRes.applied).toEqual([]);
+		// F-6: a closing fence indented past 3 spaces closes the block, so
+		// the marker after it is visible and honoured.
+		expect(fenceRes.applied).toHaveLength(1);
 		const blob = (obj: unknown) =>
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
 		expect(
@@ -883,13 +885,19 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			},
 			{ round: 2, headSha: HEAD_B },
 		);
-		// F-7: any added file may be the defect's new home under a different
-		// name, so supersession defers (stays open) instead of closing on
-		// path absence alone; F-4: headSha is not stamped, so reconcile can
-		// still address it from the raised head on changed-line evidence.
-		expect(del.closed).toEqual([]);
-		expect(gone.findings[0]?.disposition.status).toBe("open");
-		expect(gone.findings[0]?.headSha).toBe("a".repeat(40));
+		// F-3: an added file with a different basename is not a plausible
+		// relocation, so the confirmed deletion supersedes.
+		expect(del.closed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(gone.findings[0]?.disposition.status).toBe("superseded");
+		// F-4: the same-basename deferral stamped the raised head, so this
+		// round's reconcile cannot address it on silence.
+		expect(relocated.findings[0]?.headSha).toBe(HEAD_B);
+		const silent = reconcileRound(relocated, [], {
+			round: 2,
+			headSha: HEAD_B,
+			changedSince: () => changed("src/old/util.ts", 12, 12),
+		});
+		expect(silent.addressed).toEqual([]);
 	});
 	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
 		// No PR-author self-waiver ban: on this single-operator estate the
@@ -1074,5 +1082,77 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(swallowed.applied).toEqual([]);
 		expect(unclosed.findings[0]?.disposition.status).toBe("open");
+	});
+	test("round2 regressions F-6/F-7/F-8", () => {
+		// F-6: marker inside an HTML comment is quoted; after --> it is visible.
+		const htmlLed = seeded();
+		const htmlRes = applyDispositionMarkers(
+			htmlLed,
+			[
+				{
+					id: 930,
+					author: "acme",
+					body: "<!-- muse-disposition: F-1 waived accepted risk after review -->\n<!-- x --> muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(htmlRes.applied).toHaveLength(1);
+		// F-6: lazy blockquote continuation stays quoted; a heading ends it.
+		const lazyLed = seeded();
+		const lazyRes = applyDispositionMarkers(
+			lazyLed,
+			[
+				{
+					id: 931,
+					author: "acme",
+					body: "> quoted\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(lazyRes.applied).toEqual([]);
+		const headLed = seeded();
+		const headRes = applyDispositionMarkers(
+			headLed,
+			[
+				{
+					id: 932,
+					author: "acme",
+					body: "> quoted\n# heading\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(headRes.applied).toHaveLength(1);
+		// F-7: spelling-variant re-raise binds the same id, stores the
+		// canonical path, and canonical diff paths still address it.
+		const varLed = seeded();
+		const varRaised = reconcileRound(varLed, [raw({ path: "./SRC//A.TS" })], {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(varRaised.raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(varLed.findings).toHaveLength(1);
+		expect(varLed.findings[0]?.location?.path).toBe("SRC/A.TS");
+		const varAddressed = reconcileRound(varLed, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () => changed("src/a.ts", 12, 12),
+		});
+		expect(varAddressed.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		// F-8: a waived closure without genuine marker provenance is rejected.
+		const forged = JSON.parse(
+			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
+		) as { findings: [{ disposition: Record<string, unknown> }] };
+		forged.findings[0].disposition = {
+			status: "waived",
+			round: 2,
+			by: "acme",
+			reason: "accepted risk after review",
+			evidence: "forged",
+		};
+		const forgedBlob = `<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(forged), "utf8").toString("base64")} -->`;
+		expect(parseLedgerFromComment(forgedBlob)).toBeUndefined();
 	});
 });

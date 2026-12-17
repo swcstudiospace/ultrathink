@@ -388,12 +388,21 @@ export function reconcileRound(
 				normaliseFindingPath(prevPath).toLowerCase() !==
 					normaliseFindingPath(raw.path).toLowerCase()
 			) {
+				// F-7: store the canonical spelling so alias matching never
+				// depends on the variant (case/./slash) a round happened to
+				// use; dedupe under the same normalisation.
+				const prevNorm = normaliseFindingPath(prevPath);
 				existing.priorPaths ??= [];
-				if (!existing.priorPaths.includes(prevPath)) existing.priorPaths.push(prevPath);
+				if (
+					!existing.priorPaths.some(
+						(p) => normaliseFindingPath(p).toLowerCase() === prevNorm.toLowerCase(),
+					)
+				)
+					existing.priorPaths.push(prevNorm);
 			}
 			if (raw.path) {
 				existing.location = {
-					path: raw.path,
+					path: normaliseFindingPath(raw.path),
 					...(raw.line ? { lineStart: raw.line, side: "RIGHT" as const } : {}),
 				};
 			}
@@ -412,7 +421,7 @@ export function reconcileRound(
 			...(raw.path
 				? {
 						location: {
-							path: raw.path,
+							path: normaliseFindingPath(raw.path),
 							...(raw.line ? { lineStart: raw.line, side: "RIGHT" as const } : {}),
 						},
 					}
@@ -438,6 +447,26 @@ export function reconcileRound(
 			rangesByHead.set(raisedHead, input.changedSince?.(raisedHead));
 		return rangesByHead.get(raisedHead);
 	};
+	// F-7: diff paths are canonical git spellings; index them normalised +
+	// lowercased so a stored variant path (case/./slashes) still matches.
+	const rangesIndexByHead = new Map<string, ChangedRanges | undefined>();
+	const rangesIndexFor = (raisedHead: string): ChangedRanges | undefined => {
+		if (!rangesIndexByHead.has(raisedHead)) {
+			const ranges = rangesFor(raisedHead);
+			rangesIndexByHead.set(
+				raisedHead,
+				ranges
+					? new Map(
+							[...ranges].map(([p, r]) => [
+								normaliseFindingPath(p).toLowerCase(),
+								r,
+							] as const),
+						)
+					: undefined,
+			);
+		}
+		return rangesIndexByHead.get(raisedHead);
+	};
 	for (const finding of ledger.findings) {
 		if (
 			finding.disposition.status !== "open" ||
@@ -448,13 +477,14 @@ export function reconcileRound(
 		}
 		const location = finding.location;
 		if (!location) continue;
-		const ranges = rangesFor(finding.headSha);
+		const ranges = rangesIndexFor(finding.headSha);
+		const locationKey = normaliseFindingPath(location.path).toLowerCase();
 		// A cited line must itself have changed; a finding that cites only a file
 		// settles for any change in that file.
 		const lineCited = location.lineStart !== undefined;
 		const changed = lineCited
-			? locationChanged(ranges, location.path, location.lineStart)
-			: ranges?.has(location.path) === true;
+			? locationChanged(ranges, locationKey, location.lineStart)
+			: ranges?.has(locationKey) === true;
 		if (!changed) continue;
 		finding.disposition = { status: "addressed", round: input.round };
 		finding.roundResolved = input.round;
@@ -587,10 +617,15 @@ export function readjudicateLedger(
 				// re-raise at either path. Stamping this head also stops this
 				// round's reconcile from addressing it on silence alone.
 				if (finding.location) {
-					if (finding.location.path !== renameTarget) {
+					const prevNorm = normaliseFindingPath(finding.location.path);
+					if (prevNorm.toLowerCase() !== renameTarget.toLowerCase()) {
 						finding.priorPaths ??= [];
-						if (!finding.priorPaths.includes(finding.location.path))
-							finding.priorPaths.push(finding.location.path);
+						if (
+							!finding.priorPaths.some(
+								(p) => normaliseFindingPath(p).toLowerCase() === prevNorm.toLowerCase(),
+							)
+						)
+							finding.priorPaths.push(prevNorm);
 					}
 					finding.location = { ...finding.location, path: renameTarget };
 				}
@@ -604,31 +639,30 @@ export function readjudicateLedger(
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
-			// F-7: any added file may be the defect's new home (possibly
-			// under a different name), so any added file defers
-			// supersession to reconcile, whose changed-line evidence
-			// can still address the finding from its raised head (F-4:
-			// headSha is not stamped here). The earlier widening to
-			// changedFiles-in-tree is NOT kept: a merely modified file
-			// is not a relocation candidate, and counting it made
-			// confirmed-deletion closure unreachable in any real PR -
-			// the original non-convergence defect (DESIGN s8 cases).
-			const relocationCandidates = (snapshot.addedFiles ?? []).filter(
-				(p) => normaliseFindingPath(p).toLowerCase() !== path.toLowerCase(),
-			);
+			// F-3: only a same-basename added file is a plausible
+			// delete+add relocation candidate (see the snapshot interface).
+			// Any added file at all would defer virtually every real PR
+			// and make this closure unreachable; unrelated added files
+			// must not block a confirmed deletion.
+			const basename = path.split("/").at(-1)?.toLowerCase() ?? "";
+			const relocationCandidates = (snapshot.addedFiles ?? []).filter((p) => {
+				const n = normaliseFindingPath(p);
+				return (
+					basename.length > 0 &&
+					n.toLowerCase() !== path.toLowerCase() &&
+					(n.split("/").at(-1)?.toLowerCase() ?? "") === basename
+				);
+			});
 			if (relocationCandidates.length > 0) {
-				// Added files are unverified relocation candidates (a benign
-				// same-basename decoy, or the defect at a new name): never
-				// retarget on name alone and never supersede while one
-				// exists. Stay open at the original path, stamp this head so
-				// reconcile cannot address it on this round's silence, and
-				// record why. A reviewer re-raising the defect at its real
-				// new path binds here via kind+body alias matching in a
-				// later round only if retargeted then; otherwise it raises
-				// a new finding there and this one stays scored-open.
-				// F-4: do NOT stamp finding.headSha here: stamping every round
-				// makes reconcile's changedSince evidence (from the raised
-				// head) unreachable, so the finding could never be addressed.
+				// Unverified relocation candidate(s): never retarget on name
+				// alone and never supersede while one exists. Stay open at
+				// the original path and stamp finding.headSha to this head
+				// (F-4) so this round's reconcile cannot address the finding
+				// on silence/changed-line evidence from the raised head -
+				// the defect may merely have relocated. A reviewer
+				// re-raising it at its real new path raises there and this
+				// record stays scored-open until a human disposition.
+				finding.headSha = input.headSha;
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
@@ -682,27 +716,52 @@ function linesOutsideFences(body: string): string[] {
 	let fenceLen = 0;
 	let inHtmlComment = false;
 	let inBlockquote = false;
-	for (const line of body.split("\n")) {
-		if (inHtmlComment) {
-			if (line.includes("-->")) inHtmlComment = false;
-			continue;
+	// Visible text of one line with HTML-comment spans removed (F-6):
+	// text before `<!--` and after `-->` on the same line stays visible,
+	// so a marker after `-->` is honoured and one inside is not.
+	const stripHtmlComments = (raw: string): string => {
+		let visible = "";
+		let rest = raw;
+		for (;;) {
+			if (inHtmlComment) {
+				const end = rest.indexOf("-->");
+				if (end === -1) return visible;
+				inHtmlComment = false;
+				rest = rest.slice(end + 3);
+				continue;
+			}
+			const start = rest.indexOf("<!--");
+			if (start === -1) return visible + rest;
+			visible += rest.slice(0, start);
+			inHtmlComment = true;
+			rest = rest.slice(start + 4);
 		}
-		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+	};
+	for (const rawLine of body.split("\n")) {
 		if (fenceChar) {
-			const run = fence?.[1];
-			// F-3: a closing fence must be blank after the run (CommonMark);
-			// a fence-with-info line inside the fence does not close it.
+			// F-6: a closing fence may be indented past 3 spaces (e.g. in a
+			// container); it must still be blank after the run.
+			const close = /^\s*(`{3,}|~{3,})/.exec(rawLine);
+			const run = close?.[1];
 			if (
+				close &&
 				run &&
 				run.startsWith(fenceChar) &&
 				run.length >= fenceLen &&
-				/^\s*$/.test(line.slice((fence?.[0] ?? run).length))
+				/^\s*$/.test(rawLine.slice(close[0].length))
 			) {
 				fenceChar = "";
 				fenceLen = 0;
 			}
 			continue;
 		}
+		const line = stripHtmlComments(rawLine);
+		if (line.trim() === "") {
+			inBlockquote = false;
+			lines.push(line);
+			continue;
+		}
+		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
 		if (fence) {
 			const run = fence[1] as string;
 			// A backtick fence whose info string contains a backtick is
@@ -713,29 +772,23 @@ function linesOutsideFences(body: string): string[] {
 			}
 			fenceChar = run[0] as string;
 			fenceLen = run.length;
+			inBlockquote = false;
 			continue;
 		}
-		// HTML comments (single- or multi-line): quoted marker text inside
-		// is never a disposition. Fail closed on any line carrying one.
-		if (line.includes("<!--")) {
-			if (!line.includes("-->", line.indexOf("<!--") + 4)) inHtmlComment = true;
-			continue;
-		}
-		// Blockquotes, including lazy continuation lines with no `>`:
-		// a marker there is quoted text, not the commenter's disposition.
+		// Blockquotes, including lazy continuation lines with no `>`: a
+		// marker there is quoted text. But a heading/thematic break cannot
+		// be a lazy paragraph continuation (F-6) - it ends the blockquote.
 		if (/^\s*>/.test(line)) {
 			inBlockquote = true;
 			continue;
 		}
-		if (inBlockquote) {
-			if (line.trim() === "") {
-				inBlockquote = false;
-				lines.push(line);
-			}
-			continue;
-		}
-		// Indented code blocks (4+ spaces / tab): `line.trim()` would
-		// otherwise match a quoted marker as a plain disposition line.
+		if (
+			inBlockquote &&
+			(/^ {0,3}#{1,6}(\s|$)/.test(line) || /^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(line))
+		)
+			inBlockquote = false;
+		if (inBlockquote) continue;
+		// Indented code blocks (4+ spaces / tab).
 		if (/^(\t| {4,})/.test(line)) continue;
 		lines.push(line);
 	}
@@ -1094,14 +1147,32 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			)
 				return undefined;
 			if (d.status !== "open" && d.status !== "disputed" && d.round === undefined) return undefined;
+			// F-8: closures must carry the exact evidence shapes the real
+			// writers emit (readjudicateLedger / applyDispositionMarkers),
+			// not merely mention them - a forged blob copying the words
+			// loosely is rejected whole instead of imported verbatim.
 			if (
 				d.status === "superseded" &&
-				!(typeof d.evidence === "string" && d.evidence.includes("readjudicated:"))
+				!(typeof d.evidence === "string" && /^readjudicated: path \S+ absent from head tree/.test(d.evidence))
 			)
 				return undefined;
 			if (
 				(d.status === "waived" || d.status === "false-positive") &&
 				!(typeof d.reason === "string" && isSufficientDispositionReason(d.reason))
+			)
+				return undefined;
+			if (
+				(d.status === "waived" || d.status === "false-positive" || d.status === "disputed") &&
+				d.status !== "open" &&
+				!(
+					typeof d.by === "string" &&
+					d.by.trim().length > 0 &&
+					typeof d.evidence === "string" &&
+					/^disposition marker in comment \d+ by .+$/.test(d.evidence)
+				) &&
+				// disputed imported without provenance scores open either
+				// way; only waived/false-positive closures are gated here.
+				d.status !== "disputed"
 			)
 				return undefined;
 			seenIds.add(f.id);
@@ -1126,7 +1197,24 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 						(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
 					)
 				: [],
-			findings: ledger.findings as Finding[],
+			// F-7: canonicalise stored paths on import so variant
+			// spellings in a blob cannot split alias matching later.
+			findings: (ledger.findings as Finding[]).map((f) => {
+				const location = f.location
+					? { ...f.location, path: normaliseFindingPath(f.location.path) }
+					: f.location;
+				const current = location?.path.toLowerCase();
+				const priorPaths = f.priorPaths
+					? [
+							...new Set(
+								f.priorPaths
+									.map((p) => normaliseFindingPath(p))
+									.filter((p) => p.length > 0 && p.toLowerCase() !== current),
+							),
+						]
+					: f.priorPaths;
+				return { ...f, ...(location ? { location } : {}), ...(priorPaths ? { priorPaths } : {}) };
+			}),
 		};
 	} catch {
 		return undefined;

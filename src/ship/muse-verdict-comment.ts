@@ -139,7 +139,7 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	const pack = kb.pack;
 	const corpus =
 		pack.corpus_manifest !== undefined
-			? `; corpus manifest ${pack.corpus_manifest}${pack.repo_docs === null ? ", this repo absent from the manifest" : pack.repo_docs !== undefined ? `, ${pack.repo_docs} docs under this repo's key` : ""}`
+			? `; corpus manifest ${safeVerdictText(String(pack.corpus_manifest))}${pack.repo_docs === null ? ", this repo absent from the manifest" : pack.repo_docs !== undefined ? `, ${safeVerdictText(String(pack.repo_docs))} docs under this repo's key` : ""}`
 			: "";
 	const coverage = pack.coverage
 		.map((entry) =>
@@ -153,7 +153,10 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	// data - kbToken's delimiter neutralising would only mangle its
 	// colons. Part and source names keep kbToken: those sit in delimiter
 	// positions where a crafted name could fake coverage entries.
-	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+	// F-8: as_of/head_sha render through safeVerdictText like every other
+	// interpolated field, so no KB-pack string can place a forged ledger
+	// blob last in the comment (validated values pass through unchanged).
+	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${safeVerdictText(pack.as_of)} for head ${safeVerdictText(pack.head_sha.slice(0, 8))}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
 }
 
 /**
