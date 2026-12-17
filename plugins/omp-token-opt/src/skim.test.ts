@@ -13,6 +13,7 @@ import {
 	scriptTextCache,
 	setSkimWorkspaceRoot,
 	skimArchiveSize,
+	skimEntryIsStatLess,
 	skimHashOf,
 	skimMentionSets,
 	skimSource,
@@ -133,6 +134,8 @@ describe("skimSource", () => {
 		rememberSkim(abs, "export const a = 1;\nbody\n");
 		const hash = skimHashOf(abs);
 		expect(hash).not.toBeNull();
+		expect(skimEntryIsStatLess(abs)).toBe(true); // F-4: archived stat-less entry via the shared skimLookup
+		expect(skimEntryIsStatLess(`${abs}.missing`)).toBe(false); // F-4: no archive entry is not stat-less (undefined !== null), and the same lookup serves readSkimSpan below
 		expect(rawReadSkimSpan(abs, 1, 1)).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, "35:other")).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, hash as string)).toBe("export const a = 1;");

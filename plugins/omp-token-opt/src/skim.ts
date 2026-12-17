@@ -38,9 +38,17 @@ const skimArchive = new Map<string, SkimEntry>();
 /** Latched when a readable script's post-run eviction fires (F-4): a detached child may outlive that eviction and mutate a later-archived stat-less victim, which has no on-disk pin to revalidate, so such entries are stamped at archive time and refused at span time. Reset with the archive (session start clears both). */
 let skimStatLessTainted = false;
 export function noteSkimScriptRan(): void { skimStatLessTainted = true; }
-/** True when the archived entry for `path` carries no on-disk stat pin (F-4). */
+/** Single archive lookup shared by skimEntryIsStatLess/readSkimSpan (F-4): canonical key first, then the bounded-token-cache key, so the handler's stat-less check and the span read can never diverge on a spelling whose cached and fresh canonical keys differ. */
+function skimLookup(path: string): { key: string; entry: SkimEntry | undefined } {
+	const key = canonicalSkimPath(path);
+	const entry = skimArchive.get(key);
+	if (entry !== undefined) return { key, entry };
+	const cached = cachedCanonicalSkimPath(path);
+	return cached !== key ? { key: cached, entry: skimArchive.get(cached) } : { key, entry };
+}
+/** True when the archived entry for `path` carries no on-disk stat pin (F-4); a missing entry is not stat-less (undefined !== null). */
 export function skimEntryIsStatLess(path: string): boolean {
-	return skimArchive.get(canonicalSkimPath(path))?.stat === null;
+	return skimLookup(path).entry?.stat === null;
 }
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
 const skimMemo = new Map<string, { hash: string; result: string }>();
@@ -422,8 +430,7 @@ export function readSkimSpan(
 	end: number,
 	expectedHash?: string,
 ): string | null {
-	const key = canonicalSkimPath(path);
-	const entry = skimArchive.get(key);
+	const { key, entry } = skimLookup(path); // F-4: same lookup as skimEntryIsStatLess, so a stat-less entry found via the cached key is the one judged/served here
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
 	// Range/truncated-availability precheck (F-2): judged from the in-memory

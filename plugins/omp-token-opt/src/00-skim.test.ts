@@ -449,7 +449,7 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const ps4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "true" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, ps4Hash)).toBeNull();
-			for (const cmd of ["bash -i", "sh -i", "fish"]) {
+			for (const cmd of ["bash -i", "sh -i", "fish", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell"]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise
 				handlers.get("session_start")?.({ sessionId: `sess-skim-r-int-${cmd}` }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 				clearSkimArchive(); rememberSkim(victim, body); const intHash = skimHashOf(victim) as string;
