@@ -111,15 +111,17 @@ export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
 			attempts.has(aid) && isIdent(b.billing_id) && isIdent(b.source) && isAmount(b.usd_micros),
 			"invalid billing row",
 		);
-		const k = `${b.source}${b.billing_id}`;
+		const k = JSON.stringify([b.source, b.billing_id]);
 		requireCp02(!refs.has(k), "billing reference reused across attempts");
 		refs.add(k);
 	}
 
 	const producers = new Map<string, Set<string>>();
+	const producerKey = (taskId: string, revision: number, artifact: string | null) =>
+		JSON.stringify([taskId, revision, artifact]);
 	for (const a of attempts.values()) {
 		if (a.kind === "build" && a.state === "completed") {
-			const key = `${a.task_id}${a.revision}${a.artifact}`;
+			const key = producerKey(a.task_id, a.revision, a.artifact);
 			let set = producers.get(key);
 			if (!set) {
 				set = new Set();
@@ -170,7 +172,7 @@ export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
 				a.artifact === r.artifact,
 			"review not bound to completed artifact",
 		);
-		const producerSet = producers.get(`${a.task_id}${a.revision}${a.artifact}`);
+		const producerSet = producers.get(producerKey(a.task_id, a.revision, a.artifact));
 		requireCp02(
 			producerSet !== undefined && !producerSet.has(v.principal),
 			"producer cannot review own artifact",
@@ -206,8 +208,22 @@ export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
 		.sort();
 	let subtotal = 0n;
 	for (const b of bill.values()) subtotal += BigInt(b.usd_micros);
+	// known_* are numbers in the result contract: a sum past the safe-integer
+	// range cannot be represented exactly there (and compareCp02 reads it back
+	// with BigInt(...)), so refuse it rather than silently round.
+	requireCp02(
+		subtotal <= BigInt(Number.MAX_SAFE_INTEGER),
+		"billing total exceeds safe integer range",
+	);
+	const knownTokens = [...attempts.values()].reduce(
+		(sum, a) => sum + BigInt(a.tokens ?? 0),
+		0n,
+	);
+	requireCp02(
+		knownTokens <= BigInt(Number.MAX_SAFE_INTEGER),
+		"token total exceeds safe integer range",
+	);
 	const complete = data.inventory_complete && unknownBilling.length === 0 && running.length === 0;
-	const knownTokens = [...attempts.values()].reduce((sum, a) => sum + (a.tokens ?? 0), 0);
 	return {
 		scope: data.scope,
 		inventory_declared_complete: data.inventory_complete,
@@ -219,7 +235,7 @@ export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
 		known_billing_usd_micros: Number(subtotal),
 		missing_billing: unknownBilling,
 		running_attempts: running,
-		known_tokens: knownTokens,
+		known_tokens: Number(knownTokens),
 		missing_tokens: unknownTokens,
 		billing_complete_for_declared_scope: complete,
 		tokens_complete_for_declared_scope:

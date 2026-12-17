@@ -80,6 +80,52 @@ describe("reconcileCp02 - validation refusals", () => {
 		expect(() => reconcileCp02(bad)).toThrow(Cp02Invalid);
 	});
 
+	test("distinct billing pairs that concatenate alike do not collide (a+bc vs ab+c)", () => {
+		const ok = example();
+		ok.billing[0] = { ...ok.billing[0]!, source: "a", billing_id: "bc" };
+		ok.billing[1] = { ...ok.billing[1]!, source: "ab", billing_id: "c" };
+		expect(() => reconcileCp02(ok)).not.toThrow();
+	});
+
+	test("producer key does not merge distinct (task, revision) triples", () => {
+		const same = "a".repeat(64);
+		const rub = "c".repeat(64);
+		const exp: Cp02Export = {
+			scope: "s",
+			inventory_complete: true,
+			tasks: [
+				{ task_id: "t1", revision: 23, artifact: same, rubric: rub },
+				{ task_id: "t12", revision: 3, artifact: "b".repeat(64), rubric: rub },
+			],
+			attempts: [
+				{ attempt_id: "b-t1", task_id: "t1", revision: 23, artifact: same, principal: "maker", kind: "build", state: "completed", tokens: 1 },
+				{ attempt_id: "b-t12", task_id: "t12", revision: 3, artifact: same, principal: "other", kind: "build", state: "completed", tokens: 1 },
+				{ attempt_id: "v-t12", task_id: "t12", revision: 3, artifact: same, principal: "maker", kind: "review", state: "completed", tokens: 1 },
+			],
+			reviews: [
+				{ review_id: "r-t12", build_id: "b-t12", review_attempt_id: "v-t12", rubric: rub, artifact: same, evidence: "d".repeat(64), verdict: "pass" },
+			],
+			billing: ["b-t1", "b-t12", "v-t12"].map((attempt_id, i) => ({
+				attempt_id,
+				billing_id: `bill-${i}`,
+				usd_micros: 1,
+				source: "fixture",
+			})),
+		};
+		expect(() => reconcileCp02(exp)).not.toThrow();
+	});
+
+	test("billing/token totals past the safe-integer range refuse instead of rounding", () => {
+		const badBill = example();
+		badBill.billing[0]!.usd_micros = Number.MAX_SAFE_INTEGER;
+		badBill.billing[1]!.usd_micros = Number.MAX_SAFE_INTEGER;
+		expect(() => reconcileCp02(badBill)).toThrow(Cp02Invalid);
+		const badTokens = example();
+		badTokens.attempts[0]!.tokens = Number.MAX_SAFE_INTEGER;
+		badTokens.attempts[1]!.tokens = Number.MAX_SAFE_INTEGER;
+		expect(() => reconcileCp02(badTokens)).toThrow(Cp02Invalid);
+	});
+
 	test("orphan review refuses", () => {
 		const bad = example();
 		(bad.reviews[0] as { build_id: string }).build_id = "nope";

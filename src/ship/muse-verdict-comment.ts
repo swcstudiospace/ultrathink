@@ -140,7 +140,9 @@ function cp02Line(cp02: Cp02VerdictInfo): string {
 	const perAccepted =
 		cp02.usdPerAcceptedTask !== null
 			? `$${cp02.usdPerAcceptedTask} per accepted task`
-			: "USD per accepted task not computable (billing incomplete for the declared scope)";
+			: cp02.billingComplete
+				? "USD per accepted task not computable (billing complete, but no accepted tasks)"
+				: "USD per accepted task not computable (billing incomplete for the declared scope)";
 	return (
 		`**CP02 reconciliation (descriptive, not a gate):** ${cp02.attemptCount} attempt(s) reconciled; ` +
 		`${cp02.acceptedTasks} accepted, ${cp02.contestedTasks} contested; ` +

@@ -11,6 +11,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildCp02ExportForPr, cp02VerdictInfo, type Cp02PrSources } from "./export.ts";
 import { reconcileCp02 } from "./reconcile.ts";
+import { Cp02Invalid } from "./validate.ts";
 
 const ART = "a".repeat(64);
 const RUB = "c".repeat(64);
@@ -130,6 +131,13 @@ describe("buildCp02ExportForPr", () => {
 			usdPerAcceptedTask: "0.055000",
 			billingComplete: true,
 		});
+	});
+
+	test("fractional/infinite PR numbers refuse", () => {
+		expect(() => buildCp02ExportForPr(sources({ prNumber: 1.5 }))).toThrow(Cp02Invalid);
+		expect(() => buildCp02ExportForPr(sources({ prNumber: Number.POSITIVE_INFINITY }))).toThrow(
+			Cp02Invalid,
+		);
 	});
 
 	test("a running attempt makes the inventory incomplete whatever the caller declared", () => {

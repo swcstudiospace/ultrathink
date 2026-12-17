@@ -51,6 +51,25 @@ describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
 		expect(body).toContain("USD per accepted task not computable");
 	});
 
+	test("complete billing with no accepted tasks is not reported as billing-incomplete", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "blocked", reason: "gate" },
+			cp02: {
+				attemptCount: 2,
+				acceptedTasks: 0,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: null,
+				billingComplete: true,
+			},
+		});
+		expect(body).toContain("no accepted tasks");
+		expect(body).not.toContain("billing incomplete");
+	});
+
 	test("renders the per-accepted figure when billing is complete; absent cp02 renders no section", () => {
 		const withFigure = buildVerdictComment({
 			rounds: [result({})],

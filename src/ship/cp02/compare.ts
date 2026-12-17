@@ -65,7 +65,7 @@ export function compareCp02(
 		);
 	}
 	const billRefs = (arm: Cp02Export) =>
-		new Set(arm.billing.map((r) => `${r.source}${r.billing_id}`));
+		new Set(arm.billing.map((r) => JSON.stringify([r.source, r.billing_id])));
 	const bRefs = billRefs(baseline);
 	requireCp02(
 		[...billRefs(candidate)].every((r) => !bRefs.has(r)),
@@ -75,14 +75,20 @@ export function compareCp02(
 	const complete = b.billing_complete_for_declared_scope && c.billing_complete_for_declared_scope;
 	const ba = new Set(b.accepted_tasks);
 	const ca = new Set(c.accepted_tasks);
-	const families: Record<string, Cp02FamilyResult> = {};
-	for (const f of [...new Set([...expected.values()].map((t) => t.family))].sort()) {
-		families[f] = {
-			tasks: [...expected.values()].filter((t) => t.family === f).length,
-			baseline_accepted: [...ba].filter((k) => expected.get(k)?.family === f).length,
-			candidate_accepted: [...ca].filter((k) => expected.get(k)?.family === f).length,
-		};
-	}
+	// Object.fromEntries defines own properties, so a "__proto__" family is
+	// a real key instead of setting the prototype on a plain {}.
+	const families: Record<string, Cp02FamilyResult> = Object.fromEntries(
+		[...new Set([...expected.values()].map((t) => t.family))]
+			.sort()
+			.map((f) => [
+				f,
+				{
+					tasks: [...expected.values()].filter((t) => t.family === f).length,
+					baseline_accepted: [...ba].filter((k) => expected.get(k)?.family === f).length,
+					candidate_accepted: [...ca].filter((k) => expected.get(k)?.family === f).length,
+				},
+			]),
+	);
 	const regressions = Object.keys(families)
 		.filter(
 			(f) =>

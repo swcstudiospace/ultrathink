@@ -106,7 +106,10 @@ function cp02TaskIdFor(prNumber: number): string {
  * fail-closed check run it on the result (the verdict hook does).
  */
 export function buildCp02ExportForPr(sources: Cp02PrSources): Cp02Export {
-	requireCp02(sources.prNumber >= 1, "cp02 export: invalid PR number");
+	requireCp02(
+		Number.isSafeInteger(sources.prNumber) && sources.prNumber >= 1,
+		"cp02 export: invalid PR number",
+	);
 	const taskId = cp02TaskIdFor(sources.prNumber);
 	const toAttempt = (s: Cp02AttemptSource): Cp02Attempt => ({
 		attempt_id: s.attemptId,

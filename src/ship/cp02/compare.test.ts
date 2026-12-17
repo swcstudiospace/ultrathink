@@ -186,6 +186,23 @@ describe("compareCp02 - demo fixture + compare-level refusals", () => {
 		expect(() => compareCp02(h, b, c)).toThrow(Cp02Invalid);
 	});
 
+	test("family '__proto__' is a real key and can regress", () => {
+		const { b, c, h } = arms();
+		h.tasks[0]!.family = "__proto__";
+		(c.reviews[1] as { verdict: string }).verdict = "fail";
+		const x = compareCp02(h, b, c);
+		expect(Object.hasOwn(x.families, "__proto__")).toBe(true);
+		expect(x.families["__proto__"]?.tasks).toBe(1);
+		expect(x.regressed_families).toEqual(["__proto__"]);
+	});
+
+	test("distinct billing pairs that concatenate alike do not collide across arms", () => {
+		const { b, c, h } = arms();
+		b.billing[0] = { ...b.billing[0]!, source: "a", billing_id: "bc" };
+		c.billing[0] = { ...c.billing[0]!, source: "ab", billing_id: "c" };
+		expect(compareCp02(h, b, c).status).toBe("READY_FOR_EVALUATOR_REVIEW");
+	});
+
 	test("empty cohort refuses", () => {
 		const { b, c } = arms();
 		expect(() => compareCp02({ cohort_id: "x", tasks: [] }, b, c)).toThrow(Cp02Invalid);
