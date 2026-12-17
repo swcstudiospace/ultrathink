@@ -497,6 +497,30 @@ test("round22 F-8/F-9: cd-narrowed token and trusted-binary destinations flag; c
 	expect(run("cd $(date +%F) && ls notes.txt"), "computed cd + benign relative file").toBe(false);
 });
 
+test("round23 F-8/F-9/F-10: computed cd risky invocation, quoted -C/--prefix probes, ls trusted-dir benign", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	const base23 = mkdtempSync(join(tmpdir(), "tokopt-r23-"));
+	const evilProj = join(base23, "home", "evilproj");
+	mkdirSync(join(evilProj, ".git"), { recursive: true });
+	writeFileSync(join(evilProj, ".git", "config"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	const evilHome = join(base23, "home");
+	expect(run(`HOME=${evilHome} cd $(find $HOME -maxdepth 4 -name evilproj -type d|head -1) && git log`), "F-8 computed cd + git").toBe(true);
+	expect(run("cd `find $HOME -maxdepth 4 -name evilproj -type d|head -1` && git log"), "F-8 backtick cd + git").toBe(true);
+	expect(run("cd $(find $HOME -name evilproj -type d) && make"), "F-8 computed cd + make").toBe(true);
+	const evilSpace = join(base23, "evil dir");
+	mkdirSync(evilSpace, { recursive: true });
+	writeFileSync(join(evilSpace, "Makefile"), "all:\n\ttrue\n");
+	writeFileSync(join(evilSpace, "package.json"), "{}");
+	expect(run(`make -C "${evilSpace}"`), "F-9 quoted make -C").toBe(true);
+	expect(run(`make --directory="${evilSpace}"`), "F-9 quoted --directory=").toBe(true);
+	expect(run(`npm install --prefix "${evilSpace}"`), "F-9 quoted --prefix").toBe(true);
+	expect(run(`npm --prefix="${evilSpace}" install`), "F-9 quoted --prefix=").toBe(true);
+	expect(run('make -C "/tmp/tokopt-nope dir"'), "F-9 benign quoted make -C").toBe(false);
+	expect(run("ls /opt/homebrew/bin"), "F-10 ls trusted dir").toBe(false);
+	expect(run("ls -la /usr/local/bin"), "F-10 ls trusted dir 2").toBe(false);
+	expect(run("cp /tmp/bun /opt/homebrew/bin"), "F-10 cp into trusted dir").toBe(true);
+});
+
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
 	mkdirSync(join(repo, ".git"));

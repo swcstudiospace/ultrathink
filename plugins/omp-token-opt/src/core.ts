@@ -1599,7 +1599,7 @@ export function targetsPluginSource(
 				const plantedDirs = new Set<string>(); const extractRoots = new Set<string>(); const varDirs = new Set<string>(); const BUILD_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn"]);
 				for (const seg of segments) {
 					budget.cwd = segCwd;
-					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { const _rb = segCwd.length > 0 ? segCwd : effCwd; const _expl: string[] = []; for (let _j = 0; _j < st.length; _j++) { const _t = st[_j] ?? ""; const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t); if (_m2) { const _v = _m2[1] ?? st[_j + 1] ?? ""; if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb))); } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); } const _all = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_expl.some((d) => _all.some((p) => _ov(p, d))) || (_expl.length === 0 && (extractRoots.has(resolve(_rb)) || plantedDirs.has(resolve(_rb)) || (varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) || plantedEarlier) || (plantedEarlier && _all.length === 0))) { budget.cwd = effCwd; return true; } } }
+					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { const _rb = segCwd.length > 0 ? segCwd : effCwd; const _expl: string[] = []; for (let _j = 0; _j < st.length; _j++) { const _t = st[_j] ?? ""; const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t); if (_m2) { const _v = _m2[1] ?? st[_j + 1] ?? ""; if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb))); } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); } { const qaSeg = shellWordsQuoteAware(seg); for (let _qj = 0; _qj < qaSeg.length; _qj++) { const _qt = qaSeg[_qj] ?? ""; const _qm = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/i.exec(_qt); if (_qm) { const _qv = _qm[1] ?? qaSeg[_qj + 1] ?? ""; if (_qv.length > 0) _expl.push(resolve(_rb, expandShellValue(_qv, _rb))); } else if (/^-C.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); } } const _all = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_expl.some((d) => _all.some((p) => _ov(p, d))) || (_expl.length === 0 && (extractRoots.has(resolve(_rb)) || plantedDirs.has(resolve(_rb)) || (varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) || plantedEarlier) || (plantedEarlier && _all.length === 0))) { budget.cwd = effCwd; return true; } } }
 					for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd); (budget.homes ??= []).push(ex); }
 					if (isScriptExecution(seg, depth + 1, budget)) {
 						budget.cwd = effCwd;
@@ -1952,7 +1952,7 @@ export function targetsPluginSource(
 					if (t.length > 1 && t.startsWith("-")) continue;
 					if (isAssignment(t)) continue;
 				}
-				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; return mkDirs.some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
+				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; const qaDirs: string[] = []; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) qaDirs.push(resolve(makeBase0, expandShellValue(qv, makeBase0))); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) qaDirs.push(resolve(makeBase0, expandShellValue(qt.slice(2).replace(/^=/, ""), makeBase0))); } } return [...mkDirs, ...qaDirs].some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
 															} else if (dispBase === "sqlite3") {
 				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
 				for (let k = dispIdx + 1; k < toks.length; k++) {
@@ -2321,7 +2321,7 @@ export function targetsPluginSource(
 						if (t.startsWith("=")) continue;
 						if (t.length > 0 && pmSub.length === 0) pmSub = t.toLowerCase();
 					}
-					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); if (existsSync(join(resolve(pmBase, pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."), "package.json"))) return true; }
+					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); const pmDirs: string[] = [pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."]; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:--prefix|--dir|--chdir|-c)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) pmDirs.push(expandShellValue(qv, pmBase)); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) pmDirs.push(expandShellValue(qt.slice(2).replace(/^=/, ""), pmBase)); } } if (pmDirs.some((pd) => existsSync(join(resolve(pmBase, pd), "package.json")))) return true; }
 					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
@@ -2510,7 +2510,7 @@ export function targetsPluginSource(
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if (rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt")))) return true; }
+				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt")))) return true; }
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
@@ -2810,11 +2810,11 @@ export function targetsPluginSource(
 		}
 		return out;
 	};
-	const resolvesToTrustedBinary = (raw: string, baseDir: string, commandText?: string): boolean => {
+	const resolvesToTrustedBinary = (raw: string, baseDir: string, commandText?: string, allowTrustedDir = true): boolean => {
 		for (const value of expandedPathValues(raw, baseDir, commandText)) {
 			if (value.length === 0) continue;
 			const substAt = value.search(/\$\(|`/);
-			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); if ((TRUSTED_BIN_DIRS as readonly string[]).includes(foldedP) || (TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir)) return true; }
+			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); const pBase = prefix.split("/").pop()?.toLowerCase() ?? ""; if ((pBase === "bun" || pBase === "rtk") && ((TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; if (allowTrustedDir && ((TRUSTED_BIN_DIRS as readonly string[]).includes(foldedP) || (TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; }
 			const lexical = resolve(baseDir, value);
 			let canon = lexical;
 			try {
@@ -2837,17 +2837,17 @@ export function targetsPluginSource(
 			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();
 				// Directory destination (cp into a trusted bin dir, tar/unzip -C/-d into it): the destination is the trusted dir itself, so an archive/copy landing there forges bun/rtk inside it even though the token basename is the dir, not the binary.
-				if ((TRUSTED_BIN_DIRS as readonly string[]).includes(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded)) return true;
+				if (allowTrustedDir && ((TRUSTED_BIN_DIRS as readonly string[]).includes(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded))) return true;
 				// Glob destinations the shell expands onto a trusted binary (`/opt/homebrew/bin/bu[n]`, `/opt/homebrew/*/bun`): match the pattern against representative trusted paths (and any real expansion) before the exact-basename test below.
 				if (/[*?[]/.test(folded)) {
 					const globRe = (pat: string): RegExp => new RegExp("^" + pat.replace(/\[[^\]]*\]|[*?]|[^*?[\]]/g, (c: string) => c === "*" ? "[^/]*" : c === "?" ? "[^/]" : c.startsWith("[") ? c : c.replace(/[.+^${}()|\\]/g, "\\$&")) + "$");
 					const reps: string[] = [];
-					for (const d of TRUSTED_BIN_DIRS) { reps.push(`${d}/bun`, `${d}/rtk`, d); }
-					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun", "/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
+					for (const d of TRUSTED_BIN_DIRS) { reps.push(`${d}/bun`, `${d}/rtk`); if (allowTrustedDir) reps.push(d); }
+					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun"); if (allowTrustedDir) reps.push("/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
 					if (reps.some((r) => globRe(folded).test(r))) return true;
 					for (const e of expandGlobPath(cand)) {
 						const ef = e.toLowerCase();
-						if ((TRUSTED_BIN_DIRS as readonly string[]).includes(ef)) return true;
+						if (allowTrustedDir && (TRUSTED_BIN_DIRS as readonly string[]).includes(ef)) return true;
 						const eb = basename(ef);
 						if (eb === "bun" || eb === "rtk") { const ed = dirname(ef); if ((TRUSTED_BIN_DIRS as readonly string[]).includes(ed) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)) return true; }
 					}
@@ -2862,14 +2862,17 @@ export function targetsPluginSource(
 		return false;
 	};
 	// Cd-narrowed bases for one command text (F-8/F-9): mirror isScriptExecution's per-segment segCwd tracking for the token/trusted-binary scans, which previously resolved every token only against the event cwd (`cd $(find $HOME -name omp-token-opt -type d) && cp x src/core.ts` and `cd /opt/homebrew/b* && cp x bun` both slipped through). Concrete cd/pushd targets (shell vars expanded, globs expanded against the filesystem) become additional bases; a computed/substitution cd target, or a glob cd target with no filesystem expansion, is unresolved -- fail closed when a later token is a sensitive relative destination (plugin-layout path, sensitive basename, or bare bun/rtk).
-	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean; text: string } => {
+	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean; unresolvedRisky: boolean; text: string } => {
 		const bases = [base];
 		let unresolvedCd = false;
+		let unresolvedRisky = false;
+		const RISKY_AFTER_CD = new Set(["git", "make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "go-task", "ninja", "npm", "pnpm", "yarn", "hg", "ssh", "scp", "sftp", "cargo", "dotnet", "bun", "deno", "node", "python", "python3", "bash", "sh", "zsh", "ruby", "perl", "php", "lua"]);
 		const vars = shellVarAssignments(text, base);
 		const toks = shellWordsQuoteAware(text);
 		let cur = base;
 		for (let i = 0; i < toks.length; i++) {
 			const w = (toks[i] ?? "").toLowerCase();
+			if (unresolvedCd && RISKY_AFTER_CD.has(tokenBase(w))) { const nx = (toks[i + 1] ?? "").toLowerCase(); if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx)) unresolvedRisky = true; }
 			if (w !== "cd" && w !== "pushd") continue;
 			let j = i + 1;
 			while (j < toks.length && (toks[j] ?? "").startsWith("-") && toks[j] !== "--" && toks[j] !== "-") j++;
@@ -2889,7 +2892,7 @@ export function targetsPluginSource(
 			cur = resolve(cur, expanded);
 			if (!bases.includes(cur)) bases.push(cur);
 		}
-		return { bases, unresolvedCd, text };
+		return { bases, unresolvedCd, unresolvedRisky, text };
 	};
 	const isSensitiveRelativeDest = (token: string): boolean => {
 		const t = token.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -2898,8 +2901,9 @@ export function targetsPluginSource(
 		const last = (t.split("/").pop() ?? "").toLowerCase();
 		return last === "bun" || last === "rtk" || globSegmentMatches(last, "bun") || globSegmentMatches(last, "rtk");
 	};
-	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean; text?: string }): boolean =>
-		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || resolvesToTrustedBinary(token, b, info.text)) ||
+	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean; unresolvedRisky?: boolean; text?: string }, allowTrustedDir = true): boolean =>
+		info.unresolvedRisky === true ||
+		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || resolvesToTrustedBinary(token, b, info.text, allowTrustedDir)) ||
 		(info.unresolvedCd && isSensitiveRelativeDest(token));
 	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
 		"dst",
@@ -3769,10 +3773,10 @@ export function targetsPluginSource(
 					resolvesUnderPluginRoot(whole, base, text)
 				)
 					return true;
-				{ const cdInfo = cdCandidateBases(text); for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
-					if (hitsCdNarrowedSensitive(token, cdInfo)) return true;
+				{ const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\btar\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|>>?|\bopen\s*\()/i.test(text); for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
+					if (hitsCdNarrowedSensitive(token, cdInfo, destCtx)) return true;
 					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))) return true;
-					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text))) return true;
+					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, destCtx))) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b)))
