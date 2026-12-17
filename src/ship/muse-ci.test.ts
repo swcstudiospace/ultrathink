@@ -1543,7 +1543,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
 	});
 
-	test("F-10: a rederive throw reopens imported closures and drops only their cited applied ids", async () => {
+	test("F-10 (re-ruled): a rederive throw reopens imported closures and drops their cited applied ids", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1570,9 +1570,9 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			evidence: "disposition marker in comment 920 by acme",
 		};
 		imported.roundResolved = 1;
-		// 920 (cited by the imported closure) comes first, so rederive's
-		// successful-read prune throws on its malformed body before it can
-		// touch 910 (uncited one-shot history, which must survive).
+		// 920 is cited by the imported closure; 910 is cited by nothing
+		// and is pruned at parse (owner re-ruling 2026-12-18), before
+		// rederive ever runs - so only 920 is in play below.
 		prior.appliedDispositionCommentIds = [920, 910];
 		const priorVerdict = buildVerdictComment({
 			rounds: [result({ score: 4, headSha: SHA_A })],
@@ -1584,8 +1584,18 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			...base,
 			run: fixRun().run,
 			...h,
+			// F-32: the throw is forced through a body GETTER that throws
+			// on access - the same property access production performs -
+			// not an impossible undefined body (the production gh reader
+			// rejects non-string bodies and returns undefined instead).
 			readDispositionComments: () => [
-				{ id: 920, author: "acme", body: undefined as unknown as string },
+				{
+					id: 920,
+					author: "acme",
+					get body(): string {
+						throw new Error("comment body access failed");
+					},
+				},
 			],
 			readjudicationSnapshot: () => ({
 				changedFiles: ["src/c.ts"],
@@ -1595,11 +1605,13 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
 		const reopened = parsed?.findings.find((f) => f.id === imported.id);
 		expect(reopened?.disposition.status).toBe("open");
-		expect(parsed?.appliedDispositionCommentIds).toContain(910);
+		// 920 dropped with its reopened closure (fail-closed catch);
+		// 910 never entered the run - parse pruned it as uncited.
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(920);
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
 	});
 
-	test("F-4: failed disposition read (undefined) preserves one-shot applied ids; no prune", async () => {
+	test("F-4 (re-ruled): failed disposition read - no imported closure stands; its cited id drops for re-application", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1615,6 +1627,17 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			],
 			{ round: 1, headSha: SHA_A },
 		);
+		const importedF4 = prior.findings[0];
+		if (!importedF4) throw new Error("expected one imported finding");
+		importedF4.disposition = {
+			status: "waived",
+			round: 1,
+			by: "acme",
+			reason: "accepted risk after review",
+			headSha: SHA_A,
+			evidence: "disposition marker in comment 910 by acme",
+		};
+		importedF4.roundResolved = 1;
 		prior.appliedDispositionCommentIds = [910];
 		const priorVerdict = buildVerdictComment({
 			rounds: [result({ score: 4, headSha: SHA_A })],
@@ -1633,12 +1656,16 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			}),
 		});
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
-		// F-7: a failed read preserves one-shot history (no prune, no
-		// replay invitation); only reopened closures' cited ids drop.
-		expect(parsed?.appliedDispositionCommentIds).toContain(910);
+		// Owner re-ruling (2026-12-18): on a failed read no imported
+		// closure stands unverified - the waived closure reopens, and
+		// its cited id drops so the genuine marker re-applies on the
+		// next successful read instead of being suppressed by the
+		// one-shot record of an unverified closure.
+		expect(parsed?.findings[0]?.disposition.status).toBe("open");
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
 	});
 
-	test("F-5: empty successful disposition read drops unproven imported applied ids (rederive successful-read prune)", async () => {
+	test("F-5 (re-ruled): uncited imported applied ids are pruned at parse, whatever the read outcome", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1672,11 +1699,12 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			}),
 		});
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
-		// A successful read is rederive's prune point: imported ids it
-		// cannot prove (no present comment carrying a visible marker
-		// line) are dropped, so 910 - never applied to any finding -
-		// does not survive. Parse itself preserves ids (see F-4: a
-		// FAILED read preserves them all); only a successful read prunes.
+		// Owner re-ruling (2026-12-18): the prune point is PARSE. 910 is
+		// cited by no finding's marker evidence, so it never enters the
+		// run - the empty successful read here proves the read outcome
+		// is irrelevant to the prune (the pre-ruling model made a
+		// successful rederive read the prune point and a failed read a
+		// preservation point; both halves are reversed).
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
 	});
 });

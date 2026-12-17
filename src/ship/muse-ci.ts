@@ -569,7 +569,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// stable across runs of this PR. Fail-open like the workflow-file
 	// pre-check: no readable prior verdict means a fresh ledger, and the run
 	// proceeds exactly as before apart from the records it now keeps.
-	let ledger: FindingLedger = createLedger(input.repo, input.prNumber);
+	const ledger: FindingLedger = createLedger(input.repo, input.prNumber);
 	const readVerdict =
 		input.readVerdict ??
 		(() =>
@@ -583,20 +583,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const priorVerdict = readVerdict();
 	if (priorVerdict) {
 		const prior = parseLedgerFromComment(priorVerdict);
-		// F-3/F-8: an empty findings list is never adopted as ledger
-		// state (indistinguishable from a forged blob erasing the
-		// genuine record) - but its round continuity and one-shot
-		// history are explicitly harvested into the fresh ledger, so a
-		// genuine legacy empty ledger does not silently reset rounds
-		// or forget consumed markers. Forged harvested ids gain
-		// nothing: rederive prunes them on a successful read.
+		// Owner trust-model re-ruling (2026-12-18, PR #538,
+		// GATE-538-LANDING6): BLOB ADOPTION IS DROPPED. The parsed blob
+		// is never assigned as this run's ledger and its empty-blob
+		// harvest is gone with it; what follows is a CLAIM IMPORT into
+		// the fresh ledger. parseLedgerFromComment has already recomputed
+		// nextId/lastRound from the records, pruned the applied ids to
+		// cited ones, and dropped imported priorPaths. The imported
+		// findings enter as claims: no closure is carried on the blob's
+		// authority - rederiveImportedDispositions below reopens every
+		// machine closure unconditionally and verifies marker closures
+		// against live comments plus the applied-id record, and this
+		// run's reconcile/readjudicate re-earn anything that closes.
+		// A forged blob can therefore at worst re-open findings (the
+		// score-safe direction); it cannot close, alias or suppress
+		// anything. The blob itself is only ever read from the bot's
+		// own verdict comment (readVerdictCommentBody filters the gh
+		// query to the two bot logins).
 		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) {
-			if (prior.findings.length > 0) {
-				ledger = prior;
-			} else {
-				ledger.lastRound = prior.lastRound ?? 0;
-				ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
-			}
+			ledger.findings = prior.findings;
+			ledger.nextId = prior.nextId;
+			ledger.lastRound = prior.lastRound ?? 0;
+			ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
 		}
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
@@ -635,13 +643,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			comments = undefined;
 		}
-		// F-5: never prune one-shot history here. A successful read may
-		// still be partial/empty, and ids recorded for ignored markers
-		// (non-allowlisted authors, verdict comments) are exactly the
-		// history that must survive; pruning to present allowlisted
-		// comments would erase it and let a consumed ignored marker
-		// replay on a later round. rederiveImportedDispositions drops
-		// only ids it proves forged.
+		// One-shot history was pruned at parse (owner re-ruling
+		// 2026-12-18: prune at parse, to cited ids only); nothing here
+		// prunes further. An ignored marker whose id was pruned is
+		// re-scanned by applyDispositionMarkers at the first reconcile
+		// and re-ignored by the same deterministic gates.
 		// F-3: never trust imported closures from the blob verbatim; re-derive
 		// waived/false-positive/disputed against the live marker comments and
 		// reopen superseded for this run's readjudication snapshot.
@@ -653,10 +659,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-10: a reopened closure's cited comment id drops with it
 			// (the same rule rederive's own reopen() applies), so the
 			// genuine marker can re-apply on the next successful read
-			// instead of being suppressed forever by its preserved
-			// one-shot id. Uncited ids stay preserved (F-7): clearing
-			// them on a throw would invite replay of consumed ignored
-			// markers.
+			// instead of being suppressed forever by its one-shot id.
+			// Every id in the imported set is cited by some finding
+			// (parse pruned the rest, owner re-ruling 2026-12-18), so the
+			// filter below drops exactly the reopened closures' ids.
 			const citedIds = new Set<number>();
 			for (const finding of ledger.findings) {
 				if (finding.disposition.status !== "open") {

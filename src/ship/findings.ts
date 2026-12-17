@@ -380,8 +380,21 @@ export function reconcileRound(
 		const existing = openByKey.get(key) ?? aliasByKey.get(key);
 		if (existing) {
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
-			existing.headSha = input.headSha;
 			const prevPath = existing.location?.path;
+			// F-28: a re-raise bound only via a relocation alias must not move
+			// the anchor of a finding whose relocation is still unverified:
+			// stamping the candidate path/head here let a later supersession
+			// or silence check anchor on the decoy while the defect lived at
+			// the original (or a differently-named) path. The id binds; the
+			// location, headSha and alias set stay exactly as readjudication
+			// left them until the relocation is verified or a human disposes.
+			const anchorPinned =
+				existing.disposition.evidence?.includes("unverified relocation candidate") === true &&
+				raw.path !== undefined &&
+				prevPath !== undefined &&
+				normaliseFindingPath(prevPath).toLowerCase() !==
+					normaliseFindingPath(raw.path).toLowerCase();
+			if (!anchorPinned) existing.headSha = input.headSha;
 			if (
 				raw.path &&
 				prevPath &&
@@ -409,7 +422,7 @@ export function reconcileRound(
 				// (fail-closed: the finding scores open) until a human
 				// disposition or a confirmed-delete supersession resolves it.
 			}
-			if (raw.path) {
+			if (raw.path && !anchorPinned) {
 				if (existing.priorPaths) {
 					const cur = normaliseFindingPath(raw.path).toLowerCase();
 					existing.priorPaths = existing.priorPaths.filter(
@@ -776,12 +789,32 @@ function linesOutsideFences(body: string): string[] {
 	// Strip blockquote/list container prefixes so a fence GitHub renders as
 	// code inside a container ("- ```", "> ```", "1. ```") still opens fence
 	// mode here (F-6); fail-closed over-detection only skips quoted markers.
+	// F-29: the stripping follows CommonMark's container arithmetic instead
+	// of eating all leading whitespace: at most 3 spaces may precede a
+	// container marker (4+ is an indented code block, not a container), and
+	// a list marker followed by 5+ spaces has a content indent of marker+1
+	// space - the remaining spaces are indented-code content, preserved so
+	// the fence checks below measure them. The old unbounded \s* / \s+
+	// let a "marker + 5 spaces + fence" line (indented code on GitHub)
+	// register as a fence, flipping fence mode and exposing a following
+	// quoted marker as visible.
 	const stripContainers = (value: string): string => {
 		let rest = value;
 		for (let i = 0; i < 8; i++) {
-			const m = /^\s*(?:>\s?|[-*+]\s+|\d{1,9}[.)]\s+)/.exec(rest);
+			const m = /^ {0,3}(>|[-*+]|\d{1,9}[.)])( +)?/.exec(rest);
 			if (!m) break;
-			rest = rest.slice(m[0].length);
+			const marker = m[1] as string;
+			const spaces = (m[2] ?? "").length;
+			if (marker === ">") {
+				// Blockquote: the marker plus at most one following space.
+				rest = rest.slice(m[0].length - Math.max(0, spaces - 1));
+			} else if (spaces >= 5) {
+				// List item whose content is an indented code block: only
+				// marker + 1 space is container offset; the rest is content.
+				rest = rest.slice(m[0].length - (spaces - 1));
+			} else {
+				rest = rest.slice(m[0].length);
+			}
 		}
 		return rest;
 	};
@@ -1013,9 +1046,16 @@ export function applyDispositionMarkers(
  * a genuine marker re-applies (this run when comments were read, else the
  * next successful read). Imported superseded closures reopen unconditionally
  * and must be re-earned by readjudicateLedger against this run's snapshot.
- * When `comments` is undefined (read failed), disputed stays (it scores open
- * anyway) and unrelated applied ids are untouched (F-4 one-shot history);
- * only ids cited by reopened waived/false-positive evidence are dropped.
+ * When `comments` is undefined (read failed), NO imported closure stands:
+ * disputed reopens too (it scores open either way, so keeping it bought
+ * nothing and made the failed-read path asymmetric), and the cited ids of
+ * every reopened closure drop so their genuine markers can re-apply.
+ *
+ * Owner trust-model re-ruling (2026-12-18, PR #538, GATE-538-LANDING6):
+ * imported/applied ids ARE a verification input (the membership condition
+ * below) - reversing the Landing-3 F-4 call that they must not be. An id
+ * feeds verification only; it never closes or carries a finding by itself:
+ * the live comment must still match on author, by-line and marker text.
  */
 export function rederiveImportedDispositions(
 	ledger: FindingLedger,
@@ -1024,25 +1064,14 @@ export function rederiveImportedDispositions(
 	const reopened: Finding[] = [];
 	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds ?? []);
-	// F-6/F-7: imported applied ids are never trusted verbatim, and never
-	// pruned on a failed read. On a successful read, keep only ids of
-	// present comments carrying a visible marker line (genuine recorded
-	// ids always had one); forged ids - including ids of genuine owner
-	// markers never actually applied - are dropped so they cannot
-	// suppress those markers forever. On a failed read (comments
-	// undefined) no id can be verified OR refuted, so every imported id
-	// is preserved except ids cited by a waived/false-positive closure
-	// reopened below (dropped in reopen() so the genuine marker can
-	// re-apply on the next successful read); clearing all of them on a
-	// transient gh failure would forget consumed ignored markers and
-	// allow their replay.
-	if (input.comments !== undefined) {
-		for (const id of [...appliedIds]) {
-			const comment = input.comments.find((c) => c.id === id);
-			if (!comment || !linesOutsideFences(comment.body).some((l) => MARKER_PATTERN.test(l.trim())))
-				appliedIds.delete(id);
-		}
-	}
+	// The applied-id set arrives already pruned by parseLedgerFromComment
+	// to ids a finding's marker evidence cites (owner re-ruling
+	// 2026-12-18: prune at parse - the parse point is the single prune
+	// point, so there is no second prune here and no preservation rule
+	// for this function to contradict). This function only drops ids of
+	// closures it reopens, so a genuine marker whose closure could not be
+	// verified can re-apply instead of being suppressed by its one-shot
+	// record.
 	const reopen = (finding: Finding, dropCommentId?: number) => {
 		const round = finding.disposition.round;
 		finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
@@ -1077,11 +1106,14 @@ export function rederiveImportedDispositions(
 				!isVerdict &&
 				author !== undefined &&
 				allowed.has(author) &&
-				by === author
-				// F-4: imported applied ids are NOT a verification input.
-				// A forged blob citing a genuine (or future) marker id in
-				// fake evidence must gain nothing from seeding that id;
-				// verification rests solely on the live comment above.
+				by === author &&
+				// Owner re-ruling (2026-12-18): imported ids ARE a
+				// verification input. The cited id must be in the recorded
+				// applied set (parse-pruned to cited ids), so a blob citing
+				// a genuine marker the driver never applied gains nothing;
+				// the id alone still proves nothing - the live comment
+				// must match on author, by-line and marker text below.
+				appliedIds.has(commentId)
 			) {
 				verified = linesOutsideFences(comment.body).some((line) => {
 					const m = MARKER_PATTERN.exec(line.trim());
@@ -1097,9 +1129,12 @@ export function rederiveImportedDispositions(
 			}
 		}
 		if (verified) continue;
-		// Read failed: a disputed marker scores open either way; keep it and
-		// its one-shot id rather than inviting a replay rewrite (F-4).
-		if (input.comments === undefined && d.status === "disputed") continue;
+		// No imported closure stands on an unverifiable read - disputed
+		// included (owner re-ruling 2026-12-18; it scores open either way,
+		// so reopening loses nothing and the failed-read path is uniform:
+		// every imported closure is re-earned against live evidence or not
+		// at all). reopen() drops the cited id so the genuine marker can
+		// re-apply on the next successful read.
 		reopen(finding, commentId);
 	}
 	ledger.appliedDispositionCommentIds = [...appliedIds];
@@ -1170,11 +1205,10 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		// forged blob cannot inflate them or smuggle malformed records.
 		if (typeof ledger.rubricVersion !== "string" || ledger.rubricVersion !== (match[1] as string))
 			return undefined;
-		// F-8: a present lastRound must be a sane round number; it is
-		// honoured below only as a floor (max with the records), so a
-		// forged inflation merely skips round numbers (fail-safe) while
-		// a genuine legacy ledger whose rounds raised nothing keeps
-		// DESIGN §5 monotonicity instead of silently resetting to 0.
+		// F-8: a present lastRound must be a sane round number. It is
+		// validated here but never USED: lastRound is recomputed from
+		// the records at the return (owner re-ruling 2026-12-18 dropped
+		// the claimed-floor honouring), so a forged value has no effect.
 		if (
 			ledger.lastRound !== undefined &&
 			!(Number.isInteger(ledger.lastRound) && ledger.lastRound >= 0)
@@ -1289,38 +1323,44 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			maxId = Math.max(maxId, Number(f.id.slice(2)));
 			maxRound = Math.max(maxRound, f.roundRaised, f.roundResolved ?? 0, f.disposition.round ?? 0);
 		}
-		// F-4/F-5 (landing-3 correction): applied ids are one-shot
-		// history and are preserved (validated + deduped below), cited
-		// or not. An earlier round dropped uncited ids at parse on a
-		// forgery theory; that prune destroyed the one-shot record for
-		// ignored markers (unknown-id / gated markers carry no citing
-		// finding) and for markers whose disposition was later
-		// overwritten, so a failed or empty comment read silently
-		// forgot consumed markers and invited their replay. Forgery
-		// defence lives where verification is possible: lastRound and
-		// nextId are recomputed from the records (above), and every
-		// imported marker closure is re-verified against live
-		// comments by rederiveImportedDispositions before it scores.
+		// Applied-id handling is at the return below (owner re-ruling
+		// 2026-12-18: prune at parse to cited ids). The Landing-3
+		// preservation rationale that stood here is reversed by that
+		// ruling; its replay concern is answered there.
+		// Owner trust-model re-ruling (2026-12-18, PR #538,
+		// GATE-538-LANDING6) - this return is a CLAIM IMPORT, not an
+		// adoption of blob state:
+		// - lastRound/nextId are recomputed from the records only; a
+		//   claimed lastRound is no longer honoured even as a floor (a
+		//   forged inflation then has no arithmetic to poison).
+		// - applied ids are PRUNED AT PARSE to the ids a finding's marker
+		//   evidence cites. Uncited ids are dropped here, at the single
+		//   prune point (reversing the Landing-3 preservation call): an
+		//   ignored marker's id is re-derivable - applyDispositionMarkers
+		//   re-scans any comment not in the applied set and re-applies
+		//   its gates deterministically, so replay re-earns the same
+		//   ignore; a cited id survives because an imported closure's
+		//   verification (rederiveImportedDispositions) consumes it.
+		// - priorPaths are NOT imported: relocation aliases are recomputed
+		//   in-run by readjudicateLedger from the live PR snapshot, so a
+		//   blob cannot seed an alias to an attacker-chosen path.
+		const citedIds = new Set<number>();
+		for (const f of ledger.findings as Finding[]) {
+			const cited = /^disposition marker in comment (\d+) by /.exec(f.disposition.evidence ?? "");
+			if (cited) citedIds.add(Number(cited[1]));
+		}
 		return {
 			repo: ledger.repo,
 			pr: ledger.pr,
 			rubricVersion: ledger.rubricVersion,
 			nextId: maxId + 1,
-			// F-8: floor at the records' max round, honouring a higher
-			// claimed lastRound (legacy rounds that raised nothing).
-			lastRound: Math.max(maxRound, ledger.lastRound ?? 0),
-			// F-4: preserve every valid imported applied id, cited or
-			// not - uncited ids are the one-shot record of ignored
-			// markers (unknown-id/author-gated cite no finding) and
-			// dropping them here invited replay. Forged seeding gains
-			// nothing: rederiveImportedDispositions prunes unproven ids
-			// on a successful read and never uses imported ids as a
-			// verification input (F-4/F-7 above).
+			lastRound: maxRound,
 			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
 				? [
 						...new Set(
 							ledger.appliedDispositionCommentIds.filter(
-								(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+								(id): id is number =>
+									typeof id === "number" && Number.isInteger(id) && id > 0 && citedIds.has(id),
 							),
 						),
 					]
@@ -1331,17 +1371,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				const location = f.location
 					? { ...f.location, path: normaliseFindingPath(f.location.path) }
 					: f.location;
-				const current = location?.path.toLowerCase();
-				const priorPaths = f.priorPaths
-					? [
-							...new Set(
-								f.priorPaths
-									.map((p) => normaliseFindingPath(p))
-									.filter((p) => p.length > 0 && p.toLowerCase() !== current),
-							),
-						]
-					: f.priorPaths;
-				return { ...f, ...(location ? { location } : {}), ...(priorPaths ? { priorPaths } : {}) };
+				return { ...f, ...(location ? { location } : {}), priorPaths: undefined };
 			}),
 		};
 	} catch {

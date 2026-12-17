@@ -719,6 +719,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(closedRes.applied).toHaveLength(1);
 		const blob = (obj: unknown) =>
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
+		// Owner re-ruling (2026-12-18): a claimed lastRound is validated
+		// but never used - with no records to recompute from, lastRound
+		// is 0. (Pre-ruling this expected 7 via the claimed-floor rule.)
 		expect(
 			parseLedgerFromComment(
 				blob({
@@ -730,7 +733,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 					findings: [],
 				}),
 			)?.lastRound,
-		).toBe(7);
+		).toBe(0);
 		const badLoc = JSON.parse(
 			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
 		) as {
@@ -765,7 +768,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
 		expect(forgedWaived.findings[0]?.disposition.status).toBe("open");
 		expect(forgedWaived.appliedDispositionCommentIds).not.toContain(999);
-		expect(forgedWaived.appliedDispositionCommentIds).not.toContain(555);
+		// 555 is cited by no finding: dropping it is PARSE's job (owner
+		// re-ruling 2026-12-18, prune at parse - see the round3 parse
+		// case above, where an uncited 4242 never survives parse).
+		// rederive only drops ids of closures it reopens.
+		expect(forgedWaived.appliedDispositionCommentIds).toContain(555);
 		const genuine = seeded();
 		Object.assign(genuine.findings[0] as Finding, {
 			disposition: {
@@ -794,6 +801,116 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		});
 		rederiveImportedDispositions(forgedSuperseded, { comments: [], allowedAuthors: ["acme"] });
 		expect(forgedSuperseded.findings[0]?.disposition.status).toBe("open");
+	});
+	test("re-ruling: imported ids are a verification input; failed read reopens disputed too", () => {
+		// A genuine live marker whose id is NOT in the recorded applied
+		// set does not verify an imported closure (owner re-ruling
+		// 2026-12-18): the blob may not launder a marker the driver
+		// never applied. The closure reopens and the live marker can
+		// then apply on its own merits.
+		const unrecorded = seeded();
+		Object.assign(unrecorded.findings[0] as Finding, {
+			disposition: {
+				status: "waived",
+				round: 2,
+				by: "acme",
+				reason: "accepted risk here",
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		unrecorded.appliedDispositionCommentIds = [];
+		rederiveImportedDispositions(unrecorded, {
+			comments: [
+				{ id: 999, author: "acme", body: "muse-disposition: F-1 waived accepted risk here" },
+			],
+			allowedAuthors: ["acme"],
+		});
+		expect(unrecorded.findings[0]?.disposition.status).toBe("open");
+		// Failed read: disputed reopens like every other imported
+		// closure (it scores open either way; no closure stands on an
+		// unverifiable read), and its cited id drops for re-application.
+		const disputed = seeded();
+		Object.assign(disputed.findings[0] as Finding, {
+			disposition: {
+				status: "disputed",
+				round: 2,
+				by: "acme",
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		disputed.appliedDispositionCommentIds = [999];
+		rederiveImportedDispositions(disputed, { comments: undefined, allowedAuthors: ["acme"] });
+		expect(disputed.findings[0]?.disposition.status).toBe("open");
+		expect(disputed.appliedDispositionCommentIds).not.toContain(999);
+	});
+	test("re-ruling: parse drops imported priorPaths and keeps only cited applied ids", () => {
+		const led = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		Object.assign(led.findings[0] as Finding, {
+			priorPaths: ["src/decoy/util.ts"],
+			disposition: {
+				status: "waived",
+				round: 2,
+				by: "acme",
+				reason: "accepted risk here",
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		led.appliedDispositionCommentIds = [999, 555];
+		const parsed = parseLedgerFromComment(
+			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${serialiseLedger(led)} -->`,
+		);
+		// Aliases are recomputed in-run from the live snapshot, never
+		// imported; the cited id (999) survives for rederive's
+		// verification, the uncited one (555) is pruned at parse.
+		expect(parsed?.findings[0]?.priorPaths).toBeUndefined();
+		expect(parsed?.appliedDispositionCommentIds).toEqual([999]);
+	});
+	test("F-28: alias re-raise of an unverified-relocation finding binds the id but never moves its anchor", () => {
+		const amb = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		readjudicateLedger(
+			amb,
+			{
+				changedFiles: ["src/old/util.ts", "src/x/util.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				addedFiles: ["src/x/util.ts"],
+				treeFiles: new Set(["src/x/util.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(amb.findings[0]?.disposition.evidence).toContain("unverified relocation candidate");
+		const raisedHead = amb.findings[0]?.headSha;
+		const { raised } = reconcileRound(amb, [raw({ path: "src/x/util.ts" })], {
+			round: 3,
+			headSha: "c".repeat(40),
+		});
+		expect(raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(amb.findings[0]?.location?.path).toBe("src/old/util.ts");
+		expect(amb.findings[0]?.headSha).toBe(raisedHead);
+	});
+	test("F-29: a list marker followed by 5+ spaces makes the fence line indented code, not a fence", () => {
+		// "-     ```" is a list item whose content is an indented code
+		// block on GitHub: the backticks do NOT open a fence, so the
+		// marker after them is visible text and applies. The pre-fix
+		// stripContainers ate the spaces and swallowed the marker as
+		// fenced content.
+		const led = seeded();
+		const res = applyDispositionMarkers(
+			led,
+			[
+				{
+					id: 960,
+					author: "acme",
+					body: "-     ```\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(res.applied).toHaveLength(1);
+		expect(led.findings[0]?.disposition.status).toBe("waived");
 	});
 	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
 		const ledger = seeded();
@@ -921,10 +1038,12 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 	test("round3 F-3/F-4/F-5/F-6 regressions", () => {
 		const blob = (obj: unknown) =>
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
-		// F-4: lastRound/nextId recomputed from the records; applied ids
-		// are one-shot history and survive parse uncited (landing-3
-		// correction: the uncited-id prune destroyed consumed-marker
-		// history - see parseLedgerFromComment's F-4/F-5 note).
+		// Owner re-ruling (2026-12-18, GATE-538-LANDING6) reverses the
+		// landing-3 calls this test used to encode: lastRound/nextId are
+		// recomputed from the records ONLY (a claimed lastRound is
+		// validated but never honoured, not even as a floor), and
+		// applied ids are PRUNED AT PARSE to ids a finding's marker
+		// evidence cites - 4242 is cited by no finding, so it is dropped.
 		const empty = parseLedgerFromComment(
 			blob({
 				repo: "acme/app",
@@ -936,11 +1055,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				findings: [],
 			}),
 		);
-		// F-8: claimed lastRound is a floor (legacy rounds that raised
-		// nothing keep continuity); F-4: uncited ids are preserved.
-		expect(empty?.lastRound).toBe(99);
+		expect(empty?.lastRound).toBe(0);
 		expect(empty?.nextId).toBe(1);
-		expect(empty?.appliedDispositionCommentIds).toEqual([4242]);
+		expect(empty?.appliedDispositionCommentIds).toEqual([]);
 		// F-3: addressed without evidence/headSha rejected whole; a
 		// well-formed imported addressed still reopens in rederive.
 		const forged = JSON.parse(
