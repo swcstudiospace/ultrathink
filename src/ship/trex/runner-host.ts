@@ -295,6 +295,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	const liveTrustedHomes = new Set<string>();
 	/** Above-boundary plants seen during a handle: refused thereafter, never deleted (F-3). */
 	const deniedPlants = new Set<string>();
+	// F-6: first-use stamp pins for the resolved executable and any
+	// caller-supplied script file outside the fingerprinted roots.
+	const commandPins = new Map<string, string>();
 	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
 	const runId = sanitiseRunId(
 		options.runId ??
@@ -619,7 +622,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (version === 4) {
 					if (p >= buf.length) return bad();
 					let strip = (buf[p] as number) & 0x7f;
-					let b = strip;
+					let b = buf[p] as number;
 					while ((b & 0x80) !== 0) {
 						p += 1;
 						if (p >= buf.length) return bad();
@@ -714,6 +717,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch {
 			return null;
 		}
+	}
+	// F-6: resolve cmd[0] (via the trusted PATH the spawn env carries,
+	// or against the workdir when it contains `/`) plus script-file
+	// arguments that resolve to existing regular files. Returns null
+	// when the executable cannot be resolved (fail closed).
+	function resolveCommandFiles(cmd: readonly string[], cwd: string): string[] | null {
+		const raw = cmd[0] as string;
+		let exe: string | null = null;
+		if (raw.includes("/")) exe = resolve(cwd, raw);
+		else {
+			for (const dir of currentTrustedPath().split(":")) {
+				if (dir.length === 0) continue;
+				const cand = join(dir, raw);
+				try {
+					if (lstatSync(cand).isFile()) { exe = cand; break; }
+				} catch { /* keep searching */ }
+			}
+		}
+		if (exe === null) return null;
+		try {
+			if (!lstatSync(exe).isFile()) return null;
+		} catch { return null; }
+		const files = [exe];
+		for (const arg of cmd.slice(1)) {
+			if (arg.startsWith("-")) continue;
+			if (!arg.includes("/") && !/\.[A-Za-z0-9]+$/.test(arg)) continue;
+			const resolved = resolve(cwd, arg);
+			try {
+				if (lstatSync(resolved).isFile()) files.push(resolved);
+			} catch { /* inline code / non-file argument */ }
+		}
+		return files;
 	}
 	function fingerprintsUnchanged(fingerprints: FileFingerprint[]): boolean {
 		for (const fp of fingerprints) {
@@ -1258,6 +1293,34 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// moved aside on restore, never restored over the original.
 		// Restamp after restore (rename moves ctime).
 		let hiddenInputs: { path: string; quarantine: string | null; sentinelIno: number }[] | null = null;
+		// F-2: a legitimate quarantine/restore rename moves only the
+		// restored file's ctime. Adopt the post-restore stamp as the new
+		// baseline ONLY when every other line is identical and hidden
+		// lines differ at most in ctime; any other difference (incl. a
+		// transient include/config change made and restored during the
+		// exec) leaves the pre-exec stamp in place so guardResult fails.
+		const stampDiffOnlyCtimeOnHidden = (before: string, after: string, hidden: ReadonlySet<string>): boolean => {
+			const parse = (s: string): Map<string, string> => {
+				const m = new Map<string, string>();
+				for (const line of s.split("\n")) {
+					if (line.length === 0) continue;
+					const ci = line.lastIndexOf(":");
+					m.set(line.slice(0, ci), line);
+				}
+				return m;
+			};
+			const a = parse(before);
+			const b = parse(after);
+			if (a.size !== b.size) return false;
+			for (const [path, line] of a) {
+				const other = b.get(path);
+				if (other === undefined || other === line) continue;
+				if (!hidden.has(resolve(path))) return false;
+				const stripCtime = (l: string): string => l.slice(0, l.lastIndexOf(":"));
+				if (stripCtime(line) !== stripCtime(other)) return false;
+			}
+			return true;
+		};
 		const restoreHostGitInputs = (): void => {
 			if (hiddenInputs) {
 				for (const e of hiddenInputs) {
@@ -1269,7 +1332,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					if (e.quarantine) { try { renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ } }
 				}
 				const restamped = configGuardStamp(cwd);
-				if (restamped !== null) guardStampsBefore = restamped;
+				if (
+					restamped !== null &&
+					guardStampsBefore !== null &&
+					stampDiffOnlyCtimeOnHidden(
+						guardStampsBefore,
+						restamped,
+						new Set(hiddenInputs.map((e) => resolve(e.path))),
+					)
+				)
+					guardStampsBefore = restamped;
 			}
 			hiddenInputs = null;
 		};
@@ -2285,15 +2357,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const rest = slashIdx < 0 ? "" : value.slice(slashIdx + 1);
 					let pwHome: string | null = null;
 					try { for (const l of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = l.split(":"); if (f[0] === user && f[5]) { pwHome = f[5] as string; break; } } } catch { /* no passwd db */ }
-					// F-3: an unknown ~user must neither return null
-					// (run() then never captures tamper fingerprints,
-					// burns the handle, and every later run bricks on
-					// the persisted include) nor be silently dropped
-					// (configGuardStamp's guard set would miss a file
-					// git may read). Mirror git's unexpandable-user
-					// fallback: the literal path relative to the
-					// including file, fingerprinted as absentOk.
-					target = pwHome === null ? resolve(dirname(key), value) : rest ? join(pwHome, rest) : pwHome;
+					// F-5: an unknown ~user fails closed. Git may resolve
+					// it through a non-/etc/passwd source (or not at all);
+					// fingerprinting a guessed literal relative path
+					// would miss the file git actually reads, so refuse
+					// (null) instead of escaping the guard sets.
+					if (pwHome === null) return null;
+					target = rest ? join(pwHome, rest) : pwHome;
 				}
 				else target = resolve(dirname(key), value);
 				found.push(target);
@@ -2424,7 +2494,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const pin = fast ? plantFastPins.get(canon) : plantPins.get(canon);
 				if (pin === undefined) return true;
 				if (pin !== (fast ? plantStampFast(path) : plantStamp(path))) return true;
-				return false;
+				// F-4: a pin alone never trusts an above-tempRoot plant:
+				// an untracked (or node_modules) plant pins just as
+				// readily at a later host's first acquire, yet Bun/Node
+				// resolution would still consult it. Only tracked-and-
+				// intact repo content (e.g. the repo's own package.json
+				// when tempRoot is nested under it) is tolerated.
+				return !isTrackedAncestorPlant(path);
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -2495,10 +2571,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// recreating it cannot brick later acquires forever.
 						// Only a failed deletion is recorded denied.
 						const hostOwned = anc === tempRootReal || anc.startsWith(`${tempRootReal}/`);
-						if (!hostOwned) { deniedPlants.add(candCanon); }
-						else rmSync(candidate, { recursive: true, force: true });
-						if (hostOwned && existsSync(candidate)) deniedPlants.add(canonPlantPath(candidate));
-						else deniedPlants.delete(canonPlantPath(candidate));
+						if (!hostOwned) {
+							// F-3: above tempRoot the plant is never deleted;
+							// deny it (and keep it denied) so later pristine
+							// checks refuse until it is gone.
+							deniedPlants.add(candCanon);
+						} else {
+							rmSync(candidate, { recursive: true, force: true });
+							if (existsSync(candidate)) deniedPlants.add(candCanon);
+							else deniedPlants.delete(candCanon);
+						}
 					} catch {
 						try {
 							lstatSync(candidate);
@@ -4701,7 +4783,25 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							: fingerprintPaths([...new Set(required)], optSet);
 				}
 			}
+			// F-6: fingerprint (and pin across this host's runs) the
+			// resolved executable and script files, so a survivor
+			// replacing a same-uid-writable interpreter/script between
+			// handles cannot have the replacement executed as trusted.
+			let commandFingerprints: FileFingerprint[] | null = [];
+			if (options.spawn === undefined) {
+				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
+				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
+				if (commandFingerprints !== null) {
+					for (const fp of commandFingerprints) {
+						const key = realpathOrResolve(fp.path);
+						const pin = commandPins.get(key);
+						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
+						if (pin === undefined) commandPins.set(key, fp.stamp);
+					}
+				}
+			}
 			if (
+				commandFingerprints === null ||
 				pinnedGitFinal === null ||
 				tamperFingerprints === null ||
 				JSON.stringify(pinnedGitEnv(record.workdir, record.source)) !== JSON.stringify(pinnedGitFinal) ||
@@ -4791,6 +4891,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					let pollTampered = false;
 					try {
 						pollTampered =
+							(commandFingerprints !== null && commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 							(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
@@ -4832,6 +4933,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			try {
 				tampered =
 					tamperDuringRun ||
+					(commandFingerprints !== null && commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 					!fingerprintsUnchanged(tamperFingerprints) ||
 					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
 					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||

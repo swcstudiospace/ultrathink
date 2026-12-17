@@ -1180,7 +1180,7 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 			rmSync(shared, { recursive: true, force: true });
 		}
 	});
-	test("F-4: a plant above tempRoot pre-dating acquire is tolerated and not deleted", async () => {
+	test("F-4: an untracked plant above tempRoot pre-dating acquire is refused and not deleted", async () => {
 		// F-9: isolated parent/tempRoot; plant is created by this test
 		// above the isolated tempRoot (no silent early-return pass).
 		// F-1: tolerance now requires the acquire-time content pin
@@ -1194,12 +1194,10 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pre" });
-			// F-4: a pre-existing plant above tempRoot pinned at first
-			// acquire is tolerated while its pin is unchanged, not deleted.
-			const handle = sandbox.acquire(source, { now: 0 });
-			expect(existsSync(planted)).toBe(true);
-			sandbox.yield(handle);
-			await sandbox.whenIdle().catch(() => undefined);
+			// F-4: an untracked pre-existing plant above tempRoot is
+			// refused (never trusted via a first-acquire pin alone,
+			// matching the round-8 expectations) and not deleted.
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
@@ -1384,7 +1382,7 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		).rejects.toThrow("transport");
 		await sandbox.whenIdle().catch(() => undefined);
 	});
-	test("F-8-F2: pre-existing package.json above tempRoot is tolerated and survives cleanup", async () => {
+	test("F-8-F2: pre-existing package.json above tempRoot is refused and survives cleanup", async () => {
 		const parent = mkdtempSync(join(tmpdir(), "trex-above-pkg-"));
 		const isoTempRoot = join(parent, "temp");
 		mkdirSync(isoTempRoot);
@@ -1398,6 +1396,22 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
+		}
+	});
+	test("F-6: an external script replaced between runs is refused, not executed as trusted", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-ext-script-"));
+		const script = join(ext, "driver.ts");
+		writeFileSync(script, "console.log('v1');\n");
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const ok = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 });
+			expect(ok.stdout).toContain("v1");
+			writeFileSync(script, "console.log('forged');\n");
+			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
 		}
 	});
 	test("F-8-F1: node_modules above tempRoot modified between handles is refused, not re-pinned", async () => {

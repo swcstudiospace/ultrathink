@@ -1,16 +1,16 @@
 {
-  "briefHash": "5719a12c36885e6b9af078909296b950843198c9f70a3f482c217fca945d8574",
+  "briefHash": "7b6e9f34ed38722a1dfac1de8341debfc40e4fd2836c884cd29c1b249b35bcf4",
   "verdict": {
-    "briefHash": "5719a12c36885e6b9af078909296b950843198c9f70a3f482c217fca945d8574",
+    "briefHash": "7b6e9f34ed38722a1dfac1de8341debfc40e4fd2836c884cd29c1b249b35bcf4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+    "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 6,
       "openMinors": 4,
       "openNits": 0,
       "minorDeduction": 2,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead/incorrect - strip is masked with &0x7f and b is initialised from the masked strip, so while ((b & 0x80) !== 0) never executes; for",
-        "body": "src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead/incorrect - strip is masked with &0x7f and b is initialised from the masked strip, so while ((b & 0x80) !== 0) never executes; for strip>=128 the parser stops after the first varint byte, treats the next varint byte as suffix data, and reconstructs the wrong name/digest, falsely refusing legitimate version-4 indexes and allowing distinct forged v4 entries to collide.",
+        "title": "src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead - strip is set to (firstByte & 0x7f) and b is initialised from strip, so while ((b & 0x80) !== 0) never executes; for strip >= 128",
+        "body": "src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead - strip is set to (firstByte & 0x7f) and b is initialised from strip, so while ((b & 0x80) !== 0) never executes; for strip >= 128 the parser stops after the first varint byte, treats the next varint byte as suffix data, and reconstructs the wrong name/digest, falsely refusing legitimate version-4 indexes and allowing distinct forged v4 entries to collide.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts hostGit()/restoreInfoAttributes(): after spawnSync returns, restoreInfoAttributes() rebases guardStampsBefore to a fresh configGuardStamp() taken post-exec and before guar",
-        "body": "src/ship/trex/runner-host.ts hostGit()/restoreInfoAttributes(): after spawnSync returns, restoreInfoAttributes() rebases guardStampsBefore to a fresh configGuardStamp() taken post-exec and before guardResult(); when $GIT_DIR/info/attributes was present and quarantined, guardResult() therefore compares the post-exec stamp against itself, masking transient config/include/value changes made and restored during the host git operation (only driver names remain checked).",
+        "title": "src/ship/trex/runner-host.ts hostGit()/restoreHostGitInputs(): after spawnSync returns, guardStampsBefore is rebased to a fresh configGuardStamp() taken post-exec and before guardResult(), so the conf",
+        "body": "src/ship/trex/runner-host.ts hostGit()/restoreHostGitInputs(): after spawnSync returns, guardStampsBefore is rebased to a fresh configGuardStamp() taken post-exec and before guardResult(), so the config-stamp comparison is tautological whenever restore succeeds; transient config/include/value changes during the host git operation, especially for sha256 repos where the common config is not hidden, are masked and only driver names (not values) remain checked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths(): a baseline plant above tempRoot is tolerated whenever its first-acquire pin still matches (known branch returns false), including untrac",
-        "body": "src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths(): a baseline plant above tempRoot is tolerated whenever its first-acquire pin still matches (known branch returns false), including untracked node_modules/package.json, and a later host instance re-baselines/pins such a plant present at its first acquire; this contradicts the round-8 tests in runner-host.test.ts expecting refusal for pre-existing untracked plants above tempRoot while the round-6 test expects tolerance for the same setup, so at least one expectation cannot hold.",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediately undone by the following else deniedPlants.delete(canonPlantPath(candidate)), ",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediately undone by the following else deniedPlants.delete(canonPlantPath(candidate)), so the denied marking for above-tempRoot plants is lost; such plants are also never deleted by the hostOwned-only rmSync branch, contradicting the comment claiming root-wide deletion.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediately undone by the following if/else deniedPlants.delete(canonPlantPath(candidate)",
-        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediately undone by the following if/else deniedPlants.delete(canonPlantPath(candidate)), so the denied marking for above-tempRoot plants is lost and such plants are neither removed nor reliably denied by that mechanism.",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths()/baselinePlants: a baseline plant above tempRoot is tolerated whenever its first-acquire pin still matches, with no tracked/intact check o",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths()/baselinePlants: a baseline plant above tempRoot is tolerated whenever its first-acquire pin still matches, with no tracked/intact check on that branch, and a later host instance re-baselines/pins such a plant present at its first acquire; this contradicts the round-8 tests in runner-host.test.ts expecting refusal for pre-existing untracked package.json/node_modules above tempRoot while the round-6 test expects tolerance and successful acquire for the same setup, so at least one expectation cannot hold.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path, if /etc/passwd parsing yields no home the code does continue, silently omitting that included file from fingerprint/guar",
-        "body": "src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path, if /etc/passwd parsing yields no home the code does continue, silently omitting that included file from fingerprint/guard sets instead of failing closed as the surrounding comment states; an include git resolves through a non-/etc/passwd source would escape fingerprinting.",
+        "title": "src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path only /etc/passwd is consulted and, when it yields no home, the code substitutes resolve(dirname(key), value) and fingerpr",
+        "body": "src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path only /etc/passwd is consulted and, when it yields no home, the code substitutes resolve(dirname(key), value) and fingerprints that path instead of failing closed as the surrounding comment states; an include git resolves through a non-/etc/passwd source therefore escapes the fingerprint/guard set.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "run() in src/ship/trex/runner-host.ts never fingerprints, hashes, or otherwise verifies cmd[0] or a caller-supplied script outside the fingerprinted worktree/source/config/index roots, while it does f",
-        "body": "run() in src/ship/trex/runner-host.ts never fingerprints, hashes, or otherwise verifies cmd[0] or a caller-supplied script outside the fingerprinted worktree/source/config/index roots, while it does fingerprint the git binary in PATH directories. A detached survivor that can replace a same-uid-writable interpreter or script between handles therefore gets that replacement executed as the trusted pinned-code spawn, with all pristine checks still passing.\n\nChain: 1. A detached survivor from handle 1 (accepted same-uid process-group escape) replaces the Bun binary the caller passes as cmd[0] (often process.execPath under a runner-writable ~/.bun/bin or toolcache) or a verdict script kept in the job workspace, via unlink/rename so the running host is unaffected. 2. The next run() passes verifyPristine, configSnapshot, pinnedGitEnv, indexDigest/stamp and tamperFingerprints: none of them stat or hash cmd[0]/script paths outside worktree/source, and the PATH-dir fingerprint loop adds only join(dir,'git'). 3. spawn() execs the replacement binary/script as pinned code with the trusted env. 4. The replacement keeps the worktree clean (or restores it) and emits a forged verdict; post-run verifyPristine/fingerprints pass because the executed file was never fingerprinted, so the forged result is returned as pristine.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: run() fingerprints join(dir,'git') for currentTrustedPath() dirs and worktree/source/config/index files, but interpreterDir and cmd[0] are never added to required fingerprints or hashed, and the spawn seam receives cmd verbatim.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts run(): tamper fingerprints cover the worktree, source leaves, shared config/includes, index and the git binary in trusted PATH dirs, but never hash or otherwise verify cmd",
+        "body": "src/ship/trex/runner-host.ts run(): tamper fingerprints cover the worktree, source leaves, shared config/includes, index and the git binary in trusted PATH dirs, but never hash or otherwise verify cmd[0] or a caller-supplied script outside those roots, while spawn receives cmd verbatim; a same-uid-writable interpreter/script replaced between handles is executed as the trusted pinned-code spawn with pristine checks still passing.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "Ancestor plants above tempRoot are only denied, never deleted, by cleanPlantedAncestors, and a later host instance re-baselines whatever plants exist at its first acquire: baselinePlants is set from p",
-        "body": "Ancestor plants above tempRoot are only denied, never deleted, by cleanPlantedAncestors, and a later host instance re-baselines whatever plants exist at its first acquire: baselinePlants is set from plantsAtAcquireStart, pinPlantPaths pins those paths once, and plantedAncestor tolerates a known plant whose pin is unchanged, with no tracked/trusted-origin check on that branch. A survivor plant at dirname(tempRoot) thus becomes trusted environment for the next host instance and is consulted by Bun/Node resolution climbing from the worktree during the trusted spawn.\n\nChain: 1. During handle 1 a detached survivor plants node_modules, bunfig.toml or package.json at dirname(tempRoot) (above the host-owned root). 2. On removal cleanPlantedAncestors finds it non-baseline but, because the ancestor is not hostOwned (not tempRootReal or under it), only adds it to the per-instance deniedPlants set instead of rmSync-ing it; the plant persists after the handle. 3. A new host instance (new createRunnerSandboxHost closure: empty deniedPlants) snapshots it into baselinePlants at first acquire and pinPlantPaths pins its stamp; plantedAncestor's known-plant branch returns false while the pin is unchanged. 4. verifyPristine passes, and the trusted spawn's Bun/Node resolution climbs workdir -> tempRoot -> dirname(tempRoot) and loads the planted config/modules as pinned-code startup code, forging the verdict while post-run plant-stamp checks pass because the survivor kept the plant stable.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: cleanPlantedAncestors' hostOwned branch calls deniedPlants.add(candCanon) instead of rmSync above tempRoot, baselinePlants is assigned only when null at first acquire, and pinPlantPaths/plantedAncestor pin-and-tolerate with no isTrackedAncestorPlant check on the known branch.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Ancestor-plant defence above tempRoot fails end-to-end: cleanPlantedAncestors un-denies non-hostOwned plants, the next host instance re-baselines them at first acquire, and plantedAncestor tolerates a",
+        "body": "Ancestor-plant defence above tempRoot fails end-to-end: cleanPlantedAncestors un-denies non-hostOwned plants, the next host instance re-baselines them at first acquire, and plantedAncestor tolerates a known plant solely on an unchanged pin with no tracked-origin check, so a survivor plant becomes trusted startup resolution content for the pinned-code spawn.\n\nChain: 1. A detached survivor from handle 1 (accepted same-uid process-group escape documented in the file header) plants node_modules, package.json or bunfig.toml at dirname(tempRoot), above the host-owned root. 2. On removal cleanPlantedAncestors finds it non-baseline and non-hostOwned: deniedPlants.add(candCanon) runs, but the immediately following if/else executes deniedPlants.delete(canonPlantPath(candidate)) for the non-hostOwned case, so the denial is lost and the plant is neither deleted (hostOwned branch is the only rmSync branch) nor denied. 3. A new createRunnerSandboxHost closure has empty deniedPlants; baselinePlants is null until first acquire, where it is set from plantsAtAcquireStart and pinPlantPaths pins the survivor plant. 4. plantedAncestor's known-plant branch returns false while plantPins/plantFastPins stamps match, regardless of tracked status (node_modules included). 5. verifyPristine and tamperFingerprints pass with the plant stable, and Bun/Node module/config resolution climbing from the workdir through tempRoot loads the planted content as pinned-code startup code, forging the verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: cleanPlantedAncestors add-then-delete for !hostOwned, baselinePlants assigned only when null at first acquire in acquire(), and plantedAncestor known-branch pin-only tolerance with no isTrackedAncestorPlant gate despite the comment claiming one.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -152,16 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "indexDigest's version-4 OFS-varint strip decode is dead: strip is initialised to (firstByte & 0x7f) and b=strip, so while((b & 0x80)!==0) never iterates and multi-byte strips (>=128) are mis-decoded (",
-        "body": "indexDigest's version-4 OFS-varint strip decode is dead: strip is initialised to (firstByte & 0x7f) and b=strip, so while((b & 0x80)!==0) never iterates and multi-byte strips (>=128) are mis-decoded (continuation bytes become part of the reconstructed name). Combined with capture-time enumeration that fingerprints every loose object by metadata without rehashing non-pinned oids, a survivor can pre-plant an attacker blob that capture baselines, then swap in a crafted v4 index during the trusted spawn so pinned-code git reads attacker content in the poll window.\n\nChain: 1. Before capture, the survivor writes a valid attacker blob into the shared common-dir object store; run()'s enumFiles adds every loose object file to the fingerprint set by lstat stamp only, and only pinned oids are ever rehashed (fetchObjectToFile/verifyObjectFd in listTree/verifyPristine), so the blob is baselined without being checked against the pinned tree. 2. The pinned tree/index is arranged with v4 entries sharing a >=128-char retained prefix, where the dead strip loop mis-reconstructs names, letting a crafted forged index present the same buggy digest parsing while real git resolves a different path/oid. 3. During the trusted spawn the survivor swaps the forged v4 index (pointing a file at the pre-planted attacker oid) in for a sub-slice window; pinned-code git (status/diff/ls-files executed by the verdict code) reads attacker blob content as the file's content before the next <=25ms index slice or the scaled full poll. 4. Any artifact the pinned code writes outside the fingerprinted roots on the basis of that read persists even though post-run index-stamp/gitDir-ctime fingerprints discard the returned result, and the baselined attacker blob remains in the store for later windows.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: indexDigest sets strip=(buf[p]&0x7f) then b=strip before while((b&0x80)!==0), and run()'s enumFiles pushes all loose object/ref files into looseObjects fingerprints with no rehash except for pinned oids via fetchObjectToFile.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "hostGit's post-exec guard is tautological for the config stamp whenever info/attributes exists, and driver snapshots compare names only, allowing a planted filter/textconv driver to execute during run",
+        "body": "hostGit's post-exec guard is tautological for the config stamp whenever info/attributes exists, and driver snapshots compare names only, allowing a planted filter/textconv driver to execute during run()'s update-index --refresh and then persist via loose-object baselining by metadata.\n\nChain: 1. Survivor ensures $GIT_DIR/info/attributes exists (even empty) so hide/restore engages, and baselines a harmless driver-name set. 2. During run() -> hostGit(update-index --refresh), after driverOverrides enumeration and guardUnchanged() pass but in the enumeration-to-exec/startup gap, survivor recreates info/attributes (hideInfoAttributes renamed the original aside and left a recreatable sentinel path) with a filter binding and plants/changes the named filter driver value in common config. 3. Git applies the binding during refresh and executes the driver as the host user; the driver writes a loose attacker object into the shared common-dir store and/or replaces an unfingerprinted workspace script outside worktree/source roots. 4. Survivor restores config/attributes; restoreInfoAttributes/restoreHostGitInputs reassigns guardStampsBefore to a fresh post-exec configGuardStamp, so guardResult compares the stamp against itself, and driverSnapshotOf (names only, no values) still matches. 5. Refresh result is accepted, indexBaselineOk proceeds, and run()'s enumFiles fingerprints the new loose object by lstat stamp only (only pinned oids are ever rehashed via fetchObjectToFile/verifyObjectFd), leaving persistent store/script poisoning that later pristine checks pass.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: guardStampsBefore is a let binding restamped post-exec in restoreHostGitInputs, driverSnapshotOf JSON-encodes names only, and run() enumFiles adds every loose object/ref file to fingerprints with no rehash except pinned oids.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -173,16 +169,37 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "dfdd590a874a68045e0cfd6f72577eeb4b2039fa",
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "hostGit's post-exec guard is nullified for the config stamp whenever $GIT_DIR/info/attributes exists: restoreInfoAttributes() reassigns guardStampsBefore to a fresh configGuardStamp taken after the ch",
-        "body": "hostGit's post-exec guard is nullified for the config stamp whenever $GIT_DIR/info/attributes exists: restoreInfoAttributes() reassigns guardStampsBefore to a fresh configGuardStamp taken after the child ran, so guardResult's stamp comparison is tautological, and driverSnapshotOf compares driver names only (not values). A survivor that plants a new filter/textconv driver plus an info/attributes binding in the enumeration-to-exec gap (recreating info/attributes after hideInfoAttributes moved the original aside) gets that driver executed by the flagged operation (update-index --refresh in run()) before any guard can refuse; restoring config/attributes afterwards makes both the name snapshot and the restamped stamp match baseline.\n\nChain: 1. Survivor ensures an info/attributes file exists (even empty) so hide/restore engages, and baselines a harmless state. 2. During run()'s hostGit update-index --refresh, after driverOverrides enumeration and guardUnchanged() but while the git child starts, the survivor recreates commonDir/info/attributes with a filter binding and plants the named driver in common config (spin loop on the unguarded hide-to-exec/startup window). 3. Git applies the planted binding/driver during refresh and executes the driver as the host user; the driver writes a loose attacker object into the shared store (and/or replaces an unfingerprinted workspace script) and the survivor restores config/attributes. 4. restoreInfoAttributes restamps guardStampsBefore from the restored files and driver names match baseline, so guardResult passes and the refresh result is accepted; indexBaselineOk then proceeds and fingerprint capture baselines the attacker's loose object by metadata, leaving persistent store/script poisoning for later trusted spawns despite pristine checks passing.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: guardStampsBefore is a let binding reassigned in restoreInfoAttributes() from a post-exec configGuardStamp(cwd), and driverSnapshotOf JSON-encodes names only (filters/diffs/merges arrays) with no values, while hideInfoAttributes renames the original info/attributes aside leaving the path recreatable during exec.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "run() never fingerprints cmd[0] or a caller-supplied script outside the fingerprinted worktree/source/config/index roots, while fingerprinting the git binary in PATH dirs, so a detached survivor repla",
+        "body": "run() never fingerprints cmd[0] or a caller-supplied script outside the fingerprinted worktree/source/config/index roots, while fingerprinting the git binary in PATH dirs, so a detached survivor replacing the interpreter/script between handles gets code executed as the trusted pinned-code spawn with all pristine checks still passing.\n\nChain: 1. Detached survivor from handle 1 replaces the Bun/binary passed as cmd[0] (often process.execPath under a same-uid-writable ~/.bun/bin or toolcache) or a verdict script kept in the job workspace, via unlink/rename so the running host is unaffected. 2. Next run() passes verifyPristine, configSnapshot, pinnedGitEnv, indexDigest/stamp and tamperFingerprints: none stat or hash cmd[0]/script paths outside worktree/source, and the PATH-dir loop adds only join(dir,'git'). 3. spawn() execs the replacement as pinned code with trustedRunEnv. 4. Replacement keeps the worktree clean (or restores it) and emits a forged verdict; post-run verifyPristine/fingerprints pass because the executed file was never fingerprinted, so the forged result is returned as pristine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: tamper fingerprint capture covers worktreeFiles, sourceFiles, config/includes, index, loose/packed objects and join(dir,'git') for trusted PATH dirs, but interpreterDir/cmd[0] are never added to required fingerprints or hashed and spawn receives cmd verbatim.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "d6b8e18998fa3fc8ec3e8f3464d078fcdb54abc6",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Dead v4 OFS-varint strip decoding in indexDigest combined with metadata-only baselining of non-pinned loose objects lets a survivor swap a crafted v4 index during the trusted spawn so pinned-code git ",
+        "body": "Dead v4 OFS-varint strip decoding in indexDigest combined with metadata-only baselining of non-pinned loose objects lets a survivor swap a crafted v4 index during the trusted spawn so pinned-code git reads attacker content in the poll window, with the attacker blob persisting in the store.\n\nChain: 1. Before capture, survivor writes a valid attacker blob into the shared common-dir object store; enumFiles adds every loose object by lstat stamp only and only pinned oids are rehashed, so the blob is baselined without being checked against the pinned tree. 2. Pinned tree/index is arranged with v4 entries sharing a >=128-char retained prefix; indexDigest initialises strip=(firstByte&0x7f) and b=strip so while((b&0x80)!==0) never iterates, mis-reconstructing names for multi-byte strips and letting a forged v4 index present the same buggy digest parsing while real git resolves a different path/oid. 3. During trusted spawn survivor swaps the forged v4 index (pointing a file at the pre-planted attacker oid, with valid trailing checksum so git accepts it) for a sub-slice window between <=25ms index polls; pinned-code git (status/diff/ls-files run by verdict code) reads attacker blob content. 4. Any artifact pinned code writes outside fingerprinted roots on that read persists even though post-run index-stamp fingerprints discard the returned result, and the baselined attacker blob remains for later windows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: indexDigest sets strip=(buf[p]&0x7f) then b=strip before the continuation loop, and run() poll/post-run checks rely on that digest plus metadata fingerprints for loose objects with rehash only for pinned oids via fetchObjectToFile.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -200,7 +217,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.72"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -329,14 +346,14 @@
         }
       ]
     },
-    "synthesisAt": 1797523952658,
-    "signature": "2af5788fc22193bfddaf1a54370c5d8e5539a2aef472cbf14ac872913c6f2dff"
+    "synthesisAt": 1797524391059,
+    "signature": "c1ba48a4b9fb7a6960cc03a8ddb44a57081a481496bbe170e871200e804cb72e"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 6,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -351,7 +368,7 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 4,
+    "openMinors": 7,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -376,31 +393,35 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "5 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Ancestor plants above tempRoot are only denied, never deleted, by cleanPlantedAncestors, and a later host instance re-ba",
-      "src/ship/trex/runner-host.ts|security|hostGit's post-exec guard is nullified for the config stamp whenever $GIT_DIR/info/attributes exists: restoreInfoAttribu",
-      "src/ship/trex/runner-host.ts|security|indexDigest's version-4 OFS-varint strip decode is dead: strip is initialised to (firstByte & 0x7f) and b=strip, so whil",
-      "src/ship/trex/runner-host.ts|security|run() in src/ship/trex/runner-host.ts never fingerprints, hashes, or otherwise verifies cmd[0] or a caller-supplied scri",
+      "src/ship/trex/runner-host.ts|security|Ancestor-plant defence above tempRoot fails end-to-end: cleanPlantedAncestors un-denies non-hostOwned plants, the next h",
+      "src/ship/trex/runner-host.ts|security|Dead v4 OFS-varint strip decoding in indexDigest combined with metadata-only baselining of non-pinned loose objects lets",
+      "src/ship/trex/runner-host.ts|security|hostGit's post-exec guard is tautological for the config stamp whenever info/attributes exists, and driver snapshots com",
+      "src/ship/trex/runner-host.ts|security|run() never fingerprints cmd[0] or a caller-supplied script outside the fingerprinted worktree/source/config/index roots",
       "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediate",
-      "|correctness|src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path, if /etc/passwd parsing yields no home th",
-      "|correctness|src/ship/trex/runner-host.ts hostGit()/restoreInfoAttributes(): after spawnSync returns, restoreInfoAttributes() rebases",
-      "|correctness|src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead/incorrect - strip is masked with &0x7f and b is in",
-      "|correctness|src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths(): a baseline plant above tempRoot is tolerated whenever it"
+      "|correctness|src/ship/trex/runner-host.ts collectConfigIncludes(): for a ~user include.path only /etc/passwd is consulted and, when i",
+      "|correctness|src/ship/trex/runner-host.ts hostGit()/restoreHostGitInputs(): after spawnSync returns, guardStampsBefore is rebased to ",
+      "|correctness|src/ship/trex/runner-host.ts indexDigest(): v4 strip decoding is dead - strip is set to (firstByte & 0x7f) and b is init",
+      "|correctness|src/ship/trex/runner-host.ts plantedAncestor()/pinPlantPaths()/baselinePlants: a baseline plant above tempRoot is tolera",
+      "|correctness|src/ship/trex/runner-host.ts run(): tamper fingerprints cover the worktree, source leaves, shared config/includes, index"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|cleanPlantedAncestors: deletion walks every ancestor to the filesystem root rmSync-ing non-excluded ANCESTOR_PLANTS and ",
-      "src/ship/trex/runner-host.ts|correctness|collectConfigIncludes/run: a ~user include.path returns null/continues so run() never captures tamperFingerprints, alway",
-      "src/ship/trex/runner-host.ts|correctness|listTree decodes the pinned commit header region with strict UTF-8 handling for the whole object path in neighboring cod",
-      "src/ship/trex/runner-host.ts|security|Ancestor-plant trust is re-baselined per host instance: baselinePlants is snapshotted from listPlantedAncestorPaths at a",
-      "src/ship/trex/runner-host.ts|security|The trusted-spawn tamper fingerprints cover the worktree, source leaves, shared config/includes, index, loose/packed obj",
-      "src/ship/trex/runner-host.ts|security|hostGit's guardResult only discards the result after spawnSync returns, and the final guardUnchanged()/infoAttrDriverBin",
-      "src/ship/trex/runner-host.ts|security|hostGit's post-enumeration guards are defeated in combination by its own info/attributes hiding: hideInfoAttributes rena",
-      "src/ship/trex/runner-host.ts|security|run(): tamper fingerprint capture excludes gitlink (mode 160000) entries from workdirFiles/sourceFiles content checks an"
+      "src/ship/trex/runner-host.ts|correctness|cleanPlantedAncestors(): for a non-hostOwned plant deniedPlants.add(candCanon) is immediately undone by the following if",
+      "src/ship/trex/runner-host.ts|correctness|collectConfigIncludes(): for a ~user include.path, when /etc/passwd parsing yields no home the code falls back to resolv",
+      "src/ship/trex/runner-host.ts|correctness|hostGit()/restoreHostGitInputs(): after spawnSync returns, restore reassigns guardStampsBefore to a fresh configGuardSta",
+      "src/ship/trex/runner-host.ts|correctness|indexDigest() v4 strip decoding is dead/incorrect: strip is masked with &0x7f and b is initialised from the masked strip",
+      "src/ship/trex/runner-host.ts|security|cleanPlantedAncestors non-hostOwned branch adds to deniedPlants then immediately deletes it, baselinePlants re-baselines",
+      "src/ship/trex/runner-host.ts|security|collectConfigIncludes silently drops unresolvable ~user include (continue/target literal absent path) combined with conf",
+      "src/ship/trex/runner-host.ts|security|hostGit restamps guardStampsBefore post-exec, driverSnapshotOf compares names only, and run() baselines every loose obje",
+      "src/ship/trex/runner-host.ts|security|indexDigest v4 OFS-varint strip decode is dead (strip masked &0x7f, b=strip so while((b&0x80)!==0) never iterates) combi",
+      "src/ship/trex/runner-host.ts|security|plantedAncestor()/pinPlantPaths(): a baseline plant above tempRoot is tolerated whenever its first-acquire pin still mat",
+      "src/ship/trex/runner-host.ts|security|run() never fingerprints cmd[0] or caller script, while it fingerprints git in PATH dirs: combining survivor persistence",
+      "src/ship/trex/runner-host.ts|security|run() never fingerprints, hashes, or otherwise verifies cmd[0] or a caller-supplied script outside the fingerprinted wor"
     ]
   },
   "perLens": [
@@ -413,7 +434,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -441,7 +462,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-dfdd590a874a",
+    "runId": "ci-swcstudiospace/ultrathink-539-d6b8e18998fa",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
