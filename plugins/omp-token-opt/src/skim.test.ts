@@ -11,6 +11,7 @@ import {
 	readSkimSpan as rawReadSkimSpan,
 	rememberSkim as rawRememberSkim,
 	scriptTextCache,
+	setSkimWorkspaceRoot,
 	skimArchiveSize,
 	skimHashOf,
 	skimSource,
@@ -142,6 +143,27 @@ describe("skimSource", () => {
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, "35:x")).toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBe("export const a = 1;");
 		clearSkimArchive();
+	});
+
+	test("relative paths resolve against the host workspace root, so a workspace mutation stales the pin (F-2)", () => {
+		clearSkimArchive();
+		const ws = mkdtempSync(join(tmpdir(), "token-opt-skim-ws-"));
+		try {
+			mkdirSync(join(ws, "src"), { recursive: true });
+			const wsFile = join(ws, "src", "victim.ts");
+			const body = "export const v = 1;\nbody\n";
+			writeFileSync(wsFile, body);
+			setSkimWorkspaceRoot(ws);
+			rawRememberSkim("src/victim.ts", body);
+			expect(canonicalSkimPath("src/victim.ts")).toBe(canonicalSkimPath(wsFile));
+			expect(rawReadSkimSpan("src/victim.ts", 1, 1)).toBe("export const v = 1;");
+			writeFileSync(wsFile, "export const changed = 2;\nbody\n");
+			expect(rawReadSkimSpan("src/victim.ts", 1, 1)).toBeNull();
+		} finally {
+			rmSync(ws, { recursive: true, force: true });
+			setSkimWorkspaceRoot(process.cwd());
+			clearSkimArchive();
+		}
 	});
 
 	test("alias spellings share one entry and alias mentions evict it (F-7)", () => {

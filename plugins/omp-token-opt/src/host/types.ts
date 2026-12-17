@@ -38,6 +38,8 @@ export type NotifyLevel = "info" | "warning" | "error";
 /** A session began or became active again. `sessionId` is absent when the host has none to offer. */
 export interface SessionStartEvent {
 	sessionId?: string;
+	/** Host workspace root for this session; absent means the process directory. */
+	cwd?: string;
 }
 
 export interface ToolCallEvent {
@@ -54,6 +56,8 @@ export interface ToolInputRewrite {
 
 export interface ToolResultEvent {
 	toolName?: string;
+	/** Working directory of the call that produced this result; absent means the process directory. */
+	cwd?: string;
 	isError?: boolean;
 	input?: { command?: unknown; path?: unknown };
 	/** The text blocks of the result, in order. Empty when the result has none. Non-text parts stay with the host. */

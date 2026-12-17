@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import {
@@ -40,7 +40,9 @@ import {
 	skimSource,
 	canonicalSkimPath,
 	cachedCanonicalSkimPath,
+	setSkimWorkspaceRoot,
 	skimContentHashOf,
+	skimWorkspaceRoot,
 } from "./skim.ts";
 import { runGraphify } from "./graph.ts";
 import type {
@@ -109,6 +111,7 @@ function hasFlagOffControl(text: string): boolean {
 	if (hasMixedStrongDirection(text)) return true;
 	let prevCp = -1;
 	let prev2Cp = -1;
+	let prevSigCp = -1;
 	for (let i = 0; i < text.length; ) {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
@@ -124,7 +127,8 @@ function hasFlagOffControl(text: string): boolean {
 				isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prev2Cp));
 			if (!keycapOk) return true;
 		} else if (cp >= 0x1f3fb && cp <= 0x1f3ff) {
-			const skinBase = prevCp === 0xfe0f ? prev2Cp : prevCp;
+			// Significant predecessor (F-4): skip an intervening emitted mark/selector/ZWJ (prevCp) to the emoji base (prevSigCp), matching normalizeCheckedOutput; prev2Cp only covers the FE0F case.
+			const skinBase = prevSigCp;
 			if (
 				skinBase < 0 ||
 				(skinBase >= 0x1f3fb && skinBase <= 0x1f3ff) ||
@@ -173,6 +177,15 @@ function hasFlagOffControl(text: string): boolean {
 		}
 		prev2Cp = prevCp;
 		prevCp = cp;
+		if (
+			!(
+				cp === 0x200d ||
+				(cp >= 0xfe00 && cp <= 0xfe0f) ||
+				(cp >= 0xe0100 && cp <= 0xe01ef) ||
+				(MARK_ONLY_RE !== null && MARK_ONLY_RE.test(String.fromCodePoint(cp)))
+			)
+		)
+			prevSigCp = cp;
 		i += len;
 	}
 	return false;
@@ -555,9 +568,12 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 	};
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
-function evictSkimForInput(input: unknown, toolName?: string, isError = false): void {
+function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
 	if (skimArchiveSize() === 0) return;
+	// F-2: relative script/mention tokens resolve against the host workspace for this call (event cwd, else the last host root set), never the plugin process cwd alone.
+	if (typeof cwd === "string" && cwd.length > 0) setSkimWorkspaceRoot(cwd);
+	const baseRoot = resolve(typeof cwd === "string" && cwd.length > 0 ? cwd : skimWorkspaceRoot());
 	const strs: string[] = [];
 	let overflow = false;
 	const walk = (v: unknown, d: number): void => {
@@ -571,7 +587,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 	// F-4: never wipe every stat-less entry on an unrelated call. Stat-less entries are served only under an exact expectedHash pin while unresolved, and skimSource archives the omitted body as the sole recovery path, so an unconditional forgetStatLessSkim here (for every tool result, and again for bash/on overflow/after any script run below) destroyed pinned lines for paths never mentioned. Only mentioned/archived paths (below) and paths named by a script that actually ran are evicted.
 	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
 	if (overflow) forgetStatLessSkim();
-	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s)) forgetSkim(s);
+	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
 	if (toolName === "bash" && skimArchiveSize() > 0) {
@@ -593,13 +609,18 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 			const b = t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1);
 			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b : "";
 		};
-		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs"]);
+		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs", ".", "source"]);
 		outer: for (const s of strs) {
 			const tokRe = /[^\s"'`;<>()[\]{}|&]+/g;
 			let tokMatch: RegExpExecArray | null;
 			let segPrev: string | null = null;
 			let segLastNonFlag: string | null = null;
 			let prevTokEnd = -1;
+			// F-1/F-2: per-segment working directory (host root, moved by `cd` segments, restored at subshell close) that script tokens resolve against.
+			let segCwd = baseRoot;
+			const cwdStack: string[] = [];
+			let pendingCd = false;
+			let expectModule = false;
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
@@ -610,7 +631,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				// interpreter (flags may intervene), a command prefix, or an env assignment.
 				// A read-only mention (grep foo.py, ls *.sh) must not evict anything.
 				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
-				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) { segPrev = null; segLastNonFlag = null; }
+				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) { segPrev = null; segLastNonFlag = null; pendingCd = false; expectModule = false; if (gap.includes("(")) cwdStack.push(segCwd); if (gap.includes(")")) segCwd = cwdStack.pop() ?? baseRoot; }
 				const prevBase = segPrev !== null ? segPrev.slice(Math.max(segPrev.lastIndexOf("/"), segPrev.lastIndexOf("\\")) + 1) : "";
 				const ranScript =
 					segPrev === null ||
@@ -618,16 +639,44 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 					(segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev)) ||
 					interpBase(segPrev ?? "") !== "" ||
 					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
+				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
+				const wasCmdPos = segPrev === null || cmdPrefix.has(prevBase) || (segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev));
+				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
+				const isCdTarget = pendingCd && !tok.startsWith("-");
+				const isModuleTarget = expectModule && !tok.startsWith("-");
+				let scriptTok = tok;
+				let moduleUnresolved = false;
+				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && tok.startsWith("-m") && tok.length > 2 && !tok.startsWith("--") ? tok.slice(2) : null;
+				if (isCdTarget) { segCwd = resolve(segCwd, tok); pendingCd = false; }
+				else if (tok === "cd" && wasCmdPos) pendingCd = true;
+				if (!isCdTarget && inInterpCtx && tok === "-m") expectModule = true;
+				if (isModuleTarget || inlineModule !== null) {
+					const mod = isModuleTarget ? tok : (inlineModule as string);
+					const rel = mod.replace(/\./g, "/");
+					const hit = [`${rel}.py`, `${rel}/__main__.py`, `${rel}/__init__.py`, rel].find((c) => existsSync(resolve(segCwd, c)));
+					if (hit !== undefined) scriptTok = hit; else moduleUnresolved = true;
+					if (isModuleTarget) expectModule = false;
+				}
 				segPrev = tok;
 				if (!tok.startsWith("-")) segLastNonFlag = tok;
 				prevTokEnd = tokMatch.index + tok.length;
-				if (!ranScript) continue;
-				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
+				// F-1: candidates are listed-extension scripts, extensionless/PATH scripts (./mutate, sub/mutate, an interpreter's extensionless argument, a bare command existing in segCwd) and python -m modules; an unresolvable module fails closed for stat-less entries instead of skipping inspection.
+				if (isCdTarget) continue;
+				if (moduleUnresolved) { forgetStatLessSkim(); continue; }
+				if (!ranScript && !isModuleTarget && inlineModule === null) continue;
+				if (!isModuleTarget && inlineModule === null) {
+					if (tok.startsWith("-")) continue;
+					const extOk = /\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(scriptTok);
+					const slashOk = scriptTok.includes("/") || scriptTok.includes("\\");
+					if (!extOk && !slashOk && !inInterpCtx && prevBase !== "." && prevBase !== "source") {
+						if (!wasCmdPos || !existsSync(resolve(segCwd, scriptTok))) continue;
+					}
+				}
 				// F-4: an over-long script token is judged only after canonicalization/existsSync below; a nonexistent long token must not wipe the archive.
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
-				const canonTok = cachedCanonicalSkimPath(tok);
+				const canonTok = cachedCanonicalSkimPath(scriptTok, segCwd);
 				if (seenScriptToks.has(canonTok)) continue;
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
@@ -635,7 +684,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				if (!existsSync(canonTok)) continue;
 				// F-3: a script that ran may build the target path dynamically (concatenation/join/env indirection), so literal mention eviction cannot rule out any stat-less entry; evict them all (stat-pinned entries revalidate at span time).
 				forgetStatLessSkim();
-				if (tok.length > 1024) { forgetSkim(canonTok); continue; }
+				if (scriptTok.length > 1024) { forgetSkim(canonTok); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -660,7 +709,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
-							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText);
+							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText, segCwd);
 							rememberScriptMentions(canonTok, scriptFp, scriptText, mentions);
 							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
 							// F-4: a script that ran evicts only the paths its mention sets name (above); stat-less entries for unmentioned paths survive, since readSkimSpan serves them only under an exact expectedHash pin while the path stays unresolved.
@@ -2969,6 +3018,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					typeof params.expectedHash === "string" && params.expectedHash.length > 0
 						? params.expectedHash
 						: undefined;
+				const spanCwd = (params as { cwd?: unknown }).cwd;
+				if (typeof spanCwd === "string" && spanCwd.length > 0) setSkimWorkspaceRoot(spanCwd);
 				const text = readSkimSpan(path, start, end, expectedHash);
 				if (text === null) {
 					return {
@@ -3255,6 +3306,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (event.toolName !== "bash") return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
+				setSkimWorkspaceRoot(callCwd(event));
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
 				return { input: { ...event.input, command: rewritten } };
@@ -3266,6 +3318,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 
 	host.on("toolResult", (event) => {
 		try {
+			if (typeof event.cwd === "string" && event.cwd.length > 0) setSkimWorkspaceRoot(event.cwd);
 			if (event.toolName === "bash") void refreshRtkDelta();
 			// F-2: any non-read tool result (incl. errors, tools with other/no path fields, bash via scripts/indirection) may have mutated archived files, so evict the whole archive fail-closed; skim entries also re-check on-disk stat at span time.
 			if (
@@ -3274,7 +3327,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				(event.toolName ?? "") !== "read_span" &&
 				!READONLY_SKIM_TOOLS.has(event.toolName ?? "")
 			) {
-				evictSkimForInput(event.input, event.toolName ?? undefined);
+				evictSkimForInput(event.input, event.toolName ?? undefined, false, event.cwd);
 				// No blanket eviction (F-6): read-only intervening results (grep/glob/bash
 				// listings) and failed calls must not destroy the archive a later
 				// read_span depends on; only path-specific evictions for mutating
@@ -3283,7 +3336,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (event.isError) {
 				// A mutating tool may have partially written before erroring (F-4): evict its path (and bash-mentioned paths) even on error.
 				if (!READONLY_SKIM_TOOLS.has(event.toolName ?? "") && (event.toolName ?? "") !== "read_span") {
-					evictSkimForInput(event.input, event.toolName ?? undefined, true);
+					evictSkimForInput(event.input, event.toolName ?? undefined, true, event.cwd);
 				}
 				// No replacement may be returned (or booked) when the host cannot apply one (F-6).
 				if (!caps.rewriteToolResult) return undefined;
@@ -3938,6 +3991,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		host.on("agentStart", (event) => {
 			try {
 				const { cwd, systemPrompt } = event;
+				if (cwd) setSkimWorkspaceRoot(cwd);
 				if (!cwd || !systemPrompt) return undefined;
 				if (systemPrompt.some((part) => typeof part === "string" && part.includes(GRAPH_POINTER)))
 					return undefined;

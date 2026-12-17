@@ -40,13 +40,32 @@ const skimTokenCanonCache = new Map<string, string>();
 /** Cross-call script-inspection cache (F-3/F-4): canonical script path -> stat fingerprint + inspected text. Lives here so clearSkimArchive/forgetSkim can invalidate it with the archive it serves; a stale entry must never re-apply old mention sets to a newly archived body. */
 export const scriptTextCache = new Map<string, { fp: string; text: string; canonical: Set<string>; basenames: Set<string>; overflow: boolean }>();
 
-export function cachedCanonicalSkimPath(token: string): string {
-	const hit = skimTokenCanonCache.get(token);
+/** Host workspace root relative skim paths resolve against (F-2); unset means the plugin process cwd, which is only correct when the host shares it. */
+let skimBaseDir: string | undefined;
+export function skimWorkspaceRoot(): string {
+	return skimBaseDir ?? process.cwd();
+}
+/** Set the host workspace root (F-2): the archive key, stat pin, content pin and script-token eviction must resolve relative paths against the directory the host read/mutated in, never a coincidental decoy at the plugin cwd. Changing it clears the token cache so stale cwd-relative resolutions cannot survive. */
+export function setSkimWorkspaceRoot(root: string | undefined): void {
+	if (typeof root !== "string" || root.length === 0) return;
+	const r = resolve(root);
+	if (r === skimBaseDir) return;
+	skimBaseDir = r;
+	skimTokenCanonCache.clear();
+}
+function skimResolveBase(baseDir?: string): string {
+	return typeof baseDir === "string" && baseDir.length > 0 ? resolve(baseDir) : skimWorkspaceRoot();
+}
+export function cachedCanonicalSkimPath(token: string, baseDir?: string): string {
+	const base = skimResolveBase(baseDir);
+	const resolved = resolve(base, token);
+	const cacheKey = `${base}\0${token}`;
+	const hit = skimTokenCanonCache.get(cacheKey);
 	// F-7: a cached canonical path is stale after an external symlink retarget, so re-resolve whenever the token currently exists on disk. For a token that does not resolve, the cache is only valid when it is the plain resolved spelling: a cached realpath target from when the token existed must not survive deletion + parent-symlink retarget, or lookups canonicalize to the old target instead of the fresh canonicalSkimPath result.
-	if (hit !== undefined && !existsSync(resolve(token)) && hit === resolve(token)) return hit;
-	const c = canonicalSkimPath(token);
-	if (skimTokenCanonCache.size >= 1024 && !skimTokenCanonCache.has(token)) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
-	skimTokenCanonCache.set(token, c);
+	if (hit !== undefined && !existsSync(resolved) && hit === resolved) return hit;
+	const c = canonicalSkimPath(token, base);
+	if (skimTokenCanonCache.size >= 1024 && !skimTokenCanonCache.has(cacheKey)) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
+	skimTokenCanonCache.set(cacheKey, c);
 	return c;
 }
 
@@ -60,8 +79,8 @@ function skimHash(body: string): string {
 }
 
 /** Canonical archive key (F-7): realpath when the path resolves (symlinks collapsed), else the resolved absolute path, so `./src/x.ts`, `src/x.ts` and absolute spellings share one entry. */
-export function canonicalSkimPath(path: string): string {
-	const resolved = resolve(path);
+export function canonicalSkimPath(path: string, baseDir?: string): string {
+	const resolved = resolve(skimResolveBase(baseDir), path);
 	try {
 		return realpathSync(resolved);
 	} catch {
@@ -116,8 +135,8 @@ export function skimArchiveSize(): number {
 }
 
 /** True when `path` canonicalizes (via the bounded token cache, no fresh realpath per call) to an archived key (F-10). */
-export function isSkimArchived(path: string): boolean {
-	return skimArchive.has(cachedCanonicalSkimPath(path));
+export function isSkimArchived(path: string, baseDir?: string): boolean {
+	return skimArchive.has(cachedCanonicalSkimPath(path, baseDir));
 }
 
 /** Keep the original body for a path that was actually shortened. Oldest path drops at 8. */
@@ -215,7 +234,7 @@ export function forgetSkimArchiveEntry(path: string): void {
 }
 
 /** Evict archived paths mentioned in `text` (F-2/F-7, e.g. a bash command that may have rewritten them): matches the canonical key as a substring and any whitespace/quote-delimited token that canonicalizes to it, so `./src/x.ts`, absolute and symlink spellings all hit. */
-export function forgetSkimMentioned(text: string): void {
+export function forgetSkimMentioned(text: string, baseDir?: string): void {
 	if (typeof text !== "string" || skimArchive.size === 0) return;
 	// F-6: bound the scan and canonicalize each plausible path token at most
 	// once (a set lookup per archive key), instead of a resolve+realpath per
@@ -235,7 +254,7 @@ export function forgetSkimMentioned(text: string): void {
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seenTokens.has(t)) continue;
 		seenTokens.add(t);
-		canonical.add(cachedCanonicalSkimPath(t));
+		canonical.add(cachedCanonicalSkimPath(t, baseDir));
 		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
 	const removed = new Set<string>();
@@ -278,7 +297,7 @@ export function rememberScriptMentions(canon: string, fp: string, text: string, 
 }
 
 /** Archive-independent mention sets (F-2): canonical path tokens + basenames of a text, computed once so a cached script scan can be re-applied to later archive entries by set lookup instead of rescanning the script text on every bash call. Bounds mirror forgetSkimMentioned. */
-export function skimMentionSets(text: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } {
+export function skimMentionSets(text: string, baseDir?: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } {
 	const canonical = new Set<string>();
 	const basenames = new Set<string>();
 	let overflow = false;
@@ -293,7 +312,7 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 		if (!t.includes("/") && !t.includes("\\") && !t.includes(".")) continue;
 		if (seen.has(t)) continue;
 		seen.add(t);
-		const c = cachedCanonicalSkimPath(t);
+		const c = cachedCanonicalSkimPath(t, baseDir);
 		canonical.add(c);
 		basenames.add(c.slice(c.lastIndexOf("/") + 1));
 		basenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));

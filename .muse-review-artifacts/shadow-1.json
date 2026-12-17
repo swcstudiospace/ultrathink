@@ -1,10 +1,10 @@
 {
-  "briefHash": "18814a269b96162d468fd7573f130e89fe1fec7675e001cc9b574f47ecd094f3",
+  "briefHash": "2d89b549189b45ae2e7c5ad1dfb7228808de8ffa1b50a31e0c1e248407a0070f",
   "verdict": {
-    "briefHash": "18814a269b96162d468fd7573f130e89fe1fec7675e001cc9b574f47ecd094f3",
+    "briefHash": "2d89b549189b45ae2e7c5ad1dfb7228808de8ffa1b50a31e0c1e248407a0070f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+    "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
     "round": 1,
     "score": {
       "score": 1,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+        "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/skim.ts rememberSkim returns without archiving when skimStat(path) is null, while skimSource still emits a skimmed hash pin and core.ts passes the host read path verbatim; fo",
-        "body": "plugins/omp-token-opt/src/skim.ts rememberSkim returns without archiving when skimStat(path) is null, while skimSource still emits a skimmed hash pin and core.ts passes the host read path verbatim; for a host-resolved relative/virtual path the plugin process cannot stat via resolve() against its cwd, read_span then fails with path not in skim archive despite the emitted pin.",
+        "title": "plugins/omp-token-opt/src/skim.ts canonicalSkimPath()/skimStat() resolve the agent-supplied path with resolve() against the plugin process cwd, and plugins/omp-token-opt/src/core.ts rememberSkim/readS",
+        "body": "plugins/omp-token-opt/src/skim.ts canonicalSkimPath()/skimStat() resolve the agent-supplied path with resolve() against the plugin process cwd, and plugins/omp-token-opt/src/core.ts rememberSkim/readSkimSpan pass the host path verbatim; when the host workspace differs from that cwd (the stat-less case rememberSkim explicitly handles), the entry pins to a same-named file at the plugin cwd, so an identical decoy there validates the archived body after the workspace file was mutated.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+        "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput canonicalizes script tokens via cachedCanonicalSkimPath/existsSync against the plugin cwd and only inspects extension-listed tokens in command posit",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput canonicalizes script tokens via cachedCanonicalSkimPath/existsSync against the plugin cwd and only inspects extension-listed tokens in command position, ignoring bash cd segments; invocations such as cd sub && python3 mutate.py, python3 -m <module>, or an extensionless/PATH script skip script inspection and mention eviction for the mutated target.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput() only inspects extension-listed script tokens canonicalized against the plugin cwd and ignores cd segments, python3 -m <module>, and extensionless/",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput() only inspects extension-listed script tokens canonicalized against the plugin cwd and ignores cd segments, python3 -m <module>, and extensionless/PATH scripts (extension regex skip, existsSync(canonTok) continue, no cd tracking or forgetStatLessSkim()); cd sub && python3 mutate.py, python3 -m mutate, or ./mutate therefore leave stat-less skim entries servable under their hash pin after the script mutates the target.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+        "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty file while plugins/omp-token-opt/bench/.gitignore in the same diff lists normalize-ab-results.json as a generated outp",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty file while plugins/omp-token-opt/bench/.gitignore in the same diff lists normalize-ab-results.json as a generated output not to be committed and bench/normalize-ab.ts writes only to stdout or --out; the tracked empty placeholder defeats the ignore rule and carries no gate evidence.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty (invalid JSON) file while plugins/omp-token-opt/bench/.gitignore in the same diff lists normalize-ab-results.json as a",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty (invalid JSON) file while plugins/omp-token-opt/bench/.gitignore in the same diff lists normalize-ab-results.json as a generated output not to be committed and bench/normalize-ab.ts writes only to stdout/--out; the tracked placeholder defeats the ignore rule and provides no gate evidence.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+        "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "Wrong-file skim pin chained with cwd-relative eviction evasion: rememberSkim/readSkimSpan canonicalize the agent-supplied path with resolve() against the plugin process cwd and pin the archive entry t",
-        "body": "Wrong-file skim pin chained with cwd-relative eviction evasion: rememberSkim/readSkimSpan canonicalize the agent-supplied path with resolve() against the plugin process cwd and pin the archive entry to that file's stat/content hash, while evictSkimForInput also resolves script tokens against the plugin cwd ignoring bash cd segments. When cwd differs from the host workspace, the pin and the eviction both judge a different file/script than the one the agent read/mutated, so a mutated workspace file can still be served its pre-mutation PASS body.\n\nChain: 1) Agent reads relative src/target.ts; host returns workspace /ws/src/target.ts PASS body, but rememberSkim stats/canonicalizes against plugin cwd /other where attacker planted an identical PASS src/target.ts, archiving the host body under the /other key with the /other file's stat pin. 2) Attacker bash runs `cd /ws && python3 mutate.py` (or an extensionless/module/dynamic-path script): evictSkimForInput canonicalizes mutate.py against /other (nonexistent or a no-mention script), existsSync/inspection is skipped, and forgetSkimMentioned finds no literal canonical key for /ws/src/target.ts in the command. 3) The script rewrites only /ws/src/target.ts to FAIL lines; nothing changes at /other/src/target.ts and no eviction fires. 4) read_span for src/target.ts with the marker expectedHash canonicalizes to /other/src/target.ts, stat and fd content pin pass against the identical unchanged PASS file, and the archived PASS span is served as the current workspace version. 5) The model acts on stale PASS declarations and never sees the FAIL mutation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts canonicalSkimPath/resolve + rememberSkim skimStat pin and readSkimSpan fd content-pin against that key, combined with core.ts evictSkimForInput cachedCanonicalSkimPath/existsSync script resolution ignoring cd segments; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Wrong-file skim pin chained with cwd-relative eviction evasion lets a mutated workspace file still be served its pre-mutation PASS body. canonicalSkimPath resolve()s the agent-supplied path against th",
+        "body": "Wrong-file skim pin chained with cwd-relative eviction evasion lets a mutated workspace file still be served its pre-mutation PASS body. canonicalSkimPath resolve()s the agent-supplied path against the plugin-process cwd, not the host workspace, and evictSkimForInput canonicalizes script/mention tokens the same way, so pin, eviction and the actual mutated file can all disagree.\n\nChain: 1) Agent reads relative src/target.ts; host returns the workspace copy, but rememberSkim stats/canonicalizes against the plugin cwd: either the entry is stat-less (unresolved in plugin cwd, served later only under its expectedHash pin while still unresolved there) or, if an identical PASS file exists at <plugin-cwd>/src/target.ts, stat/content-pinned to that decoy. 2) Attacker mutates only the workspace file via a form evictSkimForInput does not inspect: `cd /ws && python3 mutate.py` (script canonicalized against plugin cwd, existsSync fails, inspection and forgetStatLessSkim skipped), `python3 -m <module>`, an extensionless/PATH script, or dynamic path construction (os.path.join/chr/concatenation) whose tokens never match the canonical key or basename in forgetSkimMentioned/skimMentionSets. 3) No eviction fires and the decoy/stat-less entry is unchanged. 4) read_span with the skim marker expectedHash canonicalizes to the same plugin-cwd key: stat-less entries serve while unresolved under the pin, decoy-pinned entries pass stat+fd content pin against the unchanged PASS decoy. 5) The archived pre-mutation PASS span is served as current; the model never sees the FAIL mutation in the real workspace file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts canonicalSkimPath/resolve + rememberSkim skimStat pin + readSkimSpan stat-less/pinned serving, combined with core.ts evictSkimForInput cachedCanonicalSkimPath/existsSync script resolution ignoring cd segments and extension-listed command-position tokens only; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "991cee293777f240164472965ed2eacefaa2d2d6",
+        "headSha": "35a000c618bb4c490fb51cbf328ec42d26925d68",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization: attacker content with stray PDIs/lone surrogates and planted trailing-PDI/leading-opener run",
-        "body": "Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization: attacker content with stray PDIs/lone surrogates and planted trailing-PDI/leading-opener runs distorts balanceInfo retained accounting so the genuine recut marker can fall outside markedSplitOmittedRange (or a tuned forged marker is selected instead), genuineMarkedOmittedFor/genuineMarkerIndexFor return -1 or the forged index, callers compose the prior from checked.priorOmitted alone, and finalize/bump neutralizes the genuine marker and appends a prior-only claim understating omission by the shrink/recut increment.\n\nChain: 1) Repeated identical under-cap error/read_span emissions book spend on every repeat (bookTelescoped), tightening capNow() tiers so the eventual recut increment grows. 2) An oversize result with PASS head, FAIL middle, PASS tail is pre-capped/normalized so priorOmitted>0, and its retained head carries a forged LF marker plus crafted isolate/lone-surrogate runs. 3) At the tightened cap the recut/shrink marker is generated, but verification via markerSplitPlausible/markedSplitRangeAccepts either rejects the genuine marker (crafted runs push its claim outside the recomputed range) or range-matches both markers and selectGenuineSplitMarker/repairGraphemeBoundaries trusts the forged split and neutralizes the genuine one. 4) genuineMarkedOmittedFor returns -1 (or forged-split length) so error/main/skim callers fall back to checked.priorOmitted without the recut increment (errTotalPrior/retryTotalPrior additive fallbacks preserve only the prior). 5) finalizeAlreadyNormalized/finalizeChecked bumpMarkerByPrior hits a provenance miss, neutralizes every existing marker including the genuine recut marker, and appends a prior-only omitted claim; the text fits the tightened cap after recut so no further correction runs. 6) The emitted marker understates true omission by the recut increment, so the model treats PASS head plus PASS tail as nearly complete and misses the FAIL middle.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts markedSplitRangeAccepts segment retained-range verification and genuineMarkedOmittedFor/genuineMarkerIndexFor fail-closed/forged-selection paths combined with bumpMarkerByPrior provenance-miss neutralize-all plus prior-only append in finalizeAlreadyNormalized/finalizeChecked, amplified by repeat bookTelescoped spend; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization understates true omission, hiding an omitted FAIL middle behind PASS head/tail. Stray PDIs/lo",
+        "body": "Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization understates true omission, hiding an omitted FAIL middle behind PASS head/tail. Stray PDIs/lone surrogates and planted marker-shaped runs distort balanceInfo retained accounting so the genuine recut marker falls outside markedSplitOmittedRange or a tuned forged marker is selected instead, provenance collapses to -1, and bumpMarkerByPrior emits a prior-only claim.\n\nChain: 1) Repeated identical under-cap error/read_span emissions book spend on every repeat via bookTelescoped (no span/result dedupe cache), tightening capNow() tiers so the later recut increment grows. 2) An oversize PASS-head/FAIL-middle/PASS-tail result is pre-capped so priorOmitted>0, with a forged LF omitted-marker plus crafted stray-PDI/lone-surrogate/isolate runs in the retained head. 3) At the tightened cap the recut marker is generated, but markerSplitPlausible/markedSplitRangeAccepts (segmentRetainedRange over balanceInfo accounting) either rejects the genuine marker or range-matches both markers and selectGenuineSplitMarker/repairGraphemeBoundaries trusts the forged split. 4) genuineMarkedOmittedFor/genuineMarkerIndexFor return -1 or the forged index, so error/main/skim callers compose the prior from checked.priorOmitted alone without the shrink/recut increment. 5) finalizeChecked/finalizeAlreadyNormalized call bumpMarkerByPrior, hit a provenance miss, neutralize every existing marker including the genuine recut marker, and append a prior-only omitted claim; the recut text fits the tightened cap so no further correction runs. 6) The emitted marker understates omission by the recut increment, so PASS head plus PASS tail reads as nearly complete and the FAIL middle is missed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts markedSplitRangeAccepts/markerSplitPlausible segment retained-range verification and genuineMarkedOmittedFor/genuineMarkerIndexFor fail-closed/forged-selection paths, combined with bumpMarkerByPrior provenance-miss neutralize-all plus prior-only append in finalizeAlreadyNormalized/finalizeChecked, amplified by repeat bookTelescoped spend; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -124,7 +124,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.65"
+        "detail": "score 2 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -253,8 +253,8 @@
         }
       ]
     },
-    "synthesisAt": 1797480462431,
-    "signature": "d8c1523926028dfbe8776c20283436b3012e5b9177425b8c1fa68f162aa32233"
+    "synthesisAt": 1797480874016,
+    "signature": "19afb96d4f4b4d60d32360189be03486f996d555510943127115b3b348397e91"
   },
   "panelScore": {
     "score": 1,
@@ -271,10 +271,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 6,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -300,23 +300,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization: attacker con",
-      "plugins/omp-token-opt/src/skim.ts|security|Wrong-file skim pin chained with cwd-relative eviction evasion: rememberSkim/readSkimSpan canonicalize the agent-supplie",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty file while plugins/omp-token-opt/bench",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput canonicalizes script tokens via cachedCanonicalSkimPath/existsSync a",
-      "|correctness|plugins/omp-token-opt/src/skim.ts rememberSkim returns without archiving when skimStat(path) is null, while skimSource s"
+      "plugins/omp-token-opt/src/core.ts|security|Forged-marker provenance destruction chained with range-verification failure and prior-only neutralization understates t",
+      "plugins/omp-token-opt/src/skim.ts|security|Wrong-file skim pin chained with cwd-relative eviction evasion lets a mutated workspace file still be served its pre-mut",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty (invalid JSON) file while plugins/omp-",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput() only inspects extension-listed script tokens canonicalized against",
+      "|correctness|plugins/omp-token-opt/src/skim.ts canonicalSkimPath()/skimStat() resolve the agent-supplied path with resolve() against "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|normalize-ab-results.json is added as a tracked empty (invalid JSON) file while bench/.gitignore in the same diff lists ",
-      "plugins/omp-token-opt/src/core.ts|security|Long escape at the shrink cut makes the genuine marker implausible, collapsing provenance to -1 and then to a stripped-u",
-      "plugins/omp-token-opt/src/skim.ts|correctness|rememberSkim returns early when skimStat(path) is null, without archiving. Core calls rememberSkim with the agent-suppli",
-      "plugins/omp-token-opt/src/skim.ts|security|Relative-path skim pin validates a decoy file at the plugin process cwd, chained with cd/dynamic-path eviction bypass: c"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|normalize-ab-results.json is added as a tracked empty file (invalid JSON, no gate evidence) while bench/.gitignore in th",
+      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput only inspects tokens matching /\\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/ after an interpreter/co",
+      "plugins/omp-token-opt/src/core.ts|security|Escape-payload recombination across fragment-local cuts chained with skim/read_span fragment serving: balanceInfo/headTa",
+      "plugins/omp-token-opt/src/core.ts|security|Forged-marker provenance destruction chained with retained-range ambiguity and prior-only neutralization, amplified by r",
+      "plugins/omp-token-opt/src/normalize.test.ts|correctness|The test expects a skin-tone modifier after an emitted combining mark to be preserved (normalizeOutput of emoji+U+0301+U",
+      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim archival chained with cd/dynamic-path eviction bypass and expectedHash pin: rememberSkim archives a host-",
+      "plugins/omp-token-opt/src/skim.ts|security|Wrong-file skim pin chained with cwd-relative eviction evasion and inline/module script execution: rememberSkim/readSkim",
+      "plugins/omp-token-opt/src/skim.ts|security|canonicalSkimPath resolves agent/host-supplied paths with resolve() against the plugin process cwd and skimStat pins the"
     ]
   },
   "perLens": [
@@ -357,7 +361,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-991cee293777",
+    "runId": "ci-swcstudiospace/ultrathink-530-35a000c618bb",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

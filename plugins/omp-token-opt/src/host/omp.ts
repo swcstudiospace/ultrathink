@@ -31,6 +31,7 @@ interface TextBlock {
 
 interface ToolResultLike {
 	toolName?: string;
+	cwd?: unknown;
 	isError?: boolean;
 	input?: { command?: unknown; path?: unknown };
 	content?: TextBlock[];
@@ -180,8 +181,14 @@ export function ompCoreDeps(): CoreDeps {
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
-			const listener = (event: unknown, ctx: unknown) =>
-				handler({ sessionId: sessionIdFrom(event, ctx) });
+			const listener = (event: unknown, ctx: unknown) => {
+				const evCwd = event && typeof event === "object" && "cwd" in event ? (event as { cwd?: unknown }).cwd : undefined;
+				const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
+				handler({
+					sessionId: sessionIdFrom(event, ctx),
+					cwd: typeof evCwd === "string" ? evCwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
+				});
+			};
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
 		},
@@ -205,6 +212,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 				try {
 					const translated: ToolResultEvent = {
 						toolName: event.toolName,
+						cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 						isError: event.isError,
 						input: event.input,
 						// Error texts must reach the core too (F-8): dropping them left
