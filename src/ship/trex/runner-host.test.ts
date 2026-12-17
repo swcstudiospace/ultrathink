@@ -648,7 +648,11 @@ describe("round-3 hardening regressions (F1-F7)", () => {
 			git(repo, ["add", "."]);
 			git(repo, ["commit", "--quiet", "-m", "filter-tree"]);
 			const sandbox = host();
-			expect(() => sandbox.acquire(repo, { now: 0 })).toThrow("filter");
+			let caught: unknown;
+			try { sandbox.acquire(repo, { now: 0 }); } catch (e) { caught = e; }
+			expect(caught).toBeInstanceOf(SandboxError);
+			expect((caught as SandboxError).kind).toBe("filter");
+			expect(String(caught)).toContain("filter");
 			expect(existsSync(marker)).toBe(false);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });

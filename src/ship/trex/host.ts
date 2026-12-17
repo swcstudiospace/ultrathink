@@ -43,6 +43,7 @@ export type SandboxErrorKind =
 	| "bad-command"
 	| "bad-limits"
 	| "bad-clock"
+	| "filter"
 	| "transport";
 
 export class SandboxError extends Error {

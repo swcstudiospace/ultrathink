@@ -83,6 +83,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -336,6 +337,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		gitEnv.GIT_CONFIG_SYSTEM = devNull;
 		gitEnv.GIT_CONFIG_GLOBAL = devNull;
 		gitEnv.GIT_ATTR_SOURCE = attrSource;
+		gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
 		return gitEnv;
 	}
@@ -377,7 +379,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// strings (git splits at the first `=`, so `filter.a=b`
 			// would set `filter.a`), so refuse the whole listing
 			// (fail closed) instead of truncating or mis-overriding.
-			if (/[\x00-\x1f\x7f=]/.test(entry)) return null;
+			if (/[\x00-\x1f\x7f="\\\:\[\]]/.test(entry)) return null;
 			const key = entry.trim();
 			const filter = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
 			if (filter) filters.add(filter[1] as string);
@@ -501,6 +503,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		return spawnSync(
 			"git",
 			[
+				"--no-replace-objects",
 				"-c",
 				`core.hooksPath=${devNull}`,
 				"-c",
@@ -622,7 +625,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const wanted = [...new Set(oids)];
 		const blobs = new Map<string, Buffer>();
 		if (wanted.length === 0) return blobs;
-		const fetched = spawnSync("git", ["-C", cwd, "cat-file", "--batch"], {
+		const fetched = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
 			env: sanitisedEnv(),
 			timeout: hostGitTimeoutMs,
 			maxBuffer: 1024 * 1024 * 1024,
@@ -635,7 +638,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const newline = buf.indexOf(0x0a, offset);
 			if (newline < 0) return null;
 			const header = buf.subarray(offset, newline).toString("utf8").split(" ");
-			if (header.length !== 3) return null;
+			if (header.length === 2 && header[1] === "missing") return null;
+			if (header.length !== 3 || header[1] !== "blob" || !wanted.includes(header[0] as string)) return null;
 			const size = Number(header[2]);
 			if (!Number.isInteger(size) || size < 0) return null;
 			const start = newline + 1;
@@ -708,7 +712,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 				}
 				if (!closed) return null;
-				out += `${negate ? "(?!/)" : ""}[${negate ? "^" : ""}${cls}]`;
+				// Validate ranges and escape leading/trailing '-'; exclude '/' from class.
+				{ const body = cls; const chk = new RegExp(`^${body}$`); try { new RegExp(`[${body}]`); } catch { return null; } void chk; }
+				if (cls.includes("-") && /(^|[^\\])\]-/.test(cls)) return null;
+				// Reject reversed ranges like z-a (compile would fail); detect char '-' between chars where start>end
+				{ const unesc = cls.replace(/\\(.)/g,"$1"); for (let k=1;k<unesc.length-1;k++) if (unesc[k]==="-" && unesc.charCodeAt(k-1)>unesc.charCodeAt(k+1)) return null; }
+				let safeCls = cls.replace(/(^|[^\\])\//g, "$1");
+				if (!negate && safeCls.replace(/\\(.)/g,"$1").includes("/")) safeCls = safeCls.split("/").join("");
+				out += negate ? `[^/${cls}]` : (safeCls.length===0||safeCls==="\\]" ? `[^\\s\\S]` : `[${safeCls}]`);
 				i = j + 1;
 			} else if (char === "\\") {
 				if (i + 1 >= pattern.length) return null;
@@ -800,7 +811,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				.replace(/\r$/, "")
 				.split(/\s+/)
 				.filter((token) => token.length > 0);
-		for (const file of files) {
+		const ordered = [...files].sort((a, b) => {
+			const depth = (d: string) => (d === "" ? 0 : d.split("/").length);
+			return depth(a.dir) - depth(b.dir) || a.dir.localeCompare(b.dir);
+		});
+		const rules: AttrRule[] = [];
+		for (const file of ordered) {
 			for (const rawLine of file.lines) {
 				const line = rawLine.trim().replace(/\r$/, "");
 				if (line.length === 0 || line.startsWith("#")) continue;
@@ -810,18 +826,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const assignments = parseAttrTokens(tokens.slice(1), macros);
 					if (assignments === null) return null;
 					macros.set(tokens[0] as string, assignments);
+					continue;
 				}
-			}
-		}
-		const ordered = [...files].sort((a, b) => {
-			const depth = (d: string) => (d === "" ? 0 : d.split("/").length);
-			return depth(a.dir) - depth(b.dir) || a.dir.localeCompare(b.dir);
-		});
-		const rules: AttrRule[] = [];
-		for (const file of ordered) {
-			for (const rawLine of file.lines) {
-				const line = rawLine.trim().replace(/\r$/, "");
-				if (line.length === 0 || line.startsWith("#") || line.startsWith("[attr]")) continue;
 				if (line.includes("\\ ")) return null;
 				const tokens = readTokens(line);
 				if (tokens.length === 0) return null;
@@ -887,10 +893,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 	/** Worktree bytes for a blob under the pinned tree's attributes (ident/eol only). */
 	function expectedBytes(entry: TreeEntry, blob: Buffer, record: AttrMap): Buffer {
+		// Git suppresses eol (and ident) conversion for binary blobs.
+		if (blob.subarray(0, 8000).includes(0)) return Buffer.from(blob);
 		let text = blob.toString("latin1");
 		const ident = record.ident ?? "unspecified";
 		if (ident !== "unspecified" && ident !== "unset") {
-			text = text.replace(/\$Id(?::[^$\n]*?)?\$/g, `$Id: ${entry.oid} $`);
+			text = text.replace(/\$Id(?::[^$\n]*?)?\$/g, () => `$Id: ${entry.oid} $`);
 		}
 		const eol = record.eol ?? "unspecified";
 		if (eol === "crlf") {
@@ -901,7 +909,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		return Buffer.from(text, "latin1");
 	}
 	function isSafeTreePath(path: string): boolean {
-		if (path.length === 0 || path.includes("\0")) return false;
+		if (path.length === 0 || path.includes("\0") || path.startsWith("/") || path.endsWith("/") || /^[A-Za-z]:/.test(path) || path.includes("\\")) return false;
 		for (const segment of path.split("/")) {
 			if (segment.length === 0 || segment === "." || segment === "..") return false;
 			if (/^\.git($|~|\.)/i.test(segment)) return false;
@@ -951,7 +959,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (attrs === null) {
 			throw new Error("pinned tree has unsupported .gitattributes syntax; refusing to materialise");
 		}
+		const leafPaths = new Set<string>();
+		for (const e of entries) { if (leafPaths.has(e.path)) throw new Error(`duplicate path in pinned tree: ${e.path}`); leafPaths.add(e.path); }
 		for (const entry of entries) {
+			const anc = entry.path.split("/").slice(0,-1); let p="";
+			for (const a of anc) { p = p ? `${p}/${a}` : a; const hit = entries.find(e=>e.path===p); if (hit && hit.mode!=="160000" && hit.type!=="tree") throw new Error(`unsafe parent collision in pinned tree: ${entry.path}`); }
+			if (entry.mode === "160000") throw new Error(`pinned tree contains submodule gitlink ${entry.path}; refusing to materialise empty submodule`);
 			if (!isSafeTreePath(entry.path)) throw new Error(`unsafe path in pinned tree: ${entry.path}`);
 			const reason = unsupportedAttrReason(attrs.get(entry.path) as AttrMap);
 			if (reason !== null) {
@@ -966,7 +979,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		);
 		if (blobs === null) throw new Error(`failed to read pinned tree blobs for ${sha}`);
 		const adminDir = join(commonDir, "worktrees", token);
+		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
 		mkdirSync(adminDir, { recursive: true });
+		try {
 		writeFileSync(join(adminDir, "commondir"), `${commonDir}\n`);
 		writeFileSync(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
 		writeFileSync(join(adminDir, "HEAD"), `${sha}\n`);
@@ -975,7 +990,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		for (const entry of entries) {
 			const full = join(dir, entry.path);
 			const parent = join(dir, entry.path.slice(0, entry.path.lastIndexOf("/")));
-			if (entry.path.includes("/")) mkdirSync(parent, { recursive: true });
+			if (entry.path.includes("/")) { let cur = dir; for (const seg of entry.path.split("/").slice(0,-1)) { cur = join(cur, seg); try { const st=lstatSync(cur); if (!st.isDirectory()||st.isSymbolicLink()) throw new Error(`unsafe parent directory for ${entry.path}`); } catch (e) { if (e instanceof Error && e.message.startsWith("unsafe")) throw e; mkdirSync(cur); } } }
 			assertSafeParents(dir, entry.path);
 			if (entry.mode === "160000") {
 				mkdirSync(full, { recursive: true });
@@ -1002,6 +1017,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"failed to build worktree index",
 			);
 		}
+		} catch (err) { rmSync(adminDir, { recursive: true, force: true }); throw err; }
 	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
@@ -1070,6 +1086,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			);
 			const leaves = new Map<string, { symlink: boolean; mode: number }>();
 			const dirs = new Set<string>();
+			const dirModes = new Map<string, number>();
+			const maxDepth = entries.reduce((m, e) => Math.max(m, e.path.split("/").length), 0);
+			const maxVisited = entries.length * 2 + 64;
+			let visited = 0;
 			const walk = (abs: string, base: string): boolean => {
 				let names: string[];
 				try {
@@ -1078,6 +1098,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return false;
 				}
 				for (const name of names) {
+					visited += 1;
+					if (visited > maxVisited) return false;
+					if (base !== "" && base.split("/").length > maxDepth) return false;
 					if (base === "" && name === ".git") continue;
 					const rel = base === "" ? name : `${base}/${name}`;
 					const full = join(abs, name);
@@ -1087,9 +1110,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					} catch {
 						return false;
 					}
-					if (stat.isSymbolicLink()) leaves.set(rel, { symlink: true, mode: stat.mode });
-					else if (stat.isDirectory()) {
-						dirs.add(rel);
+					if (stat.isSymbolicLink()) {
+						if (((stat.mode & 0o777) !== 0o777)) return false;
+						leaves.set(rel, { symlink: true, mode: stat.mode });
+					} else if (stat.isDirectory()) {
+						if ((stat.mode & 0o022) !== 0) return false;
+						dirs.add(rel); dirModes.set(rel, stat.mode);
 						if (gitlinks.has(rel)) {
 							if (readdirSync(full).length !== 0) return false;
 						} else if (!walk(full, rel)) return false;
@@ -1317,7 +1343,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// makes a subdirectory argument mean the repo root at HEAD.
 			const topHost = hostGit(["rev-parse", "--show-toplevel"], workdir);
 			const top = topHost;
-			const sourceRoot = typeof top.stdout === "string" ? top.stdout.trim() : "";
+			const rawSourceRoot = typeof top.stdout === "string" ? top.stdout.trim() : "";
+			let sourceRoot = rawSourceRoot;
+			try { sourceRoot = realpathSync(rawSourceRoot); } catch { sourceRoot = resolve(rawSourceRoot); }
 			if (top.error || top.status !== 0 || sourceRoot.length === 0) {
 				const detail =
 					top.error?.message ?? (String(top.stderr ?? "").trim() || "not a git worktree");
@@ -1414,6 +1442,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			} catch (error) {
 				discardPartial();
 				const detail = error instanceof Error ? error.message : "materialisation failed";
+				if (/filter-driver|diff\/textconv-driver|working-tree-encoding|requires .* attribute/.test(detail)) throw new SandboxError("filter", `runner worktree materialisation failed: ${detail}`);
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const driversAfter = driverSnapshot(sourceRoot);
@@ -1527,9 +1556,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// close the same-user survivor window between yield and
 			// first run; this narrows it to the check-to-spawn gap
 			// (residual same-user TOCTOU remains, as documented).
-			if (!record.hasRun) {
-				record.hasRun = true;
-				if (!verifyPristine(record.workdir, record.pinnedSha)) {
+			if (!verifyPristine(record.workdir, record.pinnedSha)) {
+				{
 					live.delete(record.slot);
 					releaseRecord(record, true);
 					throw new SandboxError(
