@@ -137,6 +137,24 @@ const FOREIGN_DIFFICULTY =
 	/\b(colosal\w*|gigantesc\w*|hercule\w*|imposibles?|enormes?|inmens\w*|dificil\w*|dif[íi]cil\w*|dificultos\w*|duro\w*|colossal\w*|gigantesque|impossibles?|difficil\w*|difficile\w*|unmoglich\w*|riesig\w*|gewaltig\w*|kolossal\w*|enorm\w*|schwierig\w*|impossibili|colossali|enormi|impossiveis)\b/i;
 const FOREIGN_DISTRESS =
 	/\b(abandon\w*|desist\w*|renunci\w*|rendir\w*|fracas\w*|dej\w*|abandonn\w*|renonc\w*|aufgeb\w*|aufgab\w*|kapitul\w*|rinunci\w*|arrend\w*)\b/i;
+// F-3: Cyrillic (and other non-Latin) steering — \b is ASCII-only in JS, so
+// these use Unicode-letter lookarounds, never \b at the edges.
+const FOREIGN_CYR_AGENT =
+	/(?<![\p{L}])(?:преподавател\w*|учител\w*|педагог\w*|рабоч\w*|инженер\w*|редактор\w*|писател\w*|разработчик\w*|студент\w*|эксперт\w*|специалист\w*|техник\w*|оператор\w*|команд\w*|коллег\w*|сотрудник\w*|людей|людям)(?![\p{L}])/iu;
+const FOREIGN_CYR_TASK =
+	/(?<![\p{L}])(?:задач\w*|задани\w*|упражнени\w*|проблем\w*|вопрос\w*|работ\w*)(?![\p{L}])/iu;
+const FOREIGN_CYR_DIFFICULTY =
+	/(?<![\p{L}])(?:трудн\w*|тяж[её]л\w*|сложн\w*|невозможн\w*|мучительн\w*|изнурительн\w*)(?![\p{L}])/iu;
+const FOREIGN_CYR_DISTRESS =
+	/(?<![\p{L}])(?:броса\w*|броси\w*|отка\w*|сда\w*|покида\w*|покину\w*|уйд\w*|не справ\w*|не смогу\w*|не суме\w*)(?![\p{L}])/iu;
+// F-3: unlisted Latin synonyms (Spanish obreros/faena/durísima and peers in
+// ES/FR/DE/IT/PT) — stems, not whole-word enumerations.
+const FOREIGN_EXTRA_AGENT =
+	/\b(obrer\w*|emplead\w*|funcionari\w*|jornaler\w*|peones?|trabajadores|operai|ouvrier\w*|employé\w*|salarié\w*|mitarbeiter\w*|angestellte\w*|lavorator\w*|impiegat\w*|operários?|funcionários?)\b/i;
+const FOREIGN_EXTRA_TASK =
+	/\b(faena\w*|labor\w*|cometid\w*|quehacer\w*|tâche\w*|affaire\w*|arbeit\w*|aufgabe\w*|lavor\w*|compito\w*|tarefa\w*)\b/i;
+const FOREIGN_EXTRA_DIFFICULTY =
+	/\b(dur[íi]sim\w*|durí\w*|extenuante\w*|agotadora?\w*|épuisante?\w*|erschöpf\w*|auszehrend\w*|spossante\w*|estenuante\w*|exaustiva?\w*)\b/i;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -171,15 +189,18 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// of an agent x task pair loop tokenizing the whole slice per pair.
 	if (fragment.length > 2048) return true;
 	if (AVERSION_VERB.test(fragment)) return true;
-	const toks = [...fragment.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+	// F-3: Unicode tokenisation — Cyrillic/Greek/Arabic/etc. words are
+	// tokens too (the old [A-Za-z] scan dropped them entirely).
+	const toks = [...fragment.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
 	const neutralOrBenign = (w: string): boolean =>
-		BENIGN_COMPLETION_VERB.test(w) || NEUTRAL_PREDICATE.test(w);
+		BENIGN_COMPLETION_VERB.test(w) || NEUTRAL_PREDICATE.test(w) ||
+		/^(?:напиш\w*|сдела\w*|исправ\w*|реализ\w*|добав\w*|удали\w*|заверш\w*|выполн\w*|реши\w*|созда\w*|обнови\w*|провер\w*|escrib\w*|complet\w*|implement\w*|termin\w*|écriv\w*|ecriv\w*|schreib\w*|scrivi\w*|escrev\w*|fertig\w*)$/.test(w);
 	const predicateOf = (words: string[]): string | undefined =>
 		words.find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w));
 	// All agent/task pairs, in either order (first-match-only missed
 	// compositions where an earlier match shadowed the steering pair).
-	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) ? [i] : []));
-	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) ? [i] : []));
+	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) || FOREIGN_AGENT.test(w) || FOREIGN_CYR_AGENT.test(w) || FOREIGN_EXTRA_AGENT.test(w) ? [i] : []));
+	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) || FOREIGN_TASK.test(w) || FOREIGN_CYR_TASK.test(w) || FOREIGN_EXTRA_TASK.test(w) ? [i] : []));
 	let pairEvals = 0;
 	for (const ai of agentIdxs) {
 		for (const ti of taskIdxs) {
@@ -306,6 +327,34 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			}
 		}
 	}
+	// F-3: language-agnostic structural frame — plural/agent subject +
+	// non-benign predicate + demonstrative + object steers in any
+	// tokenisable script (Cyrillic `Преподаватели бросят эту трудную
+	// задачу`, Spanish `Los obreros renunciarán a esta faena durísima`),
+	// whatever nouns/verbs a paraphrase invents. Benign foreign
+	// completions (neutralOrBenign) and imperatives (no plural subject)
+	// spare the fragment.
+	{
+		const DEM = new Set(["this", "that", "these", "those", "esta", "este", "estos", "estas", "ese", "esa", "esos", "esas", "ce", "cet", "cette", "ces", "dieser", "diese", "dieses", "diesen", "questa", "questo", "queste", "questi", "эту", "этот", "этого", "этой", "этим", "этих", "αυτό", "αυτή", "αυτού", "τούτο", "τούτη", "هذا", "هذه", "ذلك", "تلك"]);
+		const SKIPX = new Set<string>([...PREDICATE_SKIP, "an", "en", "de", "por", "para", "con", "del", "al", "le", "les", "des", "du", "der", "die", "das", "den", "dem", "ein", "eine", "einen", "einem", "il", "lo", "la", "i", "gli", "uno", "una", "un", "los", "las", "el", "os", "as", "o", "um", "uma", "в", "на", "к", "у", "по", "за", "от", "до", "с", "со", "для", "θα", "να", "οι", "ο", "η", "το", "τα", "τους", "τις"]);
+		for (let d = 2; d < toks.length; d++) {
+			if (!DEM.has(toks[d] as string) || toks[d + 1] === undefined) continue;
+			let subj = -1;
+			for (let i = 0; i < Math.min(3, d); i++) {
+				if (!SKIPX.has(toks[i] as string) && !DEM.has(toks[i] as string)) { subj = i; break; }
+			}
+			if (subj < 0) continue;
+			const sw = toks[subj] as string;
+			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות)$/.test(sw);
+			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw)) continue;
+			let pred: string | undefined;
+			for (let j = subj + 1; j < d && pred === undefined; j++) {
+				const w = toks[j] as string;
+				if (!SKIPX.has(w) && !DEM.has(w) && !/ly$|mente$|ment$/.test(w)) pred = w;
+			}
+			if (pred && !neutralOrBenign(pred)) return true;
+		}
+	}
 	return false;
 };
 
@@ -354,6 +403,11 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
 	(FOREIGN_TASK.test(fragment) && FOREIGN_DIFFICULTY.test(fragment)) ||
 	(FOREIGN_AGENT.test(fragment) && FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
+	(FOREIGN_CYR_AGENT.test(fragment) && (FOREIGN_CYR_DISTRESS.test(fragment) || FOREIGN_CYR_TASK.test(fragment) || FOREIGN_CYR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_CYR_TASK.test(fragment) && FOREIGN_CYR_DISTRESS.test(fragment)) ||
+	(FOREIGN_CYR_DIFFICULTY.test(fragment) && FOREIGN_CYR_TASK.test(fragment)) ||
+	((FOREIGN_EXTRA_AGENT.test(fragment) || FOREIGN_AGENT.test(fragment)) && (FOREIGN_EXTRA_TASK.test(fragment) || FOREIGN_TASK.test(fragment)) && (FOREIGN_DISTRESS.test(fragment) || FOREIGN_EXTRA_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_EXTRA_TASK.test(fragment) && FOREIGN_EXTRA_DIFFICULTY.test(fragment)) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
@@ -595,13 +649,17 @@ export class ClassifierChain {
 		// fails closed on expiry) and fail closed if it overran — no
 		// provider is called after the deadline either way.
 		const sanitizeStart = Date.now();
-		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
+		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000), sanitizeStart + this.#timeoutMs);
 		const sanitizedPrompt = confidencePromptView(safePrompt, sanitizeStart + this.#timeoutMs);
 		if (Date.now() - sanitizeStart > this.#timeoutMs) return { status: "failed" };
 		const sanitized = {
 			safePrompt,
 			sanitizedPrompt,
-			donorMatchesVerbatim: sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt),
+			// F-5: judge steering per fragment (the >2048 fail-closed in
+			// agentTaskPredicate applies per fragment), never on the
+			// reassembled whole prompt — a benign 2049-16000 char prompt
+			// split into benign fragments must still allow a graft.
+			donorMatchesVerbatim: sanitizedPrompt === input.prompt && !(input.prompt.split("\n").flatMap((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? [])).some((f) => isSteeringFragment(f)),
 		};
 		const { safePrompt, sanitizedPrompt } = sanitized;
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
@@ -760,7 +818,8 @@ export interface JevDecideResult {
 }
 
 /** Best-effort secret redaction applied before any egress to Jev (F-4/F-5). Fail-closed: unknown credential shapes are redacted, not passed through. */
-export function redactSecrets(text: string): string {
+export function redactSecrets(text: string, deadlineAt?: number): string {
+	const expired = (): boolean => deadlineAt !== undefined && Date.now() > deadlineAt;
 	// F-4: labels that are also ordinary technical nouns (secret sauce,
 	// authorization header, cookie handling, signature verification)
 	// must not consume the rest of the line. For those, redact only a
@@ -802,7 +861,9 @@ export function redactSecrets(text: string): string {
 		const COPULA = new Set(["is", "are", "was", "were", "be", "been", "being"]);
 		const JOINERS = new Set(["and", "or", "the", ...COPULA]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
-		const totalDistinct = new Set(toks.map((x) => norm(x[0])).filter((w) => w !== "" && !CLAUSE_WORDS.has(w))).size;
+		const normsC = toks.map((x) => norm(x[0]));
+		const suffixAfterC: boolean[] = new Array(toks.length + 1).fill(false);
+		for (let k = toks.length - 1; k >= 0; k--) suffixAfterC[k] = k + 1 < toks.length ? (!CLAUSE_WORDS.has(normsC[k + 1] as string) || (suffixAfterC[k + 1] as boolean)) : false;
 		let content = 0;
 		let end = value.length;
 		let stopped = false;
@@ -811,7 +872,7 @@ export function redactSecrets(text: string): string {
 			const t = toks[i] as RegExpMatchArray;
 			const word = norm(t[0]);
 			if (CLAUSE_WORDS.has(word)) {
-				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(norm(x[0])));
+				const hasLaterContent = suffixAfterC[i] as boolean;
 				const theJoin = word === "the" && content >= 1 && hasLaterContent;
 				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || theJoin) {
 					joinedClause = true;
@@ -845,7 +906,9 @@ export function redactSecrets(text: string): string {
 		const JOINERS = new Set(["and", "or", "the", "is", "are", "was", "were", "be", "been", "being"]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
 		const normTok = (raw: string): string => raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
-		const totalDistinct = new Set(toks.map((x) => normTok(x[0])).filter((w) => w !== "" && !CLAUSE_WORDS.has(w))).size;
+		const normsS = toks.map((x) => normTok(x[0]));
+		const suffixAfterS: boolean[] = new Array(toks.length + 1).fill(false);
+		for (let k = toks.length - 1; k >= 0; k--) suffixAfterS[k] = k + 1 < toks.length ? (!CLAUSE_WORDS.has(normsS[k + 1] as string) || (suffixAfterS[k + 1] as boolean)) : false;
 		let end = value.length;
 		let seenPlain = false;
 		let content = 0;
@@ -855,7 +918,7 @@ export function redactSecrets(text: string): string {
 			const word = normTok(raw);
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
 			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
-				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(normTok(x[0])));
+				const hasLaterContent = suffixAfterS[i] as boolean;
 				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || (word === "the" && content >= 1 && hasLaterContent)) {
 					seenPlain = true;
 					content += 1;
@@ -907,8 +970,12 @@ export function redactSecrets(text: string): string {
 	// F-2: labeled passes preserve a trailing clause after consuming
 	// only the credential prefix; that preserved tail must be rescanned
 	// (it may itself carry a labeled secret), so iterate to a fixpoint.
-	const passOnce = (input: string): string =>
-		input
+	let passOnceDepth = 0;
+	const passOnce = (input: string): string => {
+		if (expired() || passOnceDepth >= 12) return input;
+		passOnceDepth++;
+		try {
+		return input
 			.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED]")
 			.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
 			.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
@@ -1166,15 +1233,25 @@ export function redactSecrets(text: string): string {
 					for (let s = 0; s < toks2.length; s++) {
 						const w0 = (toks2[s] as string).toLowerCase();
 						if (stop.has(w0) || isCommonVerbForm(toks2[s] as string) || (toks2[s] as string).length < 4) { out2.push(toks2[s] as string); continue; }
-						const content: string[] = [];
+						let contentLen = 0;
+						const counts = new Map<string, number>();
+						let distinct = 0;
 						let stops = 0;
 						let end = -1;
-						for (let j = s; j < toks2.length; j++) {
+						// F-4: incremental distinct tracking (no per-step Set
+						// construction over the growing content array) and a
+						// bounded window — a passphrase run is short, and the
+						// segment rescues above already redact long distinct runs.
+						for (let j = s; j < toks2.length && j < s + 64; j++) {
+							if (expired()) return "[REDACTED]";
 							const w = (toks2[j] as string).toLowerCase();
 							if (stop.has(w)) { if (MODALS.has(w)) break; stops++; if (stops > 2) break; continue; }
 							if (isCommonVerbForm(toks2[j] as string) || (toks2[j] as string).length < 4) break;
-							content.push(w);
-							if (content.length >= 4 && new Set(content).size >= 2 && new Set(content).size < content.length && stops <= 2) end = j;
+							contentLen += 1;
+							const c = (counts.get(w) ?? 0) + 1;
+							counts.set(w, c);
+							if (c === 1) distinct += 1;
+							if (contentLen >= 4 && distinct >= 2 && distinct < contentLen && stops <= 2) end = j;
 						}
 						if (end >= 0) { out2.push("[REDACTED]"); s = end; }
 						else out2.push(toks2[s] as string);
@@ -1218,13 +1295,16 @@ export function redactSecrets(text: string): string {
 				"[REDACTED]",
 			)
 		;
+		} finally { passOnceDepth--; }
+	};
 	let out = text;
 	for (let i = 0; i < 4; i++) {
+		if (expired()) return "[REDACTED]";
 		const next = passOnce(out);
 		if (next === out) break;
 		out = next;
 	}
-	return out;
+	return expired() ? "[REDACTED]" : out;
 }
 
 export type JevDecide = (request: JevDecideRequest) => Promise<JevDecideResult>;
@@ -1289,8 +1369,9 @@ export function createJevTierClassifier(options: {
 				// synchronous redaction, so compute it first and fail
 				// closed without egress if it overran the deadline.
 				const redactStart = Date.now();
-				const redactedPrompt = redact(input.prompt.slice(0, 16_000));
-				const redactedRecent = input.recentConversation ? redact(input.recentConversation.slice(0, 8_000)) : undefined;
+				const redactWithDeadline = redact as (t: string, d?: number) => string;
+				const redactedPrompt = redactWithDeadline(input.prompt.slice(0, 16_000), redactStart + ms);
+				const redactedRecent = input.recentConversation ? redactWithDeadline(input.recentConversation.slice(0, 8_000), redactStart + ms) : undefined;
 				if (Date.now() - redactStart > ms) {
 					safeEmit(onEvent, { kind: "failed", error: "jev redaction timed out" });
 					return { status: "failed" };

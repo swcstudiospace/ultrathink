@@ -453,6 +453,74 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const isMut = mm !== null || new RegExp(`\\.${MUT}\\s*(?:\\?\\.\\s*)?\\.bind\\s*\\(`).test(rhs) || new RegExp(`\\[\\s*['"\`]${MUT}['"\`]\\s*\\]\\s*(?:\\?\\.\\s*)?\\.bind\\s*\\(`).test(rhs) || new RegExp(`prototype\\.${MUT}\\b`).test(rhs);
 			if (isMut) extractedMutators.set(decl[1] as string, mm && mm[1] !== "Array" ? (mm[1] as string) : undefined);
 		}
+		// F-1: extracted mutators bound through any shape — destructured
+		// (`const [p] = [a.push]`, `const {push: p} = a`), wrapped
+		// (`const p = [a.push][0]`, `const p = a?.push`), or computed
+		// (`const p = a[m]` with m a mutator-name string var): every bound
+		// name whose RHS carries a mutator access is the same mutator, so
+		// a later direct call through it mutates the receiver. Without
+		// this, `p` lands in boundLocals (destructuring scan) but never
+		// in extractedMutators, the direct-call fallback required an
+		// unbound callee, and the mutation was missed entirely.
+		{
+			const mutAccessRe = new RegExp(`([A-Za-z_$][\\w$]*)\\s*(?:\\?\\.\\s*${MUT}\\b|\\[\\s*['"\`]\\s*${MUT}\\s*['"\`]\\s*\\]|\\.prototype\\.${MUT}\\b)`);
+			const receiverOf = (rhs: string): string | undefined => {
+				const mm = rhs.match(mutAccessRe);
+				if (mm) return mm[1] === "Array" ? undefined : (mm[1] as string);
+				const cm = rhs.match(/([A-Za-z_$][\w$]*)\s*\[\s*([^\]]+)\]\s*/);
+				if (cm) {
+					const nm = evalStringConcat((cm[2] as string).trim(), stringVars);
+					if (nm !== undefined && new RegExp(`^(?:${MUT})$`).test(nm)) return cm[1] as string;
+				}
+				return undefined;
+			};
+			const rhsHasMutAccess = (rhs: string): boolean =>
+				mutAccessRe.test(rhs) ||
+				[...rhs.matchAll(/([A-Za-z_$][\w$]*)\s*\[\s*([^\]]+)\]\s*/g)].some((cm) => {
+					const nm = evalStringConcat((cm[2] as string).trim(), stringVars);
+					return nm !== undefined && new RegExp(`^(?:${MUT})$`).test(nm);
+				});
+			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*/g)) {
+				const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length);
+				if (rhsHasMutAccess(rhs) && !extractedMutators.has(decl[1] as string)) {
+					extractedMutators.set(decl[1] as string, receiverOf(rhs));
+				}
+			}
+			for (const m of body.matchAll(/(?:(?:const|let|var)\s*|(?<![\w$]))([[{])/g)) {
+				const start = (m.index ?? 0) + m[0].length - 1;
+				const bal = balancedInner(body, start);
+				if (!bal) continue;
+				const after = body.slice(bal[1] + 1);
+				const eq = after.match(/^\s*=(?![=>])\s*/);
+				if (!eq && !/^\s+(?:of|in)\b/.test(after)) continue;
+				const rhs = eq ? extractRhs(body, bal[1] + 1 + eq[0].length) : "";
+				const pattern = body.slice(start, bal[1] + 1);
+				const names = boundNames(pattern);
+				if (eq && rhsHasMutAccess(rhs)) {
+					for (const n of names) if (!extractedMutators.has(n)) extractedMutators.set(n, receiverOf(rhs));
+				}
+				// Object pattern naming the mutator itself (`{push: p}`,
+				// `{push}`): p is a mutator extracted from the RHS root.
+				if (pattern.startsWith("{") && rhs.trim() !== "") {
+					const recv = (rhs.match(/[A-Za-z_$][\w$]*/) ?? [])[0] as string | undefined;
+					const inner = pattern.slice(1, -1);
+					for (const part of splitTop(inner)) {
+						const head = part.split("=")[0] ?? "";
+						const prop = (head.split(":")[0] ?? "").trim().replace(/^\.\.\./, "").replace(/^['"`]|['"`]$/g, "");
+						if (new RegExp(`^(?:${MUT})$`).test(prop)) {
+							for (const n of boundNames(part)) if (!extractedMutators.has(n)) extractedMutators.set(n, recv);
+						}
+					}
+				}
+			}
+		}
+		const paramRoots = new Set<string>();
+		{
+			const paramTextP = arrow >= 0 ? src.slice(0, arrow) : src.slice(0, src.indexOf("{"));
+			const poP = paramTextP.indexOf("(");
+			if (poP >= 0) for (const mmP of paramTextP.slice(poP + 1, Math.max(poP + 1, paramTextP.lastIndexOf(")"))).matchAll(/[A-Za-z_$][\w$]*/g)) paramRoots.add(mmP[0]);
+			else { const mmP = paramTextP.trim().match(/([A-Za-z_$][\w$]*)$/); if (mmP) paramRoots.add(mmP[1] as string); }
+		}
 		// F-2: propagate extracted-mutator identity through aliases
 		// (`const p=a.push; const q=p; q(await backend(x))`): q is the
 		// same mutator as p (same receiver), so a direct q(...) call
@@ -498,7 +566,11 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		}
 		const rootIdOf = (s: string): string => (s.match(/[A-Za-z_$][\w$]*/) ?? [""])[0] ?? "";
 		const freeOrAlias = (id: string): boolean => freeIds.has(id) || aliasFreeRoots.has(id);
-		for (const stmt of body.split(";")) {
+		for (let stmt of body.split(";")) {
+			// F-2: block-wrapped mutations (`{ a.push(await backend(x)); }`)
+			// must not hide behind a leading brace — strip block openers so
+			// the anchored patterns below see the statement-initial call.
+			stmt = stmt.trim().replace(/^(?:[\s{(]+|await\s+)+/, "");
 			const mut = stmt.match(/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:(?:\?\.\s*|\.\s*)(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)|(?:\?\.\s*)?\[\s*['"`]\s*(?:push|unshift|splice|add|addAll|set|append|insert|prepend|fill|sort|reverse|shift|pop|copyWithin|clear|delete|put|putAll|merge|extend|truncate|assign)\s*['"`]\s*\])\s*(?:\?\.\s*)?\(([\s\S]*)$/) ?? (dynMutRe ? stmt.match(dynMutRe) : null);
 			if (mut) {
 				const args = mut[2] as string;
@@ -545,9 +617,26 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				const recv = extractedMutators.get(directM[1] as string);
 				if (recv) derived.add(recv);
 				taintedMutation = true;
-			} else if (directM && (!boundLocals.has(directM[1] as string) || freeOrAlias(directM[1] as string)) && mutTainted(directM[2] as string)) {
+			} else if (directM && !["Promise", "Array", "Object", "Reflect", "String", "Number", "Boolean", "Error", "JSON", "Math", "Symbol", "BigInt"].includes(directM[1] as string) && mutTainted(directM[2] as string)) {
+				// F-1: a statement-initial direct call with tainted args is a
+				// potential mutation whatever callee binding shape delivered
+				// it (destructured/extracted/local helper/free) — the old
+				// unbound-only fallback missed bound extracted mutators.
 				taintedMutation = true;
 			}
+			// F-2 fallbacks: unanchored enumerated mutator calls (control
+			// headers/block prefixes), custom method calls on free/param
+			// receivers (`holder.mut(await backend(x))` with holder/arr
+			// outside this body), computed calls on such receivers, and
+			// block-initial extracted-mutator calls (`{ p(...) }`).
+			const enumM = stmt.match(new RegExp(`([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:(?:\\?\\.\\s*|\\.\\s*)${MUT}|(?:\\?\\.\\s*)?\\[\\s*['"\`]\\s*${MUT}\\s*['"\`]\\s*\\])\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`));
+			if (enumM && mutTainted(enumM[2] as string) && mut[1] !== enumM[1]) { derived.add(enumM[1] as string); taintedMutation = true; }
+			const methM = stmt.match(/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*|\.\s*)([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(([\s\S]*)$/);
+			if (methM && (freeOrAlias(methM[1] as string) || paramRoots.has(methM[1] as string)) && !["then", "catch", "finally", "slice", "substring", "substr", "charAt", "charCodeAt", "toString", "valueOf", "toLowerCase", "toUpperCase", "trim", "trimStart", "trimEnd", "indexOf", "lastIndexOf", "includes", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "at", "bind", "call", "apply"].includes(methM[2] as string) && mutTainted(methM[3] as string)) { derived.add(methM[1] as string); taintedMutation = true; }
+			const compM = stmt.match(/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*\[\s*[^\]]+\]\s*(?:\?\.\s*)?\(([\s\S]*)$/);
+			if (compM && (freeOrAlias(compM[1] as string) || paramRoots.has(compM[1] as string)) && mutTainted(compM[2] as string)) { derived.add(compM[1] as string); taintedMutation = true; }
+			const blockDirect = stmt.match(/\{\s*([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(([\s\S]*)$/);
+			if (blockDirect && extractedMutators.has(blockDirect[1] as string) && mutTainted(blockDirect[2] as string)) { const recvB = extractedMutators.get(blockDirect[1] as string); if (recvB) derived.add(recvB); taintedMutation = true; }
 		}
 		// F-5: alias-then-mutate via any binding shape: a tainted
 		// mutation may target an alias of any bound local, so derive

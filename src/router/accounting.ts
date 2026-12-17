@@ -92,6 +92,33 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null, d.wonderTraceMac ?? null,
 	]);
 
+// F-6: a persisted Wonder record relabelled to medium/low with the Ember
+// selector and its escalation/MAC stripped still betrays itself in the
+// fields routeTurn derives from the tier: phase (planning = high's phase),
+// the classifier+confidence decider (only genuine high carries it), a
+// carried escalationId/MAC (only high records are stamped), the genuine
+// high reasoning, or high+ok+adverse signals on a classifier decider
+// without a budget-forced downgrade. Genuine non-high records satisfy
+// none of these (build() derives phase/model from the tier; pin/rule
+// mediums keep their deciders; budget downgrades set isBudgetForced).
+const relabelledWonder = (d: RoutingDecision, adverseAt: number): boolean => {
+	if (!isRouterTier(d.tier) || d.tier === "high") return false;
+	if (d.phase === "planning") return true;
+	if (d.decidingClassifier === "classifier+confidence") return true;
+	if (d.escalationId || d.wonderTraceMac) return true;
+	if (d.reasoning && /Escalated to Wonder for this turn only|earns Wonder, with an escalation record/.test(d.reasoning)) return true;
+	const s = d.signals;
+	return (
+		s?.classifierStatus === "ok" &&
+		s.classifierTier === "high" &&
+		typeof s.confidenceScore === "number" &&
+		Number.isFinite(s.confidenceScore) &&
+		s.confidenceScore <= adverseAt &&
+		!d.isBudgetForced &&
+		(d.decidingClassifier === "classifier" || d.decidingClassifier === "two-signal-gate")
+	);
+};
+
 export class RouterAccounting {
 	readonly #decisions: RoutingDecision[] = [];
 	readonly #usage = new Map<string, RouteUsage>();
@@ -178,10 +205,13 @@ export class RouterAccounting {
 			totals.turns += 1;
 			totals.inputTokens += usage?.inputTokens ?? 0;
 			totals.outputTokens += usage?.outputTokens ?? 0;
+			// F-6: a relabelled Wonder record's spend counts as Wonder, not
+			// by the tier/model it was rewritten to.
+			const relabelled = relabelledWonder(decision, this.adverseConfidenceAt);
 			if (isRouterTier(decision.tier)) {
-				add(totals.byTier[decision.tier], usage);
+				add(totals.byTier[relabelled ? "high" : decision.tier], usage);
 			}
-			add(bucketFor(byModel, decision.modelLabel), usage);
+			add(bucketFor(byModel, relabelled ? (this.#wonderTierModel?.label || DEFAULT_ROUTER_CONFIG.tiers.high.label) : decision.modelLabel), usage);
 			add(bucketFor(byClassifier, decision.decidingClassifier), usage);
 		}
 		totals.byModel = Object.fromEntries(byModel);
@@ -347,6 +377,25 @@ export class RouterAccounting {
 			const modelMatchesWonder = wonderModel.model !== "" && decision.model === wonderModel.model;
 			const labelMatchesWonder = wonderModel.label !== "" && decision.modelLabel === wonderModel.label;
 			const onWonderModel = modelMatchesWonder || labelMatchesWonder;
+			// F-6: tier+model both relabelled — the record itself is
+			// inconsistent (phase/decider/signals/reasoning/MAC), so it is
+			// an untraceable Wonder turn whatever tier it now reports.
+			if (relabelledWonder(decision, this.adverseConfidenceAt)) {
+				if (!onWonderModel) {
+					wonderTurns += 1;
+					wonderTokens += tokensOf(decision);
+				}
+				violations.push(
+					`decision ${decision.id}: landed on Wonder but was relabelled ${decision.tier} with no traceable escalation record`,
+				);
+			} else if (isRouterTier(decision.tier)) {
+				const expectedPhase = decision.tier === "high" ? "planning" : decision.tier === "medium" ? "implementation" : "lightweight";
+				if (decision.phase !== expectedPhase) {
+					violations.push(
+						`decision ${decision.id}: phase ${decision.phase} does not match tier ${decision.tier}`,
+					);
+				}
+			}
 			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
 				wonderTokens += tokensOf(decision);
