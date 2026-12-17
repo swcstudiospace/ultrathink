@@ -718,13 +718,13 @@ describe("tokenOpt", () => {
 				chmodSync(join(dir, "unreadable.sh"), 0o000);
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./unreadable.sh" }, content: [{ type: "text", text: "ok" }] });
 				chmodSync(join(dir, "unreadable.sh"), 0o644);
-				clearSkimArchive(); rememberSkim(victim, body); const unrHash = skimHashOf(victim) as string;
+				rememberSkim(victim, body); const unrHash = skimHashOf(victim) as string; // no clearSkimArchive here: it would reset the skim taint the unreadable run just latched before the victim is archived
 				expect(readSkimSpan(victim, 1, 1, unrHash)).toBeNull();
 			}
 			{
 				handlers.get("session_start")?.({ sessionId: "sess-r16-cap" }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./no1.sh ./no2.sh ./no3.sh ./no4.sh ./no5.sh ./no6.sh ./no7.sh ./no8.sh ./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
-				clearSkimArchive(); rememberSkim(victim, body); const capHash = skimHashOf(victim) as string;
+				rememberSkim(victim, body); const capHash = skimHashOf(victim) as string; // no clearSkimArchive here: it would reset the skim taint the ran script just latched before the victim is archived
 				expect(readSkimSpan(victim, 1, 1, capHash)).toBeNull();
 			}
 			for (const [sess, cmd] of [
@@ -743,6 +743,36 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: probe }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r16Hash)).toBeNull();
 			}
+		// F-2/F-3/F-4 (round+1): walk/token overflow, opaque writers and plugin-PATH-only allowlisted runs latch script taint, a cd past the walk truncation latches cwd-unknown, and taint survives the session boundary, so a stat-less victim archived afterwards is never served under its pin.
+			handlers.get("session_start")?.({ sessionId: "sess-r17-walk-overflow" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `${"x ".repeat(600)}; cd sub` }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const r17wHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, r17wHash)).toBeNull();
+			clearSkimArchive(); rememberSkim(victim, body); const r17cHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r17cHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-r17-token-overflow" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: Array.from({ length: 1100 }, () => "true").join("; ") }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const r17tHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, r17tHash)).toBeNull();
+			for (const [sess, cmd] of [
+				["sess-r17-opaque-writer", "printf -v LD_PRELOAD ./payload.so"],
+				["sess-r17-untracked-deallow", "eval 'x=1'"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				rememberSkim(victim, body); const r17oHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, r17oHash), cmd).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-r17-session-boundary" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("session_start")?.({ sessionId: "sess-r17-session-boundary-2" }, {});
+			rememberSkim(victim, body); const r17sHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, r17sHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-r17-plugin-path" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const r17pHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, r17pHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
