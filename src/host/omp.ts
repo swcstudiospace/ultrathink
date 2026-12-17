@@ -1455,14 +1455,13 @@ export function recordEditAttribution(
 				// must not destroy a pre-seal session's plan (hook.ts substitutes
 				// a fresh record instead of pruning the only copy).
 				if (!verified && sealable && record.originSeal !== undefined) {
-					// F-6: drop unverified prior clarifications/decisions too, or planted answers seal.
+					// F-6: drop unverified prior clarifications too, or planted answers seal.
+					// F-7: keep plan/result/decisions (consumers require record.result);
+					// only the unverified plan label is stripped below.
 					const {
 						ship: _ship,
 						repoMismatch: _mismatch,
 						clarifications: _clarifications,
-						plan: _plan,
-						result: _result,
-						decisions: _decisions,
 						...kept
 					} = record;
 					let pruned = { ...kept, workRepos: [edited] } as typeof record;
@@ -1506,19 +1505,20 @@ export function recordEditAttribution(
 			// label stripped below; unauthenticated prior content must not
 			// drive mismatch warnings in the newly sealed record.
 			if (!verified && sealable && record.originSeal !== undefined) {
-				// F-6: drop unverified prior clarifications/decisions, as in hook.ts savePlanRecord.
+				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
+				// F-7: keep plan/result/decisions; strip only the unverified plan label below.
 				const {
 					ship: _dropped,
 					repoMismatch: _mismatch,
 					clarifications: _clarifications,
-					plan: _plan,
-					result: _result,
-					decisions: _decisions,
 					...rest
 				} = next;
 				next = rest as typeof next;
+				if (next.plan?.task?.repo !== undefined) {
+					const { repo: _repo, ...task } = next.plan.task;
+					next = { ...next, plan: { ...next.plan, task } };
+				}
 			}
-			// F-7: no plan-label strip here: a tampered prior drops plan above, and a legacy unsealed prior keeps its plan (see already-included branch).
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating
 			// above under the single captured anchorKey is the prune.

@@ -374,7 +374,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 
 	const authenticatedUser = (): string | undefined => {
 		const r = exec(["gh", "api", "user", "--jq", ".login"]);
-		return r.exitCode === 0 ? str(r.stdout.trim()) : undefined;
+		// Keep a present-but-empty/whitespace login as "" (exit 0) so callers can
+		// fail closed on it instead of conflating it with the no-endpoint bot path.
+		return r.exitCode === 0 ? r.stdout.trim() : undefined;
 	};
 	const gh: Github = {
 		repo,

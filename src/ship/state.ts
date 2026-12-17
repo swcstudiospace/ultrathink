@@ -758,7 +758,7 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(
 	entry: ShipHistoryEntry,
-	_preserveMergeProvenance = false,
+	preserveMergeProvenance = false,
 ): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
@@ -774,7 +774,7 @@ function cleanPriorEntry(
 	const mergeAttempts = Array.isArray(entry.attempts)
 		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
 		: [];
-	const keepMergeProvenance = entry.phase === "merged";
+	const keepMergeProvenance = preserveMergeProvenance && entry.phase === "merged";
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,

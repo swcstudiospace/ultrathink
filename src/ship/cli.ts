@@ -421,24 +421,25 @@ function originMismatch(
 	return !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
 }
 
-/** Login of the authenticated `gh` user, or undefined on any doubt. When `authenticatedUser` is present it is authoritative (invalid/empty/spoofed fails closed, never falls through to the `currentUser` alias); the alias counts only when `authenticatedUser` is absent. */
-function authenticatedGhUser(github: Github): string | undefined {
+/** Login of the authenticated `gh` user: a valid login, `undefined` when no user endpoint answered (bot-token path), or `null` when an endpoint answered with a present-but-invalid login (empty/whitespace/spoofed — callers must fail closed, never treat it as the no-user path). When `authenticatedUser` is present it is authoritative (invalid fails closed, never falls through to the `currentUser` alias); the alias counts only when `authenticatedUser` is absent. */
+function authenticatedGhUser(github: Github): string | undefined | null {
 	const login =
 		typeof github.authenticatedUser === "function"
 			? github.authenticatedUser()
 			: github.currentUser?.();
+	if (login === undefined) return undefined;
 	return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)
 		? login
-		: undefined;
+		: null;
 }
 
 /** F-10: authorship continuity. A recorded author matching GitHub's author is proof on its own (bot/installation tokens with no `gh api user` endpoint pass); an authenticated user, when available, must also match. Only a legacy author-less ref needs the authenticated-user equality. */
 function authorOk(
 	statusAuthor: string | undefined,
 	recordedAuthor: string | undefined,
-	authUser: string | undefined,
+	authUser: string | undefined | null,
 ): boolean {
-	if (!statusAuthor) return false;
+	if (!statusAuthor || authUser === null) return false;
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
@@ -2480,7 +2481,7 @@ function sessionsPin(): SessionsPin | undefined {
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
 				const mayReplace =
-					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, false) !== undefined;
+					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2493,7 +2494,7 @@ function sessionsPin(): SessionsPin | undefined {
 				// the key (a pre-planted well-formed key+anchor pair must not
 				// survive the reset) and re-MAC the anchor under the fresh key.
 				if (
-					ensureAnchorKey(lexical, false) === undefined ||
+					ensureAnchorKey(lexical, true) === undefined ||
 					!writeAnchor(lexical, candidate, true)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -2516,7 +2517,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// predictable hashed path before first anchoring is attacker-known
 			// and must not become the permanent trust root after the reset
 			// meant to evict it. An absent key is created fresh by the same call.
-			!(ensureAnchorKey(lexical, false) !== undefined &&
+			!(ensureAnchorKey(lexical, true) !== undefined &&
 				writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
@@ -2713,6 +2714,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		forkUnproven(status, pr.repo) ||
 		!status.author ||
 		// F-10: a bot token with no user endpoint may bind, recording GitHub's author; an authenticated user, when available, must still match.
+		authUser === null ||
 		(authUser !== undefined && status.author.toLowerCase() !== authUser.toLowerCase()) ||
 		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 		urlRepo === undefined ||
@@ -2988,7 +2990,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 	let skipped = 0;
 	// F-8: verify GitHub once per find (status + authenticated user are pure
 	// functions of repo/prNumber for this run), not once per matching file.
-	let verifyCache: { status: PrStatus | undefined; authUser: string | undefined } | undefined;
+	let verifyCache:
+		| { status: PrStatus | undefined; authUser: string | undefined | null }
+		| undefined;
 	const cachedVerify = () => {
 		if (!verifyCache)
 			verifyCache = github
