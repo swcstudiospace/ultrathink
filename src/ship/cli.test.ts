@@ -4985,7 +4985,7 @@ describe("session↔PR binding commands", () => {
 			).output,
 		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
 		// Same genuine entry, but GitHub names no merge SHA (older gh / dropped
-		// mergeCommit): the present token is uncorroborated, so no match.
+		// mergeCommit): present provenance is excused when gh omits the field.
 		expect(
 			(
 				await runShip(
@@ -4993,7 +4993,7 @@ describe("session↔PR binding commands", () => {
 					deps({ status: { state: "MERGED", headSha: "abc1234", mergedAt: mergedIso } }),
 				)
 			).output,
-		).toMatchObject({ ok: true, matches: [] });
+		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
 	});
 
 	test("F-7: a mid-GitHub-call sessions swap does not re-anchor onto a mirror even with the reset armed", async () => {

@@ -312,7 +312,7 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
-		// F-4 policy: carried history is stripped of mergedAt/merge attempts on every stamp; only the freshly archived finished entry below keeps merge provenance.
+		// F-5 policy: carried history keeps genuine merge provenance (mergedAt + passed merge attempts) on every stamp, like the freshly archived entry below; review provenance is still stripped.
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
@@ -322,6 +322,8 @@ describe("bindShip", () => {
 					phase: "merged",
 					rounds: [],
 					pr: PR7,
+					mergedAt: 3,
+					attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
 					updatedAt: 2,
 				},
 				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", mergedAt: 9, updatedAt: 5 },
@@ -833,7 +835,16 @@ describe("markShipMerged", () => {
 			},
 		]);
 		expect(ship?.rounds).toEqual([]);
-		expect(ship?.history).toEqual([{ phase: "merged", rounds: [], pr: PR7, updatedAt: 2 }]);
+		expect(ship?.history).toEqual([
+			{
+				phase: "merged",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 3,
+				attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
+				updatedAt: 2,
+			},
+		]);
 		const again = markShipMerged(statePath, { mergedAt: 42, mergeSha: "d".repeat(40) }, 400);
 		expect(again.outcome).toBe("already-merged");
 		expect(readShip(statePath)?.updatedAt).toBe(300);
@@ -871,8 +882,11 @@ describe("markShipMerged", () => {
 		expect(result.outcome).toBe("updated");
 		const entry = result.ship?.history?.[0] as Record<string, unknown> | undefined;
 		expect(entry?.rounds).toEqual([]);
-		expect(entry).not.toHaveProperty("mergedAt");
-		expect(entry).not.toHaveProperty("attempts");
+		// F-5: merge provenance is preserved on the head-change carry path too.
+		expect(entry?.mergedAt).toBe(9);
+		expect(entry?.attempts).toEqual([
+			{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" },
+		]);
 	});
 
 	test("F-5/F-8: a non-SHA recorded merge token is no recorded SHA, and a finished-prior archive drops forged assessment/extras", () => {

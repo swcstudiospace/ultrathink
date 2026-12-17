@@ -1,19 +1,19 @@
 {
-  "briefHash": "0ecc5eecd7e44f00420f5ff570ebb2d6727fe2033e3b397670ba2fba345bf299",
+  "briefHash": "d6a9a5a03e8d7ad6be2b3828e29b1eeae7196a5c137b7cc40b31565aaa0dcd4c",
   "verdict": {
-    "briefHash": "0ecc5eecd7e44f00420f5ff570ebb2d6727fe2033e3b397670ba2fba345bf299",
+    "briefHash": "d6a9a5a03e8d7ad6be2b3828e29b1eeae7196a5c137b7cc40b31565aaa0dcd4c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+    "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
-      "openMinors": 4,
+      "openMajors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/omp.ts recordEditAttribution: sealable is only key-presence (sealForRecordWithKey(...)!==undefined) and verified is false for a legacy seal-absent record, so !verified&&sealable prunes plan/r",
-        "body": "src/host/omp.ts recordEditAttribution: sealable is only key-presence (sealForRecordWithKey(...)!==undefined) and verified is false for a legacy seal-absent record, so !verified&&sealable prunes plan/result/decisions in both branches in a key-present dir, contradicting the adjacent comment that legacy unsealed records keep plan/result/decisions and destroying the only copy with no fresh plan substituted.",
+        "title": "src/ship/cli.ts stepFind verifyHistory and live-slot gate: needsCorroboration (any merged claim or GitHub MERGED) returns false when mergedAt is absent, when there is no passed merge attempt, or when ",
+        "body": "src/ship/cli.ts stepFind verifyHistory and live-slot gate: needsCorroboration (any merged claim or GitHub MERGED) returns false when mergedAt is absent, when there is no passed merge attempt, or when no attempt carries a SHA token, and present mergedAt/token also fail when GitHub omits mergedAt/mergeSha at find time; src/ship/state.ts markShipMerged itself stamps phase=merged with no mergedAt and a tokenless attempt when GitHub omits those fields (stepMarkMerged effectiveMergedAt/effectiveMergeSha undefined, e.g. older gh field-drop in src/ship/github.ts), and cleanPriorEntry(...,false) on carried/priorForHead/head-change paths strips provenance on later stamps, so genuine merged, legacy, and carried-history entries produced by this code can never verify in find, contradicting the adjacent absent-provenance comments and cli.test.ts cases expecting such entries in history.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts authorOk returns false whenever authUser is undefined and stepBound/stepMarkMerged/stepFind all gate on it, breaking the bot-token recorded-author continuity path stated in stepMarkMer",
-        "body": "src/ship/cli.ts authorOk returns false whenever authUser is undefined and stepBound/stepMarkMerged/stepFind all gate on it, breaking the bot-token recorded-author continuity path stated in stepMarkMerged and expected by the F-10 cli.test.ts case where mark-merged with authUser null succeeds; bot-token sessions can no longer be verified, marked merged, or found.",
+        "title": "src/ship/cli.ts sessionsDirResetProven/sessionsPin missing-anchor path: when no anchor key exists (fresh install or key removed) sessionsDirResetProven returns false unconditionally, so the missing-an",
+        "body": "src/ship/cli.ts sessionsDirResetProven/sessionsPin missing-anchor path: when no anchor key exists (fresh install or key removed) sessionsDirResetProven returns false unconditionally, so the missing-anchor branch short-circuits before ensureAnchorKey is ever called; host writers only read the key via sealForRecord and never create it, so first anchoring/key creation is unreachable and ANCHOR_RECOVERY (re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1, removing the key if corrupt) deadlocks contrary to the comment that an empty dir may bootstrap.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts verifyHistory and the live-slot check require, for any merged claim or MERGED status, a present mergedAt exactly matching GitHub plus a passed merge attempt with a SHA token, while src",
-        "body": "src/ship/cli.ts verifyHistory and the live-slot check require, for any merged claim or MERGED status, a present mergedAt exactly matching GitHub plus a passed merge attempt with a SHA token, while src/ship/state.ts markShipMerged stamps a merged ship with no mergedAt and a tokenless attempt when gh omits mergedAt/mergeSha; such genuine merged entries can never verify in find, contradicting verifyHistory comments that absent provenance is not a failure for legacy/archived entries.",
+        "title": "src/host/omp.ts recordEditAttribution: sealable is defined as originSeal!==undefined && !verified, so a tampered record whose seal is simply deleted is treated as trusted legacy (!sealable), its previ",
+        "body": "src/host/omp.ts recordEditAttribution: sealable is defined as originSeal!==undefined && !verified, so a tampered record whose seal is simply deleted is treated as trusted legacy (!sealable), its previous workRepos/plan/ship are carried into next, and a fresh seal is stamped over them when an edit adds a new repo and a key is present; an attacker confined to the sessions dir can strip originSeal from a planted record and have the victim's next genuine edit launder planted origins/ship into a seal-verified record, unlike hook.ts/state.ts/answers.ts which treat seal-absent with a key present as unverified.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts cleanPriorEntry defaults preserveMergeProvenance=true and priorForHead/bindShip archive and head-change callers pass true, retaining mergedAt and passed merge attempts on all carried",
-        "body": "src/ship/state.ts cleanPriorEntry defaults preserveMergeProvenance=true and priorForHead/bindShip archive and head-change callers pass true, retaining mergedAt and passed merge attempts on all carried history, contradicting src/ship/state.test.ts in the same diff expecting carried history stripped on archive/head-change/corrective stamps; implementation and tests cannot both pass.",
+        "title": "src/ship/cli.ts sessionsDirResetProven: with a key present it only requires at least one record whose originSeal verifies and ignores unsealed records (continue), and verifyOriginSeal binds only stem+",
+        "body": "src/ship/cli.ts sessionsDirResetProven: with a key present it only requires at least one record whose originSeal verifies and ignores unsealed records (continue), and verifyOriginSeal binds only stem+content to the key, not the directory dev/ino; a replacement mirror containing one copied genuine sealed record plus forged unsealed records therefore passes the reset provenance gate and can be anchored with key rotation on the missing-anchor path, defeating the stated in-code proof against a swapped sessions directory.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "hooks/answers.ts sources currentXml from the on-disk result XML file when it exists rather than record.result.xml, verifies only the prior record seal, then withOriginSeal stamps next containing that ",
-        "body": "hooks/answers.ts sources currentXml from the on-disk result XML file when it exists rather than record.result.xml, verifies only the prior record seal, then withOriginSeal stamps next containing that file content; editing only the XML file is thereby laundered into a freshly sealed record because the file content is never compared to the sealed record value.",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/omp.ts"
+        },
+        "title": "OMP recordEditAttribution launders a planted legacy-unsealed record into a sealed trusted record. It defines sealable only as record.originSeal present and unverified, unlike hook.ts savePlanRecord an",
+        "body": "OMP recordEditAttribution launders a planted legacy-unsealed record into a sealed trusted record. It defines sealable only as record.originSeal present and unverified, unlike hook.ts savePlanRecord and state.ts stampRecord which treat a seal-absent record in a key-present directory as unverified because sealForRecordWithKey succeeds. For a legacy record verified=false and sealable=false, omp keeps previous workRepos, carries plan/result/decisions/clarifications/ship verbatim into next, then stamps a fresh origin seal over the whole record.\n\nChain: 1) Attacker confined to the sessions dir plants a record with no originSeal, workRepos omitting the repo the victim will next edit (or empty), plan.task.repo naming the target repo, and forged ship/clarifications/result content; absence of a seal alone proves no origins and consumers fail closed. 2) Victim makes a genuine omp edit to a repo not already in workRepos, so the self-heal early-return does not apply. 3) recordEditAttribution computes verified=false but sealable=false, keeps prior workRepos, builds next from the planted record, and because sealForRecordWithKey succeeds under the existing anchor key stamps a valid HMAC over next including the planted fields. 4) Seal-verifying consumers such as sessionOriginRepos/stepBind/stepFind now treat the planted origins and ship as host-attested; neither the unsealed planting alone nor the genuine edit alone yields trusted provenance.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/claude/hook.ts priorUnverified and src/ship/state.ts stampRecord treat key-present seal-absent records as unverified via sealForRecordWithKey, while src/host/omp.ts sealable requires originSeal present\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin mismatched-anchor mayReplace requires only boundary deletion proof plus reset env plus key rotation with no sessionsDirResetProven seal proof unlike the missing-anchor bran",
-        "body": "src/ship/cli.ts sessionsPin mismatched-anchor mayReplace requires only boundary deletion proof plus reset env plus key rotation with no sessionsDirResetProven seal proof unlike the missing-anchor branch, and sessionsDirResetProven returns true for an empty dir when no key exists (records.length===0); a replacement or empty mirror at the pathname can be re-anchored and the key rotated without record verification.",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Sessions-anchor reset can be satisfied by one copied genuine sealed record while forged unsealed records in a replacement directory are ignored, after which the key is rotated and the replacement dire",
+        "body": "Sessions-anchor reset can be satisfied by one copied genuine sealed record while forged unsealed records in a replacement directory are ignored, after which the key is rotated and the replacement directory becomes the trusted pinned sessions directory. sessionsDirResetProven returns proven>0, continues past records with originSeal undefined, and only fails if a sealed record present fails verification; the missing-anchor branch then calls ensureAnchorKey(lexical,true) and writeAnchor.\n\nChain: 1) Attacker with sessions/state-dir write reads one genuine sealed record, deletes .sessions-anchor.json, and installs a replacement sessions directory at the same pathname containing that copied record plus forged unsealed session records. 2) A victim or same-uid agent run fails closed and surfaces ANCHOR_RECOVERY instructing re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 after verifying the directory. 3) On the reset run, sessionsDirResetProven verifies the copied record under the pre-rotation key, proven becomes 1, and forged unsealed records are skipped rather than disproving the directory. 4) sessionsPin rotates the anchor key, invalidating genuine seals, and writes a fresh anchor for the replacement directory. 5) The replacement is now the trusted pinned namespace, and forged legacy records in it can be sealed by a later genuine omp edit via the legacy-reseal path, completing namespace and provenance takeover that anchor deletion alone, the reset env alone, or copied records alone do not achieve.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: sessionsDirResetProven in src/ship/cli.ts counts proven>0 and continues on originSeal-undefined records, while ANCHOR_RECOVERY/USAGE in the same file instructs re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,79 +135,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/omp.ts"
-        },
-        "title": "OMP verified-path reseal launders MAC-uncovered record fields: computeOriginSeal in src/claude/origin-seal.ts covers only workRepos, clarifications, plan, result, decisions and ship, while recordEditA",
-        "body": "OMP verified-path reseal launders MAC-uncovered record fields: computeOriginSeal in src/claude/origin-seal.ts covers only workRepos, clarifications, plan, result, decisions and ship, while recordEditAttribution in src/host/omp.ts carries every other field of the prior record verbatim into next and stamps a fresh seal over it.\n\nChain: 1) Attacker confined to the sessions dir edits a field of a genuinely sealed record that is absent from OriginFields/computeOriginSeal (e.g. sessionId/at/repoMismatch or other persisted SessionRecord metadata not enumerated in the MAC input); the existing originSeal still verifies because its HMAC input is unchanged. 2) Victim makes any genuine omp edit: verified=true, so neither prune branch in recordEditAttribution runs and all carried fields are spread into next unchanged. 3) sealForRecordWithKey stamps a new valid HMAC over next including the planted uncovered field. 4) Seal-verifying consumers now treat the whole record as host-attested, inheriting a field the seal never authenticated; neither the uncovered edit alone (seal never covered it) nor the genuine edit alone (nothing planted) yields durable trusted provenance injection.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/claude/origin-seal.ts OriginFields/computeOriginSeal enumerate the MAC-covered fields, while src/host/omp.ts recordEditAttribution carries the prior record verbatim into the newly sealed object on the verified path\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "hooks/answers.ts"
-        },
-        "title": "Answers hook reseals attacker-controlled sidecar result XML: hooks/answers.ts sources result XML from the on-disk xmlPath file when it exists rather than from the sealed record, then stamps a fresh or",
-        "body": "Answers hook reseals attacker-controlled sidecar result XML: hooks/answers.ts sources result XML from the on-disk xmlPath file when it exists rather than from the sealed record, then stamps a fresh origin seal over the resulting record whenever the prior seal verifies.\n\nChain: 1) Attacker with state/sessions-dir write writes the result XML sidecar file (not itself MAC-covered) but leaves the sealed session record untouched, so verifyOriginSeal(record, stem, stateDir) still passes. 2) Victim triggers the answers hook: currentXml is read from that on-disk xmlPath in preference to record.result.xml, clarifications are injected, and next is built with result.xml set to the planted content. 3) Because the prior seal verified, withOriginSeal stamps a fresh valid seal over next including the planted XML. 4) Downstream consumers trusting a verifying seal inherit attacker-chosen result content as host-written; the sidecar write alone is unsealed/invisible and the genuine answer alone contains nothing planted, so trusted injection requires both steps.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: hooks/answers.ts reads currentXml from xmlPath on disk when it exists and only then calls withOriginSeal(next, stem, stateDir) gated on verifyOriginSeal of the untouched record\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Mismatched-anchor reset path anchors a replacement sessions directory without the record-seal proof required on the missing-anchor path, and rotates the anchor key: in src/ship/cli.ts sessionsPin the ",
-        "body": "Mismatched-anchor reset path anchors a replacement sessions directory without the record-seal proof required on the missing-anchor path, and rotates the anchor key: in src/ship/cli.ts sessionsPin the mayReplace term for a mismatched persistent anchor requires only boundary deletion proof plus ULTRATHINK_SESSIONS_ANCHOR_RESET=1 plus ensureAnchorKey(...,true), with no sessionsDirResetProven check, unlike the missing-anchor branch.\n\nChain: 1) Attacker confined to the sessions dir deletes the genuine sessions directory in a way recorded as a boundary-proven deletion (pinned fd nlink 0 at closeSessionsPins) and installs a replacement directory at the same pathname containing attacker-chosen session records. 2) Operator (or the same-uid agent following the printed ANCHOR_RECOVERY instructions in USAGE) re-runs with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 after verifying the directory, as the recovery text directs. 3) sessionsPin sees anchor mismatch but deletionProven && sessionsAnchorReset() && key rotation succeed, so it writes a fresh anchor for the replacement directory without ever requiring a record in it to verify a seal under the pre-rotation key (sessionsDirResetProven is only consulted on the missing-anchor branch). 4) The replacement directory is now the trusted pinned sessions dir under a rotated key; host writers subsequently stamp genuine seals for sessions created in it, and genuine prior seals are invalidated, completing a namespace/key takeover that neither directory replacement alone (anchor mismatch fails closed) nor the reset env alone (no deletion proof) achieves.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts missing-anchor branch gates on sessionsDirResetProven(lexical) while the mismatched-anchor mayReplace expression omits that call, and ANCHOR_RECOVERY/USAGE instruct re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "d779aab3f483301ef10d822e6d54ade95a12e087",
+        "headSha": "d7254509fb73f0764c599e88fb731306d5f59d26",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/state.ts"
         },
-        "title": "Preserved carried-history merge provenance in src/ship/state.ts interacts with stepFind's GitHub-omission excuse to launder forged merged history: cleanPriorEntry callers (priorForHead, bindShip head-",
-        "body": "Preserved carried-history merge provenance in src/ship/state.ts interacts with stepFind's GitHub-omission excuse to launder forged merged history: cleanPriorEntry callers (priorForHead, bindShip head-change and archive paths) now pass preserveMergeProvenance=true retaining mergedAt and passed merge attempts on carried history entries through every later bind/mark-merged stamp.\n\nChain: 1) Attacker with sessions-dir write plants a history entry naming a genuine public PR (number/repo/head/url/author all publicly known) with forged mergedAt and a forged passed merge attempt carrying a merge-SHA token, in a record whose ship section is otherwise resealed by a later genuine GitHub-verified stamp. 2) A genuine bindShip/markShipMerged stamp carries history via cleanPriorEntry(entry, true), preserving mergedAt and passed merge attempts verbatim into the newly sealed record (stampRecord reseals ship when the prior verified), instead of stripping them as the state tests for archive/head-change paths expect. 3) stepFind later verifies history entries; when the gh invocation omits mergedAt/mergeSha (older gh field-drop fallback in src/ship/github.ts can drop mergeCommit/mergedAt), the provenance checks in verifyHistory/live-slot excuse present recorded values rather than corroborating them against GitHub. 4) The planted merged claim then verifies in find on head/author/self-reported provenance alone, durable trusted merged-history injection requiring the preservation-through-stamp step plus the omission excuse; neither alone stamps forged provenance under a genuine seal.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/state.ts cleanPriorEntry(..., preserveMergeProvenance=true) callers in priorForHead/bindShip retain mergedAt/attempts, while src/ship/cli.ts stepFind verifyHistory comments state gh-omitted mergedAt/mergeSha excuse present recorded values\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A forged merged session-to-PR claim becomes durable verified history by combining the omp legacy reseal, bindShip archive preservation of merge provenance, and stepFind corroboration using only public",
+        "body": "A forged merged session-to-PR claim becomes durable verified history by combining the omp legacy reseal, bindShip archive preservation of merge provenance, and stepFind corroboration using only public GitHub fields for a genuine merged PR. cleanPriorEntry with preserveMergeProvenance=true retains mergedAt and passed merge attempts when archiving the finished prior ship, and verifyHistory accepts those values when head, author, mergedAt and merge SHA token match GitHub, all of which are public for a genuine PR; under a bot token authorOk also accepts recorded-author continuity when authUser is undefined.\n\nChain: 1) Attacker plants a legacy-unsealed record naming a genuine public merged PR by number/repo/url/head/author, with its public mergedAt and a passed merge attempt carrying its public merge SHA, and with origins naming that repo via plan label or workRepos. 2) A genuine omp edit to a new repo stamps the record through the omp legacy path, so origin seate verification and originMismatch now pass for the planted ship. 3) Victim later genuinely binds a different PR; bindShip archives the finished prior via cleanPriorEntry(prior,true), preserving mergedAt and the passed token into history, and stampRecord reseals because the prior now verifies. 4) stepFind for the genuine PR verifies the history entry on GitHub head/author plus the preserved public mergedAt/token (and, for bot tokens, recorded-author continuity in authorOk), reporting the forged session as the merged-history match. 5) The false attribution survives displacement of the live slot and thereafter misdirects find/bound/mark-merged provenance; the unsealed planting alone fails origin checks and the public GitHub data alone is not session-bound.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/state.ts cleanPriorEntry preserves mergedAt/passed attempts for the archived entry while src/ship/cli.ts verifyHistory and authorOk corroborate using status head/author/mergedAt/mergeSha and recorded-author continuity\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -217,7 +162,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.78"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -227,7 +172,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -242,7 +187,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -346,17 +291,17 @@
         }
       ]
     },
-    "synthesisAt": 1797512812662,
-    "signature": "19a340a01b400935c98754c2a1a0baa5dd089bb2af95a15559168000d8662b2b"
+    "synthesisAt": 1797513213017,
+    "signature": "c3bbeba01d9965b075ba6857f698469aca75c619147b695d1008bc58764d4131"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 4,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -367,10 +312,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -393,35 +338,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "hooks/answers.ts|security|Answers hook reseals attacker-controlled sidecar result XML: hooks/answers.ts sources result XML from the on-disk xmlPat",
-      "src/host/omp.ts|security|OMP verified-path reseal launders MAC-uncovered record fields: computeOriginSeal in src/claude/origin-seal.ts covers onl",
-      "src/ship/cli.ts|security|Mismatched-anchor reset path anchors a replacement sessions directory without the record-seal proof required on the miss",
-      "src/ship/state.ts|security|Preserved carried-history merge provenance in src/ship/state.ts interacts with stepFind's GitHub-omission excuse to laun",
-      "|correctness|hooks/answers.ts sources currentXml from the on-disk result XML file when it exists rather than record.result.xml, verif",
-      "|correctness|src/host/omp.ts recordEditAttribution: sealable is only key-presence (sealForRecordWithKey(...)!==undefined) and verifie",
-      "|correctness|src/ship/cli.ts authorOk returns false whenever authUser is undefined and stepBound/stepMarkMerged/stepFind all gate on ",
-      "|correctness|src/ship/cli.ts sessionsPin mismatched-anchor mayReplace requires only boundary deletion proof plus reset env plus key r",
-      "|correctness|src/ship/cli.ts verifyHistory and the live-slot check require, for any merged claim or MERGED status, a present mergedAt",
-      "|correctness|src/ship/state.ts cleanPriorEntry defaults preserveMergeProvenance=true and priorForHead/bindShip archive and head-chang"
+      "src/host/omp.ts|security|OMP recordEditAttribution launders a planted legacy-unsealed record into a sealed trusted record. It defines sealable on",
+      "src/ship/cli.ts|security|Sessions-anchor reset can be satisfied by one copied genuine sealed record while forged unsealed records in a replacemen",
+      "src/ship/state.ts|security|A forged merged session-to-PR claim becomes durable verified history by combining the omp legacy reseal, bindShip archiv",
+      "|correctness|src/host/omp.ts recordEditAttribution: sealable is defined as originSeal!==undefined && !verified, so a tampered record ",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven/sessionsPin missing-anchor path: when no anchor key exists (fresh install or key ",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven: with a key present it only requires at least one record whose originSeal verifie",
+      "|correctness|src/ship/cli.ts stepFind verifyHistory and live-slot gate: needsCorroboration (any merged claim or GitHub MERGED) return"
     ],
     "incumbentOnly": [
-      "hooks/answers.ts|security|hooks/answers.ts prefers the on-disk result.xml sibling over the sealed record.result.xml, then reseals the result when ",
-      "hooks/answers.ts|security|hooks/answers.ts sources result XML from the on-disk result.xml file when it exists (existsSync/xmlPath read) rather tha",
-      "src/host/omp.ts|correctness|src/host/omp.ts recordEditAttribution: the !verified && sealable prune in both the self-heal (previous.includes(edited))",
-      "src/host/omp.ts|security|src/host/omp.ts recordEditAttribution carries all non-MAC-covered SessionRecord fields verbatim from the prior (…kept/…r",
-      "src/host/omp.ts|security|src/host/omp.ts recordEditAttribution reseals carried fields outside computeOriginSeal's MAC input. OriginFields covers ",
-      "src/ship/cli.ts|correctness|src/ship/cli.ts authorOk fails closed when authenticatedGhUser()===undefined for stepBound/stepMarkMerged/stepFind, brea",
-      "src/ship/cli.ts|correctness|src/ship/cli.ts stepFind live-slot and verifyHistory excuse present mergedAt/merge-SHA tokens in one path but fail them ",
-      "src/ship/cli.ts|security|The sessions-anchor recovery paths can anchor an attacker replacement directory and rotate the anchor key with no sealed",
-      "src/ship/cli.ts|security|src/ship/cli.ts sessionsDirResetProven with key===null/undefined returns records.length===0, so an empty (or last.json-o",
-      "src/ship/cli.ts|security|src/ship/cli.ts sessionsPin mismatched-anchor branch: mayReplace requires only boundary deletion proof plus the reset en",
-      "src/ship/state.ts|correctness|src/ship/state.ts cleanPriorEntry defaults preserveMergeProvenance=true and all callers (priorForHead, bindShip head-cha"
+      "src/host/omp.ts|security|In src/host/omp.ts recordEditAttribution, sealable is defined only as record.originSeal!==undefined && !verified, unlike",
+      "src/host/omp.ts|security|src/host/omp.ts recordEditAttribution: sealable is record.originSeal !== undefined && !verified, so a seal-absent record",
+      "src/ship/cli.ts|correctness|src/ship/cli.ts stepFind verifyHistory and the live-slot check: any merged claim (phase merged, mergedAt present, passed",
+      "src/ship/cli.ts|security|In src/ship/cli.ts sessionsDirResetProven, used by the missing-anchor branch of sessionsPin, unsealed records are skippe",
+      "src/ship/state.ts|correctness|src/ship/state.ts cleanPriorEntry: keepMergeProvenance is only the caller-passed preserveMergeProvenance flag, and prior"
     ]
   },
   "perLens": [
@@ -434,7 +370,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -448,7 +384,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -462,7 +398,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-d779aab3f483",
+    "runId": "ci-swcstudiospace/ultrathink-515-d7254509fb73",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

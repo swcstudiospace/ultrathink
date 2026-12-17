@@ -756,10 +756,7 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  * lacks them (cleanPriorShip copies them whenever present, so this only fires on a
  * type-corrupt stored entry).
  */
-function cleanPriorEntry(
-	entry: ShipHistoryEntry,
-	preserveMergeProvenance = false,
-): ShipHistoryEntry {
+function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
@@ -778,7 +775,7 @@ function cleanPriorEntry(
 	// regardless of the stored phase (a partial/corrupt phase must not erase
 	// mergedAt + passed attempts stepFind corroborates), never only on the
 	// paths that remembered to pass preserve=true.
-	const keepMergeProvenance = preserveMergeProvenance;
+	const keepMergeProvenance = true;
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
@@ -796,7 +793,7 @@ function cleanPriorEntry(
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept = cleanPriorShip(prior);
 	if (Array.isArray(prior.history))
-		kept.history = prior.history.map((entry) => cleanPriorEntry(entry, false));
+		kept.history = prior.history.map((entry) => cleanPriorEntry(entry));
 	return kept;
 }
 
@@ -935,7 +932,7 @@ export function bindShip(
 									// stamps, so a later gh that drops mergedAt/mergeSha
 									// does not erase it (stepFind excuses gh-omitted
 									// fields against present recorded values).
-									.map((entry) => cleanPriorEntry(entry, false)),
+									.map((entry) => cleanPriorEntry(entry)),
 							}
 						: {}),
 					updatedAt: now,
@@ -955,14 +952,14 @@ export function bindShip(
 			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
 			// would be laundered into verified history (stepFind checks refs alone).
 			const priorHistory = Array.isArray(prior.history)
-				? prior.history.map((entry) => cleanPriorEntry(entry, false))
+				? prior.history.map((entry) => cleanPriorEntry(entry))
 				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
 			if (priorPr) {
 				// F-4: archive via cleanPriorEntry (like carried history) so a genuinely
 				// merged PR keeps mergedAt + its passed merge attempt for stepFind.
-				const finished = cleanPriorEntry(prior as unknown as ShipHistoryEntry, true) as ShipState;
+				const finished = cleanPriorEntry(prior as unknown as ShipHistoryEntry) as ShipState;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}

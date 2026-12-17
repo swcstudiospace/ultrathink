@@ -3180,32 +3180,21 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					ship.phase === "merged" || ship.mergedAt !== undefined || liveMergeAttempts.length > 0;
 				const liveGhMergedMs = status?.mergedAt ? Date.parse(status.mergedAt) : undefined;
 				const liveGhSha = status?.mergeSha ?? status?.mergeCommitSha;
-				// F-7: a merged claim (or a MERGED report) requires corroborated
-				// merge provenance in the record itself — mergedAt plus a passed
-				// merge attempt — not merely absence of contradicting fields.
-				// F-8: when gh omits mergedAt/mergeSha those present recorded
-				// values are excused below, never erased or refuted.
+				// F-4: absent provenance is not fatal (a producer whose gh omits
+				// mergedAt/mergeSha stamps no mergedAt and a tokenless passed
+				// attempt, and legacy/stripped entries may carry neither);
+				// present provenance must corroborate when gh names a value,
+				// and is excused when gh omits that field.
 				const liveNeedsCorroboration = liveClaimsMerged || status?.state === "MERGED";
 				if (liveNeedsCorroboration && status?.state !== "MERGED") liveOk = false;
-				if (liveOk && liveNeedsCorroboration && ship.mergedAt === undefined) liveOk = false;
-				if (liveOk && liveNeedsCorroboration && liveMergeAttempts.length === 0) liveOk = false;
-				if (
-					liveOk &&
-					liveNeedsCorroboration &&
-					!liveMergeAttempts.some(
-						(a) =>
-							typeof a.detail === "string" && /^merge\s+[0-9a-f]{7,64}$/i.test(a.detail),
-					)
-				)
-					liveOk = false;
 				if (
 					liveOk &&
 					ship.mergedAt !== undefined &&
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
-						(liveGhMergedMs === undefined ||
-							status?.state !== "MERGED" ||
-							!Number.isFinite(liveGhMergedMs) ||
+						status?.state !== "MERGED" ||
+						(liveGhMergedMs !== undefined &&
+							Number.isFinite(liveGhMergedMs) &&
 							ship.mergedAt !== liveGhMergedMs))
 				)
 					liveOk = false;
@@ -3220,8 +3209,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						if (
 							tok !== undefined &&
 							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
-							liveGhSha === undefined ||
-							!headsCompatible(tok, liveGhSha))
+							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
 						) {
 							liveOk = false;
 							break;
@@ -3263,46 +3251,26 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const claimsMerged =
 					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
 				if (claimsMerged && status?.state !== "MERGED") return false;
-				// F-7: absent provenance never verifies a merged claim: a merged
-				// claim (or a MERGED report) requires a recorded mergedAt AND a
-				// passed merge attempt in the entry itself — a planted entry for
-				// a genuine public victim PR must not verify on head/author/url
-				// alone. F-8: gh omitting mergedAt/mergeSha excuses present
-				// recorded values (checked below), it does not supply absent ones.
-				const needsCorroboration = claimsMerged || status?.state === "MERGED";
-				if (needsCorroboration && e.mergedAt === undefined) return false;
-				if (needsCorroboration && mergeAttempts.length === 0) return false;
-				if (
-					needsCorroboration &&
-					!mergeAttempts.some(
-						(a) =>
-							typeof a.detail === "string" && /^merge\s+[0-9a-f]{7,64}$/i.test(a.detail),
-					)
-				)
-					return false;
 				// F-4: absent mergedAt / passed attempt / SHA token is not fatal: a producer whose GitHub call omitted mergedAt/mergeCommit stamps a merged phase with a tokenless attempt and no mergedAt, and legacy stripped entries carry neither. Provenance that IS present must corroborate below.
 				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
 				// or merge attempts; absence of merge provenance is not a
 				// failure (author continuity + verifyEntry above are the gate).
-				// Provenance that IS present must agree with GitHub: a recorded
-				// mergedAt must exactly equal GitHub's reported mergedAt on a
-				// MERGED report (an absent/unparsable GitHub mergedAt cannot
-				// corroborate it), and a passed merge attempt's SHA token must
-				// match GitHub's merge SHA - when GitHub names none (older gh,
-				// or mergeCommit dropped by the prStatus fallback) a present
-				// token is uncorroborated and fails, instead of being ignored
-				// and letting forged merged provenance verify on head/author.
+				// Provenance that IS present must agree with GitHub when gh
+				// names the field: a recorded mergedAt must exactly equal
+				// GitHub's reported mergedAt, and a passed merge attempt's SHA
+				// token must match GitHub's merge SHA. When gh omits a field
+				// (older gh, or mergeCommit dropped by the prStatus fallback)
+				// present recorded values are excused, not refuted.
 				const ghMergedMs = status?.mergedAt ? Date.parse(status.mergedAt) : undefined;
 				if (e.mergedAt !== undefined) {
 					if (
 						status?.state !== "MERGED" ||
 						typeof e.mergedAt !== "number" ||
 						!Number.isFinite(e.mergedAt) ||
-						// F-6: a present mergedAt must corroborate against
-						// GitHub's; a gh that omits mergedAt cannot corroborate
-						// it, so it fails instead of verifying on head/author.
-						(ghMergedMs === undefined ||
-							!Number.isFinite(ghMergedMs) ||
+						// F-4: a present mergedAt must match GitHub's when gh
+						// names one; a gh that omits mergedAt excuses it.
+						(ghMergedMs !== undefined &&
+							Number.isFinite(ghMergedMs) &&
 							e.mergedAt !== ghMergedMs)
 					)
 						return false;
@@ -3315,10 +3283,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
-						// F-6: a present token must corroborate against
-						// GitHub's merge SHA; a gh that omits it cannot
-						// corroborate, so the token fails closed.
-						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
+						// F-4: a present token must match GitHub's merge SHA
+						// when gh names one; a gh that omits it excuses it.
+						if (ghSha && !headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;

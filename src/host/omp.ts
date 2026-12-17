@@ -1443,7 +1443,14 @@ export function recordEditAttribution(
 			const stem = stemOfPath(recordPath);
 			const anchorKey = anchorKeyForStateDir(dir);
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			const sealable = record.originSeal !== undefined && !verified;
+			// F-6: seal-absent with a key present is unverified, exactly as in
+			// hook.ts savePlanRecord / state.ts stampRecord / answers.ts:
+			// deleting originSeal must not downgrade a tampered record to
+			// trusted legacy that this edit then freshly seals verbatim.
+			const sealable =
+				!verified &&
+				(record.originSeal !== undefined ||
+					sealForRecordWithKey(anchorKey, record, stem) !== undefined);
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
