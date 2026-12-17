@@ -400,7 +400,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// F-74: no length cap; the shared deadline bounds this DP and fails closed.
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips the tiling.
-			if (scanTooLarge(parts)) return false;
+			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: budget path fails closed, never returns clean
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			const dpLabelled = new Array<boolean>(s.length + 1).fill(false);
 			dp[0] = 0;
@@ -426,8 +426,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// into arbitrarily long filler strings must still tile.
 				// F-64: short secrets (<8) split into 2-3 char fragments in long filler must tile too; small fragments count from any part for every length (deadline + >=2-fragment rule bound false positives).
 				// F-57: per-part snapshot (one part advances dp at most one fragment) and small fragments only from short labelled parts.
-				const dpPrev = [...dp];
-				const dpLabPrev = [...dpLabelled];
+				const dpPrev = dp; // F-73: live DP (no per-part snapshot) so many fragments from ONE string can tile
+				const dpLabPrev = dpLabelled;
 				// F-61: 1-3 char fragments count only from a pure fragment
 				// part (<=3 chars) or a short labelled part ("token=ab");
 				// arbitrary <=28-char strings/keys ("main", "true") must
@@ -553,7 +553,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// contiguously or in labelled fragments must still be detected.
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips rotation tilings.
-			if (scanTooLarge(parts)) return false;
+			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: fail closed
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
 			for (let k = 1; k < s.length; k += 1) {
@@ -1663,8 +1663,7 @@ export async function createCiSuitesSession(
 							redactedArtefact !== null &&
 							(redactedArtefact as { redacted?: unknown }).redacted === true)
 					) {
-						writeTrexQuarantineMarker(cwd);
-						trexLoopQuarantined = true;
+						trexLoopQuarantined = true; // F-74: redact-fail blocks this session only; no durable marker a PR can trigger to DoS later sessions
 						blockedThisRound = true;
 					}
 					// F-51: post-redact stability audit -- during the redact
@@ -1688,8 +1687,7 @@ export async function createCiSuitesSession(
 						}
 					}
 					if (postRedactSurvivors || treeChangedDuringRedact || trexQuarantineMarkerExists(cwd)) {
-						writeTrexQuarantineMarker(cwd);
-						trexLoopQuarantined = true;
+						trexLoopQuarantined = true; // F-74: session-scoped block only (durable marker reserved for unrestored paths below)
 						blockedThisRound = true;
 					}
 					// F-46: an artefact reporting UNRESTORED paths left in the
@@ -1722,8 +1720,7 @@ export async function createCiSuitesSession(
 							}
 						}
 						if (lateSurvivors || lateChanged) {
-							writeTrexQuarantineMarker(cwd);
-							trexLoopQuarantined = true;
+							trexLoopQuarantined = true; // F-74: session-scoped block only
 							blockedThisRound = true;
 						}
 					}

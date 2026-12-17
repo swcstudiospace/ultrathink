@@ -1589,6 +1589,10 @@ export function trexEnsurePersistentLayerFor(cwd: string): boolean {
 		const dp = trexPersistentDataMirrorPath(pp);
 		if (readStrictSecretFile(pp) !== null || readStrictSecretFile(mp) !== null || readStrictSecretFile(dp) !== null)
 			return false;
+		// F-69: total absence is only a never-ran signal when no keyring/journal anchor or invalid record survives; any anchor means records were deleted, not that nothing ran.
+		if (hasTrexQuarantineAnchor(cwd)) return false;
+		for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"])
+			if (persistentRecordInvalid(trexPersistentPath(cwd, kind))) return false;
 		if (!trexPersistentSecret(true)) return false;
 		return trexPersistentLayerIntactFor(cwd);
 	} catch {
@@ -1865,17 +1869,9 @@ function harvestTrexHostSecretValues(): string[] {
 		"test", "testing", "dev", "development", "prod", "production",
 		"staging", "local", "head", "none", "null", "unknown",
 	]);
+	// F-61/F-67: single-expression filter (no comments/trailing comma inside the predicate) so the chain parses unambiguously.
 	const values = Object.entries(process.env)
-		.filter(
-			([k, v]) =>
-				typeof v === "string" &&
-				!innocentEnv.has(k) &&
-				// F-61: short benign values (main/true/...) are never leak
-				// secrets; short (4-7 char) values harvest only under
-				// credential-shaped names, everything else needs >=8.
-				!benignEnvValues.has(v.trim().toLowerCase()) &&
-				v.trim().length >= 8, // F-72: short benign values are never harvested as leak secrets, even under credential-shaped names
-		)
+		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && v.trim().length >= 8)
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
 		// F-61: file tokens need >=8 chars and must not be benign words.
@@ -1926,6 +1922,19 @@ function harvestTrexHostSecretValues(): string[] {
 			if (q) push(q[1] as string);
 		}
 	}
+	// F-71: harvest the checkout's http.extraheader credential (installed by muse-ci in .git/config) so audits/redaction include it even after it is unset for push.
+	try {
+		const cfg = readFileSync(join(process.cwd(), ".git", "config"), "utf8");
+		for (const line of cfg.split("\n")) {
+			const eh = /extraheader\s*=\s*(.+)$/i.exec(line.trim());
+			if (!eh) continue;
+			push((eh[1] as string).trim());
+			const tok = /[\s:]([A-Za-z0-9._~+/=-]{8,})\s*$/.exec((eh[1] as string).trim());
+			if (tok) push(tok[1] as string);
+			const dec = Buffer.from((eh[1] as string).trim(), "base64").toString("utf8");
+			if (dec.length >= 8) push(dec);
+		}
+	} catch { /* no local git config */ }
 	return values;
 }
 export function trexHostSecretValues(): string[] {
@@ -2141,20 +2150,20 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 }
 /** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
 export function trexGitConfigOverrideArgs(cwd: string): string[] {
-	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "protocol.ext.allow=never", "-c", "diff.external="];
+	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external="]; // F-68: askPass/gpg/editor cleared generically so an empty credential.helper cannot fall back to a planted askPass
 	const pushed = new Set<string>();
 	const pushKey = (k: string): void => {
 		const key = k.trim();
 		if (!key || pushed.has(key.toLowerCase())) return;
 		pushed.add(key.toLowerCase());
-		args.push("-c", `${key}=${/^core\.sshcommand$/i.test(key) ? "ssh" : ""}`);
+		args.push("-c", `${key}=${/^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : ""}`); // F-68: known-safe values for program keys, empty (clearing) for helpers/drivers/aliases
 	};
 	try {
 		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) pushKey(k);
 	} catch { /* static generic overrides still apply */ }
 	// F-69: env-sourced GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n (any n, incl. beyond GIT_CONFIG_COUNT) must reach overrides directly -- fingerprint resolution alone can miss a URL-scoped credential.<url>.helper/core.sshCommand supplied only via env, which would survive the generic credential.helper= clear and execute on push/fetch.
 	{
-		const dangerous = /^(credential(\..*)?\.helper|core\.sshcommand|core\.gitproxy|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*\.ext(\.allow)?|pager\..+)$/i;
+		const dangerous = /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i; // F-68: askPass/gpg/alias/editor/include class
 		const idx = new Set<number>();
 		const declared = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? "", 10);
 		if (Number.isInteger(declared) && declared > 0) for (let i = 0; i < declared; i += 1) idx.add(i);
@@ -2173,7 +2182,7 @@ function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
 	const out: string[] = [];
 	for (const k of trexGitSurfaceFingerprints(cwd).keys()) {
 		const m = /^git-surface:cfg:\d+:(.+)$/.exec(k);
-		if (m && /^(credential(\..*)?\.helper|core\.sshcommand|core\.gitproxy|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*\.ext\.allow|pager\..+)$/i.test(m[1] as string) && !out.includes(m[1] as string))
+		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-68: same broadened class as the env path
 			out.push(m[1] as string);
 	}
 	return out;
@@ -5363,7 +5372,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const patchMod = (obj: Record<string, unknown> | undefined, key: string, fn: AnyFn): void => {
 				if (!obj || typeof obj[key] !== "function") return;
 				const orig = obj[key];
-				try { obj[key] = fn; } catch { return; }
+				try { obj[key] = fn; } catch { mediationViolated = `mediation patch failed for ${key}`; return; }
+				if (obj[key] !== fn) { mediationViolated = `mediation patch not installed for ${key}`; return; } // F-70: verify installation, never swallow silently
 				mediationRestore.push(() => { try { obj[key] = orig; } catch { /* restored */ } });
 			};
 			const credPath = (p: unknown): boolean => {
@@ -5372,7 +5382,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				try { s = decodeURIComponent(s); } catch { /* keep raw */ }
 				const home = homedir().replace(/\\/g, "/");
 				const cands = [s.replace(/\\/g, "/"), s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.replace(/\\/g, "/")];
-				return cands.some((n) => n.startsWith(home) && (/(?:^|\/)\.(ssh|aws|gnupg|kube|docker)(?:\/|$)/.test(n) || /(?:^|\/)\.config\/gh(?:\/|$)/.test(n) || /(?:^|\/)(?:\.netrc|\.npmrc|\.pypirc)$/.test(n)));
+				return cands.some((n) => (/(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n) || /(?:^|\/)\.config\/git\/config$/.test(n) || (n.startsWith(home) && (/(?:^|\/)\.(ssh|aws|gnupg|kube|docker)(?:\/|$)/.test(n) || /(?:^|\/)\.config\/gh(?:\/|$)/.test(n) || /(?:^|\/)(?:\.netrc|\.npmrc|\.pypirc)$/.test(n))))); // F-71/F-72: .git/config extraheader and global gitconfig are credential/driver surface anywhere
 			};
 			const guardFs = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
@@ -5393,6 +5403,39 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const [mod, names] of [[nodeHttp, ["request", "get"]], [nodeHttps, ["request", "get"]], [nodeNet, ["connect", "createConnection"]], [nodeDns, ["lookup", "resolve", "resolve4", "resolve6", "resolveTxt", "reverse"]], [nodeCp, ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]]] as const)
 				for (const n of names) patchMod(mod as unknown as Record<string, unknown>, n, guardNet(n));
 			patchMod((nodeNet as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, "connect", guardNet("socket.connect"));
+			// F-70/F-72: guard WRITE methods too -- writes to home-dir gitconfig/driver files outside the checkout are outside the tree diff, so refuse them; /tmp and in-cwd writes stay allowed.
+			const fixerCwdReal = (() => { try { return realpathSync(input.cwd); } catch { return input.cwd; } })();
+			const homeOutsideCwd = (p: unknown): boolean => {
+				if (typeof p !== "string" && !(p instanceof URL)) return false;
+				let s = String(p).replace(/^file:\/\//, "");
+				try { s = decodeURIComponent(s); } catch { /* raw */ }
+				const home = homedir().replace(/\\/g, "/");
+				const abs = s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.startsWith("/") ? s : `${fixerCwdReal}/${s}`;
+				const norm = abs.replace(/\\/g, "/");
+				return norm.startsWith(home) && norm !== fixerCwdReal && !norm.startsWith(`${fixerCwdReal}/`);
+			};
+			const guardWrite = (orig: AnyFn): AnyFn =>
+				function (this: unknown, ...args: unknown[]): unknown {
+					if (credPath(args[0]) || homeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1])) {
+						mediationViolated = "fixer attempted to write credential/driver files outside cwd during session";
+						throw new Error(mediationViolated);
+					}
+					return (orig as (...a: unknown[]) => unknown).apply(this, args);
+				} as AnyFn;
+			for (const k of ["writeFileSync", "writeFile", "appendFileSync", "appendFile", "createWriteStream", "mkdirSync", "mkdir", "renameSync", "rename", "copyFileSync", "copyFile", "rmSync", "rm", "unlinkSync", "unlink"]) {
+				const m = nodeFs as unknown as Record<string, unknown>;
+				if (typeof m[k] === "function") patchMod(m, k, guardWrite(m[k] as AnyFn));
+			}
+			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn));
+			// F-70: Bun APIs are an unpatched egress/read surface in-process -- guard them when present.
+			{
+				const bun = (globalThis as unknown as { Bun?: Record<string, unknown> }).Bun;
+				if (bun) {
+					for (const n of ["spawn", "spawnSync"]) if (typeof bun[n] === "function") patchMod(bun, n, guardNet(`Bun.${n}`));
+					if (typeof bun.file === "function") patchMod(bun, "file", guardFs(bun.file as AnyFn));
+					if (typeof bun.write === "function") patchMod(bun, "write", guardWrite(bun.write as AnyFn));
+				}
+			}
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });

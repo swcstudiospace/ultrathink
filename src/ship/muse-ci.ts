@@ -431,7 +431,12 @@ async function waitForCiGreen(input: {
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
 	const baseRun = input.run ?? defaultRun;
-	const run = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
+	const run: Run = (argv, opts) => {
+		if (argv[0] === "git" && !argv.includes("-c")) return botOrBase(["git", ...trexGitConfigOverrideArgs(input.cwd), ...argv.slice(1)], opts);
+		return botOrBase(argv, opts);
+	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	const now = input.now ?? Date.now;
@@ -508,6 +513,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// it never gates, blocks, or throws into this driver.
 	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
 	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd);
+	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-69: mint corroborated layer pre-window so later deletion is detectable
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -1147,7 +1153,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (gitSurfaceBaseline === undefined) return false;
 		if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; // F-69: never trust absence alone -- current surface must equal the pre-window baseline
 		// F-68: on the genuinely never-ran path (window/digest-unavailable already excluded above) create the corroborated secret first, then verify intact -- absence alone must not refuse every normal fix collection.
-		if (!trexEnsurePersistentLayerFor(input.cwd)) return false;
+		if (!trexPersistentLayerIntactFor(input.cwd)) return false; // F-69: never mint at collection -- total absence/deletion fails closed; layer was minted pre-window above
 		return true;
 	};
 	// Human kill switch: a PR carrying the suspend label keeps its review and
@@ -1240,8 +1246,35 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
 				}
 				const added = show.stdout.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n");
-				const hostSecrets = trexHostSecretValues().filter((s) => s.trim().length >= 4);
-				if (hasSecretShape(added) || hostSecrets.some((s) => added.includes(s))) {
+				const hostSecrets = trexHostSecretValues().filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
+				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
+				const decodedAdded = [
+					added,
+					added.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
+					added.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
+					added.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
+					added.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
+				].join("\n");
+				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
+				const fragLeak75 = hostSecrets.some((s) => {
+					const t = s.trim();
+					if (decodedAdded.includes(t) || normAlnum(decodedAdded).includes(normAlnum(t))) return true;
+					const sn = normAlnum(t);
+					if (sn.length < 8) return false;
+					const dn = normAlnum(decodedAdded);
+					let pos = 0;
+					for (let i = 0; i < sn.length;) {
+						let advanced = false;
+						for (let len = 2; len <= 8 && i + len <= sn.length; len += 1) {
+							const f = sn.slice(i, i + len);
+							const at = dn.indexOf(f, pos);
+							if (at >= 0) { pos = at + f.length; i += len; advanced = true; break; }
+						}
+						if (!advanced) return false;
+					}
+					return pos > 0;
+				});
+				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: fix commit contains secret-shaped/host-secret content; refusing to push" };
 				}
