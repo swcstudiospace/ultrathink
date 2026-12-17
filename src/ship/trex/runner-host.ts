@@ -311,6 +311,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// F-6: first-use stamp pins for the resolved executable and any
 	// caller-supplied script file outside the fingerprinted roots.
 	const commandPins = sharedCommandPins;
+	// F-2: anchored creation must not inherit command pins first-pinned by
+	// an earlier unanchored host in this process. Clear every shared pin
+	// except the interpreter leaf (re-pinned below under anchored checks);
+	// anchored first-use writability then governs any external file.
+	if (expectedHeadSha !== undefined) {
+		for (const key of [...sharedCommandPins.keys()])
+			if (resolve(key) !== resolve(process.execPath)) sharedCommandPins.delete(key);
+	}
 	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
 	const runId = sanitiseRunId(
 		options.runId ??
@@ -502,9 +510,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// from a legit one by stamp alone. Unanchored mode refuses group/world
 	// writability (a normal user-installed interpreter is owner-only writable
 	// and is the running process's own binary, pinned as-is at creation).
-	const interpreterWritable = expectedHeadSha !== undefined
-		? sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath))
-		: writableByNonOwner(execRealPath) || writableByNonOwner(dirname(execRealPath));
+	// F-1: owner-bit writability counts in BOTH modes. A same-uid
+	// pre-replacement renamed into an owner-writable dir and chmodded
+	// read-only must never be first-pinned as trusted on fingerprint
+	// success alone, anchored or not.
+	const interpreterWritable = sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath));
 	if (interpreterWritable)
 		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
@@ -851,9 +861,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// Extensionless files Bun loads as JS must also be import-scanned;
 		// the resolved executable itself is exempt (binary, not a script).
 		const exeHolder: { exe: string | null } = { exe: null };
-		const queueable = (p: string): boolean =>
-			(isScriptLike(p) || !basename(p).includes(".")) &&
-			(exeHolder.exe === null || resolve(p) !== resolve(exeHolder.exe));
+		// F-3: only the real host interpreter is exempt from import
+		// scanning. An extensionless (or any non-interpreter) resolved
+		// executable script must be scanned so its relative
+		// imports/helpers are fingerprinted and pinned. Directory-walk
+		// files are queued unless they carry a known non-script
+		// extension (covers dot-bearing extensionless names).
+		const queueable = (p: string): boolean => {
+			try { if (realpathSync(p) === execRealPath || resolve(p) === resolve(process.execPath)) return false; } catch { /* keep scanning */ }
+			if (exeHolder.exe !== null && resolve(p) === resolve(exeHolder.exe) && resolve(p) === execRealPath) return false;
+			return !/\.(json|toml|yaml|yml|md|markdown|txt|lock|png|jpe?g|gif|ico|pdf|zip|gz|wasm|so|dylib|dll|bin)$/i.test(p);
+		};
 		const addFile = (p: string): void => {
 			let st: ReturnType<typeof statSync>;
 			try { st = statSync(p); } catch { return; }
@@ -953,16 +971,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			catch { return null; }
 		};
 		const collectStrings = (v: unknown, acc: string[]): void => {
-			if (typeof v === "string") { if (v.startsWith(".")) acc.push(v); return; }
+			// F-4: collect every string target, not only dot-prefixed
+			// ones — a non-dot `main`/`exports` target is still loaded.
+			if (typeof v === "string") { acc.push(v); return; }
 			if (Array.isArray(v)) { for (const x of v) collectStrings(x, acc); return; }
 			if (v !== null && typeof v === "object") for (const x of Object.values(v)) collectStrings(x, acc);
 		};
-		const pkgTargetStrings = (base: string): string[] => {
-			const pkg = readJsonLoose(join(base, "package.json")) as Record<string, unknown> | null;
+		// F-4: for a bare subpath specifier the package root is
+		// node_modules/<pkg> (scoped or unscoped), NOT
+		// node_modules/<pkg>/<subpath> — read package.json there.
+		const pkgTargetStrings = (base: string, spec?: string): string[] => {
+			let pkgRoot = base;
+			if (spec !== undefined && !spec.startsWith(".") && !spec.startsWith("/")) {
+				const parts = spec.split("/");
+				const pkgName = spec.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] as string);
+				if (pkgName.length > 0 && base.endsWith(pkgName)) pkgRoot = base;
+				else if (base.includes("node_modules")) pkgRoot = join(base.slice(0, base.lastIndexOf("node_modules") + "node_modules".length), pkgName);
+			}
+			const pkg = readJsonLoose(join(pkgRoot, "package.json")) as Record<string, unknown> | null;
 			if (pkg === null || typeof pkg !== "object") return [];
 			const acc: string[] = [];
 			for (const k of ["main", "module", "exports"]) if (k in pkg) collectStrings(pkg[k], acc);
-			return [...new Set(acc)];
+			// F-4: resolve targets against the package root.
+			const out = acc.map((t) => (t.startsWith("/") ? t : resolve(pkgRoot, t)));
+			// Carry the pkg root with absolute targets so callers do
+			// not re-resolve against a subpath base.
+			return [...new Set(out)];
 		};
 		const tsconfigPathsFor = (startDir: string): { dirs: string[]; paths: [string, string[]][] } => {
 			const dirs: string[] = [];
@@ -1028,12 +1062,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				try { scriptReal = realpathSync(script); } catch { /* keep leaf spelling */ }
 				let text: string;
 				try {
-					if (statSync(scriptReal).size > 10 * 1024 * 1024) {
-						if (isScriptLike(scriptReal)) { overflow = true; break; }
-						continue;
-					}
+					// F-5: ANY queued oversized file fails closed —
+					// Bun/Node can load oversized JSON/helpers, so an
+					// unscanned >10MiB file must never be skipped.
+					if (statSync(scriptReal).size > 10 * 1024 * 1024) { overflow = true; break; }
 					text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
+				// Binary payloads (non-interpreter executables queued
+				// for scanning) are not scripts: never scan them.
+				if (text.includes("\0")) continue;
 				const specs = new Set<string>();
 				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g))
 					specs.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
@@ -1090,15 +1127,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
 						let found = false;
 						for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); found = true; break; } } catch { /* try next */ } }
-						// F-7: package.json main/module/exports targets (incl. conditional leaves) when literal candidates miss.
+						// F-7/F-4: package.json main/module/exports targets
+						// (incl. conditional leaves) when literal candidates
+						// miss. Try EVERY target (never stop at a types
+						// leaf); wildcard substitution uses the exports
+						// pattern capture: the specifier remainder after
+						// the package name.
 						if (!found) {
-							for (const t of pkgTargetStrings(base)) {
-								const resolvedTarget = t.includes("*") ? resolve(base, t.replace(/\*.*$/, "")) : resolve(base, t);
-								if (tryExpand(resolvedTarget)) { found = true; break; }
-								for (const sub of [spec.split("/").slice(spec.startsWith("@") ? 2 : 1).join("/"), spec.split("/").pop() ?? ""]) {
-									if (sub.length > 0 && t.includes("*") && tryExpand(resolve(base, t.replace("*", sub)))) { found = true; break; }
-								}
-								if (found) break;
+							const specParts = spec.split("/");
+							const pkgSegs = spec.startsWith("@") ? 2 : 1;
+							const capture = specParts.slice(pkgSegs).join("/");
+							for (const t of pkgTargetStrings(base, spec)) {
+								const candidates = t.includes("*")
+									? [capture, specParts[specParts.length - 1] ?? "", spec].filter((c) => c.length > 0).map((c) => resolve(dirname(t.slice(0, t.indexOf("*"))), join(t.slice(t.indexOf("*") + 1).replace(/^\//, ""), ""), c, t.slice(t.indexOf("*") + 1).replace(/^\//, "")))
+									: [t];
+								// Simpler exact capture substitution:
+								if (t.includes("*") && capture.length > 0) candidates.push(t.replace("*", capture));
+								for (const cand of candidates) if (tryExpand(cand)) found = true;
 							}
 						}
 						if (found || spec.startsWith(".") || spec.startsWith("/")) break;
@@ -1769,10 +1814,29 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// a sentinel carrying only the object-format lines git
 				// needs to open the repo — no drivers/includes survive.
 				const isSha256 = emptyTreeForCwd(cwd) === emptyTreeSha256;
-				const targets: { path: string; content: string }[] = [
-					{ path: join(common, "info", "attributes"), content: "" },
-					{ path: join(common, "config"), content: isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" },
-				];
+				// F-7: hide EVERY config git reads — common config,
+				// per-worktree config.worktree files, and every
+				// include.path/includeIf target (recursively) — behind
+				// sentinels, so a driver planted in an included file
+				// after enumeration cannot execute during host git.
+				const wtConfigs: string[] = [];
+				try {
+					for (const wt of readdirSync(join(common, "worktrees"))) {
+						const cw = join(common, "worktrees", wt, "config.worktree");
+						try { lstatSync(cw); wtConfigs.push(cw); } catch { /* absent */ }
+					}
+				} catch { /* no worktrees dir */ }
+				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
+				const included = collectConfigIncludes(seeds);
+				if (included === null) return false;
+				const seenTargets = new Set<string>();
+				const targets: { path: string; content: string }[] = [];
+				for (const p of [join(common, "info", "attributes"), ...seeds, ...included]) {
+					const key = resolve(p);
+					if (seenTargets.has(key)) continue;
+					seenTargets.add(key);
+					targets.push({ path: p, content: p === join(common, "config") && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
+				}
 				hiddenInputs = [];
 				for (const { path, content } of targets) {
 					let quarantine: string | null = null;
@@ -2620,21 +2684,25 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								rmSync(scratch, { recursive: true, force: true });
 							}
 						} else {
-							// F-9: accept CRLF/LF-converted forms whose LF- or
-							// CRLF-normalised digest equals the blob OID.
-							exempt = sourceLeafIntact(root, entry, entry.oid);
-							if (!exempt) {
-								try {
-									const raw = readFileSync(canon);
-									if (raw.length <= 10 * 1024 * 1024) {
-										const algo = entry.oid.length === 64 ? "sha256" : "sha1";
-										const txt = raw.toString("utf8");
-										const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-										const crlf = lf.replace(/\n/g, "\r\n");
-										exempt = createHash(algo).update(lf).digest("hex") === entry.oid || createHash(algo).update(crlf).digest("hex") === entry.oid;
-									}
-								} catch { /* stays false */ }
-							}
+							// F-8/F-9: CRLF/LF-normalised digest equality is
+							// checked FIRST and directly — convertedDigest
+							// identical to the blob OID made
+							// sourceLeafIntact a raw-digest-only gate whose
+							// exec-category/containment requirements could
+							// refuse legitimate converted files. Content
+							// equal modulo line endings to the pinned blob
+							// is tracked-and-intact regardless.
+							try {
+								const raw = readFileSync(canon);
+								if (raw.length <= 10 * 1024 * 1024) {
+									const algo = entry.oid.length === 64 ? "sha256" : "sha1";
+									const txt = raw.toString("utf8");
+									const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+									const crlf = lf.replace(/\n/g, "\r\n");
+									exempt = createHash(algo).update(raw).digest("hex") === entry.oid || createHash(algo).update(lf).digest("hex") === entry.oid || createHash(algo).update(crlf).digest("hex") === entry.oid;
+								}
+							} catch { /* stays false */ }
+							if (!exempt) exempt = sourceLeafIntact(root, entry, entry.oid);
 						}
 					}
 				}
@@ -2919,17 +2987,22 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	// on this host), not at first acquire — a survivor plant created above
 	// tempRoot during an earlier handle on a previous host and git-init+
 	// committed is therefore never baseline/pinned trusted on this host.
-	let baselinePlants: Set<string> | null = new Set(
-		listPlantedAncestorPaths(dirname(tempRootReal)).map((p) => canonPlantPath(p)),
-	);
+	// F-10: NO creation-time baseline snapshot. A survivor plant created
+	// before this host existed (and git-init+committed) must not be
+	// laundered into trusted baseline by being present at creation.
+	// Only tracked-and-intact plants in a pinned repo may be pinned
+	// (see pinPlantPaths); everything else refuses.
+	let baselinePlants: Set<string> | null = new Set<string>();
 	function pinPlantPaths(paths: Iterable<string>): void {
 		// F-1: pin once, never re-pin — overwriting at a later acquire
 		// would trust whatever a detached survivor recreated there
 		// between handles. The first pin stands for the host lifetime.
 		for (const p of paths) {
 			const c = canonPlantPath(p);
-			// F-1: only baseline plants (present at first acquire) may be pinned.
-			if (baselinePlants !== null && !baselinePlants.has(c)) continue;
+			// F-1/F-10: only baseline plants may be pinned — and a plant
+			// is only baseline-trusted when tracked-and-intact in a
+			// pinned repo. Creation-time presence alone never pins.
+			if (baselinePlants !== null && !baselinePlants.has(c) && !isTrackedAncestorPlant(c)) continue;
 			if (!plantPins.has(c)) plantPins.set(c, plantStamp(c));
 			if (!plantFastPins.has(c)) plantFastPins.set(c, plantStampFast(c));
 		}
@@ -4440,9 +4513,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try { lstatSync(cw); worktreeConfigs.push(cw); } catch { /* absent */ }
 			}
 		} catch { /* no worktrees dir */ }
-		const included = collectConfigIncludes([join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs], undefined, true)
-			?? [join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs];
+		// F-6: never tolerant-collect here — an oversized/unreadable
+		// included file that git would still read must fail closed,
+		// not be silently omitted from the strip set.
+		const included = collectConfigIncludes([join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs], undefined, false);
+		if (included === null)
+			throw new SandboxError("transport", "runner config cleanup failed: included config is unreadable or oversized; refusing incomplete cleanup");
 		const stripFiles = [join(common, "config"), ...included, join(common, "config.worktree"), ...worktreeConfigs];
+		const unscanned: string[] = [];
 		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 			if (excess.size === 0 || [...excess.values()].every((n) => n <= 0)) break;
 			let st: ReturnType<typeof lstatSync>;
@@ -4453,11 +4531,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// instead of throwing. Only a file that still holds excess
 			// after this pass fails closed at the end check below.
 			let stripTarget = file;
+			// F-6: a file that cannot be stripped (broken symlink,
+			// oversized, non-file) is recorded unscanned and fails the
+			// end check below — never silently skipped/miscounted.
 			if (st.isSymbolicLink()) {
-				try { stripTarget = realpathSync(file); } catch { continue; }
-				try { st = lstatSync(stripTarget); } catch { continue; }
-				if (!st.isFile() || st.size > 64 * 1024 * 1024) continue;
-			} else if (!st.isFile() || st.size > 64 * 1024 * 1024) continue;
+				try { stripTarget = realpathSync(file); } catch { unscanned.push(file); continue; }
+				try { st = lstatSync(stripTarget); } catch { unscanned.push(file); continue; }
+				if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
+			} else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
 			const text = readFileSync(stripTarget, "utf8");
 			let section = "";
 			let dropping = false;
@@ -4491,9 +4572,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
 			renameSync(tmp, stripTarget);
 		}
-		// F-4: any excess not stripped from an enumerated file fails
-		// closed instead of persisting to be re-baselined next host.
-		if ([...excess.values()].some((n) => n > 0))
+		// F-4/F-6: any excess not stripped from an enumerated file, or
+		// any file that had to be skipped unscanned, fails closed
+		// instead of persisting to be re-baselined next host.
+		if ([...excess.values()].some((n) => n > 0) || unscanned.length > 0)
 			throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup");
 	}
 
@@ -4982,6 +5064,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
 				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
 				if (commandFingerprints !== null) {
+					// F-11: directory arguments pinned on an earlier run —
+					// a NEW file appearing inside a pinned directory must
+					// never be first-use trusted on a later run.
+					const pinnedDirs = new Set<string>();
+					for (const fp0 of commandFingerprints) {
+						try { if (statSync(fp0.path).isDirectory()) { pinnedDirs.add(resolve(fp0.path)); pinnedDirs.add(realpathOrResolve(fp0.path)); } } catch { /* absent dirs stamp absent */ }
+					}
 					for (const fp of commandFingerprints) {
 						const leafKey = resolve(fp.path);
 						const realKey = realpathOrResolve(fp.path);
@@ -4997,8 +5086,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// an earlier unanchored host must pass the anchored
 						// same-uid-writability check (file + containing dir), never
 						// be adopted on stamp match alone.
-						if (pin !== undefined && realKey === execRealPath && (expectedHeadSha !== undefined ? (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey))) : (writableByNonOwner(fp.path) || writableByNonOwner(dirname(leafKey))))) { commandFingerprints = null; break; }
-						if (pin !== undefined && expectedHeadSha !== undefined && realKey !== execRealPath && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
+						// F-1: interpreter pin-present recheck uses the
+						// owner-inclusive writability test in both modes.
+						// F-2: anchored external pins inherited from an
+						// unanchored host get the same-uid recheck —
+						// EXCEPT in-workdir files, whose pristine/tamper
+						// fingerprints govern them (a 0644 tracked script
+						// must not brick its own second run).
+						const pinInWorkdir = realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
+						if (pin !== undefined && realKey === execRealPath && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
+						if (pin !== undefined && expectedHeadSha !== undefined && realKey !== execRealPath && !pinInWorkdir && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5010,6 +5107,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							const inWorkdir =
 								realKey.startsWith(`${resolve(record.workdir)}/`) ||
 								leafKey.startsWith(`${resolve(record.workdir)}/`);
+							// F-11: a first-seen file inside an already-pinned
+							// directory argument is an addition, not a new
+							// trusted script — refuse it.
+							{
+								let anc = dirname(leafKey);
+								let insidePinnedDir = false;
+								for (;;) { if (pinnedDirs.has(anc)) { insidePinnedDir = true; break; } const par = dirname(anc); if (par === anc) break; anc = par; }
+								if (insidePinnedDir && !pinnedDirs.has(leafKey)) { commandFingerprints = null; break; }
+							}
 							const trusted =
 								inWorkdir ||
 								(realKey === execRealPath
@@ -5501,7 +5607,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// F-12: scale the poll interval with fingerprint count so a
 			// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
 			// starving abort delivery); detection lag stays bounded by pollMs.
-			const pollMs = Math.min(100, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
+			// F-9: scale the FULL poll (all tamper fingerprints +
+			// configSnapshot git spawns) with tree size up to 1s, so a
+			// near-1M-entry tree cannot starve abort/timeout delivery
+			// with synchronous work every 100ms. Cheap per-slice index
+			// checks still run every <=25ms.
+			const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
 			// F-4: index digest (entries+extensions) is checked every
 			// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
 			const pollSliceMs = Math.min(pollMs, 25);
@@ -5530,10 +5641,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
 								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
+							// F-9: no plantedAncestor ancestor walk in the
+							// poll loop (even fast=true re-lists every
+							// ancestor and stamps plant roots each full
+							// poll). New plants move the fingerprinted
+							// ancestor-dir/plant-path stamps in
+							// tamperFingerprints; the post-run full
+							// plantedAncestor check still runs.
 							(doFullPoll &&
 								(!fingerprintsUnchanged(tamperFingerprints) ||
 									configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
 									sourcePlantsViolated(record.source, trackedPaths)));
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
