@@ -482,7 +482,7 @@ describe("tokenOpt", () => {
 			// F-1/F-2: bare python3/python (incl. flag-only -u) and bare bun under a recorded trusted PATH latch taint for a victim archived afterwards (clear first so the skim stamp starts clean; the bare invocation itself must re-latch it).
 			handlers.get("session_start")?.({ sessionId: "sess-skim-bare-startup-after" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
-			for (const command of ["python3", "python3 -u", "bun", "python3 --", "bun --", "env python3 --", "timeout 5 python3 --", "sudo python3 --"]) { // F-2: trailing -- forms latch taint for a victim archived afterwards like bare python3/bun (site/bunfig startup runs host-side before stdin/REPL)
+			for (const command of ["python3", "python3 -u", "bun", "python3 --", "bun --", "env python3 --", "timeout 5 python3 --", "sudo python3 --", "php", "php --", "php -v", "ruby", "ruby --", "ruby -v", "env php -v", "env ruby --"]) { // F-2: trailing -- forms latch taint for a victim archived afterwards like bare python3/bun (site/bunfig startup runs host-side before stdin/REPL) // F-2/F-3 (review): bare flag-only php (php.ini/auto_prepend_file startup) and bare ruby (~/.rubyrc/default-gems startup, no -r/-e/script) likewise latch taint for a victim archived afterwards instead of taking the trusted-bin skip unlatched
 				clearSkimArchive();
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				rememberSkim(victim, body); const bareAfterHash = skimHashOf(victim) as string;

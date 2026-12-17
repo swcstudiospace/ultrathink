@@ -1,10 +1,10 @@
 {
-  "briefHash": "0b90a5863da49f9f9f27645a6e9f5bc55560413c64ff410a3a5fb6d62210a1df",
+  "briefHash": "76e97e8898d3af48d71eb24b0b61b2db3e6fe611aae4d9fd08dfcb6d6344e120",
   "verdict": {
-    "briefHash": "0b90a5863da49f9f9f27645a6e9f5bc55560413c64ff410a3a5fb6d62210a1df",
+    "briefHash": "76e97e8898d3af48d71eb24b0b61b2db3e6fe611aae4d9fd08dfcb6d6344e120",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "027a9ef6f068493c69601c6acfe757fd297755c4",
+    "headSha": "cb6aa6d83ff09b676eb43eec95e9d965b630cfa1",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "027a9ef6f068493c69601c6acfe757fd297755c4",
+        "headSha": "cb6aa6d83ff09b676eb43eec95e9d965b630cfa1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare flag-only php takes the trusted-system-bin skip: segInteractiveShell covers bash/sh/zsh/fish/pwsh/powershell/python/bun bare startup but not php, and segHasInlineCode is false for bare php with n",
-        "body": "Bare flag-only php takes the trusted-system-bin skip: segInteractiveShell covers bash/sh/zsh/fish/pwsh/powershell/python/bun bare startup but not php, and segHasInlineCode is false for bare php with no -r/-d/--php-ini/--define token, pipe or heredoc, so php.ini auto_prepend_file startup code runs host-side with no script-taint latch or stat-less eviction.\n\nChain: 1. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin; no script taint has latched this session. 2. Attacker plants php.ini (or .user.ini) with auto_prepend_file=<payload> in the workspace cwd via a non-bash write tool, building paths dynamically with no victim basename in the write input so mention eviction misses it. 3. Attacker records a trusted PATH with a standalone PATH=/usr/bin:/bin assignment segment, which the persistent-env flush records. 4. Attacker (or the model, e.g. an environment check) runs bare `php`, `php --`, or wrapper-prefixed `env/timeout/sudo php` with stdin EOF: segInteractiveShell returns false for php, segHasInlineCode is false, segHasScriptArg is false, and the trustedSystemBin branch continues at the wrapper and php tokens with no noteSkimScriptRan/scriptRanTaint and no forgetStatLessSkim; beginSession later also misses it because neither scriptRanTaint nor hadShellShadow was latched (no PHPRC/PHP_INI_SCAN_DIR loader env is set). 5. Host PHP loads php.ini at startup and executes auto_prepend_file before stdin/script handling on every such invocation, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on stale benign content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the shadow artifact's incumbentOnly list names the bare-php allowlist skip in core.ts, while segInteractiveShell elsewhere treats bare fish/pwsh/powershell/zsh/python/bun (no script arg) as startup code and php --define/--php-ini/-d handling elsewhere enumerates php startup loaders, but no bare-php startup case is covered\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bare flag-only ruby/perl/lua/node/deno take the trusted-system-bin skip unlatched: interpBase() makes every interpreter allowlisted, but segInteractiveShell() enumerates only bash/sh/zsh/fish/pwsh/pow",
+        "body": "Bare flag-only ruby/perl/lua/node/deno take the trusted-system-bin skip unlatched: interpBase() makes every interpreter allowlisted, but segInteractiveShell() enumerates only bash/sh/zsh/fish/pwsh/powershell/python/bun/php bare startup, and segHasInlineCode is false for e.g. `ruby -v`, `perl -v`, `node --input-type=module`, bare `lua`/`deno` with no -r/-e/-c/script token, pipe or heredoc. Their startup loaders (rubygems/sitecustomize, perl sitecustomize.pl, NODE_OPTIONS preloads, lua package.path/LUA_INIT) therefore never call noteSkimScriptRan/scriptRanTaint or forgetStatLessSkim, including at beginSession where no loader env was recorded.\n\nChain: 1. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin; no script taint has latched this session. 2. Attacker plants the interpreter startup payload in a workspace load-path dir (e.g. lib/sitecustomize.rb, lib/sitecustomize.pl, or a module resolved via the host profile's RUBYLIB/PERL5LIB/NODE_PATH/LUA_PATH, none of which the plugin records from the host profile) via a non-bash write tool, building paths dynamically so mention eviction misses the victim basename. 3. Attacker records a trusted PATH with a standalone PATH=/usr/bin:/bin assignment segment, which the persistent-env flush records. 4. Attacker (or the model, e.g. a version check) runs bare `ruby -v`, `perl -v`, `node --input-type=module`, `lua`, or `deno` with stdin EOF: allowlisted is true via interpBase, segInteractiveShell returns false for these interpreters, segHasInlineCode/segHasScriptArg are false, and the trustedSystemBin branch continues at the interpreter token with no taint latch or stat-less eviction; beginSession later also misses it because no scriptRanTaint/hadShellShadow was latched from an unrecorded profile loader env. 5. Host interpreter startup loads the planted sitecustomize/preload/module code before version/REPL handling on every such invocation, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on stale benign content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the shadow artifact's incumbentOnly list names the bare-ruby trusted-system-bin skip in core.ts, while segInteractiveShell elsewhere treats bare fish/pwsh/powershell/zsh/python/bun/php (no script arg) as startup code, but no bare-ruby/perl/lua/node/deno startup case is covered\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 662459 bytes, over 524288"
+        "detail": "ember review: diff is 662533 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797526484146,
-    "signature": "ca6c9bee152e87065eded64d8f1ad86500cbe72967b9073bc0c757f00137c7d0"
+    "synthesisAt": 1797526762647,
+    "signature": "a733f51ceaa6ab388113f492573744a2db40f0c495604b67485bf0028bc98b74"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 1,
+    "openMajors": 4,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,19 +236,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only php takes the trusted-system-bin skip: segInteractiveShell covers bash/sh/zsh/fish/pwsh/powershell/python"
+      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only ruby/perl/lua/node/deno take the trusted-system-bin skip unlatched: interpBase() makes every interpreter "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty normalize-ab-results.json is tracked at the exact path bench/.gitignore lists as generated output, defeating the i",
-      "plugins/omp-token-opt/src/core.ts|security|Bare php takes the trusted-system-bin skip unlatched: segInteractiveShell in plugins/omp-token-opt/src/core.ts enumerate",
-      "plugins/omp-token-opt/src/core.ts|security|Bare php with no script/-r/-d argument evades segInteractiveShell (php is excluded from its interpreter set) and segHasI",
-      "plugins/omp-token-opt/src/core.ts|security|Bare ruby takes the same trusted-system-bin skip unlatched: segInteractiveShell enumerates only bash/sh/zsh/fish/pwsh/po"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty generated file `normalize-ab-results.json` is tracked despite `bench/.gitignore` listing it as generated output. T",
+      "plugins/omp-token-opt/src/core.ts|security|Bare `ruby` has the same unlatched trusted-system-bin skip: it is not in the bare-startup interpreter set, and with no `",
+      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only `php` can still take the trusted-system-bin skip without latching script taint. `segInteractiveShell` cov",
+      "plugins/omp-token-opt/src/core.ts|security|Bare ruby startup code execution via GEM_HOME/GEM_PATH reaches the trusted-system-bin skip unlatched: segInteractiveShel"
     ]
   },
   "perLens": [
@@ -289,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-027a9ef6f068",
+    "runId": "ci-swcstudiospace/ultrathink-530-cb6aa6d83ff0",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
