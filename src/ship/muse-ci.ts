@@ -21,18 +21,27 @@
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
+	applyDispositionMarkers,
 	computeDriverScore,
 	createLedger,
 	findingMatchKey,
 	INCUMBENT_PROVENANCE,
+	normaliseFindingPath,
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
+	readjudicateLedger,
+	rederiveImportedDispositions,
 	reconcileRound,
+	type DispositionComment,
+	type Finding,
 	type FindingLedger,
+	type IgnoredMarker,
 	type RawFinding,
+	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -52,7 +61,7 @@ import {
 	resolveMuseBotConfig,
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
-import { postMuseCheck } from "./muse-check.ts";
+import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	runMuseFixLoop,
@@ -81,6 +90,7 @@ import {
 } from "./muse-work-order.ts";
 import {
 	buildVerdictComment,
+	MUSE_VERDICT_MARKER,
 	readVerdictCommentBody,
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
@@ -124,6 +134,10 @@ export interface MuseCiInput {
 	 * Returning undefined starts a fresh ledger.
 	 */
 	readVerdict?: () => string | undefined;
+	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
+	readDispositionComments?: () => DispositionComment[] | undefined;
+	/** Builds the re-adjudication snapshot (DESIGN §3); default reads the local checkout. */
+	readjudicationSnapshot?: () => ReAdjudicationSnapshot;
 	/**
 	 * Reads the KB context pack header on record for the PR (Greptile-Parity
 	 * Phase 3), to record in the verdict and stamp onto findings raised this
@@ -163,9 +177,130 @@ export type MuseCiOutcome =
 	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
+/** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
+const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+function fixLoopSuspended(
+	run: Run,
+	cwd: string,
+	repo: string,
+	prNumber: number,
+	timeoutMs: number,
+): boolean {
+	const labels = run(
+		[
+			"gh",
+			"pr",
+			"view",
+			String(prNumber),
+			"-R",
+			repo,
+			"--json",
+			"labels",
+			"--jq",
+			".labels[].name",
+		],
+		{ cwd, timeoutMs },
+	);
+	return (
+		labels.exitCode === 0 &&
+		labels.stdout.split("\n").some((name) => name.trim() === FIX_LOOP_SUSPEND_LABEL)
+	);
+}
+
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
+}
+
+/**
+ * One credential-refusal reason per gate shape. A dependabot-authored PR is
+ * named explicitly: Dependabot-triggered `pull_request` runs receive no
+ * org/repo or inherited org secrets (GitHub resolves `secrets.*` from the
+ * Dependabot actor, which holds none - verified on runs 49351757778 and
+ * 49351858719, where every credential was empty while all other steps were
+ * green), so every hierarchy leg is uncredentialable by construction: an
+ * origin property, not a broken secret. Other authors get the login appended
+ * so the log names the origin.
+ */
+function uncredentialedReason(base: string, login: string | undefined): string {
+	// A GitHub login is [A-Za-z0-9-] plus the `[bot]` suffix; the env value is
+	// still attacker-influenced text, so anything else is dropped before it can
+	// reach the annotation or the check summary.
+	const origin = login?.replace(/[^A-Za-z0-9[\]-]/g, "").slice(0, 60);
+	if (!origin) return base;
+	if (origin.toLowerCase() === "dependabot[bot]") {
+		return `${base}; Dependabot-triggered runs receive no org/repo secrets, so no leg can be credentialed for this PR origin (dependabot[bot]) - manual review required`;
+	}
+	return `${base} (PR author: ${origin})`;
+}
+
+/** Escape a workflow-command message body (actions/toolkit `escapeData`): `%`, CR and LF only. */
+function workflowCommandData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+/**
+ * Degraded exit when no reviewer leg is credentialed. Fail-closed contract is
+ * kept (REQ-MR-04): the run never fakes a score and never exits 0 without a
+ * merge or armed auto-merge. What changes is the SURFACE: before returning 2,
+ * the driver emits a labeled check annotation (works on every token,
+ * including Dependabot's read-only one) and posts the clearly labeled
+ * `action_required` verdict check (muse-check.ts) on the live PR head SHA
+ * when the token may write checks, so the PR page itself says
+ * "review skipped ... manual review required" instead of a bare red X.
+ */
+function exitDegradedUncredentialed(input: {
+	env: Record<string, string | undefined>;
+	repo: string;
+	prNumber: number;
+	reason: string;
+	run?: Run;
+	postSkipped?: typeof postMuseSkippedCheck;
+}): number {
+	const run = input.run ?? defaultRun;
+	const cwd = process.cwd();
+	console.error(`muse-ci: ${input.reason}; refusing to review`);
+	// The labeled line that survives every origin: Actions turns this workflow
+	// command into a titled check annotation on the PR even when the check-run
+	// POST below is refused (Dependabot-triggered tokens are API-restricted on
+	// some surfaces, and gh may be missing entirely on self-hosted runners).
+	console.log(
+		`::error title=Ultrathink Muse Review skipped - manual review required::${workflowCommandData(input.reason)}`,
+	);
+	const view = run(["gh", "pr", "view", String(input.prNumber), "--json", "headRefOid"], {
+		cwd,
+	});
+	let headSha = "";
+	if (view.exitCode === 0) {
+		try {
+			const parsed = JSON.parse(view.stdout) as { headRefOid?: unknown };
+			headSha = typeof parsed.headRefOid === "string" ? parsed.headRefOid : "";
+		} catch {
+			headSha = "";
+		}
+	}
+	if (!headSha) {
+		console.error(
+			"muse-ci: could not resolve the PR head SHA (gh unavailable or PR unreadable); no degraded verdict check posted",
+		);
+		return 2;
+	}
+	const posted = (input.postSkipped ?? postMuseSkippedCheck)({
+		...(input.run ? { run: input.run } : {}),
+		cwd,
+		repo: input.repo,
+		headSha,
+		reason: input.reason,
+	});
+	if (posted.ok) {
+		console.log(
+			`muse-ci: posted the degraded "action_required" verdict check on ${headSha.slice(0, 12)}`,
+		);
+	} else {
+		console.error(`muse-ci: degraded verdict check could not be posted: ${posted.error}`);
+	}
+	return 2;
 }
 
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
@@ -286,6 +421,55 @@ async function waitForCiGreen(input: {
 	}
 }
 
+/** Default disposition-comment reader: PR issue comments via `gh`. Undefined = read failed (distinct from a genuinely empty list), so callers must not prune/replay one-shot history on it (F-4). */
+function readDispositionCommentsWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	prNumber: number;
+	timeoutMs?: number;
+}): DispositionComment[] | undefined {
+	try {
+		const found = input.run(
+			[
+				"gh",
+				"api",
+				`repos/${input.repo}/issues/${input.prNumber}/comments`,
+				"--paginate",
+				"--jq",
+				".[] | {id, author: .user.login, body} | @json",
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (found.exitCode !== 0) return undefined;
+		const comments: DispositionComment[] = [];
+		for (const line of found.stdout.split("\n")) {
+			if (!line.trim()) continue;
+			// F-24: a partial or corrupt page is a FAILED read (undefined),
+			// never a successful-but-incomplete comment list: rederive
+			// treats a successful read as complete and prunes one-shot
+			// history against it, so silently skipping a truncated line
+			// would prune/reopen against evidence never actually seen.
+			let parsed: { id?: unknown; author?: unknown; body?: unknown };
+			try {
+				parsed = JSON.parse(line) as { id?: unknown; author?: unknown; body?: unknown };
+			} catch {
+				return undefined;
+			}
+			if (
+				typeof parsed.id !== "number" ||
+				typeof parsed.author !== "string" ||
+				typeof parsed.body !== "string"
+			)
+				return undefined;
+			comments.push({ id: parsed.id, author: parsed.author, body: parsed.body });
+		}
+		return comments;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Reviews the PR and drives it to a terminal outcome. The verdict check run is
  * posted before any merge step; when posting fails the outcome is `failed`
@@ -385,7 +569,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// stable across runs of this PR. Fail-open like the workflow-file
 	// pre-check: no readable prior verdict means a fresh ledger, and the run
 	// proceeds exactly as before apart from the records it now keeps.
-	let ledger: FindingLedger = createLedger(input.repo, input.prNumber);
+	const ledger: FindingLedger = createLedger(input.repo, input.prNumber);
 	const readVerdict =
 		input.readVerdict ??
 		(() =>
@@ -399,8 +583,112 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const priorVerdict = readVerdict();
 	if (priorVerdict) {
 		const prior = parseLedgerFromComment(priorVerdict);
-		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
+		// Owner trust-model re-ruling (2026-12-18, PR #538,
+		// GATE-538-LANDING6): BLOB ADOPTION IS DROPPED. The parsed blob
+		// is never assigned as this run's ledger and its empty-blob
+		// harvest is gone with it; what follows is a CLAIM IMPORT into
+		// the fresh ledger. parseLedgerFromComment has already recomputed
+		// nextId/lastRound from the records, pruned the applied ids to
+		// cited ones, and dropped imported priorPaths. The imported
+		// findings enter as claims: no closure is carried on the blob's
+		// authority - rederiveImportedDispositions below reopens every
+		// machine closure unconditionally and verifies marker closures
+		// against live comments plus the applied-id record, and this
+		// run's reconcile/readjudicate re-earn anything that closes.
+		// A forged blob can therefore at worst re-open findings (the
+		// score-safe direction); it cannot close, alias or suppress
+		// anything. The blob itself is only ever read from the bot's
+		// own verdict comment (readVerdictCommentBody filters the gh
+		// query to the two bot logins).
+		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) {
+			ledger.findings = prior.findings;
+			ledger.nextId = prior.nextId;
+			ledger.lastRound = prior.lastRound ?? 0;
+			ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
+		}
 	}
+	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
+	const startRound = (ledger.lastRound ?? 0) + 1;
+	// Human disposition markers (DESIGN §4): honoured ONLY from the repo
+	// owner (derived from the repo slug, verified live: owner of
+	// swcstudiospace/ultrathink is "swcstudiospace"). Bot logins are NOT
+	// allowlisted (F-2): panel dispositions are written in-code by
+	// synthesis, never via comments, so no bot comment surface can mint a
+	// disposition from quoted text. There is no PR-author exclusion: on
+	// this single-operator estate the repo owner is DESIGN §4's designated
+	// disposition author and authors these PRs, so a self-waiver ban would
+	// disable the human disposition path entirely. The remaining controls
+	// are the author allowlist, the mandatory substantive reason, the
+	// verdict-comment exclusion, one-shot semantics and the audit trail.
+	const repoOwner = input.repo.split("/")[0] ?? "";
+	const allowedMarkerAuthors = [repoOwner].filter((a) => a.length > 0);
+	let ignoredMarkers: IgnoredMarker[] = [];
+	// Marker application is deferred to the first reconcile (F-8) so it stamps
+	// that round's reviewed head, not the run-start head.
+	let pendingDispositionComments: DispositionComment[] | undefined;
+	try {
+		let comments: DispositionComment[] | undefined;
+		try {
+			comments = (
+				input.readDispositionComments ??
+				(() =>
+					readDispositionCommentsWithGh({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						timeoutMs,
+					}))
+			)();
+		} catch {
+			comments = undefined;
+		}
+		// One-shot history was pruned at parse (owner re-ruling
+		// 2026-12-18: prune at parse, to cited ids only); nothing here
+		// prunes further. An ignored marker whose id was pruned is
+		// re-scanned by applyDispositionMarkers at the first reconcile
+		// and re-ignored by the same deterministic gates.
+		// F-3: never trust imported closures from the blob verbatim; re-derive
+		// waived/false-positive/disputed against the live marker comments and
+		// reopen superseded for this run's readjudication snapshot.
+		try {
+			rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
+		} catch {
+			// F-3/F-6 fail-closed: never score or re-emit imported closures
+			// or applied ids that could not be re-derived.
+			// F-10: a reopened closure's cited comment id drops with it
+			// (the same rule rederive's own reopen() applies), so the
+			// genuine marker can re-apply on the next successful read
+			// instead of being suppressed forever by its one-shot id.
+			// Every id in the imported set is cited by some finding
+			// (parse pruned the rest, owner re-ruling 2026-12-18), so the
+			// filter below drops exactly the reopened closures' ids.
+			const citedIds = new Set<number>();
+			for (const finding of ledger.findings) {
+				if (finding.disposition.status !== "open") {
+					const cited = /^disposition marker in comment (\d+) by /.exec(
+						finding.disposition.evidence ?? "",
+					);
+					if (cited) citedIds.add(Number(cited[1]));
+					const round = finding.disposition.round;
+					finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
+					delete finding.roundResolved;
+				}
+			}
+			if (citedIds.size > 0 && ledger.appliedDispositionCommentIds)
+				ledger.appliedDispositionCommentIds = ledger.appliedDispositionCommentIds.filter(
+					(id) => !citedIds.has(id),
+				);
+		}
+		// F-8: defer application to first reconcile, where reviewedHead is
+		// known; stamping run-start `head` here mis-provenances markers when
+		// the reviewed head differs per round.
+		pendingDispositionComments = comments;
+	} catch {
+		// Fail-open: marker reading never blocks a review.
+	}
+	// Re-adjudication closures this run, for the verdict (DESIGN §3.3).
+	const readjudicatedThisRun: Finding[] = [];
 	// KB context pack (Greptile-Parity Phase 3): the pack the review host
 	// assembled from Substrate for an earlier head of this PR, read back
 	// from its living comment. Record-only in this phase: the pack is never
@@ -450,12 +738,230 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		return prFilesCache;
 	};
+	// Heads fetchable on a listing/diff miss: every head this PR's ledger
+	// was raised on (seeded before the first round, so startRound
+	// re-adjudication can fetch a prior run's head) plus the current head.
+	const FULL_SHA = /^[0-9a-f]{40}$/i;
+	const canonicalSha = (s: string): string => (FULL_SHA.test(s) ? s.toLowerCase() : s);
+	// Seed only well-formed full SHAs (lowercased): a forged ledger's
+	// arbitrary head strings must never reach git/fetch as a revision.
+	const priorHeads = new Set<string>(
+		[
+			...ledger.findings
+				.map((f) => f.headSha)
+				.filter((s) => typeof s === "string" && FULL_SHA.test(s)),
+			head,
+		].map(canonicalSha),
+	);
+	// Confirmed deletions/renames from the PR file list (status +
+	// previous_filename), so §3.1 closes only on a confirmed deletion and
+	// renames retarget. Any failure yields empty sets: no §3.1 closures.
+	let prDiffCache:
+		| { deletedFiles: string[]; renames: Map<string, string>; addedFiles: string[] }
+		| undefined;
+	const getPrDiffDetails = (): {
+		deletedFiles: string[];
+		renames: Map<string, string>;
+		addedFiles: string[];
+	} => {
+		if (prDiffCache) return prDiffCache;
+		const empty = {
+			deletedFiles: [] as string[],
+			renames: new Map<string, string>(),
+			addedFiles: [] as string[],
+		};
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[] | {status, filename, previous_filename} | @json",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) {
+				// F-8: do not cache the empty failure result; a later call
+				// this run retries instead of disabling retargeting forever.
+				return empty;
+			}
+			const deletedFiles: string[] = [];
+			const renames = new Map<string, string>();
+			const addedFiles: string[] = [];
+			// Publish the partial result up front so an exception mid-parse
+			// keeps the complete rows already read instead of discarding all.
+			prDiffCache = { deletedFiles, renames, addedFiles };
+			for (const line of listed.stdout.split("\n")) {
+				if (!line.trim()) continue;
+				let row: { status?: unknown; filename?: unknown; previous_filename?: unknown };
+				try {
+					const parsed: unknown = JSON.parse(line);
+					if (typeof parsed !== "object" || parsed === null) continue;
+					row = parsed as typeof row;
+				} catch {
+					/* skip unparseable line: one bad line must not discard the rest */
+					continue;
+				}
+				if (typeof row.filename !== "string") continue;
+				if (row.status === "removed") deletedFiles.push(row.filename);
+				else if (row.status === "added") addedFiles.push(row.filename);
+				else if (
+					row.status === "renamed" &&
+					typeof row.previous_filename === "string" &&
+					row.previous_filename.length > 0
+				)
+					renames.set(row.previous_filename, row.filename);
+			}
+		} catch {
+			// F-8: keep any partial rows published above; never cache empty.
+			return prDiffCache ?? empty;
+		}
+		return prDiffCache;
+	};
+	const treeCache = new Map<string, Set<string> | undefined>();
+	// Re-adjudication snapshot (DESIGN §3): built from the REVIEWED head commit
+	// (git ls-tree/git show <headSha>), never the ambient cwd HEAD/worktree -
+	// in hosted CI the local checkout is the base tree. Fail-open only on a
+	// failed listing (exit != 0): an empty-but-successful listing is an empty
+	// tree (all-deleted PR) and must still fire §3.1.
+	const buildSnapshot = (headSha: string): ReAdjudicationSnapshot => {
+		if (input.readjudicationSnapshot) {
+			try {
+				return input.readjudicationSnapshot();
+			} catch {
+				return { changedFiles: getPrFiles() };
+			}
+		}
+		const sha = canonicalSha(headSha);
+		const listTree = (): Set<string> | undefined => {
+			if (!FULL_SHA.test(sha)) return undefined;
+			if (treeCache.has(sha)) return treeCache.get(sha);
+			let result: Set<string> | undefined;
+			try {
+				// -z: NUL-terminated, never C-quoted (non-ASCII/control names stay literal).
+				let listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				if (listed.exitCode !== 0 && priorHeads.has(sha)) {
+					run(["git", "fetch", "--no-tags", "origin", sha], { cwd: input.cwd, timeoutMs });
+					listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
+						cwd: input.cwd,
+						timeoutMs,
+					});
+				}
+				if (listed.exitCode === 0) {
+					// -z output is NUL-terminated and never C-quoted: split on NUL
+					// only, never trim (filenames may carry significant spaces).
+					// Non-empty output without NUL is a malformed listing: fail
+					// open (undefined) rather than guess at newline parsing.
+					if (listed.stdout.length === 0) result = new Set<string>();
+					else if (listed.stdout.includes("\0"))
+						result = new Set(listed.stdout.split("\0").filter((l) => l.length > 0));
+				}
+			} catch {
+				result = undefined;
+			}
+			treeCache.set(sha, result);
+			return result;
+		};
+		const treeFiles = listTree();
+		const diffDetails = getPrDiffDetails();
+		return {
+			changedFiles: getPrFiles(),
+			deletedFiles: diffDetails.deletedFiles,
+			renames: diffDetails.renames,
+			addedFiles: diffDetails.addedFiles,
+			...(treeFiles ? { treeFiles } : {}),
+			fileContent: (path: string) => {
+				const normalised = normaliseFindingPath(path);
+				if (
+					!FULL_SHA.test(sha) ||
+					normalised.length === 0 ||
+					normalised.split("/")[0] === ".." ||
+					/[\0-\x1f\x7f]/.test(normalised)
+				)
+					return undefined;
+				try {
+					const spec = `${sha}:${normalised}`;
+					let shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					if (shown.exitCode !== 0 && priorHeads.has(sha)) {
+						run(["git", "fetch", "--no-tags", "origin", sha], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
+						shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					}
+					return shown.exitCode === 0 ? shown.stdout : undefined;
+				} catch {
+					return undefined;
+				}
+			},
+		};
+	};
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
 	let lastStageRuns: StageRun[] = [];
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// Raised-head line ranges a later head changed (finding-evidence.ts), one
+	// local `git diff` per pair. A raised head missing locally gets one fetch;
+	// a head that is not a full SHA, a missing commit or a failed diff yields no
+	// evidence, so findings raised on that head stay open rather than clear.
+	// Whitespace-only edits produce no hunk (-w); comment-only edits do count.
+	// The evidence is necessary, not sufficient: a clear also needs the review to
+	// drop the finding on the new head. (muse-review.yml checks out full history.)
+	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const changedSince = (
+		rawRaisedHead: string,
+		rawReviewedHead: string,
+	): ChangedRanges | undefined => {
+		const raisedHead = canonicalSha(rawRaisedHead);
+		const reviewedHead = canonicalSha(rawReviewedHead);
+		if (raisedHead === reviewedHead) return new Map();
+		// Failures are cached per pair only: a later reviewed head from the
+		// same raised head gets its own diff attempt, so one failed pair
+		// (unavailable head, timeout) cannot poison every later pair.
+		const key = `${raisedHead}..${reviewedHead}`;
+		if (changedCache.has(key)) return changedCache.get(key);
+		// Heads come from model output and a persisted ledger: never let one reach
+		// git as anything but a full SHA, and end the revision list explicitly.
+		const diffArgv = [
+			"git",
+			"-c",
+			"core.quotePath=false",
+			"diff",
+			"-U0",
+			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
+			"-w",
+			"--ignore-blank-lines",
+			"--no-renames",
+			raisedHead,
+			reviewedHead,
+			"--",
+		];
+		let diff: ReturnType<Run> | undefined;
+		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
+			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			// Fetch only a head this run has already reviewed (a raised head is a head
+			// of this PR's history), never an arbitrary SHA from a seeded ledger.
+			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
+				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
+				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			}
+		}
+		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		if (!ranges) {
+			console.error(
+				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
+			);
+		}
+		changedCache.set(key, ranges);
+		return ranges;
+	};
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -496,9 +1002,45 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reconcile inputs; it never re-runs them).
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
+		const reviewedHead = result.headSha ?? head;
+		if (FULL_SHA.test(reviewedHead)) priorHeads.add(reviewedHead.toLowerCase());
+		// F-8: apply deferred disposition markers against this round's
+		// reviewed head (the same head readjudicate/reconcile use below).
+		if (pendingDispositionComments !== undefined) {
+			const markerComments = pendingDispositionComments;
+			pendingDispositionComments = undefined;
+			try {
+				const applied = applyDispositionMarkers(ledger, markerComments, {
+					round,
+					headSha: reviewedHead,
+					allowedAuthors: allowedMarkerAuthors,
+					verdictMarker: MUSE_VERDICT_MARKER,
+				});
+				ignoredMarkers = applied.ignored;
+				for (const marker of ignoredMarkers)
+					console.error(
+						`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`,
+					);
+			} catch {
+				// Fail-open: marker application never blocks a round.
+			}
+		}
+		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
+		try {
+			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {
+				round,
+				headSha: reviewedHead,
+			});
+			for (const f of reAdj.closed)
+				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
+		} catch {
+			// Fail-open: re-adjudication never blocks a round.
+		}
+		ledger.lastRound = Math.max(ledger.lastRound ?? 0, round);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
-			headSha: result.headSha ?? head,
+			headSha: reviewedHead,
+			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -567,7 +1109,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let kbRequestedParts: string[] = [];
 	const initial = await review(head);
 	rounds.push(initial);
-	await reconcile(initial, 1);
+	await reconcile(initial, startRound);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -764,6 +1306,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
+					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
+					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -848,6 +1392,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		});
 		return finish(initial);
 	}
+	// Human kill switch: a PR carrying the suspend label keeps its review and
+	// merge gate but gets no automated fixes (the operator is fixing it by hand
+	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
+	if (fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)) {
+		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
+		return finish(initial);
+	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -857,7 +1408,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		review: async (headSha) => {
 			const result = await review(headSha);
 			rounds.push(result);
-			await reconcile(result, rounds.length);
+			await reconcile(result, startRound + rounds.length - 1);
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
@@ -929,8 +1480,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	return finish(loop.rounds.at(-1) ?? initial);
 }
 
-/** Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live). Exit 0 on merge/armed. */
-export async function main(env: Record<string, string | undefined>): Promise<number> {
+/**
+ * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
+ * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
+ * otherwise shell out to the real `gh` for the degraded verdict.
+ */
+export async function main(
+	env: Record<string, string | undefined>,
+	seams?: { run?: Run; postSkipped?: typeof postMuseSkippedCheck },
+): Promise<number> {
 	const repo = env.REPO ?? "";
 	const prNumber = Number(env.PR_NUMBER ?? "");
 	const headRef = env.HEAD_REF ?? "";
@@ -946,16 +1504,30 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
-			console.error(
-				"muse-ci: no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key); refusing to review",
-			);
-			return 2;
+			return exitDegradedUncredentialed({
+				env,
+				repo,
+				prNumber,
+				reason: uncredentialedReason(
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					env.PR_AUTHOR_LOGIN,
+				),
+				...(seams?.run ? { run: seams.run } : {}),
+				...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+			});
 		}
 	} else if (!env.MUSE_OAUTH_TOKEN) {
-		console.error(
-			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
-		);
-		return 2;
+		return exitDegradedUncredentialed({
+			env,
+			repo,
+			prNumber,
+			reason: uncredentialedReason(
+				"no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled)",
+				env.PR_AUTHOR_LOGIN,
+			),
+			...(seams?.run ? { run: seams.run } : {}),
+			...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+		});
 	}
 	if (env.MUSE_OAUTH_TOKEN) {
 		console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);

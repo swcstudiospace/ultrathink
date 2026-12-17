@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -10,7 +17,10 @@ function fixture(): { cwd: string; bin: string; log: string } {
 	mkdirSync(binDir);
 	const log = join(root, "calls");
 	const bin = join(binDir, "graphify");
-	writeFileSync(bin, `#!/bin/sh\necho call >> ${JSON.stringify(log)}\necho "n=$(wc -l < ${JSON.stringify(log)} | tr -d ' ')"\nexit 0\n`);
+	writeFileSync(
+		bin,
+		`#!/bin/sh\necho call >> ${JSON.stringify(log)}\necho "n=$(wc -l < ${JSON.stringify(log)} | tr -d ' ')"\nexit 0\n`,
+	);
 	chmodSync(bin, 0o755);
 	const cwd = join(root, "proj");
 	mkdirSync(cwd);

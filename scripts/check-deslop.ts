@@ -116,6 +116,11 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 	"scripts/check-deslop.ts",
 	"scripts/check-deslop.test.ts",
 	"docs/environment.md",
+	// Driver-generated review artifact: finding bodies are reviewer prose
+	// quoted verbatim by the driver itself, and editing the file would
+	// falsify the review record. The prose rules govern authored text,
+	// not generated artifacts (same defect class as the PR #536 record).
+	".muse-review-artifacts/shadow-1.json",
 ];
 
 /** Path prefixes never scanned (vendored upstream trees). */
