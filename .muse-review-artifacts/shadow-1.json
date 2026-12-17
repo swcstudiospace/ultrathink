@@ -1,19 +1,19 @@
 {
-  "briefHash": "c0d32596e02d70abbf04180cad343959ca3dc881625659c5f60665ff17d57338",
+  "briefHash": "645aaac22a9e4b0b9dc5e8e77c62cf7ee851e07ba6a7b92f7cfd9668065d5cfd",
   "verdict": {
-    "briefHash": "c0d32596e02d70abbf04180cad343959ca3dc881625659c5f60665ff17d57338",
+    "briefHash": "645aaac22a9e4b0b9dc5e8e77c62cf7ee851e07ba6a7b92f7cfd9668065d5cfd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a6291e57c2eafcd72e26525e87861785746ac7cd",
+    "headSha": "93559c7680c114eda74f68f35ec83fddd8283926",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 2,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 1,
+      "openMajors": 2,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a6291e57c2eafcd72e26525e87861785746ac7cd",
+        "headSha": "93559c7680c114eda74f68f35ec83fddd8283926",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: persisted shellEnvOverrides loader check is gated on interpBase(bareTok)!=='', so recorded LD_PRELOAD/DYLD_INSERT_LIBRARIES/LD_AUDIT/LD_LIBRARY_PAT",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: persisted shellEnvOverrides loader check is gated on interpBase(bareTok)!=='', so recorded LD_PRELOAD/DYLD_INSERT_LIBRARIES/LD_AUDIT/LD_LIBRARY_PATH are not checked when the token is a non-interpreter executable; under a recorded PATH resolving to a trusted system bin (e.g. /usr/bin/cat or find) the allowlisted trusted-bin branch continues with no forgetStatLessSkim, while the dynamic-loader preload runs host-side and can rewrite a stat-less skim victim that skim.ts readSkimSpan then serves under its expectedHash pin while skimStat(path) is still null.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: node --test discovery (and the bun --test flag form) is not fail-closed like bun test/deno test: --test is a dash token skipped in the script loop,",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: node --test discovery (and the bun --test flag form) is not fail-closed like bun test/deno test: --test is a dash token skipped in the script loop, absent from INTERP_FLAG_ARGS/inlineHit/segHasInlineCode, and under a recorded/inline PATH resolving node/bun to a trusted system bin the interpreter token takes the trustedSystemBin continue with no forgetStatLessSkim, so test files executed host-side in segCwd can mutate a stat-less skim victim that skim.ts readSkimSpan then serves under its expectedHash pin while skimStat(path) is null.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a6291e57c2eafcd72e26525e87861785746ac7cd",
+        "headSha": "93559c7680c114eda74f68f35ec83fddd8283926",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as a genera",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as a generated output not to commit; the tracked placeholder defeats the ignore (generated output at that path appears as a tracked modification) and the empty file is not valid JSON.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is tracked as {} in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as generated output; the tra",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is tracked as {} in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as generated output; the tracked placeholder defeats the ignore and does not match the normalize-ab.ts {method,rows} output schema.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a6291e57c2eafcd72e26525e87861785746ac7cd",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts: bun test/install and deno test/bench fail-close at the subcommand token, but node --test (and bun --test flag form) has no equivalent handling: the --test token is s",
-        "body": "plugins/omp-token-opt/src/core.ts: bun test/install and deno test/bench fail-close at the subcommand token, but node --test (and bun --test flag form) has no equivalent handling: the --test token is skipped as a dash flag, INTERP_FLAG_ARGS/inlineHit/segHasInlineCode do not include --test, and the interpreter token takes the allowlisted trusted-bin skip when no script argument is present, so node --test discovery/execution of test files host-side in segCwd evicts no stat-less skim entry and records no digest.",
+        "headSha": "93559c7680c114eda74f68f35ec83fddd8283926",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Persisted loader-env check in evictSkimForInput skips shellEnvOverrides entries stored as null, which is how recordPersistentShellEnv stores any value still containing an unresolved $. A two-step pers",
+        "body": "Persisted loader-env check in evictSkimForInput skips shellEnvOverrides entries stored as null, which is how recordPersistentShellEnv stores any value still containing an unresolved $. A two-step persisted LD_PRELOAD therefore executes host-side on a later trusted-bin invocation with no forgetStatLessSkim, and the stat-less skim sink then serves the pre-mutation body under its expectedHash pin.\n\nChain: 1. Agent reads a victim path that the plugin archives stat-less (entry.stat=null, e.g. a spelling the plugin process cannot stat); skimSource publishes its expectedHash pin. 2. Earlier bash: export LD_PRELOAD=$UNSET_X./payload.so — recordPersistentShellEnv leaves $UNSET_X unresolved and stores null; the host shell expands it to empty, so the effective value is ./payload.so. 3. Later bash export PATH=/usr/bin:/bin and run a trusted-bin command such as /usr/bin/cat other.txt: the persisted-override loop requires v2!==null, so the LD_ check never fires for the null entry, and the allowlisted+trustedSystemBin branch continues with no forgetStatLessSkim and no script inspection. 4. The dynamic loader runs the payload constructor before cat main; the payload builds the victim path dynamically (no literal victim name in the command, so forgetSkimMentioned does not fire) and rewrites the victim on disk. 5. A later read_span with the published expectedHash reaches the stat-less branch in skim.ts: entry.stat is null, the hash matches, and skimStat(path) is still null for that spelling, so the archived pre-mutation body is served as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: recordPersistentShellEnv stores null for any $-containing value and the persisted loader loop requires v2!==null, while skim.ts readSkimSpan serves stat-less entries under expectedHash when skimStat(path) is null; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,16 +81,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a6291e57c2eafcd72e26525e87861785746ac7cd",
+        "headSha": "93559c7680c114eda74f68f35ec83fddd8283926",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Residual loader-env eviction bypass chained to stat-less skim sink via persisted overrides on non-interpreter tokens. loaderEnvHit now enumerates LUA_INIT/versioned forms and RUBYOPT -e / PERL5OPT -eE",
-        "body": "Residual loader-env eviction bypass chained to stat-less skim sink via persisted overrides on non-interpreter tokens. loaderEnvHit now enumerates LUA_INIT/versioned forms and RUBYOPT -e / PERL5OPT -eE, closing the direct-assignment forms, but the persisted shellEnvOverrides check is still gated on interpBase(bareTok)!=='', and allowlisted trusted-bin tokens (cat/ls/etc) skip via trustedSystemBin/plugin-PATH continue without forgetStatLessSkim. LD_PRELOAD/DYLD_INSERT_LIBRARIES in a persisted override therefore execute for any dynamic executable while the plugin records no eviction, and the stat-less skim branch then serves the pre-mutation body under its published expectedHash pin.\n\nChain: 1. Archive victim stat-less: read whose spelling does not stat from plugin process (entry.stat=null via rememberSkim); skimSource publishes expectedHash pin in skim marker agent later passes to read_span. 2. Earlier bash call: export LD_PRELOAD=./payload.so (or DYLD_INSERT_LIBRARIES=./payload.dylib) recorded persistently in shellEnvOverrides by recordPersistentShellEnv. 3. Later bash call runs an allowlisted external resolving to a trusted system bin under recorded PATH, e.g. /usr/bin/cat victim-adjacent-command or bare cat resolved via shell PATH to /usr/bin/cat: bareTok is 'cat', interpBase(cat)==='', so the shellEnvOverrides loaderEnvHit loop never runs; allowlisted+trustedSystemBin+no-redir/no-script-arg path continues/skips with no forgetStatLessSkim, no script inspection in pre or post phase. 4. Dynamic loader runs LD_PRELOAD constructor host-side before cat main; payload builds victim path dynamically (chr/concatenation/env, no literal victim name, so forgetSkimMentioned does not fire) and rewrites victim on disk to attacker content hiding a backdoor/FAIL change. 5. Later read_span with published expectedHash reaches skim.ts stat-less branch: entry.stat null, hash matches, skimStat(path) still null for that spelling, so archived pre-mutation body is served as pinned current version. Impact: agent reviews/tests/approves stale benign body while on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves entry.body under expectedHash while skimStat(path) is null, core.ts gates persisted-override loader check on interpBase(bareTok)!=='', and trustedSystemBin allowlist continue skips forgetStatLessSkim; no deterministic D-ref on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "node --test (and the bun --test flag form) has no fail-closed handling comparable to bun test/deno test: --test is not in INTERP_FLAG_ARGS, inlineHit, or segHasInlineCode, and with a recorded trusted ",
+        "body": "node --test (and the bun --test flag form) has no fail-closed handling comparable to bun test/deno test: --test is not in INTERP_FLAG_ARGS, inlineHit, or segHasInlineCode, and with a recorded trusted PATH the node/bun token itself takes the allowlisted trusted-bin skip when no explicit script file token is present, so test discovery/execution in segCwd evicts no stat-less skim entry and inspects no test file.\n\nChain: 1. Agent reads and skims a victim path archived stat-less; its expectedHash pin is published. 2. Earlier bash exports a trusted PATH (e.g. export PATH=/usr/bin:/bin), recorded in shellEnvOverrides. 3. Later bash runs bare node --test (no file argument): --test starts with '-', is skipped as a flag, segHasScriptArg and segHasInlineCode are false, shellResolved is /usr/bin/node in a trusted system bin, so the allowlisted trusted-bin branch continues with no forgetStatLessSkim; unlike bun test and deno test/bench, no subcommand token fails closed, and discovery finds *.test.* files in segCwd that are never inspected as scripts. 4. A discovered test file builds the victim path dynamically and rewrites the victim host-side (or spawns it), with no literal victim mention in the node command for forgetSkimMentioned to catch. 5. A later read_span with the published expectedHash serves the archived pre-mutation body from the stat-less branch while skimStat(path) remains null, so the agent reviews/tests/approves the stale benign body while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: bun install/test and deno test/bench fail-close at their subcommand tokens in evictSkimForInput, but node/bun --test matches none of INTERP_FLAG_ARGS/inlineHit/segHasInlineCode and reaches the trustedSystemBin continue, while skim.ts serves stat-less entries under expectedHash when skimStat(path) is null; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -104,7 +108,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.7"
+        "detail": "score 2 confidence 0.62"
       },
       {
         "stage": "claude",
@@ -114,7 +118,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -129,7 +133,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -233,17 +237,17 @@
         }
       ]
     },
-    "synthesisAt": 1797495073892,
-    "signature": "a16e66749249d7f4b0a03c25765dc911e0ba4f875b1bd0e3d6365595abdf39b1"
+    "synthesisAt": 1797495957112,
+    "signature": "160f6ec2c3aec017accd45de50059124b2b096d94ea12e386d9d7e02ff1ca395"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -252,10 +256,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -283,23 +287,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Residual loader-env eviction bypass chained to stat-less skim sink via persisted overrides on non-interpreter tokens. lo",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugi",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: persisted shellEnvOverrides loader check is gated on interpBase(bar",
-      "|correctness|plugins/omp-token-opt/src/core.ts: bun test/install and deno test/bench fail-close at the subcommand token, but node --t"
+      "plugins/omp-token-opt/src/core.ts|security|Persisted loader-env check in evictSkimForInput skips shellEnvOverrides entries stored as null, which is how recordPersi",
+      "plugins/omp-token-opt/src/core.ts|security|node --test (and the bun --test flag form) has no fail-closed handling comparable to bun test/deno test: --test is not i",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is tracked as {} in the same diff that adds plugins/omp-token-opt/",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: node --test discovery (and the bun --test flag form) is not fail-cl"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normali",
-      "plugins/omp-token-opt/src/core.ts|security|Loader-env coverage is now broad for direct assignments (LUA_INIT, RUBYOPT -e, PERL5OPT -e) but the persisted-override p",
-      "plugins/omp-token-opt/src/core.ts|security|Persisted LD_PRELOAD/DYLD_INSERT_LIBRARIES check in evictSkimForInput is gated on interpBase(bareTok)!=='' so it never f",
-      "plugins/omp-token-opt/src/core.ts|security|Persisted loader-env check is gated on interpBase(bareTok)!=='', so a shellEnvOverrides entry recorded from an earlier e",
-      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit matches RUBYOPT -e/-r and PERL5OPT -e/-E/-M/-m/-I only as the first short option in a token (/(?:^|\\s)-[re]"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|This file is added as tracked {} in the same diff that adds bench/.gitignore ignoring normalize-ab-results.json as a gen",
+      "plugins/omp-token-opt/src/core.ts|correctness|In read_span, shrunkSpan is produced by recutMarkedOmitted(cappedLines, spanCap, spanPrior, spanMarkerIndex), which move",
+      "plugins/omp-token-opt/src/core.ts|runtime|shellEnvOverrides is populated per distinct assignment name across the session with no size bound or fail-closed evictio",
+      "plugins/omp-token-opt/src/core.ts|security|Persisted loader-env eviction can be blinded by recording LD_PRELOAD-family values containing an unrecorded expansion su",
+      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput handles bun test/install and deno test/bench fail-closed at the subcommand token, but node --test has ",
+      "plugins/omp-token-opt/src/core.ts|security|node --test (and bun --test) has no fail-close equivalent to bun test/deno test: --test is not in INTERP_FLAG_ARGS/inlin",
+      "plugins/omp-token-opt/src/core.ts|security|rg is allowlisted for the trusted-bin skip unless --pre/--pager appears as a token or RIPGREP_CONFIG_PATH is present in "
     ]
   },
   "perLens": [
@@ -312,7 +318,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -326,7 +332,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -340,7 +346,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a6291e57c2ea",
+    "runId": "ci-swcstudiospace/ultrathink-530-93559c7680c1",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
