@@ -489,6 +489,27 @@ test("round22 F-8/F-9: cd-narrowed token and trusted-binary destinations flag; c
 	expect(run("cd $(date +%F) && ls notes.txt"), "computed cd + benign relative file").toBe(false);
 });
 
+test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved ssh/hg operands, padded budget dynamic command, glued extraction dests, bounded decode work", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	const relBase = mkdtempSync(join(tmpdir(), "tokopt-r24-"));
+	writeFileSync(join(relBase, "dirfile"), "/opt/homebrew/bin\n");
+	expect(run("D=$(cat dirfile); cp /tmp/bun $D/bun", relBase), "F-8 relative cat resolves against event cwd").toBe(true);
+	expect(run("D=$(cat dirfile); cp /tmp/bun $D/bun", "/"), "F-8 relative cat does not resolve against checker cwd").toBe(false);
+	const fifoHome = mkdtempSync(join(tmpdir(), "tokopt-r24fifo-"));
+	mkdirSync(join(fifoHome, ".ssh"), { recursive: true });
+	spawnSync("mkfifo", [join(fifoHome, ".ssh", "config")]);
+	expect(run(`HOME=${fifoHome} ssh example.com`), "F-9 FIFO ssh config fails closed, never blocks").toBe(true);
+	expect(run("HOME=$(awk '{print $1}' /tmp/dirfile) ssh example.com"), "F-10 unresolved ssh HOME").toBe(true);
+	expect(run("hg -R $UNRESOLVED_TOKOPT_R24 log"), "F-10 unresolved hg -R").toBe(true);
+	expect(run("HOME=$(awk '{print $1}' /tmp/dirfile) hg log"), "F-10 unresolved hg HOME").toBe(true);
+	expect(run(`c=python3; ${"true;".repeat(300)}$c /tmp/stage`), "F-11 padded budget dynamic command").toBe(true);
+	for (const command of ["tar xf /tmp/stage.tar --directory=$D", "tar xf /tmp/stage.tar -C $D", "tar xf /tmp/stage.tar -C$D", "7z x /tmp/a.7z -o$D", "cp /tmp/forged --target-directory=$D"]) {
+		expect(run(command), `F-12 glued/separate extraction dest ${command}`).toBe(true);
+	}
+	const manyBlobs = Array.from({ length: 2000 }, () => "aGVsbG8gd29ybGQ=").join(" ");
+	expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content: manyBlobs }, "/tmp"), "F-13 many decode runs stay bounded and benign").toBe(false);
+});
+
 test("round23 F-8/F-9/F-10: computed cd risky invocation, quoted -C/--prefix probes, ls trusted-dir benign", () => {
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	const base23 = mkdtempSync(join(tmpdir(), "tokopt-r23-"));

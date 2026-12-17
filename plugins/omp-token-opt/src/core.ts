@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, unzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -275,8 +275,31 @@ export const TRUSTED_BIN_DIRS = [
 	"/opt/homebrew/bin",
 ] as const;
 
-/** Evaluate one `$(...)`/backtick substitution body when it is a plain echo/printf invocation (optionally behind a `command`/`builtin`/`env` wrapper or a path prefix such as `/bin/echo`, with leading flags): returns its output, or `whole` unchanged for any other command. printf formats (`%s`/`%d`/`%b`/`%%`, width ignored) consume following operands in order. */
-function evaluateEchoPrintf(inner: string, whole: string): string {
+/** Bounded regular-file read on an opened fd (O_NONBLOCK + fstat on the fd, so a FIFO/device planted at `path` or swapped in after a path-based check never blocks, and an oversized file is rejected instead of OOMing): returns null when the path cannot be opened, throws when it exists but is not a bounded regular file -- callers fail closed on the throw. */
+function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): string | null {
+	let fd: number;
+	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
+	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile()) throw new Error("not-regular-file");
+		if (st.size > maxBytes) throw new Error("file-too-large");
+		const chunks: Buffer[] = [];
+		let total = 0;
+		const buf = Buffer.alloc(65536);
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new Error("file-too-large");
+			chunks.push(Buffer.from(buf.subarray(0, n)));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	} finally { closeSync(fd); }
+}
+
+/** Evaluate one `$(...)`/backtick substitution body when it is a plain echo/printf invocation (optionally behind a `command`/`builtin`/`env` wrapper or a path prefix such as `/bin/echo`, with leading flags): returns its output, or `whole` unchanged for any other command. printf formats (`%s`/`%d`/`%b`/`%%`, width ignored) consume following operands in order. Relative cat/head operands resolve against `pwd` (the payload/event cwd the shell would use), never the checker process cwd (the hooks cd to `/`). */
+function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.cwd()): string {
 	if (/[;|&<>]/.test(inner)) return whole;
 	const words = shellWordsQuoteAware(inner);
 	let wi = 0;
@@ -318,7 +341,7 @@ function evaluateEchoPrintf(inner: string, whole: string): string {
 		// `cat` concatenates every operand in order (head prints per-file headers for multiple files, so multi-operand head stays literal/fail-closed).
 		const files = args.filter((a) => !/^-/.test(a ?? "") && a !== "--").map((a) => stripQ(a));
 		if (files.length > 0 && files.every((f) => f.length > 0 && f !== "-" && !/[$`;|&<>]/.test(f)) && args.every((a) => !/^-/.test(a ?? "") || /^-(n\s*1|1|--)$/.test(a ?? "") || a === "--")) {
-			const readBounded = (f: string): string => { if (!statSync(f).isFile()) throw new Error("not-regular"); const fd = openSync(f, "r"); try { const buf = Buffer.alloc(4096); const n = readSync(fd, buf, 0, 4096, 0); return buf.subarray(0, n).toString("utf8"); } finally { closeSync(fd); } };
+			const readBounded = (f: string): string => { const text = readBoundedRegularFile(isAbsolute(f) ? f : resolve(pwd, f), 4096); if (text === null) throw new Error("unreadable"); return text; };
 			try {
 				if (cmd === "cat") return files.map((f) => readBounded(f)).join("").replace(/[\r\n]+$/, "");
 				if (files.length === 1) return readBounded(files[0] ?? "").split("\n")[0] ?? "";
@@ -353,10 +376,10 @@ function evaluateEchoPrintf(inner: string, whole: string): string {
 	return out;
 }
 /** Replace every evaluable echo/printf command substitution in `s`; other substitutions stay literal. */
-function evaluateSubstitutions(s: string): string {
+function evaluateSubstitutions(s: string, pwd: string = process.cwd()): string {
 	return s
-		.replace(/\$\(\s*([^()]*)\)/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole))
-		.replace(/`([^`]*)`/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole));
+		.replace(/\$\(\s*([^()]*)\)/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole, pwd))
+		.replace(/`([^`]*)`/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole, pwd));
 }
 
 /** Expand $PWD/$HOME/~/, $VAR/${VAR} (from `vars`, then process.env) and ${VAR:-def}/${VAR-def}/${VAR:=def}/${VAR:+alt}/${VAR+alt}/${VAR:?err} forms against `pwd`. Unknown plain vars stay literal so resolution never collapses onto a wrong path. */
@@ -389,7 +412,7 @@ function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: 
 				return whole;
 			});
 			cur = cur.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) => lookup(name) ?? whole);
-			cur = evaluateSubstitutions(cur);
+			cur = evaluateSubstitutions(cur, pwd);
 		}
 		return cur;
 	};
@@ -953,7 +976,7 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
 		for (const variant of [...out]) {
-			const evaluated = evaluateSubstitutions(variant);
+			const evaluated = evaluateSubstitutions(variant, base);
 			if (evaluated !== variant && !out.includes(evaluated)) out.push(evaluated);
 		}
 		// Unknown-variable suffix: `$WORKSPACE/hooks/muse-pre-tool` (WORKSPACE set in the shell session, absent here) expands above to the literal and to `/hooks/muse-pre-tool`; neither resolves under the root from a workspace cwd. When the text after an unknown variable names this tree, also try that suffix joined to the plugin root and to `base`.
@@ -1590,7 +1613,7 @@ export function targetsPluginSource(
 		// Resolve same-command assignments and ${VAR:-...} forms in operands before any probe tokenises them (`D=/tmp/evil; make -C $D`, `make -C ${HOME:-/tmp}/evil`): probes then see the path the shell would use, never a literal $D.
 		text = expandShellValue(text, effCwd.length > 0 ? effCwd : process.cwd(), undefined, shellVarAssignments(text, effCwd.length > 0 ? effCwd : process.cwd()));
 		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
-			return SCRIPT_MARKER.test(text.toLowerCase());
+			{ if (SCRIPT_MARKER.test(text.toLowerCase())) return true; for (const segB of text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)/)) { const toksB = shellWordsQuoteAware(segB); let bi = 0; while (bi < toksB.length) { const bt = toksB[bi] ?? ""; const bl = bt.toLowerCase(); if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time", "command", "builtin"].includes(bl)) { bi++; continue; } if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(bt)) { bi++; continue; } if (bl === "env") { bi++; while (bi < toksB.length && ((toksB[bi] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toksB[bi] ?? ""))) bi++; continue; } break; } const firstB = toksB[bi] ?? ""; if (firstB.length > 0 && hasUnresolvedShellExpansion(firstB)) return true; } return false; }
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
 		const inners: string[] = [];
 		let substituted = "";
@@ -2321,7 +2344,7 @@ export function targetsPluginSource(
 				const sshConfigHasExecCommand = (): boolean => {
 					try {
 						const rawHomes = [...(budget.homes ?? []), ...capturedEnvValues(text, "HOME").map((hv) => expandShellValue(hv, effCwd.length > 0 ? effCwd : process.cwd()))];
-						const homes = [...new Set([homedir(), ...resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()])])];
+						if (rawHomes.some((hv) => hasUnresolvedShellExpansion(hv))) return true; const homes = [...new Set([homedir(), ...resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()])])];
 						let destHost = "";
 						{ const aFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]); for (let k = dispIdx + 1; k < toks.length; k++) { const t = toks[k] ?? ""; if (t === "--") { destHost = toks[k + 1] ?? ""; break; } if (t.length > 1 && t.startsWith("-")) { const eq = t.indexOf("="); if (eq < 0 && aFlags.has(t)) k++; else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++; continue; } destHost = t; break; } destHost = (destHost.split("@").pop() ?? "").replace(/^\[([^\]]+)\].*$/, "$1").split(":")[0]?.toLowerCase() ?? ""; }
 						const queue: string[] = [...homes.map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"];
@@ -2331,7 +2354,7 @@ export function targetsPluginSource(
 							if (seen.has(f)) continue;
 							seen.add(f);
 							let content = "";
-							try { content = readFileSync(f, "utf8"); } catch { continue; }
+							{ let boundedF: string | null = null; try { boundedF = readBoundedRegularFile(f); } catch { return true; } if (boundedF === null) continue; content = boundedF; }
 							{ let hostPatterns: string[] | null = null; const hostApplies = (): boolean => { if (hostPatterns === null || destHost.length === 0) return true; let pos = false; for (const p0 of hostPatterns) { const neg = p0.startsWith("!"); const p = neg ? p0.slice(1) : p0; const re = new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i"); if (re.test(destHost)) { if (neg) return false; pos = true; } } return pos; }; for (const line of content.split("\n")) { const hm = /^\s*Host\s+(?:=\s*)?(.+)$/i.exec(line); if (hm) { hostPatterns = (hm[1] ?? "").trim().split(/\s+/).filter(Boolean); continue; } const m = /^\s*(?:ProxyCommand|LocalCommand)\s*(?:=\s*|\s+)(.+)$/i.exec(line); if (m && hostApplies()) { const v = (m[1] ?? "").trim().replace(/^['"]+|['"]+$/g, ""); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } }
 							for (const m of content.matchAll(/^\s*Include\s*(?:=\s*|\s+)(.+)$/gim)) {
 								for (const patRaw of (m[1] ?? "").trim().split(/\s+/).filter((t) => t.length > 0 && !t.startsWith("#"))) {
@@ -2893,9 +2916,9 @@ export function targetsPluginSource(
 	const derivedDecodedForms = (value: string): string[] => {
 		const out: string[] = [];
 		const seen = new Set<string>();
-		const push = (s: string): boolean => {
+		let totalDecoded = 0; let runCount = 0; const push = (s: string): boolean => { if (out.length >= 64 || totalDecoded + s.length > 4 * 1024 * 1024) return false;
 			if (s.length > 0 && /^[\x20-\x7e\r\n\t]*$/.test(s) && !seen.has(s)) {
-				seen.add(s);
+				totalDecoded += s.length; seen.add(s);
 				out.push(s);
 				return true;
 			}
@@ -2905,7 +2928,7 @@ export function targetsPluginSource(
 		for (let depth = 0; depth < 4 && queue.length > 0; depth++) {
 			const next: string[] = [];
 			for (const text of queue) {
-				for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) {
+				for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) { if (++runCount > 128) break;
 					try {
 						const buf = Buffer.from(m[0].replace(/-/g, "+").replace(/_/g, "/"), "base64");
 						const decoded = buf.toString("utf8");
@@ -2918,7 +2941,7 @@ export function targetsPluginSource(
 						}
 					} catch { /* not base64 */ }
 				}
-				for (const m of text.matchAll(/[0-9a-fA-F]{16,}/g)) {
+				for (const m of text.matchAll(/[0-9a-fA-F]{16,}/g)) { if (++runCount > 128) break;
 					if (m[0].length % 2 === 1) continue;
 					try {
 						const decoded = Buffer.from(m[0], "hex").toString("utf8");
@@ -3096,7 +3119,7 @@ export function targetsPluginSource(
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
-			const b64Seen = new Set<string>();
+			const b64Seen = new Set<string>(); let b64Tries = 0;
 			const tryDecompress = (buf: Buffer, depth: number): void => {
 				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
 					try {
@@ -3114,7 +3137,7 @@ export function targetsPluginSource(
 			};
 			// Iterative base64 decoding (bounded depth, each string decoded once): a double-base64 payload decodes once to inner base64 text, so re-decode the decoded text (whole and any embedded runs) instead of stopping at one layer.
 			const tryB64 = (s: string, depth = 0): void => {
-				if (depth > 4 || b64Seen.has(s)) return;
+				if (depth > 4 || b64Seen.has(s)) return; if (++b64Tries > 128 || forms.length > 160) return;
 				b64Seen.add(s);
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
@@ -3895,7 +3918,7 @@ export function targetsPluginSource(
 				)
 					return true;
 				{ const segs12 = text.split(/&&|\|\||[;\n|]+/); const links12 = new Map<string, string>(); const vars12 = shellVarAssignments(text, base); const cdInfo12 = cdCandidateBases(text); let segBase12 = base; let segUnres12 = false; for (const seg12 of segs12) { const toks12 = shellWordsQuoteAware(seg12); if (toks12.length > 0 && (tokenBase((toks12[0] ?? "").toLowerCase()) === "cd" || tokenBase((toks12[0] ?? "").toLowerCase()) === "pushd")) { const rest12 = toks12.slice(1).filter((t) => !t.startsWith("-") || t === "--"); const tgt12 = (rest12[0] === "--" ? rest12[1] : rest12[0]) ?? ""; if (tgt12.length > 0) { const exp12 = expandShellValue(tgt12, segBase12, undefined, vars12); if (exp12.includes("$") || exp12.includes("`")) segUnres12 = true; else segBase12 = resolve(segBase12, exp12); } } { const exIdx12 = toks12.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); if (exIdx12 >= 0) { let root12 = ""; for (let j12 = exIdx12 + 1; j12 < toks12.length; j12++) { const rt12 = toks12[j12] ?? ""; const rm12 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt12); if (rm12) { root12 = rm12[1] ?? toks12[j12 + 1] ?? ""; break; } if (/^-C.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } if (tokenBase((toks12[exIdx12] ?? "").toLowerCase()) === "7z" && /^-o.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } } const cand12b = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases]; for (const cb12 of cand12b) links12.set(resolve(cb12, root12.length > 0 ? expandShellValue(root12, cb12, undefined, vars12) : cb12), ""); } } const lnIdx12 = toks12.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "ln"); if (lnIdx12 >= 0) { const ops12 = toks12.slice(lnIdx12 + 1).filter((t) => !t.startsWith("-")); if (ops12.length >= 2) { const cand12 = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases]; let rec12 = false; for (const cb12 of cand12) { const srcExp12 = expandShellValue(ops12[0] ?? "", cb12, undefined, vars12); const dstExp12 = expandShellValue(ops12[ops12.length - 1] ?? "", cb12, undefined, vars12); if (resolvesUnderPluginRoot(srcExp12, cb12, text) || resolvesToTrustedBinary(srcExp12, cb12, text)) { links12.set(resolve(cb12, dstExp12), resolve(cb12, srcExp12)); rec12 = true; break; } } if (!rec12 && segUnres12) { const srcExp12 = expandShellValue(ops12[0] ?? "", segBase12, undefined, vars12); if (!isAbsolute(srcExp12)) links12.set(resolve(base, expandShellValue(ops12[ops12.length - 1] ?? "", base, undefined, vars12)), ""); } } } for (const tok12 of toks12) { const abs12 = resolve(base, expandShellValue(tok12, base, undefined, vars12)); const absSeg12 = resolve(segBase12, expandShellValue(tok12, segBase12, undefined, vars12)); for (const [link12, target12] of links12) { const hit12 = abs12 === link12 || abs12.startsWith(link12 + "/") || absSeg12 === link12 || absSeg12.startsWith(link12 + "/"); if (hit12) { const rel12 = (abs12.startsWith(link12 + "/") ? abs12.slice(link12.length) : absSeg12.slice(link12.length)).replace(/^\//, ""); if (target12.length === 0 ? (tok12 === toks12.filter((t) => !t.startsWith("-")).pop() || isPluginSensitiveRelativePath(rel12) || isPluginSensitiveRelativePath(rel12.split("/").slice(1).join("/")) || PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase())) || basename(abs12.toLowerCase()) === "bun" || basename(abs12.toLowerCase()) === "rtk") : resolvesUnderPluginRoot(target12 + "/" + rel12, base) || resolvesToTrustedBinary(target12 + "/" + rel12, base) || isPluginSensitiveRelativePath(rel12) || PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase()))) return true; } } } } }
-				{ const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\s+-[a-z]*i\b|>>?|\bopen\s*\()/i.test(text); const destToksF9 = new Set<string>(); for (const mF9 of text.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) destToksF9.add((mF9[1] ?? "").replace(/^['"]|['"]$/g, "")); for (const segF9 of text.split(/&&|\|\||[;\n|]+/)) { const tkF9 = shellWordsQuoteAware(segF9); const wiF9 = tkF9.findIndex((t) => ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "wget", "curl"].includes(tokenBase((t ?? "").toLowerCase()))); if (wiF9 >= 0) { const opsF9 = tkF9.slice(wiF9 + 1).filter((t) => !t.startsWith("-")); const lastF9 = opsF9[opsF9.length - 1]; if (lastF9 !== undefined) destToksF9.add(lastF9.replace(/^['"]|['"]$/g, "")); for (const tF9 of tkF9) if (/^(?:of=|-o)/i.test(tF9)) destToksF9.add(tF9); if (tokenBase((tkF9[wiF9] ?? "").toLowerCase()) === "tee") for (const tF9 of opsF9) destToksF9.add(tF9.replace(/^['"]|['"]$/g, "")); } } for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
+				{ const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\s+-[a-z]*i\b|>>?|\bopen\s*\()/i.test(text); const destToksF9 = new Set<string>(); for (const mF9 of text.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) destToksF9.add((mF9[1] ?? "").replace(/^['"]|['"]$/g, "")); for (const segF9 of text.split(/&&|\|\||[;\n|]+/)) { const tkF9 = shellWordsQuoteAware(segF9); const wiF9 = tkF9.findIndex((t) => ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "wget", "curl"].includes(tokenBase((t ?? "").toLowerCase()))); if (wiF9 >= 0) { const opsF9 = tkF9.slice(wiF9 + 1).filter((t) => !t.startsWith("-")); const lastF9 = opsF9[opsF9.length - 1]; if (lastF9 !== undefined) destToksF9.add(lastF9.replace(/^['"]|['"]$/g, "")); for (const tF9 of tkF9) if (/^(?:of=|-o)/i.test(tF9)) destToksF9.add(tF9); if (tokenBase((tkF9[wiF9] ?? "").toLowerCase()) === "tee") for (const tF9 of opsF9) destToksF9.add(tF9.replace(/^['"]|['"]$/g, "")); } } for (const segX of text.split(/&&|\|\||[;\n|]+/)) { const tkX = shellWordsQuoteAware(segX); const exX = tkX.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); for (let jx = 0; jx < tkX.length; jx++) { const rtX = tkX[jx] ?? ""; const dmX = /^(?:-C|--directory|--target-directory|--xdir)(?:=(.*))?$/.exec(rtX); if (dmX) { const vX = dmX[1] ?? tkX[jx + 1] ?? ""; if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (/^-C.+$/.test(rtX) && !rtX.startsWith("--")) { const vX = rtX.slice(2).replace(/^=/, ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (exX >= 0 && /^-o.+$/.test(rtX) && !rtX.startsWith("--")) { const vX = rtX.slice(2).replace(/^=/, ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (exX >= 0 && ((/^-d.+$/.test(rtX) && !rtX.startsWith("--")) || rtX === "-d")) { const vX = rtX.length > 2 ? rtX.slice(2).replace(/^=/, "") : (tkX[jx + 1] ?? ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } } } for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
 					if (hitsCdNarrowedSensitive(token, cdInfo, destCtx)) return true;
 					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))) return true;
 					if (destCtx && cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, destCtx))) return true;
@@ -4029,7 +4052,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 				if (!t.startsWith("-")) break;
 			}
 		}
-		const files: string[] = [];
+		if ([...capturedEnvValues(text, "HOME"), ...capturedEnvValues(text, "XDG_CONFIG_HOME"), ...capturedEnvValues(text, "HGRCPATH")].some((v) => hasUnresolvedShellExpansion(expandShellValue(v, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()))))) return true; for (let gi = 0; gi < toks.length; gi++) { const gt = (toks[gi] ?? "").toLowerCase(); let gv = ""; if (gt === "-r" || gt === "--repository" || gt === "--cwd") gv = toks[gi + 1] ?? ""; else if (gt.startsWith("--repository=")) gv = (toks[gi] ?? "").slice("--repository=".length); else if (gt.startsWith("--cwd=")) gv = (toks[gi] ?? "").slice("--cwd=".length); else if (/^-[a-z]*r/.test(gt) && gt.length > 2 && !gt.startsWith("--")) gv = (toks[gi] ?? "").slice(gt.indexOf("r") + 1).replace(/^=/, ""); if (gv.length > 0 && hasUnresolvedShellExpansion(expandShellValue(gv, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd())))) return true; } const files: string[] = [];
 		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) for (const part of v.split(":")) if (part.length > 0) for (const _r of resolveCapturedValues([part], [cwd, ...roots], resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...roots]))) files.push(_r); }
 		for (const rootDir of roots) {
 			let dir = rootDir;
@@ -4046,9 +4069,9 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 		const seen = new Set<string>();
 		for (const file of files) {
 			if (seen.has(file)) continue;
-			seen.add(file);
+			seen.add(file); if (seen.size > 64) continue;
 			let content = "";
-			try { content = readFileSync(file, "utf8"); } catch { continue; }
+			{ let boundedHg: string | null = null; try { boundedHg = readBoundedRegularFile(file); } catch { return true; } if (boundedHg === null) continue; content = boundedHg; }
 			let section = "";
 			for (const line of content.split("\n")) {
 				const sec = /^\s*\[([^\]]+)\]/.exec(line);
@@ -4213,7 +4236,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				try {
 					if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
 					else if (existsSync(dot)) {
-						const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+						let dotContent: string | null = null; try { dotContent = readBoundedRegularFile(dot); } catch { return true; } const m = dotContent ? /^gitdir:\s*(.+)$/m.exec(dotContent) : null;
 						if (m) files.push(join(resolve(dir, (m[1] ?? "").trim()), "config"));
 					}
 				} catch { /* keep walking */ }
@@ -4237,7 +4260,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			if (seenFiles.has(file) || queue.length > 64) continue;
 			seenFiles.add(file);
 			let content = "";
-			try { content = readFileSync(file, "utf8"); } catch { continue; }
+			{ let boundedGit: string | null = null; try { boundedGit = readBoundedRegularFile(file); } catch { return true; } if (boundedGit === null) continue; content = boundedGit; }
 			// Follow [include]/[includeIf ...] path= directives (relative to the including file, ~/ expanded) so execution keys hidden in included files are scanned too.
 			{
 				let section = "";
