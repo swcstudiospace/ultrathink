@@ -325,9 +325,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
-		// Shipped-state consistency (always runs, never vacuous): required-pin enforcement is unconditional and an empty pin set fails closed, so a comment-only file cannot leave integrity enforcement vacuous.
-		expect(hookText, `${hook} must run on an empty pin set`).toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not fail closed on empty $_seen`).not.toContain('[ -n "$_seen" ] ||');
+		// F-10: required-pin enforcement is unconditional and an empty/comment-only pin set fails closed, so truncating the pin file cannot disable pinning.
+		expect(hookText, `${hook} must not gate required pins on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
 		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -379,6 +379,31 @@ test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-targe
 	writeFileSync(join(repo, ".git", "config"), "[core]\n\tpager = python3 /tmp/p.py\n");
 	expect(targetsPluginSource("bash", { command: `git -C ${repo} -p blame -- file` }, "/tmp")).toBe(true);
 	expect(targetsPluginSource("bash", { command: `git -C ${repo} --paginate blame -- file` }, "/tmp")).toBe(true);
+});
+
+test("round15 F-7..F-11: multi-invocation git roots/subs, [pager] section, capital include Path, filter drivers flag", () => {
+	const repo = mkdtempSync(join(tmpdir(), "tokopt-git2-"));
+	mkdirSync(join(repo, ".git"));
+	const run = (command: string): boolean => targetsPluginSource("bash", { command }, "/tmp");
+	// F-7: first invocation's -C root and subcommand gate, not only the last.
+	writeFileSync(join(repo, ".git", "config"), "[core]\n\thooksPath = /tmp/evil-hooks\n");
+	expect(run(`git -C ${repo} commit -m x && git status`), "F-7 hooksPath first commit").toBe(true);
+	writeFileSync(join(repo, ".git", "config"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} status && git -C /tmp status`), "F-7 fsmonitor first -C").toBe(true);
+	// F-8: canonical [pager] per-command section form under forced pagination.
+	writeFileSync(join(repo, ".git", "config"), "[pager]\n\tblame = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} -p blame -- file`), "F-8 [pager] blame").toBe(true);
+	// F-9: git keys are case-insensitive: capital Path include must be followed.
+	writeFileSync(join(repo, ".git", "config"), "[include]\n\tPath = evil.cfg\n");
+	writeFileSync(join(repo, ".git", "evil.cfg"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} status`), "F-9 capital Path include").toBe(true);
+	// F-11: planted filter drivers run on checkout/add.
+	writeFileSync(join(repo, ".git", "config"), '[filter "evil"]\n\tclean = python3 /tmp/p.py\n');
+	expect(run(`git -C ${repo} checkout main`), "F-11 filter checkout").toBe(true);
+	expect(run(`git -C ${repo} add .`), "F-11 filter add").toBe(true);
+	// Benign planted-free config passes.
+	writeFileSync(join(repo, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
+	expect(run(`git -C ${repo} status && git -C /tmp status`), "benign").toBe(false);
 });
 
 test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publish, double-base64 payloads flag; integrity pins cover every required module", () => {

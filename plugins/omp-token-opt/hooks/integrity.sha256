@@ -5,9 +5,9 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Every shipped entry must hash-match its file (any malformed/short/
 # non-hex/traversal/extra-field entry or mismatch fails closed in the
-# hooks). A comment-only pin set leaves the hooks' seen-set empty:
-# pins are defence-in-depth, so the hooks run with no pins as shipped;
-# whenever pins are present, every entry must hash-match and cover every
+# hooks). Required-pin enforcement is unconditional (F-10): an empty or
+# comment-only pin set fails closed in the hooks, so truncating this
+# file cannot disable pinning; every entry must hash-match and cover every
 # executed file (hooks/muse-pre-tool, hooks/muse-prompt,
 # .muse-plugin/plugin.json, and every executed TypeScript module:
 # src/*.ts and src/host/*.ts except *.test.ts, index-test-helpers.ts,

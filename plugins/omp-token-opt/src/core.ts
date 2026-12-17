@@ -1603,6 +1603,7 @@ export function targetsPluginSource(
 				const cfgEq = cfgTok.indexOf("=");
 				if (cfgEq > 0 && GIT_EXEC_KEYS.has(cfgTok.slice(0, cfgEq).trim().toLowerCase()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				if (/^pager\./i.test(cfgTok) && cfgEq > 0 && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
+				if (/^filter\./i.test(cfgTok) && /\.(?:clean|smudge|process)\s*=/i.test(cfgTok) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -3469,7 +3470,6 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const gitIdxs: number[] = [];
 		for (let i2 = 0; i2 < toks.length; i2++) if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
 		if (gitIdxs.length === 0) return false;
-		const gi = gitIdxs[gitIdxs.length - 1] ?? 0;
 		// Subcommands of every git invocation in the command, and whether any invocation forces pagination (-p/--paginate before its subcommand, e.g. `git -p blame`): core.pager must be checked for those too, not only the fixed paging set on the last invocation.
 		const allSubs = new Set<string>();
 		let forcePaginate = false;
@@ -3487,34 +3487,36 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		// Candidate repo roots: the event cwd, the directory reached by applying every `cd`/`pushd` before the (last) git invocation sequentially from cwd, and any `git -C <repo>` / `--git-dir=<repo>` operand below -- a planted config in that repo must not be missed by searching only cwd ancestors, nor by stopping the cd scan at an earlier unrelated `git` word.
 		const extraRoots: string[] = [];
 		{
+			// Sequential scan (F-7): track cd/pushd through the whole command and collect -C/--git-dir/--work-tree roots from EVERY git invocation, resolved against curDir at that invocation, so `git -C /tmp/evil status && git -C /tmp status` cannot hide the first repo behind the last.
 			let curDir = cwd;
-			for (let j = 0; j < gi; j++) {
+			for (let j = 0; j < toks.length; j++) {
 				const tl = (toks[j] ?? "").toLowerCase();
-				if (tl !== "cd" && tl !== "pushd") continue;
-				let k = j + 1;
-				while (k < gi && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
-				if (k < gi && (toks[k] ?? "") === "--") k++;
-				const tgt = toks[k] ?? "";
-				if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, tgt); extraRoots.push(curDir); }
+				if (tl === "cd" || tl === "pushd") {
+					let k = j + 1;
+					while (k < toks.length && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
+					if (k < toks.length && (toks[k] ?? "") === "--") k++;
+					const tgt = toks[k] ?? "";
+					if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, tgt); extraRoots.push(curDir); }
+					continue;
+				}
+				if ((toks[j] ?? "").split("/").pop()?.toLowerCase() !== "git") continue;
+				for (let k = j + 1; k < toks.length; k++) {
+					const raw = toks[k] ?? "";
+					const t = raw.toLowerCase();
+					if (t === "-c") { k++; continue; }
+					if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
+						const v = toks[k + 1] ?? "";
+						if (v.length > 0) extraRoots.push(resolve(curDir, v));
+						k++;
+						continue;
+					}
+					if (t.startsWith("--git-dir=")) extraRoots.push(resolve(curDir, raw.slice("--git-dir=".length)));
+					else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(curDir, raw.slice("--work-tree=".length)));
+					else if (t.startsWith("-C") && t.length > 2 && !t.startsWith("--")) extraRoots.push(resolve(curDir, raw.slice(2).replace(/^=/, "")));
+					if (t.startsWith("-")) continue;
+					break;
+				}
 			}
-		}
-		let sub = "";
-		for (let j = gi + 1; j < toks.length; j++) {
-			const raw = toks[j] ?? "";
-			const t = raw.toLowerCase();
-			if (t === "-c") { j++; continue; }
-			if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
-				const v = toks[j + 1] ?? "";
-				if (v.length > 0) extraRoots.push(resolve(cwd, v));
-				j++;
-				continue;
-			}
-			if (t.startsWith("--git-dir=")) extraRoots.push(resolve(cwd, raw.slice("--git-dir=".length)));
-			else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(cwd, raw.slice("--work-tree=".length)));
-			else if (t.startsWith("-C") && t.length > 2 && !t.startsWith("--")) extraRoots.push(resolve(cwd, raw.slice(2).replace(/^=/, "")));
-			if (t.startsWith("-")) continue;
-			sub = t.split("/").pop() ?? "";
-			break;
 		}
 		if (allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help" || s === "config")) return false;
 		const files: string[] = [];
@@ -3536,6 +3538,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		}
 		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); const xdgCfg = join(homedir(), ".config", "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
+		const filtery = new Set(["add", "checkout", "switch", "restore", "diff", "status", "stash", "grep", "merge", "cherry-pick", "rebase", "am", "pull"]);
 		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index"]);
 		const hooky = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "checkout", "switch", "pull", "push"]);
 		const remote = new Set(["clone", "fetch", "pull", "push", "ls-remote", "submodule"]);
@@ -3554,7 +3557,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const sec = /^\s*\[([^\]]+)\]/.exec(line);
 					if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
 					if (section !== "include" && !section.startsWith("includeif")) continue;
-					const pm = /^\s*path\s*=\s*(.+?)\s*$/.exec(line);
+					const pm = /^\s*path\s*=\s*(.+?)\s*$/i.exec(line);
 					if (!pm) continue;
 					let inc = (pm[1] ?? "").replace(/^['"]|['"]$/g, "").split(/[;#]/)[0]?.trim() ?? "";
 					if (inc.startsWith("~/")) inc = join(homedir(), inc.slice(2));
@@ -3564,13 +3567,21 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				}
 			}
 			const has = (re: RegExp): boolean => re.test(content);
+			const anySub = (set: ReadonlySet<string>): boolean => [...allSubs].some((s) => set.has(s));
+			const pagerFor = (s: string): boolean => {
+				if (!s) return false;
+				const e = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+				return has(new RegExp(`\\bpager\\s*\\.\\s*${e}\\s*=|\\bpager\\s+"${e}"|\\[${e}\\](?:(?!\\n\\s*\\[)[\\s\\S])*?\\bpager\\s*=|\\[pager\\](?:(?!\\n\\s*\\[)[\\s\\S])*?^\\s*${e}\\s*=`, "im"));
+			};
 			if (has(/\bfsmonitor\s*=/i) && /\[core\]/i.test(content)) return true;
-			if (([...allSubs].some((s) => paging.has(s)) || forcePaginate) && (has(/\bpager\s*=/i) || (has(new RegExp(`\\[${sub}\\]|\\bpager\\s*\\.\\s*${sub}\\s*=|\\bpager\\s+"${sub}"`, "i")) && has(/\bpager\b/i)))) return true;
-			if (diffy.has(sub) && has(/\[diff\]/i) && has(/\bexternal\s*=/i)) return true;
-			if (hooky.has(sub) && has(/\bhookspath\s*=/i)) return true;
-			if (remote.has(sub) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;
-			if (remote.has(sub) && has(/\bsshcommand\s*=/i)) return true;
-			if (remote.has(sub) && has(/\[credential[^\]]*\][\s\S]*?\bhelper\s*=/i)) return true;
+			if ((anySub(paging) || forcePaginate) && has(/\bpager\s*=/i)) return true;
+			if ([...allSubs].some((s) => pagerFor(s))) return true;
+			if (anySub(diffy) && has(/\[diff\]/i) && has(/\bexternal\s*=/i)) return true;
+			if (anySub(hooky) && has(/\bhookspath\s*=/i)) return true;
+			if (anySub(remote) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;
+			if (anySub(remote) && has(/\bsshcommand\s*=/i)) return true;
+			if (anySub(remote) && has(/\[credential[^\]]*\][\s\S]*?\bhelper\s*=/i)) return true;
+			if (anySub(filtery) && (has(/\bfilter\s*\.[^=\n]*\.\s*(?:clean|smudge|process)\s*=/i) || has(/\[filter[^\]]*\](?:(?!\n\s*\[)[\s\S])*?\b(?:clean|smudge|process)\s*=/i))) return true;
 		}
 		return false;
 	} catch {
