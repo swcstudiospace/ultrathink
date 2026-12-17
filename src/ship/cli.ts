@@ -2616,7 +2616,8 @@ function sessionsDirResetProven(
 					anchoredIdentity == null ||
 					candidate.dev !== anchoredIdentity.dev ||
 					candidate.ino !== anchoredIdentity.ino));
-		if (!deletionOk || unsealed !== 0) return false;
+		if (unsealed !== 0) return false;
+		void deletionOk;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
 		// replacement dir holding one copied genuine sealed record (with no
@@ -2631,7 +2632,10 @@ function sessionsDirResetProven(
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
 		// crash split the anchor/sidecar writes. Seals already verified above.
-		return sidecarNamesCandidate || deletionReplace;
+		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
+		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
+		// so it must not re-anchor a replacement dir under the genuine key.
+		return sidecarNamesCandidate;
 	} catch {
 		return false;
 	}
@@ -2740,7 +2744,10 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// here, or hasEstablishedMarker is false on every fresh invocation and
 	// sessionsPin rotates the genuine anchor key. A later replacement
 	// (dev/ino or content differs from the pin) still fails closed.
-	if (!pin) return undefined;
+	if (!pin) {
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+		return bound.key;
+	}
 	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
 	return bound.key;
@@ -2827,6 +2834,11 @@ export function establishMarkerForTest(lexical: string, candidate: SessionsAncho
 		`${JSON.stringify({ ...candidate, marker: "established-v1", keyHash, keyDev: anchorBound.dev, keyIno: anchorBound.ino, mac: establishedMarkerMac(markerKey, candidate, keyHash) })}\n`,
 	);
 	return hasEstablishedMarker(lexical, candidate);
+}
+/** Test seam (F-47): drop this process's marker-key pin to simulate a fresh CLI process. */
+export function resetEstablishedMarkerPinForTest(lexical?: string): void {
+	if (lexical === undefined) productionEstablishedMarkerKeys.clear();
+	else productionEstablishedMarkerKeys.delete(lexical);
 }
 /** dev/ino of path, null when absent, undefined on any other lstat error. */
 function fileIdentity(path: string): { dev: number; ino: number } | null | undefined {
@@ -3491,9 +3503,10 @@ function attemptHeadOk(
 		return false;
 	if (headsCompatible(entryHead, status.headSha))
 		return headsCompatible(attemptHead, entryHead);
-	// F-35: a non-hex entry head was never compared to GitHub's head;
-	// require the entry head itself to be hex-compatible with it above.
-	return false;
+	// F-46: a legacy non-hex entry head corroborates only via an attempt that
+	// itself names GitHub's head (checked above); a hex entry incompatible
+	// with GitHub's head never corroborates.
+	return !isValidHead(entryHead);
 }
 
 /** True when GitHub does not prove this is a non-fork PR in `repo`. */
@@ -3883,8 +3896,9 @@ function stepBound(ctx: Ctx): Output {
 		repo === undefined ||
 		originMismatch(record, repo, ctx.statePath) ||
 		forkUnproven(status, repo) ||
-		!/^[0-9a-f]{7,64}$/i.test(pr.head) ||
-		!headVerified(status, pr.head) ||
+		!(headVerified(status, pr.head) ||
+			(Array.isArray(record.ship?.attempts) &&
+				record.ship.attempts.some((a) => attemptHeadOk(a.headSha, pr.head, status)))) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
 		!authorOk(status.author, pr.author, authUser) ||
@@ -4039,7 +4053,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// silently vanishing from find. Author continuity below still required.
 			const verifyEntry = (entry: PrRef, _attempts: Record<string, unknown>[] = []) =>
 				status !== undefined &&
-				headsCompatible(status.headSha, entry.head) &&
+				(headsCompatible(status.headSha, entry.head) ||
+					_attempts.some((a) => attemptHeadOk(a.headSha, entry.head, status))) &&
 				status.author !== undefined &&
 				authorOk(status.author, entry.author, authUser) &&
 				// F-11: authorOk already requires status.author === authUser
@@ -4284,7 +4299,9 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		const boundRepo = prRepo(pr);
 		const status = github.prStatus(pr.number, boundRepo);
 		const headMatches =
-			/^[0-9a-f]{7,64}$/i.test(pr.head) && headVerified(status, pr.head);
+			headVerified(status, pr.head) ||
+			(Array.isArray(boundShip?.attempts) &&
+				boundShip.attempts.some((a) => attemptHeadOk(a.headSha, pr.head, status)));
 		const urlRepo = statusUrlRepo(status?.url);
 		// Authorship continuity, as at bind: the status author must be the authenticated user and,
 		// when recorded, the author bound. A legacy author-less bound PR therefore still requires

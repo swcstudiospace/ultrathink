@@ -30,7 +30,7 @@ import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts"
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
 import { assessDone } from "./assess.ts";
-import { establishMarkerForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
+import { establishMarkerForTest, resetEstablishedMarkerPinForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
 import type { ShipDeps } from "./cli.ts";
 import { runReview } from "./greptile.ts";
 import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
@@ -4489,6 +4489,14 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			pr: { number: 7 },
 		});
+	});
+
+	test("F-47: fresh-process marker pin re-pins on first read without rotating the anchor key", async () => {
+		seedSession();
+		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
+		resetEstablishedMarkerPinForTest();
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: null });
+		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
 	});
 
 	test("F-5/F-6: missing anchor fails closed for a non-empty sessions dir; operator reset re-anchors", async () => {
