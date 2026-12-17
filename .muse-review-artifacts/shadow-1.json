@@ -1,19 +1,19 @@
 {
-  "briefHash": "0139a1b2bab8ababb427ee74dd56aef0b0a361ca93f1480589373bc2800a96c8",
+  "briefHash": "533a343454c4fa416e82accec5792cbd7606900dca6fa30b0392a8b7ddba31a9",
   "verdict": {
-    "briefHash": "0139a1b2bab8ababb427ee74dd56aef0b0a361ca93f1480589373bc2800a96c8",
+    "briefHash": "533a343454c4fa416e82accec5792cbd7606900dca6fa30b0392a8b7ddba31a9",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+    "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 2,
+      "openMajors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts removeWorktree()/acquire(): `git worktree prune` is called without `--expire now` (and removeWorktree returns early when the workdir is missing, skipping prune entirely), ",
-        "body": "src/ship/trex/runner-host.ts removeWorktree()/acquire(): `git worktree prune` is called without `--expire now` (and removeWorktree returns early when the workdir is missing, skipping prune entirely), so a stale registration younger than git's default 3-month expiry survives; after crash-recovery rmSync, a payload deleting its own workdir, or the rmSync fallback, the next `git worktree add --detach <same slot dir>` fails as already-registered instead of reusing the slot.",
+        "title": "src/ship/trex/runner-host.ts hostGit: sanitisation is incomplete. It overrides only core.hooksPath, core.fsmonitor and core.pager, strips only a subset of GIT_* env vars, and leaves global git config ",
+        "body": "src/ship/trex/runner-host.ts hostGit: sanitisation is incomplete. It overrides only core.hooksPath, core.fsmonitor and core.pager, strips only a subset of GIT_* env vars, and leaves global git config readable (no GIT_CONFIG_GLOBAL neutralisation), so filter.<driver>.process/smudge/clean planted in the shared git common dir or global config, combined with a filter attribute from HEAD .gitattributes or common info/attributes, will be executed by the next host-side git worktree add checkout outside run() timeout/abort/output bounds; spawnSync also has no timeout. The hooks override is likewise defeatable because hooksDir under tempRoot (trex-<runId>-hooks) is enumerable/replaceable by same-user payload code and hostGit only mkdirs it without verifying it is empty or a real private directory, so a planted or symlink-redirected post-checkout hook there will run on the next host git call.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts run(): the output bound uses `result.stdout.slice(0, maxBytes)` / `stderr.slice(0, maxBytes)` (UTF-16 code units), not byte length, so a custom RunnerSpawn seam returning ",
-        "body": "src/ship/trex/runner-host.ts run(): the output bound uses `result.stdout.slice(0, maxBytes)` / `stderr.slice(0, maxBytes)` (UTF-16 code units), not byte length, so a custom RunnerSpawn seam returning multi-byte text can exceed maxBytes in bytes and slicing can split a surrogate pair; enforcement depends entirely on runChild/the seam truncating first.",
+        "title": "src/ship/trex/runner-host.ts run/acquire: the acknowledged detached-grandchild escape is not confined by the unique per-acquisition workdir as claimed. A same-user survivor knows its cwd under tempRoo",
+        "body": "src/ship/trex/runner-host.ts run/acquire: the acknowledged detached-grandchild escape is not confined by the unique per-acquisition workdir as claimed. A same-user survivor knows its cwd under tempRoot/trex-<runId>/, can enumerate that directory to discover the next handle directory when it is recreated, and can write into that next supposedly pristine checkout; pendingRuns/pendingRemovals/whenIdle track only direct children, so the pending-slot gate cannot stop this.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts: timeout/kill containment relies only on the direct child's process group (contrary to the header claim that no grandchild survives); a detached/setsid grandchild escapes ",
-        "body": "src/ship/trex/runner-host.ts: timeout/kill containment relies only on the direct child's process group (contrary to the header claim that no grandchild survives); a detached/setsid grandchild escapes the group, is not tracked by pendingRuns/pendingRemovals, and can survive past removal/whenIdle and write into the reused slot directory.",
+        "title": "src/ship/trex/runner-host.ts removeWorktree: when the workdir is already missing it returns early without git worktree remove/prune --expire now, leaving the stale registration in the source common di",
+        "body": "src/ship/trex/runner-host.ts removeWorktree: when the workdir is already missing it returns early without git worktree remove/prune --expire now, leaving the stale registration in the source common dir and reporting successful removal to whenIdle; the registration is only cleaned opportunistically by a later acquire on the same source.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts acquire()/removeWorktree(): host-side `git -C <source> worktree ...` commands run against the source's shared git common dir with no hooks/config neutralization; code run ",
-        "body": "src/ship/trex/runner-host.ts acquire()/removeWorktree(): host-side `git -C <source> worktree ...` commands run against the source's shared git common dir with no hooks/config neutralization; code run in the workdir can resolve it via `git rev-parse --git-common-dir` and plant hooks/config or modify source refs/files that survive worktree removal and take effect on the next host-side worktree add, outside run()'s timeout/abort/output controls, contradicting 'leaves the source checkout untouched' for malicious payloads.",
+        "title": "src/ship/trex/runner-host.ts heartbeat/run: heartbeat may shorten leaseMs/expiresAt, but in-flight run expiry timers are armed once in run() and heartbeat never re-arms them, so a shortened lease is n",
+        "body": "src/ship/trex/runner-host.ts heartbeat/run: heartbeat may shorten leaseMs/expiresAt, but in-flight run expiry timers are armed once in run() and heartbeat never re-arms them, so a shortened lease is not enforced until the originally armed timer fires and the callback rechecks expiresAt; the run can exceed its new expiry in between.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Detached-grandchild escape defeats the deferred-removal slot gate and contaminates the next handle's checkout. Containment only kills the direct child's process group and deferred removal only awaits ",
-        "body": "Detached-grandchild escape defeats the deferred-removal slot gate and contaminates the next handle's checkout. Containment only kills the direct child's process group and deferred removal only awaits direct-run promises, while the slot directory is deterministic and reused (default slots=1), so an untracked survivor can wait for the next acquire to recreate the same path and plant files into the supposedly pristine HEAD checkout.\n\nChain: 1. run() executes PR-controlled code in trex-<runId>/0. 2. Payload spawns a detached/new-session grandchild that polls for the worktree path to be removed and recreated, knowing the path from its own cwd. 3. Timeout/kill/abort terminates only the direct child's process group; the detached survivor is in no tracked set. 4. The direct run settles, scheduleRemoval's pendingRemovals clears, whenIdle() can resolve, and the pendingRemovals-based slot gate in acquire() no longer blocks slot 0 because it only sees tracked direct runs. 5. Next acquire() rmSyncs/recreates the identical deterministic dir via git worktree add. 6. Survivor fires after recreation and overwrites/adds files in the new handle's clean checkout. 7. The next run() executes in that contaminated worktree (or verification reads tampered files as evidence), crossing the intended handle isolation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: pendingRemovals is built solely from record.pendingRuns (direct spawn promises) and acquire()'s gate checks only live/pendingRemovals, while the test suite demonstrates delayed-write grandchildren only for non-detached spawns; handleDir(slot) is deterministic and slots default to 1.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts run/truncateByBytes: maxBytes validation accepts non-integers, but truncateByBytes indexes the UTF-8 buffer at the fractional offset, which can cut inside a multi-byte cha",
+        "body": "src/ship/trex/runner-host.ts run/truncateByBytes: maxBytes validation accepts non-integers, but truncateByBytes indexes the UTF-8 buffer at the fractional offset, which can cut inside a multi-byte character and emit a replacement character, contrary to the never-split-a-character contract; integer validation or flooring before indexing is missing.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,58 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "ce0fb8316ae14afa29ae5c13416e75197dd9da47",
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "PR-controlled code shares the source repository's git common directory, so it can persist hooks/config that host-side git operations later execute outside run()'s timeout/abort/output controls. Worktr",
-        "body": "PR-controlled code shares the source repository's git common directory, so it can persist hooks/config that host-side git operations later execute outside run()'s timeout/abort/output controls. Worktree removal cleans only the worktree path and never inspects source .git hooks or config, and host git calls are spawnSync without hooks disabled or a timeout.\n\nChain: 1. run() spawns PR-controlled code as a same-user child with filesystem access to the source checkout via the shared git common dir (git rev-parse --git-common-dir). 2. During its allotted run window the payload writes an executable post-checkout hook into the source .git/hooks or sets core.hooksPath to a worktree-controlled hooks directory. 3. Timeout/kill/yield and deferred removal delete only the slot worktree and prune its registration; the planted source .git hook/config persists by design. 4. The next acquire() host-side spawnSync('git', ['-C', sourceRoot, 'worktree', 'add', '--detach', dir, 'HEAD']) (and prune) runs as the driver process with no -c core.hooksPath override and no spawnSync timeout, firing the planted hook outside run()'s bounds. 5. The hook executes in the host control plane between handles, where it can hang the synchronous git call indefinitely to stall the job or tamper with job-workspace/verdict inputs before subsequent driver steps consume them, even though the original payload process was killed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: acquire()/removeWorktree() invoke spawnSync('git', ['-C', record.source, 'worktree', ...]) on the shared source with no hooksPath neutralization and no timeout option, while removeWorktree() never inspects or restores source .git hooks/config.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The sanitised hostGit helper points core.hooksPath at a predictable directory under the shared tempRoot (trex-<runId>-hooks) that PR-controlled code can enumerate from its own workdir and write to as ",
+        "body": "The sanitised hostGit helper points core.hooksPath at a predictable directory under the shared tempRoot (trex-<runId>-hooks) that PR-controlled code can enumerate from its own workdir and write to as the same user; the directory is created by mkdirSync on every hostGit call but never emptied or inspected. A hook planted there therefore executes on the next host-side worktree add, defeating the stated hook-neutralisation, and hostGit's spawnSync has no timeout so the hook can also hang the driver indefinitely.\n\nChain: 1. run() executes PR-controlled code in <tempRoot>/trex-<runId>/<slot>-<token>; its parent directory name reveals runId and tempRoot. 2. Payload writes an executable post-checkout hook to <tempRoot>/trex-<runId>-hooks/post-checkout (sibling of its workdir's parent). 3. yield/kill/removeWorktree deletes only the slot worktree; the hooks directory persists untouched. 4. Next acquire() calls hostGit(['worktree','add','--detach',dir,'HEAD']) with -c core.hooksPath=<that very directory>, so git runs the planted post-checkout hook as the driver process, outside run()'s timeout/abort/output bounds, and spawnSync has no timeout so it can stall the job or tamper with job-workspace files before later driver steps consume them.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hooksDir is a fixed predictable path under tempRoot, mkdirSync'd in hostGit but never cleaned, and the regression test only plants a hook in the source .git/hooks, never in hooksDir itself.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Host-side git sanitisation overrides only core.hooksPath, core.fsmonitor and core.pager, while local config in the shared git common directory is still honoured (GIT_CONFIG_NOSYSTEM suppresses only sy",
+        "body": "Host-side git sanitisation overrides only core.hooksPath, core.fsmonitor and core.pager, while local config in the shared git common directory is still honoured (GIT_CONFIG_NOSYSTEM suppresses only system config). PR-controlled code in a worktree can locate the common dir via the worktree .git file / git rev-parse --git-common-dir and plant a filter driver definition there; combined with a .gitattributes entry shipped in the PR HEAD assigning that filter, the next host-side worktree add checkout executes the attacker smudge/process command as the driver.\n\nChain: 1. PR HEAD contains .gitattributes assigning filter=x to checked-out files. 2. run() payload resolves the shared common dir from its worktree and writes [filter \"x\"] process=<attacker script in its workdir or temp area> into the common dir config. 3. Timeout/kill/yield removes only the slot worktree; the planted common-dir config persists. 4. Next acquire() runs hostGit worktree add --detach HEAD on the source; checking out HEAD files applies the smudge filter, invoking the attacker command in the host control plane with no spawnSync timeout and no run() bounds, where it can hang the synchronous git call or write outside the new worktree into source/verdict inputs.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the complete -c override list in hostGit contains no filter.*, include, credential or other command-bearing config neutralisation, and removeWorktree never inspects or restores source common-dir config.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "785815c6f7485c48a3ea8e88b288d7ac422c687c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Process-group kill cannot see detached/setsid descendants, and pendingRuns/whenIdle track only direct children, so a survivor outlives removal. The unique per-acquisition workdir does not help against",
+        "body": "Process-group kill cannot see detached/setsid descendants, and pendingRuns/whenIdle track only direct children, so a survivor outlives removal. The unique per-acquisition workdir does not help against the shared common directory: the survivor (or the payload before dying) can rewrite the source HEAD/ref in the common dir to an attacker-created commit whose objects live in the shared object store, and removal/prune never snapshot or restore refs. The next acquire() faithfully materialises the rewritten HEAD as a fresh pristine handle.\n\nChain: 1. run() payload creates an attacker commit (objects written to the shared common object store) and spawns a detached grandchild that survives the process-group SIGTERM/SIGKILL on timeout/kill/abort because it is in its own session and in no pendingRuns set. 2. Payload or survivor uses filesystem access via the worktree .git commondir link to rewrite the source common dir HEAD/loose ref to the attacker commit. 3. Direct run settles, deferred removal deletes only the slot worktree and prunes its registration, whenIdle() resolves; refs/HEAD are never verified or restored. 4. Next acquire() runs hostGit worktree add --detach HEAD against sourceRoot, resolving the rewritten HEAD and creating a new unique worktree at the attacker commit. 5. The next run()/verification executes in, or trusts as PR HEAD, a checkout the previous handle secretly repointed, crossing handle isolation despite the unique-directory mitigation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: acquire() resolves HEAD fresh from sourceRoot on every call with no recorded expected SHA, and removeWorktree acts only on record.workdir plus prune, never on source HEAD/refs.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -141,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 2 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -151,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -166,7 +204,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -270,17 +308,17 @@
         }
       ]
     },
-    "synthesisAt": 1797492871263,
-    "signature": "b56a3f09974f1c63c302ffde6a3ee9114f87ad26309e15fb69f1bcb5ff3d2227"
+    "synthesisAt": 1797493683578,
+    "signature": "7cb5f53c94ff505bbe71eebbd1a415ae3b20565adbf1ad70375927cfe2ad55ef"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -288,12 +326,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 4,
+    "openBlockers": 0,
+    "openMajors": 1,
     "openMinors": 7,
-    "openNits": 0,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -317,32 +355,31 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Detached-grandchild escape defeats the deferred-removal slot gate and contaminates the next handle's checkout. Containme",
-      "src/ship/trex/runner-host.ts|security|PR-controlled code shares the source repository's git common directory, so it can persist hooks/config that host-side gi",
-      "|correctness|src/ship/trex/runner-host.ts acquire()/removeWorktree(): host-side `git -C <source> worktree ...` commands run against t",
-      "|correctness|src/ship/trex/runner-host.ts removeWorktree()/acquire(): `git worktree prune` is called without `--expire now` (and remo",
-      "|correctness|src/ship/trex/runner-host.ts run(): the output bound uses `result.stdout.slice(0, maxBytes)` / `stderr.slice(0, maxBytes",
-      "|correctness|src/ship/trex/runner-host.ts: timeout/kill containment relies only on the direct child's process group (contrary to the "
+      "src/ship/trex/runner-host.ts|security|Host-side git sanitisation overrides only core.hooksPath, core.fsmonitor and core.pager, while local config in the share",
+      "src/ship/trex/runner-host.ts|security|Process-group kill cannot see detached/setsid descendants, and pendingRuns/whenIdle track only direct children, so a sur",
+      "src/ship/trex/runner-host.ts|security|The sanitised hostGit helper points core.hooksPath at a predictable directory under the shared tempRoot (trex-<runId>-ho",
+      "|correctness|src/ship/trex/runner-host.ts heartbeat/run: heartbeat may shorten leaseMs/expiresAt, but in-flight run expiry timers are",
+      "|correctness|src/ship/trex/runner-host.ts hostGit: sanitisation is incomplete. It overrides only core.hooksPath, core.fsmonitor and c",
+      "|correctness|src/ship/trex/runner-host.ts removeWorktree: when the workdir is already missing it returns early without git worktree r",
+      "|correctness|src/ship/trex/runner-host.ts run/acquire: the acknowledged detached-grandchild escape is not confined by the unique per-",
+      "|correctness|src/ship/trex/runner-host.ts run/truncateByBytes: maxBytes validation accepts non-integers, but truncateByBytes indexes "
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.test.ts|test-quality|Test 'an expired handle throws on use' is wrong/flaky: it acquires `again` at now=2000 with default leaseMs=1000 (expire",
-      "src/ship/trex/runner-host.ts|correctness|Output bound uses `String.slice(0, maxBytes)` (UTF-16 code units, can split surrogate pairs and multi-byte chars) instea",
-      "src/ship/trex/runner-host.ts|correctness|Release frees the slot before deferred removal settles: `release()` deletes `live[slot]` immediately and `scheduleRemova",
-      "src/ship/trex/runner-host.ts|correctness|`git worktree prune` is called without `--expire now` in both `removeWorktree()` fallback and `acquire()` after `rmSync(",
-      "src/ship/trex/runner-host.ts|correctness|`whenIdle()` retains but aggregates failures only after the loop; synchronous removal failures pushed to `removalFailure",
-      "src/ship/trex/runner-host.ts|security|Concurrent sibling-slot tampering: PR code in one live handle can write into another handle's predictable worktree direc",
-      "src/ship/trex/runner-host.ts|security|Cross-source stale-registration hijack: a PR that deletes its own worktree leaves a registration that prune (without --e",
-      "src/ship/trex/runner-host.ts|security|Detached-survivor escape combined with shared git-common-dir persistence gives host-side code execution outside run() co",
-      "src/ship/trex/runner-host.ts|security|Host-side git commands (`git -C <source> worktree add/remove`) run in the source repo whose `.git` common dir is shared ",
-      "src/ship/trex/runner-host.ts|security|Predictable-token lease pinning plus forced release hijacks a victim slot: guessed tokens let a co-resident untrusted ca",
-      "src/ship/trex/runner-host.ts|security|Timeout/kill containment relies solely on the direct child's process group via `runChild`. PR-controlled code can spawn ",
-      "src/ship/trex/runner-host.ts|security|Token is predictable and weakly generated: `tokenCounter` starts at 0 and tokens are `runner-1`, `runner-2`, ... All tok"
+      "src/ship/trex/runner-host.test.ts|test-quality|Test 'a hook planted in the source common dir does not run on host git' only plants .git/hooks/post-checkout in the sour",
+      "src/ship/trex/runner-host.test.ts|test-quality|Test 'output truncation is by UTF-8 bytes' asserts Buffer.byteLength(result.stdout)===4 for maxBytes=5 with 'é'x20, i.e.",
+      "src/ship/trex/runner-host.ts|correctness|Dead guard: `current.workdir === dir` can never be true for a different record because dir embeds a randomUUID token per",
+      "src/ship/trex/runner-host.ts|correctness|removeWorktree() returns early when the workdir is missing (`if (!existsSync(dir)) return;`), skipping `git worktree pru",
+      "src/ship/trex/runner-host.ts|runtime|hostGit() spawnSync has no timeout option. Sanitising hooksPath/fsmonitor/pager does not bound a host git invocation tha",
+      "src/ship/trex/runner-host.ts|security|Accepted limitation is still a containment hole stated too weakly in the header: a detached/setsid grandchild escapes th",
+      "src/ship/trex/runner-host.ts|security|Host-side git hook neutralisation points core.hooksPath at a predictable, same-user-writable directory under tempRoot th",
+      "src/ship/trex/runner-host.ts|security|Unique per-acquisition workdir does not stop a detached survivor: it can enumerate the predictable parent directory, dis",
+      "src/ship/trex/runner-host.ts|security|hostGit() points core.hooksPath at hooksDir under tempRoot (trex-<runId>-hooks), a predictable path sibling to the workt"
     ]
   },
   "perLens": [
@@ -355,7 +392,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -369,7 +406,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -383,7 +420,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-ce0fb8316ae1",
+    "runId": "ci-swcstudiospace/ultrathink-539-785815c6f748",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

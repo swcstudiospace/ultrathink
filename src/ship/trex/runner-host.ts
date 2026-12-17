@@ -30,13 +30,18 @@
  *   own process group, and the timeout race terminates the whole group
  *   (SIGTERM, then SIGKILL after a grace), so no same-group grandchild
  *   survives a timed-out step. A descendant that detaches into its own
- *   session/process group (`detached: true`/`setsid`) escapes that
- *   kill: the adapter cannot see or reap it (`pendingRuns`/`whenIdle`
- *   track only direct children), so no "no survivor" guarantee is made
- *   for detached descendants. They are confined by the single-use-job
- *   VM model and by each acquisition's unique workdir path (a survivor
- *   writing to a released handle's old path cannot contaminate the
- *   next handle's checkout). Output capture is bounded at the caller's
+ *   session/process group (`detached: true`/`setsid`) is a known,
+ *   accepted containment hole, not a mitigated one: it escapes the
+ *   process-group kill, is absent from `pendingRuns`/`pendingRemovals`,
+ *   and `yield`/`kill`/`killAll`/`whenIdle` can all settle while it
+ *   lives. It keeps running as the driver user until the job ends, so
+ *   within the job it can write to the source checkout and the job
+ *   workspace (via absolute paths or the shared git common dir, not
+ *   only its old cwd) and exhaust CPU, memory, or disk. The only bound
+ *   is external: the single-use-job VM is destroyed at job end. The
+ *   unique per-acquisition workdir path stops a survivor writing to a
+ *   released handle's old path contaminating the *next* handle's
+ *   checkout; it confines the survivor in no other way. Output capture is bounded at the caller's
  *   `maxBytes` (UTF-8 bytes), exactly as `runRepro` expects; a non-zero
  *   exit is a result, not a throw (contract parity with the Realm
  *   adapter).
@@ -45,12 +50,16 @@
  *   any in-flight run for the handle, terminating its process group.
  *   Releasing removes the worktree (`git worktree remove --force`,
  *   falling back to a directory removal plus
- *   `git worktree prune --expire now`) and leaves the source checkout
- *   untouched. Every host-side git command runs through a sanitised
- *   helper (hooks pointed at an empty directory, fsmonitor/pager
- *   neutralised, `GIT_*` location/config variables stripped), so code
- *   run in a handle cannot make the next host-side git operation
- *   execute hooks or config it planted in the shared common dir.
+ *   `git worktree prune --expire now` when the directory is already
+ *   gone, so its registration is still cleared) and leaves the source
+ *   checkout untouched. Every host-side git command runs through a
+ *   sanitised helper (hooks pointed at a never-created random path the
+ *   same-user payload cannot guess or plant into, fsmonitor/pager/
+ *   ssh/credential helpers neutralised, `GIT_*` location/config
+ *   variables stripped, and a bounded `spawnSync` timeout so a hanging
+ *   host git cannot stall the driver), so code run in a handle cannot
+ *   make the next host-side git operation execute hooks or config it
+ *   planted in the shared common dir.
  * - Slots default to **1 per job**: parallelism across PRs is provided
  *   by Actions itself; the ladder's concurrency caps keep their meaning
  *   within the job.
@@ -65,7 +74,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
@@ -168,6 +177,8 @@ interface LiveHandle extends SandboxHandle {
 	inFlight: Set<AbortController>;
 	/** One settling promise per run started, for deferred removal. */
 	pendingRuns: Set<Promise<void>>;
+	/** Set once removal has been scheduled; repeat scheduling is a no-op. */
+	removalScheduled: boolean;
 }
 
 /**
@@ -206,8 +217,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	/** Slots whose deferred removal has not fully settled; never reusable. */
 	const pendingSlots = new Set<number>();
 	const removalFailures: unknown[] = [];
-	/** Empty dir host git is pointed at for hooks, so planted hooks never run. */
-	const hooksDir = join(tempRoot, `trex-${runId}-hooks`);
+	/**
+	 * Hooks path host git is pointed at. It is never created and its
+	 * name carries a random UUID, so the same-user payload (whose cwd
+	 * is a sibling under `tempRoot`) can neither guess it nor plant an
+	 * executable hook into it; git finds no hook file there.
+	 */
+	const hooksPath = join(tempRoot, `trex-${runId}-hooks-${randomUUID()}`);
+	/** Bound on every synchronous host git call; see `hostGit`. */
+	const hostGitTimeoutMs = 30_000;
 
 	/**
 	 * Host-side git only: sanitised env (no inherited GIT_* location or
@@ -215,7 +233,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * PR-controlled worktree planted in the shared common dir.
 	 */
 	function hostGit(args: string[], cwd: string) {
-		mkdirSync(hooksDir, { recursive: true });
 		const gitEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(process.env)) {
 			if (value === undefined) continue;
@@ -230,7 +247,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				key === "GIT_CONFIG_PARAMETERS" ||
 				key === "GIT_CONFIG_COUNT" ||
 				key.startsWith("GIT_CONFIG_KEY_") ||
-				key.startsWith("GIT_CONFIG_VALUE_")
+				key.startsWith("GIT_CONFIG_VALUE_") ||
+				key === "GIT_SSH" ||
+				key === "GIT_SSH_COMMAND" ||
+				key === "GIT_ASKPASS" ||
+				key === "GIT_PAGER"
 			) {
 				continue;
 			}
@@ -242,38 +263,61 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			"git",
 			[
 				"-c",
-				`core.hooksPath=${hooksDir}`,
+				`core.hooksPath=${hooksPath}`,
 				"-c",
 				"core.fsmonitor=false",
 				"-c",
 				"core.pager=cat",
+				// Command-line config is applied last, so these beat a
+				// hooksPath/sshCommand/helper planted directly in the
+				// repo config or pulled in via `include.path`. An empty
+				// `credential.helper=` resets any helper list.
+				"-c",
+				"core.sshCommand=false",
+				"-c",
+				"credential.helper=",
 				"-C",
 				cwd,
 				...args,
 			],
-			{ encoding: "utf8", env: gitEnv },
+			// A hanging host git (locked index, planted helper, ...)
+			// must not stall the driver's event loop forever: on
+			// timeout `spawnSync` kills the child and reports ETIMEDOUT
+			// via `error`, which every caller already surfaces.
+			{ encoding: "utf8", env: gitEnv, timeout: hostGitTimeoutMs, maxBuffer: 10 * 1024 * 1024 },
 		);
 	}
 
 	/** Removes one handle's worktree; the source checkout is never touched. */
 	function removeWorktree(record: LiveHandle): void {
 		const dir = record.workdir;
-		// A stale cleanup must never delete a dir a newer handle owns.
-		const current = live.get(record.slot);
-		if (current && current !== record && current.workdir === dir) return;
-		if (!existsSync(dir)) return;
+		// No liveness check: the only barrier against a stale cleanup
+		// deleting a re-acquired dir is that every acquisition's dir
+		// embeds a random UUID, so paths never collide. Repeat
+		// scheduling is separately made a no-op by `removalScheduled`.
 		const failures: string[] = [];
-		const removed = hostGit(["worktree", "remove", "--force", dir], record.source);
-		if (removed.error) {
-			failures.push(removed.error.message);
-		} else if (removed.status !== 0) {
-			failures.push(
-				String(removed.stderr ?? "").trim() ||
-					`git worktree remove exited with status ${removed.status}`,
-			);
+		// Prune is needed when the dir is already gone (a payload may
+		// delete its own worktree, leaving a stale registration in the
+		// source common dir) or when the rmSync fallback below removes
+		// it. A successful `worktree remove` needs no prune, and
+		// skipping it avoids pruning unrelated missing worktrees.
+		let needsPrune = !existsSync(dir);
+		if (!needsPrune) {
+			const removed = hostGit(["worktree", "remove", "--force", dir], record.source);
+			if (removed.error) {
+				failures.push(removed.error.message);
+			} else if (removed.status !== 0) {
+				failures.push(
+					String(removed.stderr ?? "").trim() ||
+						`git worktree remove exited with status ${removed.status}`,
+				);
+			}
 		}
 		if (existsSync(dir)) {
 			rmSync(dir, { recursive: true, force: true });
+			needsPrune = true;
+		}
+		if (needsPrune) {
 			const prune = hostGit(["worktree", "prune", "--expire", "now"], record.source);
 			if (prune.error) {
 				failures.push(prune.error.message);
@@ -298,13 +342,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * Removes the handle's worktree now when nothing is running in it,
 	 * else defers removal until the in-flight runs settle and tracks it
 	 * for `whenIdle`. The slot stays in `pendingSlots` until the
-	 * tracked removal (including failure recording) settles, and each
-	 * acquisition uses a unique workdir path, so a stale cleanup can
-	 * never delete a re-acquired dir. Failures are recorded in
+	 * tracked removal (including failure recording) settles, each
+	 * acquisition uses a unique random workdir path (the actual barrier
+	 * against a stale cleanup hitting a re-acquired checkout), and
+	 * `removalScheduled` makes scheduling the same record twice a
+	 * no-op. Failures are recorded in
 	 * `removalFailures` (reported once by `whenIdle`, then cleared)
 	 * instead of being thrown from a sync release path.
 	 */
 	function scheduleRemoval(record: LiveHandle): void {
+		if (record.removalScheduled) return;
+		record.removalScheduled = true;
 		if (record.inFlight.size === 0) {
 			try {
 				removeWorktree(record);
@@ -412,13 +460,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const token = `runner-${randomUUID()}`;
 			const dir = join(tempRoot, `trex-${runId}`, `${free}-${token}`);
 			rmSync(dir, { recursive: true, force: true });
-			const pruned = hostGit(["worktree", "prune", "--expire", "now"], sourceRoot);
-			if (pruned.error || pruned.status !== 0) {
-				const detail =
-					pruned.error?.message ??
-					(String(pruned.stderr ?? "").trim() || "git worktree prune failed");
-				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
-			}
+			// No `worktree prune` here: stale registrations are cleared
+			// by the owning handle's `removeWorktree`, and pruning on
+			// acquire would delete registrations of unrelated missing
+			// worktrees of a shared source checkout as a side effect.
 			const added = hostGit(["worktree", "add", "--detach", dir, "HEAD"], sourceRoot);
 			if (added.error || added.status !== 0 || !existsSync(dir)) {
 				rmSync(dir, { recursive: true, force: true });
@@ -436,6 +481,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				source: sourceRoot,
 				inFlight: new Set(),
 				pendingRuns: new Set(),
+				removalScheduled: false,
 			};
 			live.set(free, handle);
 			const {
@@ -444,6 +490,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				source: _source,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
+				removalScheduled: _removalScheduled,
 				...publicHandle
 			} = handle;
 			return publicHandle;
@@ -462,6 +509,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				source: _source,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
+				removalScheduled: _removalScheduled,
 				...publicHandle
 			} = { ...record };
 			return publicHandle;

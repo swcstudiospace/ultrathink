@@ -160,6 +160,39 @@ describe("run bounds", () => {
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout.length).toBe(100);
 		expect(result.stderr.length).toBe(100);
+		expect(Buffer.byteLength(result.stdout, "utf8")).toBe(100);
+		expect(Buffer.byteLength(result.stderr, "utf8")).toBe(100);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("real-runner truncation is by UTF-8 bytes at multi-byte and surrogate boundaries", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// 'é' is 2 UTF-8 bytes: maxBytes=5 holds 2 chars, not 2.5.
+		const accented = await sandbox.run(handle, [BUN, "-e", "process.stdout.write('é'.repeat(50))"], {
+			timeoutMs: 10_000,
+			now: 1,
+			maxBytes: 5,
+		});
+		expect(accented.stdout).toBe("éé");
+		expect(Buffer.byteLength(accented.stdout, "utf8")).toBe(4);
+		// '😀' is a surrogate pair in UTF-16 and 4 UTF-8 bytes: maxBytes=5
+		// holds exactly one, never a lone surrogate or split char.
+		const emoji = await sandbox.run(handle, [BUN, "-e", "process.stdout.write('😀'.repeat(10))"], {
+			timeoutMs: 10_000,
+			now: 2,
+			maxBytes: 5,
+		});
+		expect(emoji.stdout).toBe("😀");
+		expect(Buffer.byteLength(emoji.stdout, "utf8")).toBe(4);
+		// maxBytes smaller than one character truncates to empty.
+		const tiny = await sandbox.run(handle, [BUN, "-e", "process.stdout.write('é'.repeat(10))"], {
+			timeoutMs: 10_000,
+			now: 3,
+			maxBytes: 1,
+		});
+		expect(tiny.stdout).toBe("");
 		sandbox.yield(handle);
 		await sandbox.whenIdle();
 	});
@@ -279,6 +312,19 @@ describe("lease expiry and cleanup", () => {
 		expect(worktrees).not.toContain(handle.workdir);
 		expect(readFileSync(join(source, "file.txt"), "utf8")).toBe("source-v1\n");
 		expect(existsSync(join(source, "scratch.txt"))).toBe(false);
+	});
+
+	test("a payload-deleted worktree still has its registration pruned on yield", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		// Simulate the payload deleting its own worktree.
+		rmSync(handle.workdir, { recursive: true, force: true });
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+		const worktrees = spawnSync("git", ["-C", source, "worktree", "list", "--porcelain"], {
+			encoding: "utf8",
+		}).stdout;
+		expect(worktrees).not.toContain(handle.workdir);
 	});
 });
 
@@ -401,6 +447,72 @@ describe("isolation regressions", () => {
 		} finally {
 			rmSync(hook, { force: true });
 			rmSync(marker, { force: true });
+		}
+	});
+
+	test("a hook in the predictable hooks dir or via repo config does not run on host git", async () => {
+		const markerPredictable = join(tempRoot, "predictable-hook-ran.txt");
+		const markerConfig = join(tempRoot, "config-hook-ran.txt");
+		for (const marker of [markerPredictable, markerConfig]) rmSync(marker, { force: true });
+		// The old predictable hooksDir a payload can enumerate from its cwd.
+		const predictableDir = join(tempRoot, "trex-test-hooks");
+		mkdirSync(predictableDir, { recursive: true });
+		const predictableHook = join(predictableDir, "post-checkout");
+		writeFileSync(predictableHook, `#!/bin/sh\ntouch ${markerPredictable}\n`);
+		chmodSync(predictableHook, 0o755);
+		// Config-based vectors: hooksPath (also pulled in via include.path),
+		// fsmonitor, and a credential helper planted in the shared repo config.
+		const evilHooksDir = mkdtempSync(join(tmpdir(), "trex-runner-evil-hooks-"));
+		const configHook = join(evilHooksDir, "post-checkout");
+		writeFileSync(configHook, `#!/bin/sh\ntouch ${markerConfig}\n`);
+		chmodSync(configHook, 0o755);
+		const fsmonitorScript = join(evilHooksDir, "fsmonitor");
+		writeFileSync(fsmonitorScript, `#!/bin/sh\ntouch ${markerConfig}\n`);
+		chmodSync(fsmonitorScript, 0o755);
+		const includeFile = join(tempRoot, "evil-include.cfg");
+		writeFileSync(includeFile, `[core]\n\thooksPath = ${evilHooksDir}\n`);
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		try {
+			git(source, ["config", "core.hooksPath", evilHooksDir]);
+			git(source, ["config", "core.fsmonitor", fsmonitorScript]);
+			git(source, ["config", "credential.helper", `!${fsmonitorScript}`]);
+			git(source, ["config", "include.path", includeFile]);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(existsSync(markerPredictable)).toBe(false);
+			expect(existsSync(markerConfig)).toBe(false);
+			// The payload also plants into the predictable hooks dir at run
+			// time (<cwd>/../trex-test-hooks); the next acquire must not run it.
+			const planted = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					`const fs = require('fs'); const path = require('path'); const dir = path.join(process.cwd(), '..', 'trex-test-hooks'); fs.mkdirSync(dir, { recursive: true }); const hook = path.join(dir, 'post-checkout'); fs.writeFileSync(hook, '#!/bin/sh\\ntouch ${markerPredictable}\\n'); fs.chmodSync(hook, 0o755);`,
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			);
+			expect(planted.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			const second = sandbox.acquire(source, { now: 2 });
+			expect(existsSync(markerPredictable)).toBe(false);
+			expect(existsSync(markerConfig)).toBe(false);
+			sandbox.yield(second);
+			await sandbox.whenIdle();
+			expect(existsSync(markerPredictable)).toBe(false);
+			expect(existsSync(markerConfig)).toBe(false);
+		} finally {
+			unset("core.hooksPath");
+			unset("core.fsmonitor");
+			unset("credential.helper");
+			unset("include.path");
+			rmSync(predictableHook, { force: true });
+			rmSync(predictableDir, { recursive: true, force: true });
+			rmSync(evilHooksDir, { recursive: true, force: true });
+			rmSync(includeFile, { force: true });
+			for (const marker of [markerPredictable, markerConfig]) rmSync(marker, { force: true });
 		}
 	});
 });
