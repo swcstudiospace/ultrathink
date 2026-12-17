@@ -2518,18 +2518,12 @@ function sessionsDirResetProven(
 		let unsealed = 0;
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound) {
-				if (sidecarShortcut) continue;
-				return false;
-			}
+			if (!bound) return false;
 			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) {
 				unsealed++;
 				continue;
 			}
-			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) {
-				if (sidecarShortcut) continue;
-				return false;
-			}
+			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
 			proven++;
 		}
 		const external = externalBefore;
@@ -2539,7 +2533,7 @@ function sessionsDirResetProven(
 		// name this candidate (shortcut) or be backed by boundary deletion
 		// proof; no sidecar (operator removed the stale one, or legacy)
 		// passes on seal proof alone. An empty dir proves nothing.
-		if (proven === 0) return false;
+		if (proven === 0 || unsealed > 0) return false;
 		if (external === null) return true;
 		return sidecarShortcut || recreatedDeletionProven;
 	} catch {
@@ -2578,11 +2572,44 @@ function hasVerifyingSealedRecord(lexical: string): boolean {
 function establishedMarkerPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established");
 }
+function establishedMarkerMac(key: Buffer, core: SessionsAnchor): string {
+	return createHmac("sha256", key)
+		.update(`established:${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
+		.digest("hex");
+}
 function hasEstablishedMarker(lexical: string): boolean {
-	// Authenticated marker: production links the MACed anchor file as the
-	// marker, so it must parse and MAC-verify under the current key. A bare
-	// planted (e.g. empty) file at the predictable path never counts.
-	return readAnchorAt(establishedMarkerPath(lexical), lexical) !== null;
+	// F-5: the marker is its OWN MACed file (labelled MAC over the anchor
+	// core), never a hardlink/copy of the anchor file: a planter who copied
+	// or linked the MACed anchor to the marker path (exactly what the old
+	// production code did) therefore does NOT verify. Only production,
+	// writing the labelled marker after establishing the key, counts - so a
+	// pre-planted key+anchor+sidecar+marker-copy never gates rotation.
+	try {
+		const key = readTrustedAnchorKey(lexical);
+		if (!key) return false;
+		const parsed = JSON.parse(readFileSync(establishedMarkerPath(lexical), "utf8")) as Record<string, unknown>;
+		if (parsed.marker !== "established-v1") return false;
+		const core: SessionsAnchor = {
+			dev: parsed.dev as number,
+			ino: parsed.ino as number,
+			real: parsed.real as string,
+			pdev: parsed.pdev as number,
+			pino: parsed.pino as number,
+		};
+		if (
+			typeof core.dev !== "number" ||
+			typeof core.ino !== "number" ||
+			typeof core.real !== "string" ||
+			typeof core.pdev !== "number" ||
+			typeof core.pino !== "number"
+		)
+			return false;
+		const expected = establishedMarkerMac(key, core);
+		const got = typeof parsed.mac === "string" ? parsed.mac : "";
+		return got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+	} catch {
+		return false;
+	}
 }
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
 function writeAnchorWithBootstrapKey(
@@ -2618,7 +2645,11 @@ function writeAnchorWithBootstrapKey(
 		}
 		const backup = `${target}${backupSuffix}`;
 		try {
-			linkSync(target, backup);
+			// F-9: never hardlink the key file (nlink=2 breaks every concurrent
+			// nlink===1 key reader for the whole rotation); back it up by copy.
+			if (target === keyTarget && boundKey)
+				writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`);
+			else linkSync(target, backup);
 			backups.set(target, backup);
 		} catch {
 			for (const b of backups.values()) {
@@ -2662,7 +2693,15 @@ function writeAnchorWithBootstrapKey(
 			}
 			if (markerOk) {
 				try {
-					linkSync(anchorPath(lexical), establishedMarkerPath(lexical));
+					// F-5: write the labelled marker as its own file (see
+					// hasEstablishedMarker), never a link/copy of the anchor.
+					const markerKey = readTrustedAnchorKey(lexical);
+					if (!markerKey) markerOk = false;
+					else
+						writeFileAtomic(
+							establishedMarkerPath(lexical),
+							`${JSON.stringify({ ...candidate, marker: "established-v1", mac: establishedMarkerMac(markerKey, candidate) })}\n`,
+						);
 				} catch {
 					markerOk = false;
 				}
@@ -2853,16 +2892,16 @@ function sessionsPin(): SessionsPin | undefined {
 				// rewrite anchor+sidecar under the fresh key, so a key planted
 				// before first genuine anchoring never becomes a permanent
 				// trust root.
-				anchorResetConsumed = true;
-				// F-5: rotate on a reset only when no genuine seal verifies under
-				// the existing key; otherwise reuse it (rotating would invalid-
-				// ate the very seals the reset proof relied on, and pruned
-				// writers now re-stamp only fresh observations - see F-9/F-10).
+				// F-5/F-8: rotate on a reset only when production has not
+				// established the key (a verifying seal under a planted key
+				// must not pin it); consume the one-shot reset ONLY after the
+				// write below succeeds, so a transient write failure does not
+				// burn the operator reset for this process.
 				if (
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasEstablishedMarker(lexical) && !hasVerifyingSealedRecord(lexical),
+						!hasEstablishedMarker(lexical),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -2870,12 +2909,13 @@ function sessionsPin(): SessionsPin | undefined {
 					fd = undefined;
 					return undefined;
 				}
+				anchorResetConsumed = true;
 			// F-4: gate on production ESTABLISHMENT, not on verifying seals: a
 			// planted key+anchor+sidecar acquires a verifying genuine record as
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical) && !hasVerifyingSealedRecord(lexical)) {
+			} else if (!hasEstablishedMarker(lexical)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3042,7 +3082,17 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
-	return headsCompatible(status.headSha, boundHead);
+	if (headsCompatible(status.headSha, boundHead)) return true;
+	// F-7: a legacy branch-style (non-hex) bound head can never SHA-match, so
+	// it verifies on GitHub's verified PR identity for this number/repo (the
+	// callers' url/author/origin checks bind that identity); requiring hex
+	// here permanently failed bound/mark-merged for pre-existing branch heads.
+	return (
+		typeof boundHead === "string" &&
+		boundHead !== "" &&
+		!/\s/.test(boundHead) &&
+		isValidHead(status.headSha)
+	);
 }
 
 /**
@@ -3075,7 +3125,17 @@ function attemptHeadOk(
 		headsCompatible(attemptHead, entryHead)
 	)
 		return true;
-	return false;
+	// F-7: identical legacy branch-style attempt/entry heads corroborate when
+	// GitHub reports a (hex) head for this PR - headVerified accepts the
+	// legacy entry head on that GitHub identity, and find must match exactly
+	// where bound/mark-merged do (headsCompatible alone can never pass).
+	return (
+		typeof attemptHead === "string" &&
+		typeof entryHead === "string" &&
+		attemptHead !== "" &&
+		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
+		headVerified(status, entryHead)
+	);
 }
 
 /** True when GitHub does not prove this is a non-fork PR in `repo`. */
@@ -3293,7 +3353,9 @@ function validatedPrRef(value: unknown): PrRef | null {
 	const pr = value as Record<string, unknown>;
 	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0)
 		return null;
-	if (typeof pr.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(pr.head)) return null;
+	// F-7: legacy branch-style heads (e.g. feat/x, accepted by isLegacyPrRef
+	// in state.ts) stay visible; GitHub verification (headVerified) decides.
+	if (typeof pr.head !== "string" || pr.head === "" || /\s/.test(pr.head)) return null;
 	if (typeof pr.base !== "string" || !pr.base) return null;
 	if (
 		pr.author !== undefined &&

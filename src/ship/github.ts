@@ -500,6 +500,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 								// (last-resort probe below) instead of failing all.
 								n !== "state" &&
 								n !== "headRefOid" &&
+								n !== "author" &&
 								n !== "url",
 						),
 				);
@@ -532,9 +533,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						// F-7: baseRefName is the LAST probe (optional in the result):
 						// a gh rejecting only it must recover by dropping it alone.
 						"baseRefName",
-						// author is LAST: only an author-rejecting gh reaches it,
-						// and dropping it alone keeps every innocent field.
-						"author",
+						// F-10: author is NEVER probed/dropped: a status without
+						// it fails every authorOk caller, so probing it only
+						// multiplies gh calls on an author-rejecting gh.
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {
@@ -591,7 +592,8 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// exhausted fallback retains checks/mergeable/author.
 					let drop: string | undefined;
 					{
-						const optional = ["headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable", "author"].filter((f) => fields.includes(f) && !dropped.has(f));
+						// F-10: author is always kept (never in the optional rebuild list).
+					const optional = ["headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable"].filter((f) => fields.includes(f) && !dropped.has(f));
 						const kept = fields.filter((f) => !optional.includes(f));
 						let trialR = view(kept.join(","));
 						if (trialR.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)) return undefined;
@@ -615,8 +617,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						// callers to checks=none/mergeable=UNKNOWN.
 						for (const legacyFields of [
 							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,mergedAt",
-							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,mergedAt",
-							"state,headRefOid,url",
+							"state,headRefOid,url,author",
 						]) {
 							const legacy = view(legacyFields);
 							if (legacy.exitCode === 0) {

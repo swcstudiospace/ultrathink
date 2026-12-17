@@ -1474,16 +1474,16 @@ export function recordEditAttribution(
 					// signals tampering, and re-stamping those bodies verbatim
 					// would launder them into host-attested content. Only the
 					// repo this edit observed (workRepos) is sealed.
-					const {
-						ship: _ship,
-						repoMismatch: _mismatch,
-						clarifications: _clarifications,
-						plan: _plan,
-						result: _result,
-						decisions: _decisions,
-						...kept
-					} = record;
-					const pruned = { ...kept, workRepos: [edited] } as unknown as typeof record;
+					// F-4: rebuild from a trusted template, never spread the
+					// unverified prior: planted top-level fields (ship-equivalent
+					// or origin data beyond the enumerated drops, plus kept
+					// sessionId/at metadata) must not survive into the fresh seal.
+					const pruned = {
+						sessionId,
+						at: Date.now(),
+						result: { xml: "", original: "", root: "", source: "fallback" },
+						workRepos: [edited],
+					} as unknown as typeof record;
 					// F-4: never stamp a fresh HMAC over an unverified prior, even
 					// pruned: write honestly unsealed (strip any stale seal).
 					const { originSeal: _staleSeal, ...unsealed } = pruned;
@@ -1538,16 +1538,14 @@ export function recordEditAttribution(
 				// plan/result/decisions bodies (not only the plan label), and
 				// never stamp over the unverified prior: write honestly
 				// unsealed below instead of resealing kept/unverified content.
-				const {
-					ship: _droppedShip,
-					repoMismatch: _mismatch,
-					clarifications: _clarifications,
-					plan: _plan,
-					result: _result,
-					decisions: _decisions,
-					originSeal: _staleSeal,
-					...rest
-				} = next;
+				// F-4: rebuild trusted template (see self-heal prune above) -
+				// never spread `next`, whose kept fields carry planted data.
+				const rest = {
+					sessionId,
+					at: Date.now(),
+					result: { xml: "", original: "", root: "", source: "fallback" },
+					workRepos,
+				} as unknown as typeof next;
 				// F-5/F-9: stamp the pruned record (only this edit's observed
 				// repo survives) so it verifies next time instead of staying
 				// honestly unsealed - and pruned - forever.
