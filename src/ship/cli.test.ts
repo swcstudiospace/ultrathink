@@ -16,6 +16,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
+import { computeOriginSeal } from "../claude/origin-seal.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -3288,6 +3289,28 @@ describe("session↔PR binding commands", () => {
 			join(bindStateDir, ".sessions-anchor.json"),
 			`${JSON.stringify({ ...core, mac })}\n`,
 		);
+		// F-1: the trusted seeder also stamps the origin seal, via the
+		// PRODUCTION seal function (V2-5 - never a test-side
+		// reimplementation), so a seeded record is a genuine sealed record.
+		const seeded = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+		seeded.originSeal = computeOriginSeal(
+			Buffer.from(keyHex, "hex"),
+			"s",
+			seeded as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
+		);
+		writeFileSync(bindPath(), JSON.stringify(seeded));
+	}
+	/** Stamps the record at `path` with the production seal under the current test anchor key, as a genuine host writer would (F-1 / V2-5). For tests that write records directly instead of seeding. */
+	function stampFileForTest(path: string): void {
+		const keyHex = readFileSync(anchorKeyPathForTest(), "utf8").trim();
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		const stem = (path.split("/").pop() ?? "").replace(/\.json$/, "");
+		parsed.originSeal = computeOriginSeal(
+			Buffer.from(keyHex, "hex"),
+			stem,
+			parsed as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
+		);
+		writeFileSync(path, JSON.stringify(parsed));
 	}
 	const bindArgv = (extra: string[] = []) => [
 		"bind",
@@ -3395,6 +3418,158 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "current" }],
 		});
+	});
+
+	test("F-1: a workRepos edited after stamping fails origin verification - bind refuses with the seal diagnostic", async () => {
+		seedSession();
+		const parsed = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+		parsed.workRepos = ["o/r", "evil/repo"];
+		writeFileSync(bindPath(), JSON.stringify(parsed));
+		const forged = await runShip(
+			["bind", "--state", bindPath(), "--repo", "evil/repo", "--pr", "7", "--head", "abc1234"],
+			deps(),
+		);
+		expect(forged.output).toMatchObject({ ok: false });
+		const honest = await runShip(bindArgv(), deps());
+		expect(honest.output).toMatchObject({ ok: false });
+		expect(JSON.stringify(honest.output)).toContain("origin seal invalid");
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+	});
+
+	test("F-1: tampering only plan.task.repo breaks the seal - bind refuses", async () => {
+		seedSession();
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				result: { original: "ship it", uplifted: "ship it" },
+				plan: { task: { repo: "o/r" } },
+			}),
+		);
+		stampFileForTest(bindPath());
+		const parsed = JSON.parse(readFileSync(bindPath(), "utf8")) as {
+			plan: { task: { repo: string } };
+		};
+		parsed.plan.task.repo = "evil/repo";
+		writeFileSync(bindPath(), JSON.stringify(parsed));
+		const out = await runShip(
+			["bind", "--state", bindPath(), "--repo", "evil/repo", "--pr", "7", "--head", "abc1234"],
+			deps(),
+		);
+		expect(out.output).toMatchObject({ ok: false });
+		expect(JSON.stringify(out.output)).toContain("origin seal invalid");
+	});
+
+	test("F-1: a seal transplanted to another session file fails verification (stem is sealed)", async () => {
+		seedSession();
+		const other = join(sessionsDir(), "t.json");
+		writeFileSync(other, readFileSync(bindPath(), "utf8"));
+		const out = await runShip(
+			["bind", "--state", other, "--repo", "o/r", "--pr", "7", "--head", "abc1234"],
+			deps(),
+		);
+		expect(out.output).toMatchObject({ ok: false });
+	});
+
+	test("F-1: an unsealed record proves no origins - bind and bound refuse", async () => {
+		seedSession();
+		const parsed = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+		delete parsed.originSeal;
+		writeFileSync(bindPath(), JSON.stringify(parsed));
+		expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+	});
+
+	test("F-1: with the anchor key absent, a sealed record no longer verifies", async () => {
+		seedSession();
+		rmSync(anchorKeyPathForTest(), { force: true });
+		expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: false });
+	});
+
+	test("F-1: a valid seal over an empty origin set proves no repo", async () => {
+		seedSession();
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				result: { original: "ship it", uplifted: "ship it" },
+			}),
+		);
+		stampFileForTest(bindPath());
+		expect((await runShip(bindArgv(), deps())).output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+	});
+
+	test("F-1 (V3-3): find without a GitHub client reports only seal-verified matches", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const noGithub: ShipDeps = {
+			...deps(),
+			github: () => undefined as unknown as Github,
+		};
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			noGithub,
+		);
+		expect(found.output).toEqual({
+			ok: true,
+			done: true,
+			matches: [{ session: "s", where: "current" }],
+		});
+		const parsed = JSON.parse(readFileSync(bindPath(), "utf8")) as Record<string, unknown>;
+		delete parsed.originSeal;
+		writeFileSync(bindPath(), JSON.stringify(parsed));
+		const unsealed = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			noGithub,
+		);
+		expect(unsealed.output).toEqual({ ok: true, done: true, matches: [] });
+	});
+
+	test("F-3: the session file swapped for a symlink to attacker JSON before mark-merged is refused, target untouched", async () => {
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
+		const attacker = join(bindStateDir, "attacker.json");
+		const attackerText = JSON.stringify({
+			sessionId: "s",
+			at: 1,
+			workRepos: ["o/r"],
+			ship: {
+				phase: "pr-open",
+				rounds: [],
+				pr: {
+					number: 7,
+					url: "https://github.com/o/r/pull/7",
+					head: "abc1234",
+					base: "main",
+					repo: "o/r",
+					author: "dev",
+				},
+				updatedAt: 1,
+			},
+		});
+		writeFileSync(attacker, attackerText);
+		rmSync(bindPath());
+		symlinkSync(attacker, bindPath());
+		const out = await runShip(
+			["mark-merged", "--state", bindPath(), "--merge-sha", "d".repeat(40)],
+			deps({ status: { state: "MERGED", headSha: "abc1234", mergeSha: "d".repeat(40) } }),
+		);
+		expect(out.output).toMatchObject({ ok: false });
+		expect(readFileSync(attacker, "utf8")).toBe(attackerText);
 	});
 
 	test("bind refuses a second in-flight PR; after mark-merged a rebind archives it and find locates it in history", async () => {
@@ -4326,6 +4501,13 @@ describe("session↔PR binding commands", () => {
 			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			try {
+				// F-1: the reset anchors the dir and creates the key, but this
+				// record was written unsealed - it proves no origins until a host
+				// writer re-stamps it under the new key (V2-2 migration cost).
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				stampFileForTest(fpath);
 				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
 					ok: true,
 					pr: { number: 7 },
@@ -4459,6 +4641,13 @@ describe("session↔PR binding commands", () => {
 				ok: false,
 			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+			// F-1 (V3-5): the reset ROTATES the anchor key, invalidating every
+			// live originSeal by design - the re-anchored record does not
+			// verify again until a host writer re-stamps it under the new key.
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
+			stampFileForTest(bindPath());
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 				ok: true,
 				pr: { number: 7 },

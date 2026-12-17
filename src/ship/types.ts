@@ -312,10 +312,6 @@ export interface PrRef {
 	repo?: string;
 	/** GitHub author login recorded at bind time, when verified; mark-merged requires it still match. */
 	author?: string;
-	/**
-	 * HMAC (sessions anchor key, stored outside the writable sessions dir) over the session id, this PR tuple (number/repo/url/full head/base/author), the record's origin repos, and the stamp-time phase/slot, stamped by a GitHub-verified bind. `bound`/`find`/`mark-merged` require it: public PR fields plus a self-asserted `workRepos` in a planted file prove nothing without it (F-4).
-	 */
-	bindingProof?: string;
 }
 
 export interface PrStatus {
@@ -400,12 +396,6 @@ export interface ShipState {
 	attempts?: ShipAttempt[];
 	/** Since when `merge` has waited on this head commit. */
 	waiting?: { headSha: string; since: number };
-	/**
-	 * HMAC (sessions anchor key, which lives outside the writable sessions dir) over the session id, the bound PR tuple and the record's origin repos, stamped by a GitHub-verified bind. Readers (`bound`/`find`/`mark-merged`) require it: public PR fields plus a self-asserted `workRepos` in a planted file prove nothing without it (F-4).
-	 */
-	bindingProof?: string;
-	/** HMAC over the binding proof inputs plus `mergedAt`/merge SHA, stamped by GitHub-verified mark-merged (phase/slot-bound); a merged claim in find/live/history requires it so forged merge provenance cannot launder on ref fields alone (F-5). */
-	mergeProof?: string;
 	/** Finished ships of this session, oldest first. */
 	history?: ShipHistoryEntry[];
 	updatedAt: number;

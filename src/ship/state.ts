@@ -20,6 +20,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
+import { canonicalOrigins, effectiveOrigins } from "../claude/origin-seal.ts";
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
 import type { PrRef, ShipAttempt, ShipHistoryEntry, ShipState } from "./types.ts";
 
@@ -544,27 +545,15 @@ function prRepo(pr: PrRef): string | undefined {
 	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
-/** Repos the record itself proves it worked in (`workRepos`, else the plan's labelled repo); valid entries only. */
+/** Repos the record itself proves it worked in: the shared effectiveOrigins (src/claude/origin-seal.ts), the same function the ship CLI's seal-verified reader uses, so the two cannot drift (F-1 / V3-2). Seal-blind by design: the locked re-check is sound only because the caller threads expectedOrigins from its seal-verified snapshot together with expectedHash (V2-10) - and the confined path refuses outright when expectedOrigins is absent (bindShip / markShipMerged). */
 function originRepos(record: Record<string, unknown>): string[] {
-	const repos: string[] = [];
-	if (Array.isArray(record.workRepos))
-		for (const repo of record.workRepos)
-			if (typeof repo === "string" && isValidRepo(repo)) repos.push(repo);
-	const plan = record.plan;
-	const labelled =
-		plan && typeof plan === "object" && !Array.isArray(plan)
-			? (plan as { task?: { repo?: unknown } }).task?.repo
-			: undefined;
-	if (typeof labelled === "string" && isValidRepo(labelled)) repos.push(labelled);
-	return repos;
+	return effectiveOrigins(record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } });
 }
 
-/** Case-insensitive multiset equality for origin snapshots (order-insensitive, duplicates kept). */
+/** Origin snapshot equality over the shared canonical form (valid entries, lowercased, sorted, deduped - src/claude/origin-seal.ts), so stamp, verify and this comparison can never diverge (V3-5). */
 function sameOrigins(a: string[], b: string[]): boolean {
-	if (a.length !== b.length) return false;
-	const norm = (xs: string[]) => xs.map((x) => x.toLowerCase()).sort();
-	const [na, nb] = [norm(a), norm(b)];
-	return na.every((v, i) => v === nb[i]);
+	const [na, nb] = [canonicalOrigins(a), canonicalOrigins(b)];
+	return na.length === nb.length && na.every((v, i) => v === nb[i]);
 }
 
 /** Author snapshot equality: both absent (legacy) or the same login case-insensitively. */
@@ -693,6 +682,10 @@ export function bindShip(
 		statePath,
 		(): BindShipResult => {
 			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
+			// F-1 (V3-2): the confined (gated) path never skips the origin check -
+			// a caller that cannot name the seal-verified origins it verified
+			// against is refused, not trusted by convention.
+			if (opts.confine && opts.expectedOrigins === undefined) return { outcome: "mismatch" };
 			const bound = readRecordBound(statePath);
 			const record = bound?.record;
 			if (!record) return { outcome: "missing" };
@@ -882,6 +875,10 @@ export function markShipMerged(
 		statePath,
 		(): MarkShipMergedResult => {
 			if (opts.confine && !opts.confine(statePath)) return { outcome: "unavailable" };
+			// F-1 (V3-2): the confined (gated) path never skips the origin check -
+			// a caller that cannot name the seal-verified origins it verified
+			// against is refused, not trusted by convention.
+			if (opts.confine && opts.expectedOrigins === undefined) return { outcome: "mismatch" };
 			if (
 				opts.mergedAt !== undefined &&
 				(!Number.isSafeInteger(opts.mergedAt) || opts.mergedAt <= 0 || opts.mergedAt > now)

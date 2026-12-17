@@ -28,6 +28,13 @@ import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { defaultStateDir, HOOK_LOCK, readControl } from "../claude/state.ts";
+import {
+	effectiveOrigins,
+	ensureAnchorKey,
+	readTrustedAnchorKey,
+	stemOfPath,
+	verifyOriginSeal,
+} from "../claude/origin-seal.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import type { Decisions } from "../decisions/gate.ts";
@@ -333,15 +340,20 @@ function prRepo(pr: PrRef): string | undefined {
 	return isValidRepo(pair) ? pair : undefined;
 }
 
-/** Repos the session record itself proves it worked in (`workRepos`, else the plan's labelled repo); empty = unproven. */
-function sessionOriginRepos(record: ShipRecord | undefined): string[] {
-	const repos: string[] = [];
-	if (Array.isArray(record?.workRepos))
-		for (const repo of record.workRepos)
-			if (typeof repo === "string" && isValidRepo(repo)) repos.push(repo);
-	const labelled = (record?.plan as { task?: { repo?: unknown } } | undefined)?.task?.repo;
-	if (typeof labelled === "string" && isValidRepo(labelled)) repos.push(labelled);
-	return repos;
+/**
+ * Repos the session record PROVES it worked in: the shared effective origins, but
+ * only when the record's originSeal verifies against them (F-1). An unsealed or
+ * tampered record proves nothing - identical to the no-origins behaviour - so a
+ * planted or edited `workRepos` satisfies no origin gate. The seal is verified
+ * against the file actually read (its stem is a MAC input), never a record field.
+ * Cost note (V2-11): verification re-reads the anchor key per call through the
+ * F-4 trust pin; find pays it per record - accepted, the pin makes repeats cheap
+ * and fail-closed in direction.
+ */
+function sessionOriginRepos(record: ShipRecord | undefined, statePath: string): string[] {
+	if (!record) return [];
+	if (!verifyOriginSeal(record, stemOfPath(statePath), defaultStateDir())) return [];
+	return effectiveOrigins(record);
 }
 
 /**
@@ -351,7 +363,22 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
  * so bind/mark-merged refuse it even when GitHub verifies the PR.
  */
 /** Distinct diagnostic when the record carries origin proof but every entry is invalid (vs no proof at all). */
-function originInvalidReason(record: ShipRecord | undefined): string | undefined {
+function originInvalidReason(
+	record: ShipRecord | undefined,
+	statePath: string,
+): string | undefined {
+	// F-1: origin fields are present but the seal does not verify against them
+	// (edited after stamping, transplanted, or never sealed) - a distinct
+	// diagnostic from malformed entries, so an operator can tell forgery-shaped
+	// records from merely unproven ones.
+	const labelledRaw = (record?.plan as { task?: { repo?: unknown } } | undefined)?.task?.repo;
+	if (
+		record &&
+		((Array.isArray(record.workRepos) && record.workRepos.length > 0) ||
+			(typeof labelledRaw === "string" && labelledRaw !== "")) &&
+		!verifyOriginSeal(record, stemOfPath(statePath), defaultStateDir())
+	)
+		return "session origin seal invalid: origins are unproven in the state file";
 	const workRepos = record?.workRepos;
 	if (
 		Array.isArray(workRepos) &&
@@ -365,9 +392,13 @@ function originInvalidReason(record: ShipRecord | undefined): string | undefined
 	return undefined;
 }
 
-function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
+function originMismatch(
+	record: ShipRecord | undefined,
+	repo: string | undefined,
+	statePath: string,
+): boolean {
 	if (!repo) return true;
-	const origins = sessionOriginRepos(record);
+	const origins = sessionOriginRepos(record, statePath);
 	return !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
 }
 
@@ -2042,97 +2073,6 @@ interface SessionsAnchor {
 }
 /** Lexicals whose pin was proven deleted/replaced mid-invocation: latched failed for the rest of this invocation, never re-pinned to whatever now sits at the pathname (F-6). Cleared at the invocation boundary. */
 const poisonedPins = new Set<string>();
-/** HMAC key for the persistent anchor (F-5/F-4): stored owner-only OUTSIDE the writable state/sessions dirs (in the state dir's parent, named by a hash of the lexical path); a writer of the state dir alone can neither read nor replace a genuine key, so a self-consistent forged anchor+key pair placed in the state dir never validates. */
-function anchorKeyPath(lexical: string): string {
-	const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
-	return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
-}
-/** F-4: the first key this process validates is pinned by lexical path (dev/ino + content hash), kept across invocation boundaries like the one-shot reset: a key file replaced afterwards (planted key + forged anchor) no longer validates in this process. Only an operator-reset rotation (ensureAnchorKey with replaceCorrupt) re-pins trust. */
-const trustedAnchorKeys = new Map<string, { dev: number; ino: number; hash: string }>();
-/** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
-function readAnchorKeyFileBound(
-	lexical: string,
-): { key: Buffer; dev: number; ino: number } | null | undefined {
-	if (constants.O_NOFOLLOW === undefined) return undefined;
-	let fd: number | undefined;
-	try {
-		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
-		const st = fstatSync(fd);
-		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-		if (
-			!st.isFile() ||
-			st.nlink !== 1 ||
-			(euid !== undefined && st.uid !== euid) ||
-			(st.size !== 64 && st.size !== 65) ||
-			(st.mode & 0o077) !== 0
-		)
-			return undefined;
-		const buf = Buffer.alloc(st.size);
-		let off = 0;
-		while (off < st.size) {
-			const n = readSync(fd, buf, off, st.size - off, off);
-			if (n <= 0) return undefined;
-			off += n;
-		}
-		const key = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
-		return key.length === 32 ? { key, dev: st.dev, ino: st.ino } : undefined;
-	} catch (error) {
-		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
-}
-/** Reads the anchor key through the F-4 trust pin: a key file whose dev/ino or content differs from the first key this process validated fails closed. */
-function readTrustedAnchorKey(lexical: string): Buffer | null | undefined {
-	const bound = readAnchorKeyFileBound(lexical);
-	if (bound === null || bound === undefined) return bound;
-	const hash = createHash("sha256").update(bound.key).digest("hex");
-	const trusted = trustedAnchorKeys.get(lexical);
-	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash))
-		return undefined;
-	trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
-	return bound.key;
-}
-/** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
-function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
-	const existing = readTrustedAnchorKey(lexical);
-	if (existing && !replaceCorrupt) return existing;
-	if (existing === undefined && !replaceCorrupt) return undefined;
-	try {
-		unlinkSync(anchorKeyPath(lexical));
-	} catch {
-		/* already gone */
-	}
-	const key = randomBytes(32);
-	let fd: number | undefined;
-	try {
-		fd = openSync(
-			anchorKeyPath(lexical),
-			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-			0o600,
-		);
-		const bytes = Buffer.from(`${key.toString("hex")}\n`, "utf8");
-		let off = 0;
-		while (off < bytes.length) {
-			const n = writeSync(fd, bytes, off, bytes.length - off, off);
-			if (n <= 0) return undefined;
-			off += n;
-		}
-		fsyncSync(fd);
-		// F-4: a rotation/creation re-pins trust to the fresh key this process generated.
-		const kst = fstatSync(fd);
-		trustedAnchorKeys.set(lexical, {
-			dev: kst.dev,
-			ino: kst.ino,
-			hash: createHash("sha256").update(key).digest("hex"),
-		});
-		return key;
-	} catch {
-		return undefined;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
-}
 function anchorMac(
 	key: Buffer,
 	core: { dev: number; ino: number; real: string; pdev: number; pino: number },
@@ -2713,7 +2653,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	const urlRepo = statusUrlRepo(status?.url);
 	if (
 		pr.repo === undefined ||
-		originMismatch(record, pr.repo) ||
+		originMismatch(record, pr.repo, ctx.statePath) ||
 		!status ||
 		status.state !== "OPEN" ||
 		forkUnproven(status, pr.repo) ||
@@ -2728,7 +2668,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			ok: false,
 			done: false,
 			reason:
-				originInvalidReason(record) ??
+				originInvalidReason(record, ctx.statePath) ??
 				(replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub"),
 		};
 	// Store GitHub's exact head SHA (verified against the caller's possibly abbreviated
@@ -2767,7 +2707,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		{
 			replace,
 			expectedPriorPr: priorPr ?? null,
-			expectedOrigins: sessionOriginRepos(record),
+			expectedOrigins: sessionOriginRepos(record, ctx.statePath),
 			confine: (p) => inSessionsDir(p),
 			...(snapshot
 				? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash }
@@ -2952,7 +2892,7 @@ function stepBound(ctx: Ctx): Output {
 	if (
 		!status ||
 		repo === undefined ||
-		originMismatch(record, repo) ||
+		originMismatch(record, repo, ctx.statePath) ||
 		forkUnproven(status, repo) ||
 		!headVerified(status, pr.head) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
@@ -3152,7 +3092,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				!status.author ||
 				!authUser ||
 				status.author.toLowerCase() !== authUser.toLowerCase() ||
-				originMismatch(record, repo) ||
+				originMismatch(record, repo, join(sessionsDir, name)) ||
 				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
 			) {
 				skipped++;
@@ -3161,8 +3101,12 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		}
 		// F-6: with no GitHub client, report snapshot matches symmetrically:
 		// a live match is "current" (not silently dropped), a history match "history".
-		const effectiveLive = github ? liveOk : liveMatches;
-		const effectiveHistory = github ? historyOk : historyMatches;
+		// V3-3 (SEC-3): with no GitHub client the seal is the only origin proof -
+		// it is local, so it applies in this path too: a match whose record's
+		// seal-verified origins do not name the repo is no verified match.
+		const sealOriginOk = !originMismatch(record, repo, join(sessionsDir, name));
+		const effectiveLive = github ? liveOk : liveMatches && sealOriginOk;
+		const effectiveHistory = github ? historyOk : historyMatches && sealOriginOk;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (effectiveLive && ship && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
@@ -3219,7 +3163,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			!status ||
 			status.state !== "MERGED" ||
 			boundRepo === undefined ||
-			originMismatch(boundRecord, boundRepo) ||
+			originMismatch(boundRecord, boundRepo, ctx.statePath) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
 			authUser === undefined ||
@@ -3267,7 +3211,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
 			...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
 			...(pr ? { expectedPr: pr } : {}),
-			expectedOrigins: sessionOriginRepos(boundRecord),
+			expectedOrigins: sessionOriginRepos(boundRecord, ctx.statePath),
 			confine: (p) => inSessionsDir(p),
 			...(snapshot
 				? { expectedDev: snapshot.dev, expectedIno: snapshot.ino, expectedHash: snapshot.hash }

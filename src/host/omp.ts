@@ -43,6 +43,7 @@ import {
 	OMP_LOCK,
 	updateSession,
 } from "../claude/state.ts";
+import { sealForRecord, stemOfPath } from "../claude/origin-seal.ts";
 import { writeFileAtomic, type LockOptions } from "../claude/atomic.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import type { LegacyModelProvenance, UltrathinkConfig } from "../config.ts";
@@ -1428,18 +1429,43 @@ export function recordEditAttribution(
 	updateSession(
 		dir,
 		sessionId,
-		(record) => {
+		(record, recordPath) => {
 			const previous = record.workRepos ?? [];
-			if (previous.includes(edited)) return undefined;
-			const workRepos = [...previous, edited].sort();
-			if (!record.plan) return { ...record, workRepos };
-			const labelled = record.plan.task.repo ?? null;
-			if (workRepos.every((repo) => repo === labelled)) return { ...record, workRepos };
-			const before = record.repoMismatch;
-			if (!before || before.edited.join("\n") !== workRepos.join("\n")) {
-				warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
+			if (previous.includes(edited)) {
+				// F-1 (V2-6): workRepos unchanged, but a missing/invalid seal still
+				// re-stamps, so pre-seal records self-heal on any later edit in a
+				// repo they already proved. No key (or a seal already valid):
+				// no write.
+				const seal = sealForRecord(record, stemOfPath(recordPath), dir);
+				return seal !== undefined && seal !== record.originSeal
+					? { ...record, originSeal: seal }
+					: undefined;
 			}
-			return { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
+			const workRepos = [...previous, edited].sort();
+			let next: SessionRecord;
+			if (!record.plan) {
+				next = { ...record, workRepos };
+			} else {
+				const labelled = record.plan.task.repo ?? null;
+				if (workRepos.every((repo) => repo === labelled)) {
+					next = { ...record, workRepos };
+				} else {
+					const before = record.repoMismatch;
+					if (!before || before.edited.join("\n") !== workRepos.join("\n")) {
+						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
+					}
+					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
+				}
+			}
+			// F-1: stamp the seal over the record actually written (V3-4); with
+			// no anchor key the record is written unsealed (V2-2).
+			const seal = sealForRecord(next, stemOfPath(recordPath), dir);
+			if (seal === undefined) {
+				if (next.originSeal === undefined) return next;
+				const { originSeal: _dropped, ...rest } = next;
+				return rest;
+			}
+			return { ...next, originSeal: seal };
 		},
 		{
 			// The TUI process: keep the short 2 s lock bound (a long wait would freeze the screen).

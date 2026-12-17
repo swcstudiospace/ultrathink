@@ -158,6 +158,7 @@ import {
 	type TodoSnapshotItem,
 	updateRecall,
 } from "./state.ts";
+import { stemOfPath, withOriginSeal } from "./origin-seal.ts";
 
 export interface PromptSubmitInput {
 	session_id?: string;
@@ -692,6 +693,13 @@ export function savePlanRecord(
 					};
 				}
 			}
+			// F-1 (V2-3 / V3-4): stamp the origin seal over the FINAL object
+			// actually written - after carryRepoAttribution and the clarifications
+			// overlay - on every save, so plan-only records (labelled repo only)
+			// stay bindable and a replan re-stamps. carryRepoAttribution is a
+			// CARRY, not an observation: post-replan the seal attests "edited
+			// under some earlier plan of this session", the intended weaker claim.
+			merged = withOriginSeal(merged, stemOfPath(statePath), stateDir);
 			writeFileAtomic(specPath, `${merged.result.xml}\n`);
 			lastNote = writeSession(stateDir, merged);
 			if (lastNote) log(lastNote);

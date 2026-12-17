@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * The sessions anchor-key substrate and the F-1 origin seal, shared by the ship CLI
+ * (src/ship/cli.ts), the session writers (src/claude/hook.ts, src/host/omp.ts) and
+ * the ship state writers (src/ship/state.ts). One implementation serves all of
+ * them: a second copy of the key substrate or of the origin canonicalisation
+ * anywhere else is a defect (design v2.1, V2-1 / V3-5).
+ *
+ * Threat model (V3-1, stated not implied): the seal's boundary is the anchor
+ * substrate's existing one — an attacker confined to writing the state/sessions
+ * dirs who cannot read the state-parent dir (e.g. a Realm-confined writer). The
+ * 0600 owner-only key file excludes OTHER uids; it does NOT exclude the agent:
+ * the harness, both writers and the ship CLI share one euid, and an
+ * unconstrained same-uid agent could read the key or import this module. The
+ * seal attests "the host observed this behaviour" (the session's writers
+ * recorded these origins at write time), not "the owner intended this origin".
+ * What it kills is forgery, planting and transplant of origin proof in the
+ * record at rest — the F-1 chain. Writer-time stamping is the boundary: a seal
+ * stamped at gate time by the agent-invoked CLI would be self-attestation.
+ *
+ * Adding any field to the MAC input re-opens the writer audit (V3-4): every
+ * writer of `plan.task.repo` / `workRepos` must re-stamp, and the audit test
+ * (src/ship/origin-seal.test.ts) must be extended with it.
+ */
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	fsyncSync,
+	openSync,
+	readSync,
+	unlinkSync,
+	writeSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { isValidRepo } from "../ship/state.ts";
+
+/** The lexical sessions path for a state dir, computed identically everywhere (cli.ts's sessionsPin is the reference). */
+export function sessionsLexical(stateDir: string): string {
+	return resolve(join(stateDir, "sessions"));
+}
+
+/** HMAC key for the persistent anchor (F-5/F-4): stored owner-only OUTSIDE the writable state/sessions dirs (in the state dir's parent, named by a hash of the lexical path); a writer of the state dir alone can neither read nor replace a genuine key, so a self-consistent forged anchor+key pair placed in the state dir never validates. */
+export function anchorKeyPath(lexical: string): string {
+	const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
+	return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
+}
+
+/** F-4: the first key this process validates is pinned by lexical path (dev/ino + content hash), kept across invocation boundaries like the one-shot reset: a key file replaced afterwards (planted key + forged anchor) no longer validates in this process. Only an operator-reset rotation (ensureAnchorKey with replaceCorrupt) re-pins trust. */
+const trustedAnchorKeys = new Map<string, { dev: number; ino: number; hash: string }>();
+
+/** null = absent, undefined = corrupt/unreadable/wrong-mode (fail closed). */
+export function readAnchorKeyFileBound(
+	lexical: string,
+): { key: Buffer; dev: number; ino: number } | null | undefined {
+	if (constants.O_NOFOLLOW === undefined) return undefined;
+	let fd: number | undefined;
+	try {
+		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		const st = fstatSync(fd);
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (
+			!st.isFile() ||
+			st.nlink !== 1 ||
+			(euid !== undefined && st.uid !== euid) ||
+			(st.size !== 64 && st.size !== 65) ||
+			(st.mode & 0o077) !== 0
+		)
+			return undefined;
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < st.size) {
+			const n = readSync(fd, buf, off, st.size - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		const key = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
+		return key.length === 32 ? { key, dev: st.dev, ino: st.ino } : undefined;
+	} catch (error) {
+		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/** Reads the anchor key through the F-4 trust pin: a key file whose dev/ino or content differs from the first key this process validated fails closed. */
+export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined {
+	const bound = readAnchorKeyFileBound(lexical);
+	if (bound === null || bound === undefined) return bound;
+	const hash = createHash("sha256").update(bound.key).digest("hex");
+	const trusted = trustedAnchorKeys.get(lexical);
+	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash))
+		return undefined;
+	trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	return bound.key;
+}
+
+/** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
+export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
+	const existing = readTrustedAnchorKey(lexical);
+	if (existing && !replaceCorrupt) return existing;
+	if (existing === undefined && !replaceCorrupt) return undefined;
+	try {
+		unlinkSync(anchorKeyPath(lexical));
+	} catch {
+		/* already gone */
+	}
+	const key = randomBytes(32);
+	let fd: number | undefined;
+	try {
+		fd = openSync(
+			anchorKeyPath(lexical),
+			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+			0o600,
+		);
+		const bytes = Buffer.from(`${key.toString("hex")}\n`, "utf8");
+		let off = 0;
+		while (off < bytes.length) {
+			const n = writeSync(fd, bytes, off, bytes.length - off, off);
+			if (n <= 0) return undefined;
+			off += n;
+		}
+		fsyncSync(fd);
+		// F-4: a rotation/creation re-pins trust to the fresh key this process generated.
+		const kst = fstatSync(fd);
+		trustedAnchorKeys.set(lexical, {
+			dev: kst.dev,
+			ino: kst.ino,
+			hash: createHash("sha256").update(key).digest("hex"),
+		});
+		return key;
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/** Constant-time MAC comparison (the bindingProof generations' macEqual pattern): a type-corrupt stored value fails closed, never throws. */
+export function macEqual(a: unknown, b: string): boolean {
+	if (typeof a !== "string") return false;
+	const ba = Buffer.from(a, "utf8");
+	const bb = Buffer.from(b, "utf8");
+	return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+/** The record fields the origin seal reads: the session's edited repos and its plan's labelled repo. */
+export interface OriginFields {
+	workRepos?: unknown;
+	plan?: { task?: { repo?: unknown } } | null;
+}
+
+/**
+ * The effective origins a record proves: valid `workRepos` entries in order, then the
+ * plan's labelled repo when valid. This is the ONE implementation both origin
+ * readers (the ship CLI's sessionOriginRepos and state.ts's originRepos) share, so
+ * they cannot drift (V3-2).
+ */
+export function effectiveOrigins(record: OriginFields | undefined): string[] {
+	const repos: string[] = [];
+	if (Array.isArray(record?.workRepos))
+		for (const repo of record.workRepos)
+			if (typeof repo === "string" && isValidRepo(repo)) repos.push(repo);
+	const labelled = record?.plan?.task?.repo;
+	if (typeof labelled === "string" && isValidRepo(labelled)) repos.push(labelled);
+	return repos;
+}
+
+/**
+ * The canonical MAC input form of an origin set (V2-4 / V3-5): valid entries only,
+ * lowercased, sorted, deduped — a pure function of the effective origins, so the
+ * dedupe choice cannot create a stamp/verify divergence. An invalid labelled repo
+ * counts as absent because effectiveOrigins already filters it.
+ */
+export function canonicalOrigins(origins: string[]): string[] {
+	return [...new Set(origins.filter((r) => isValidRepo(r)).map((r) => r.toLowerCase()))].sort();
+}
+
+/** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. */
+export function originSealInput(stem: string, origins: string[]): string {
+	return JSON.stringify([stem, canonicalOrigins(origins)]);
+}
+
+/** The seal over a record's effective origins under an explicit key (the test seeder's path; production goes through stampOriginSeal/verifyOriginSeal). */
+export function computeOriginSeal(
+	key: Buffer,
+	stem: string,
+	record: OriginFields | undefined,
+): string {
+	return createHmac("sha256", key)
+		.update(originSealInput(stem, effectiveOrigins(record)))
+		.digest("hex");
+}
+
+/** The stem a seal binds: the basename of the file actually written/read, minus `.json` — never record.sessionId, never lowercased (legacy filenames keep case; V2-7 / V3-5). */
+export function stemOfPath(path: string): string {
+	const base = basename(path);
+	return base.endsWith(".json") ? base.slice(0, -".json".length) : base;
+}
+
+/**
+ * The seal for a record about to be written, or undefined when no genuine seal can
+ * be stamped: writers NEVER create or rotate the anchor key (V2-2), so an
+ * absent/corrupt/unreadable key stamps nothing and the record is written unsealed
+ * (attribution stays best-effort; verification then fails closed).
+ */
+export function sealForRecord(
+	record: OriginFields,
+	stem: string,
+	stateDir: string,
+): string | undefined {
+	const key = readTrustedAnchorKey(sessionsLexical(stateDir));
+	if (key === null || key === undefined) return undefined;
+	return computeOriginSeal(key, stem, record);
+}
+
+/**
+ * A record ready to write, with its origin seal stamped — or, when no genuine
+ * seal can be stamped (key absent/corrupt: writers never create or rotate it,
+ * V2-2), with any stale seal removed so the record is honestly unsealed.
+ */
+export function withOriginSeal<T extends OriginFields & { originSeal?: string }>(
+	record: T,
+	stem: string,
+	stateDir: string,
+): T {
+	const seal = sealForRecord(record, stem, stateDir);
+	if (seal === undefined) {
+		if (record.originSeal === undefined) return record;
+		const next = { ...record };
+		delete next.originSeal;
+		return next;
+	}
+	return { ...record, originSeal: seal };
+}
+
+/**
+ * Verify a record's origin seal against its current fields. Fail closed on every
+ * doubt: absent or type-corrupt seal, absent/corrupt key, MAC mismatch (an edited
+ * workRepos/labelled repo, or a seal transplanted from another session's record —
+ * the stem is a MAC input, so a copied seal never verifies under a new filename).
+ */
+export function verifyOriginSeal(
+	record: (OriginFields & { originSeal?: unknown }) | undefined,
+	stem: string,
+	stateDir: string,
+): boolean {
+	if (!record) return false;
+	const key = readTrustedAnchorKey(sessionsLexical(stateDir));
+	if (key === null || key === undefined) return false;
+	return macEqual(record.originSeal, computeOriginSeal(key, stem, record));
+}

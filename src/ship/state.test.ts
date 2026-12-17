@@ -482,6 +482,25 @@ describe("bindShip", () => {
 		).toBe("mismatch");
 	});
 
+	test("the confined path refuses when expectedOrigins is absent (F-1 / V3-2)", () => {
+		seed({ workRepos: ["acme/widgets"] });
+		const confine = () => true;
+		const before = readFileSync(statePath, "utf8");
+		expect(bindShip(statePath, PR7, { confine }, 100).outcome).toBe("mismatch");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		expect(
+			bindShip(statePath, PR7, { confine, expectedOrigins: ["acme/widgets"] }, 100).outcome,
+		).toBe("bound");
+		expect(markShipMerged(statePath, { confine }, 200).outcome).toBe("mismatch");
+		expect(
+			markShipMerged(
+				statePath,
+				{ confine, expectedOrigins: ["acme/widgets"], expectedPr: PR7 },
+				200,
+			).outcome,
+		).toBe("merged");
+	});
+
 	test("expectedDev/expectedIno from the caller's snapshot are rechecked under lock (F-6)", () => {
 		seed();
 		const st = lstatSync(statePath);
