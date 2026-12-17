@@ -580,6 +580,8 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 const preRunScriptDigests = new Map<string, string>();
+/** Host-shell HOME/PATH assignments from standalone/export assignments in earlier bash calls (F-3): the host shell may persist them while the plugin process env never sees them, so expansions naming them are dynamic/unresolved here. Null = assigned but not resolvable from plugin-visible env. */
+const shellEnvOverrides = new Map<string, string | null>();
 function setPreRunScriptDigest(canonTok: string, digest: string): void {
 	if (preRunScriptDigests.size >= 32 && !preRunScriptDigests.has(canonTok)) preRunScriptDigests.delete(preRunScriptDigests.keys().next().value as string);
 	preRunScriptDigests.set(canonTok, digest);
@@ -675,7 +677,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			perl: new Set(["-e", "-I", "-r", "-M", "-m"]), ruby: new Set(["-e", "-I", "-r", "-m", "-W"]),
 			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
 		};
-		outer: for (const s of strs) {
+		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => shellEnvOverrides.get((a ?? b) as string) ?? process.env[(a ?? b) as string] ?? _mm); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
+outer: for (const s of strs) { recordPersistentShellEnv(s);
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
 			let segPrev: string | null = null;
@@ -692,12 +695,15 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			let wrapFlagPending = false;
 			let timeoutDurPending = false;
 			let segInterpBase = ""; let segPrevWasFlagArg = false; let segFlagArgDone = false;
+			let curTokIdx = 0;
 			const expandShellPath = (tok: string): string | null => {
+				const assignedHere = new Set([...s.slice(0, curTokIdx).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string));
+				if ((assignedHere.has("HOME") || shellEnvOverrides.has("HOME")) && (tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\"))) return null;
 				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
 				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${tok.slice(1)}` : tok;
 				let missing = false;
 				out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m: string, a: string | undefined, b: string | undefined) => {
-					const v = process.env[(a ?? b) as string];
+					const vn = (a ?? b) as string; if (assignedHere.has(vn) || shellEnvOverrides.has(vn)) { missing = true; return ""; } const v = process.env[vn];
 					if (v === undefined) { missing = true; return ""; }
 					return v;
 				});
@@ -712,7 +718,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				return null;
 			};
 			while ((tokMatch = tokRe.exec(s)) !== null) {
-				const tok = tokMatch[0];
+				const tok = tokMatch[0]; curTokIdx = tokMatch.index;
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
 				// F-4: past the caps a script may be uninspected, so fail closed by evicting stat-less entries (stat-pinned revalidate at span time) instead of breaking with nothing evicted.
 				if (++tokensScanned > 1024) { forgetStatLessSkim(); break outer; }
@@ -801,11 +807,12 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							let shellPathUnresolved = false;
 							if (shellPathVals.length > 0) {
 								const rawPathVal = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/^["']|["']$/g, "");
-								const homeVal = process.env.HOME ?? "";
-								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`);
-								if (expandedPath.includes("$")) shellPathUnresolved = true;
+								const inlineAssignedHere = new Set([...s.slice(0, tokMatch.index).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string)); const homeVal = shellEnvOverrides.get("HOME") ?? process.env.HOME ?? "";
+								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, shellEnvOverrides.get("PATH") ?? process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`);
+								if (expandedPath.includes("$") || ((inlineAssignedHere.has("HOME") || shellEnvOverrides.has("HOME")) && (/\$\{?HOME\}?/.test(rawPathVal) || /(^|:)~(?=\/|$|:)/.test(rawPathVal)))) shellPathUnresolved = true;
 								else for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
 							}
+							if (shellPathVals.length === 0 && shellEnvOverrides.has("PATH")) { const pv = shellEnvOverrides.get("PATH"); if (pv === null || pv === undefined || pv.includes("$")) shellPathUnresolved = true; else for (const dirEnt of pv.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } } }
 							if (shellPathUnresolved) { forgetStatLessSkim(); continue; }
 							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
@@ -813,8 +820,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
-							if (shellPathVals.length > 0 && shellResolved === null) { forgetStatLessSkim(); continue; }
-							if (allowlisted && resolvedOnPath !== null && !underWorkspace && !trustedSystemBin) scriptTok = resolvedOnPath;
+							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { forgetStatLessSkim(); continue; }
+							if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && !trustedSystemBin) scriptTok = resolvedOnPath;
+							else if (allowlisted && resolvedOnPath !== null && !underWorkspace) continue;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
 							else if (resolvedOnPath === null) { forgetStatLessSkim(); continue; }
 							else continue;
@@ -2957,7 +2965,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let prevClean = 0;
 			cleanMarkers.forEach((om, i) => {
 				rebuiltClean += mixed.slice(prevClean, om.index);
-				const claim = priorOmitted !== undefined && priorOmitted > 0 ? Math.max(Number(om[1]), priorOmitted) : Number(om[1]);
+				const claim = priorOmitted !== undefined && priorOmitted > 0 ? (genuineMarkerIndex < 0 ? priorOmitted : Math.max(Number(om[1]), priorOmitted)) : Number(om[1]);
 				rebuiltClean += i === keepPos ? `\n… omitted ${claim} chars …\n` : `\n… omitted ${om[1]} chars … \n`;
 				prevClean = om.index + om[0].length;
 			});
