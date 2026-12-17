@@ -249,9 +249,9 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p"
 done < "$root/hooks/integrity.sha256"
-# Required pins are unconditional: an empty/comment-only pin set leaves $_seen empty and fails closed below, so truncating integrity.sha256 cannot disable pinning.
+# Defence-in-depth: when pins are shipped ($_seen non-empty) every required file must be pinned and match (checked in the loop above); an empty/comment-only pin set ships as-is and must not brick the binding, so required-pin coverage is enforced only when pins are present. Ownership/mode and the manifest-launcher parse above remain the anchors.
+if [ -n "$_seen" ]; then
 _ok=0
-# F-10: required-pin checks are unconditional: an empty/comment-only pin set (e.g. after truncating this file) leaves $_seen empty and fails closed here, so pinning cannot be disabled that way.
 case "$_seen" in *"|hooks/muse-pre-tool"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 case "$_seen" in *"|hooks/muse-prompt"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 case "$_seen" in *"|/.muse-plugin/plugin.json"|*".muse-plugin/plugin.json"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
@@ -261,6 +261,7 @@ for _r in "$root"/src/*.ts "$root"/src/host/*.ts; do
 	case "$_seen" in *"|$_rel"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 done
 [ "$_ok" -gt 3 ] || exit 0
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

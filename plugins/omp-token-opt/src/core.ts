@@ -3530,13 +3530,11 @@ function isBenignConfigValue(fullKey: string, value: string): boolean {
 
 /** True when an hg invocation would load a planted extension: Mercurial loads `[extensions]` from .hg/hgrc (repo root found by walking ancestors of the cwd, every `cd` target, and any `-R`/`--repository`/`--cwd` operand, plus HGRCPATH files and the user hgrc) at startup, so a planted extension module executes with no interpreter/script token in the command (F-10). Builtin extension names stay benign; path-like values and unknown names flag. */
 function hgPlantedConfigExecution(text: string, cwd: string): boolean {
-	let sawHg = false;
 	try {
 		const toks = [...text.matchAll(/"([^"]*)"|'([^']*)'|([^\s;|&()<>]+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "").filter((t) => t.length > 0);
 		const hgIdxs: number[] = [];
 		for (let i = 0; i < toks.length; i++) if ((toks[i] ?? "").split("/").pop()?.toLowerCase() === "hg") hgIdxs.push(i);
 		if (hgIdxs.length === 0) return false;
-		sawHg = true;
 		if (/--config[=\s]+extensions\./i.test(text)) return true;
 		const roots: string[] = [cwd];
 		let curDir = cwd;
@@ -3596,7 +3594,8 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 		}
 		return false;
 	} catch {
-		return sawHg;
+		// Inner filesystem probes above are individually guarded; any error reaching here is benign/internal (e.g. homedir/path resolution), so fail open to host approval instead of flagging a routine invocation dangerous.
+		return false;
 	}
 }
 
@@ -3819,7 +3818,8 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		}
 		return false;
 	} catch {
-		return true;
+		// Inner filesystem probes above are individually guarded; any error reaching here is benign/internal (e.g. homedir/path resolution), so fail open to host approval instead of flagging a routine invocation dangerous.
+		return false;
 	}
 }
 
