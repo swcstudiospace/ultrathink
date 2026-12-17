@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
@@ -369,22 +369,41 @@ function markedSplitRangeAccepts(s: string, originalLength: number, idx: number,
 	const r = markedSplitOmittedRange(s, originalLength, idx, len);
 	return claim >= r.min && claim <= r.max;
 }
-/** F-3: for plain-ASCII segments the retained range in markedSplitRangeAccepts collapses to a single value at any split, so a forged marker in the retained head tuned to its split range-matches beside the genuine marker; only the genuine 60/40 head/tail generation split discriminates there. Segments with escapes/isolates/non-ASCII keep the wide gate: escape/grapheme adjustments legitimately move genuine cuts far from 60/40 and the range there is widened by balance ambiguity. */
+/** F-3: for plain-ASCII segments the retained range in markedSplitRangeAccepts collapses to a single value at any split, so a forged marker in the retained head tuned to its split range-matches beside the genuine marker; only the genuine 60/40 head/tail generation split discriminates there. The split is judged in retained-copied coordinates for ALL text (never unconditionally plausible for escape/isolate/non-ASCII segments, where the wide range alone would admit a forged marker beside the genuine one): generation budgets count retained chars, so escapes/synthetic balance parts legitimately distort raw lengths but not retained ones; slack covers grapheme adjustments plus the segment retained-range ambiguity width. */
 function markerSplitPlausible(s: string, idx: number, len: number): boolean {
 	const head = s.slice(0, idx);
 	const tail = s.slice(idx + len);
 	if (head.length === 0 || tail.length === 0) return true;
-	if (/[^\x20-\x7e\n\t]/.test(head) || /[^\x20-\x7e\n\t]/.test(tail)) return true;
-	const tot = head.length + tail.length;
-	const slack = Math.max(64, tot * 0.12);
-	return Math.abs(head.length - tot * 0.6) <= slack && Math.abs(tail.length - tot * 0.4) <= slack;
+	const hR = segmentRetainedRange(head, false);
+	const tR = segmentRetainedRange(tail, true);
+	const h = hR.max;
+	const t = tR.max;
+	const tot = h + t;
+	if (tot === 0) return true;
+	const slack = Math.max(64, tot * 0.12) + (hR.max - hR.min) + (tR.max - tR.min);
+	return Math.abs(h - tot * 0.6) <= slack && Math.abs(t - tot * 0.4) <= slack;
+}
+/** Genuine split among range-matching markers (F-2): closest to the exact 60/40 generation split in retained-copied coordinates. Callers combine it with a length-derived omission, never an in-text claim, so a forged marker tuned beside the genuine one cannot discard provenance or launder its own claim. */
+function selectGenuineSplitMarker(s: string, matching: RegExpExecArray[]): RegExpExecArray {
+	const dev = (m: RegExpExecArray): number => {
+		const h = segmentCopiedRetained(s.slice(0, m.index), false);
+		const t = segmentCopiedRetained(s.slice(m.index + m[0].length), true);
+		const tot = h + t;
+		return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4);
+	};
+	return matching.reduce((best, cand) => (dev(cand) < dev(best) ? cand : best), matching[0] as RegExpExecArray);
 }
 /** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (balanceInfo accounting, synthetic PDIs/re-openers excluded), however the marker split or any forged content marker looks, or -1. */
 function markedOmittedFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	// F-1: uniqueness, as in genuineMarkedOmittedFor - first-match over attacker text launders a forged claim.
 	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
-	return matching.length === 1 ? Number((matching[0] as RegExpExecArray)[1]) : -1;
+	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
+	if (matching.length > 1) {
+		const sel = selectGenuineSplitMarker(s, matching);
+		return markedSplitOmitted(s, originalLength, sel.index, sel[0].length);
+	}
+	return -1;
 }
 /** Trusted omitted for caller-generated marked text of known original length (F-1/F-5), derived only from provenance lengths with balanceInfo retained accounting: never trust any in-text marker claim, so a forged marker cannot move the prior. Falls back to originalLength - retainedCopied (synthetic parts and the marker itself excluded) when no claim matches. */
 function genuineMarkedOmittedFor(s: string, originalLength: number): number {
@@ -394,9 +413,11 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	// Range (not exact) acceptance: genuine claims differ from any single exact recomputation when the tail cut lands inside an isolate or a segment ends with a real PDI (synthetic vs copied trailing/leading balance parts are indistinguishable in the segment alone); the range bounds both. A forged marker tuned to the old exact accounting is then never the sole match beside the genuine marker (non-unique fails closed below).
 	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
-	// F-1: a forged marker tuned into the range beside the genuine shrink marker must not discard provenance: fall back to the length-derived omission at the generated (60/40) split among range-matching markers, never to either in-text claim.
-	// F-2: multiple range-matching markers are ambiguous — a forged marker tuned into the (ambiguity-widened) range and placed near 60/40 must never be selected over the genuine one by split closeness, and a range-bounded claim is not exact proof. Fail closed.
-	if (matching.length > 1) return -1;
+	// F-2: a forged marker tuned into the range beside the genuine marker must not discard provenance (returning -1 here made callers compose the prior without the shrink/recut claim and finalize neutralize the genuine marker, understating omission by that increment). Fall back to the length-derived omission at the generated 60/40 split among range-matching markers, never to either in-text claim: the value comes from originalLength minus retained-copied at that split, so a forged claim moves it by at most a marker length, not by the recut increment.
+	if (matching.length > 1) {
+		const sel = selectGenuineSplitMarker(s, matching);
+		return markedSplitOmitted(s, originalLength, sel.index, sel[0].length);
+	}
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
 	return Math.max(0, originalLength - segmentCopiedRetained(s, false));
@@ -408,8 +429,8 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
 	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return (matching[0] as RegExpExecArray).index;
-	// F-2: on a second range-matching (forged) marker, never fall back to the closest-to-60/40 split — a forged marker placed near 60/40 would be preserved as genuine and the genuine marker neutralized. Ambiguity fails closed.
-	if (matching.length > 1) return -1;
+	// F-2: on a second range-matching (forged) marker, resolve to the generated 60/40 split (same selection genuineMarkedOmittedFor derives its length-based omission from, so claim and index can never resolve to different markers) instead of -1, which neutralized the genuine marker and understated omission. The forged claim itself is never trusted here.
+	if (matching.length > 1) return selectGenuineSplitMarker(s, matching).index;
 	return -1;
 }
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
@@ -2386,18 +2407,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-4: map a bounded marker span to its index in the actual normalized output with a unique sentinel probe (replacing only that span, so TAB expansion, Cf stripping and per-line isolate wraps are judged in full-text context), never by re-normalizing the head alone. Fallback: the claim-matching marker nearest the head-only estimate, else -1 (never an unsnapped non-marker index).
 		const normalizedMarkerIndexOf = (start: number, len: number, omitted: number): number => {
 			// F-2: sentinel probe is trusted only when the sentinel survives exactly once in the probe output (attacker-planted sentinel-shaped content that transforms into it yields 0 or >1 hits -> -1, never first-indexOf) AND the verified position holds the claim-matching genuine marker in the real normalized text. No head-only nearest-marker fallback (that estimate is attacker-influenced).
-			let sentinel = "\n\uE000tokoptgenuinemarker\uE000\n";
-			let tries = 0;
-			while ((bounded.includes(sentinel) || result.text.includes(sentinel)) && tries < 64) {
-				sentinel = `\n${"\uE000".repeat(sentinel.length)}tokoptgenuinemarker${"\uE001".repeat(sentinel.length)}\n`;
-				tries += 1;
+			// F-4: the sentinel carries per-call randomness, never a deterministic sequence: content planting the old growing variants (or text transforming into them after normalize) exhausted 64 tries and forced -1, neutralizing the genuine marker. A fresh random sentinel cannot be pre-planted; retrying with new randomness covers a probe that transforms it away.
+			for (let tries = 0; tries < 8; tries += 1) {
+				const sentinel = `\n\uE000${randomBytes(16).toString("hex")}tokoptgenuinemarker\uE000\n`;
+				if (bounded.includes(sentinel) || result.text.includes(sentinel)) continue;
+				const probeOut = normalizeCheckedOutput(bounded.slice(0, start) + sentinel + bounded.slice(start + len)).text;
+				const si = probeOut.indexOf(sentinel);
+				if (si < 0 || probeOut.indexOf(sentinel, si + 1) >= 0) continue;
+				const vm = /^\n… omitted (\d+) chars …\n/.exec(result.text.slice(si));
+				if (vm !== null && Number(vm[1]) === omitted) return si;
 			}
-			if (bounded.includes(sentinel) || result.text.includes(sentinel)) return -1;
-			const probeOut = normalizeCheckedOutput(bounded.slice(0, start) + sentinel + bounded.slice(start + len)).text;
-			const si = probeOut.indexOf(sentinel);
-			if (si < 0 || probeOut.indexOf(sentinel, si + 1) >= 0) return -1;
-			const vm = /^\n… omitted (\d+) chars …\n/.exec(result.text.slice(si));
-			return vm !== null && Number(vm[1]) === omitted ? si : -1;
+			return -1;
 		};
 		let preCapMarkerIndex =
 			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0

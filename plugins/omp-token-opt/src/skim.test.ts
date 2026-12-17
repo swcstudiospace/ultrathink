@@ -99,15 +99,14 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less entry serves only pinned while unresolved, and stales once the path appears", () => {
+	test("a stat-less body is never archived, so a later-appearing file cannot be served the pre-mutation body (F-1)", () => {
 		clearSkimArchive();
 		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-"));
 		try {
 			const p = join(dir, "later.ts");
 			rememberSkim(p, "export const a = 1;\nbody\n");
-			expect(skimHashOf(p)).not.toBeNull();
+			expect(skimHashOf(p)).toBeNull();
 			expect(rawReadSkimSpan(p, 1, 1)).toBeNull();
-			expect(rawReadSkimSpan(p, 1, 1, skimHashOf(p) ?? "")).toBe("export const a = 1;");
 			writeFileSync(p, "export const changed = 2;\n");
 			expect(rawReadSkimSpan(p, 1, 1, skimHashOf(p) ?? "")).toBeNull();
 		} finally {
@@ -124,15 +123,15 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span serves only under the correct pin", () => {
+	test("a stat-less absolute path is never archived or served blind (F-1)", () => {
 		clearSkimArchive();
 		const abs = join(tmpdir(), "token-opt-virtual-only-9f3.ts");
 		rememberSkim(abs, "export const a = 1;\nbody\n");
-		expect(skimHashOf(abs)).not.toBeNull();
+		expect(skimHashOf(abs)).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1)).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, "35:other")).toBeNull();
-		expect(rawReadSkimSpan(abs, 1, 1, skimHashOf(abs) ?? "")).toBe("export const a = 1;");
-		expect(skimArchiveSize()).toBe(1);
+		expect(rawReadSkimSpan(abs, 1, 1, skimHashOf(abs) ?? "")).toBeNull();
+		expect(skimArchiveSize()).toBe(0);
 		// F-1: a relative unresolved path may belong to a different workspace than this process cwd, so it is never archived stat-less.
 		rememberSkim("virtual-only-rel.ts", "export const a = 1;\nbody\n");
 		expect(skimHashOf("virtual-only-rel.ts")).toBeNull();
@@ -256,13 +255,13 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span is archived and serves under its pin", () => {
+	test("a stat-less span is neither archived nor served (F-1)", () => {
 		clearSkimArchive();
 		const vp = join(tmpdir(), "token-opt-virtual-kept-9f3.ts");
 		rawRememberSkim(vp, "export const a = 1;\nbody\n");
 		expect(rawReadSkimSpan(vp, 1, 1)).toBeNull();
-		expect(rawReadSkimSpan(vp, 1, 1, skimHashOf(vp) ?? "")).toBe("export const a = 1;");
-		expect(skimArchiveSize()).toBe(1);
+		expect(rawReadSkimSpan(vp, 1, 1, skimHashOf(vp) ?? "")).toBeNull();
+		expect(skimArchiveSize()).toBe(0);
 		clearSkimArchive();
 	});
 

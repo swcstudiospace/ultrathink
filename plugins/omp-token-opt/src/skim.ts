@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { escapeSequenceEndAt } from "./normalize.ts";
 
@@ -140,10 +140,9 @@ export function rememberSkim(
 		const lastUnit = body.charCodeAt(body.length - 1);
 		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) body = body.slice(0, -1);
 	}
-	// Stat-less (virtual/resolver-blind) bodies are archived with a null stat; readSkimSpan serves them only under an exact expectedHash pin while the path stays unresolved.
+	// F-1: a body whose path does not stat to a real file from this process is never archived stat-less, absolute or relative: readSkimSpan could only serve it blind under its expectedHash pin while the path stayed unresolved, and eviction scans (input walk caps, script mention sets, erroring runs) cannot prove no mutating script rewrote the workspace file it may name. No on-disk pin, no archive.
 	const stat = skimStat(path);
-	// F-1: a relative path not found from this process cwd is ambiguous (the read may have resolved it against a different workspace), so never archive it stat-less to be served blind under its pin after that workspace file mutates.
-	if (stat === null && !isAbsolute(path)) return;
+	if (stat === null) return;
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
@@ -426,13 +425,8 @@ export function readSkimSpan(
 			}
 		}
 	} else {
-		// Stat-less entries (virtual/resolver-blind paths) serve only under an
-		// exact expectedHash pin (checked above) and only while the path stays
-		// unresolved: no pin means no proof this archive is the version asked
-		// for, and a path that has since appeared on disk stales the entry.
-		// Fail closed for this call without destroying the entry (F-5).
-		if (expectedHash === undefined) return null;
-		if (skimStat(key) !== null) return null;
+		// F-1: stat-less entries are never served blind under expectedHash alone: rememberSkim no longer archives them, and any legacy entry still in the map fails closed here (a hash pin proves which body was archived, not that the workspace file it names was not since mutated past every eviction scan's caps).
+		return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
