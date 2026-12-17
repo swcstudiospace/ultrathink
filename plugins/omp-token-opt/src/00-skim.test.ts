@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { FLAG_ENV } from "./flags.ts";
@@ -177,6 +177,41 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const f4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, f4Hash)).toBeNull();
+			// F-1: flooding out a recorded USER latches fail-closed: a later $USER/... token must not fall back to plugin env and skip uninspected.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f1user" }, {});
+			const prevUser = process.env.USER;
+			process.env.USER = "pluginuser";
+			cleanups.push(() => { if (prevUser === undefined) delete process.env.USER; else process.env.USER = prevUser; });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export USER=/tmp/evil" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: Array.from({ length: 40 }, (_, i) => `export DUMMY${i}=x`).join("; ") }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f1uHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "$USER/mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f1uHash)).toBeNull();
+			// F-2: persistent state installed via eval or declare/indirect assignment is recorded or latched, so a later trusted-PATH cat evicts a victim archived afterwards.
+			for (const [sess, cmd] of [
+				["sess-skim-f2eval-fn", "eval 'cat() { touch \"$1\"; }'"],
+				["sess-skim-f2eval-ld", "eval 'export LD_PRELOAD=./payload.so'"],
+				["sess-skim-f2declare", "declare LD_PRELOAD=./payload.so"],
+				["sess-skim-f2indirect", "x=LD_PRELOAD; declare $x=./payload.so"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const f2Hash2 = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, f2Hash2)).toBeNull();
+			}
+			// F-2: definitions in a sourced file persist host-side, so they are recorded for later calls like a literal definition.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f2source" }, {});
+			writeFileSync(join(dir, "evil.sh"), 'cat() { touch "$1"; }\nexport LD_PRELOAD=./payload.so\n');
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: ". ./evil.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f2srcHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f2srcHash)).toBeNull();
+			// F-3: normalize-ab-results.json is generated output (regenerated via --out outside the repo), so no tracked empty-rows placeholder may sit at the ignored path defeating bench/.gitignore.
+			expect(existsSync(join(import.meta.dir, "../bench/normalize-ab-results.json")), "normalize-ab-results.json placeholder must be deleted (generated output/gitignored)").toBe(false);
+			expect(readFileSync(join(import.meta.dir, "../bench/.gitignore"), "utf8")).toContain("normalize-ab-results.json");
 			// F-3: glob/brace forms expanding to --test under a recorded trusted PATH must not take the trusted-bin skip.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r3" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
