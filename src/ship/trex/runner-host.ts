@@ -463,8 +463,26 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const cand = join(dir, "git");
 			try {
 				const s = lstatSync(cand);
-				const ts = s.isSymbolicLink() ? lstatSync(realpathSync(cand)) : s;
-				if (ts.isFile() && (ts.mode & 0o111) !== 0) return cand;
+				const real = s.isSymbolicLink() ? realpathSync(cand) : cand;
+				const ts = s.isSymbolicLink() ? lstatSync(real) : s;
+				if (!ts.isFile() || (ts.mode & 0o111) === 0) continue;
+				// A symlink in a trusted dir must not launder trust into a
+				// same-uid-writable target (or its directory): a survivor
+				// could otherwise replace the real host git binary that
+				// hostGit() spawns through the leaf.
+				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
+				// Pin leaf+target stamps on first use; a later replacement
+				// of either fails closed instead of being spawned.
+				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
+				if (stamps === null) continue;
+				let pinnedOk = true;
+				for (const fp of stamps) {
+					const prior = commandPins.get(resolve(fp.path));
+					if (prior !== undefined && prior !== fp.stamp) { pinnedOk = false; break; }
+				}
+				if (!pinnedOk) continue;
+				for (const fp of stamps) commandPins.set(resolve(fp.path), fp.stamp);
+				return cand;
 			} catch {
 				continue;
 			}
@@ -816,6 +834,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const queuedScripts = new Set<string>();
 		const queueScript = (p: string): void => { const r = resolve(p); if (!queuedScripts.has(r)) { queuedScripts.add(r); scriptQueue.push(r); } };
 		const isScriptLike = (p: string): boolean => /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/i.test(p);
+		// Extensionless files Bun loads as JS must also be import-scanned;
+		// the resolved executable itself is exempt (binary, not a script).
+		const exeHolder: { exe: string | null } = { exe: null };
+		const queueable = (p: string): boolean =>
+			(isScriptLike(p) || !basename(p).includes(".")) &&
+			(exeHolder.exe === null || resolve(p) !== resolve(exeHolder.exe));
 		const addFile = (p: string): void => {
 			let st: ReturnType<typeof statSync>;
 			try { st = statSync(p); } catch { return; }
@@ -836,7 +860,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						count += 1;
 						if (count > 512) { overflow = true; break; }
 						files.add(full);
-						if (isScriptLike(full)) queueScript(full);
+						if (queueable(full)) queueScript(full);
 						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
 					}
 				}
@@ -844,11 +868,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			if (!st.isFile()) return;
 			files.add(resolve(p));
-			if (isScriptLike(p)) queueScript(resolve(p));
-			try {
-				const real = realpathSync(p);
-				if (real !== resolve(p)) files.add(real);
-			} catch { /* keep the leaf */ }
+			// Queue the real target: Bun/Node realpath the importer, so
+			// relative imports resolve from the real target's directory,
+			// and helpers beside the real target must be fingerprinted.
+			let real: string | null = null;
+			try { real = realpathSync(p); } catch { /* keep the leaf */ }
+			if (real !== null && real !== resolve(p)) files.add(real);
+			if (queueable(p)) queueScript(real ?? resolve(p));
 		};
 		const raw = cmd[0] as string;
 		let exe: string | null = null;
@@ -866,6 +892,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			if (!statSync(exe).isFile()) return null;
 		} catch { return null; }
+		exeHolder.exe = exe;
 		addFile(exe);
 		for (const arg of cmd.slice(1)) {
 			// F-1/F-3: dash-prefixed arguments are scanned too: the value
@@ -897,17 +924,36 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const processScripts = (): void => {
 			while (scriptQueue.length > 0 && !overflow) {
 				const script = scriptQueue.pop() as string;
+				// Resolve from the real importer directory (symlink leafs
+				// resolve relative imports beside the real target).
+				let scriptReal = script;
+				try { scriptReal = realpathSync(script); } catch { /* keep leaf spelling */ }
 				let text: string;
 				try {
-					if (statSync(script).size > 10 * 1024 * 1024) { overflow = true; break; }
-					text = readFileSync(script, "utf8");
+					if (statSync(scriptReal).size > 10 * 1024 * 1024) {
+						if (isScriptLike(scriptReal)) { overflow = true; break; }
+						continue;
+					}
+					text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
 				const specs = new Set<string>();
 				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g))
 					specs.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
-					const bases = spec.startsWith("/") ? [spec] : spec.startsWith(".") ? [resolve(dirname(script), spec)] : [resolve(dirname(script), "node_modules", spec), resolve(cwd, "node_modules", spec)];
+					// Bare specifiers walk every ancestor's node_modules
+					// (Node/Bun resolution), closest first, plus cwd's.
+					const bareBases: string[] = [];
+					if (!spec.startsWith("/") && !spec.startsWith(".")) {
+						for (let d = dirname(scriptReal);;) {
+							bareBases.push(resolve(d, "node_modules", spec));
+							const parent = dirname(d);
+							if (parent === d) break;
+							d = parent;
+						}
+						bareBases.push(resolve(cwd, "node_modules", spec));
+					}
+					const bases = spec.startsWith("/") ? [spec] : spec.startsWith(".") ? [resolve(dirname(scriptReal), spec)] : bareBases;
 					for (const base of bases) {
 						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
 						let found = false;
@@ -1442,6 +1488,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			outputFd?: number;
 			/** Pipe stdout buffer cap (pipe capture avoids /proc/<pid>/fd scratch forgery). */
 			maxBufferBytes?: number;
+			/** Return stdout as a raw Buffer (no utf8 lossy decode). */
+			rawStdout?: boolean;
 		} = {},
 	): SpawnSyncReturns<string> {
 		const refused = (message: string): SpawnSyncReturns<string> => ({
@@ -1711,13 +1759,20 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
 			if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
-			const spawned = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
-				encoding: "utf8",
-				env: preEnv,
-				timeout: hostGitTimeoutMs,
-				maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
-				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
-			});
+			const spawned = hostOptions.rawStdout
+				? (spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+						env: preEnv,
+						timeout: hostGitTimeoutMs,
+						maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
+						...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
+					}) as unknown as SpawnSyncReturns<string>)
+				: spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+						encoding: "utf8",
+						env: preEnv,
+						timeout: hostGitTimeoutMs,
+						maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
+						...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
+					});
 			restoreHostGitInputs();
 			return guardResult(spawned);
 		}
@@ -1806,13 +1861,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// stamp, hiding forged index entries from verifyPristine.
 			// Records are already held whole in memory below, so the
 			// pipe buffer adds no asymptotic cost; overflow fails closed.
-			const res = hostGit(args, cwd, { maxBufferBytes: 256 * 1024 * 1024 });
+			const res = hostGit(args, cwd, { maxBufferBytes: 256 * 1024 * 1024, rawStdout: true });
 			if (res.error || res.status !== 0) return null;
 			// F-8: a missing/unreadable before-stamp fails closed —
 			// never skip the guard (swap-and-restore would pass).
 			if (indexBefore === null || indexBefore !== indexStampFor(cwd)) return null;
 			const records: string[] = [];
-			const stdoutBuf = Buffer.from(typeof res.stdout === "string" ? res.stdout : "", "utf8");
+			const stdoutBuf = Buffer.isBuffer(res.stdout) ? res.stdout : Buffer.from(typeof res.stdout === "string" ? res.stdout : "", "utf8");
 			{
 				const dec = new TextDecoder("utf-8", { fatal: true });
 				const buf = Buffer.alloc(65536);
@@ -1836,6 +1891,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (pending.length > 0) records.push(pending);
 			}
 			return records;
+		} catch {
+			// Fatal UTF-8 decode failure (invalid bytes in records): fail closed.
+			return null;
 		} finally {
 			/* pipe capture: no scratch fd/dir to clean up */
 		}
@@ -3705,11 +3763,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// self-baselines tampering landing before the leaf is first
 		// checked. Pins are established once, at acquire (see acquire);
 		// an unpinned leaf must match the strict blob/converted form.
+		// Anchored mode: the anchored blob is the anchor, never a shared
+		// pin an earlier unanchored host may have recorded for this leaf.
+		if (expectedHeadSha !== undefined) return sourceLeafIntact(sourceRoot, entry, convertedDigest);
 		const pinned = pinnedSourceFor(sourceRoot);
 		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
 		return sourceLeafIntact(sourceRoot, entry, convertedDigest);
 	}
 	function sourceLinkMatchesPin(sourceRoot: string, entry: TreeEntry, target: string): boolean {
+		if (expectedHeadSha !== undefined) return sourceLinkIntact(sourceRoot, entry, target);
 		const pinned = pinnedSourceFor(sourceRoot);
 		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
 		return sourceLinkIntact(sourceRoot, entry, target);
@@ -4489,9 +4551,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						`runner worktree materialisation failed: source HEAD ${resolvedSha} does not match expected ${expectedHeadSha}; refusing to materialise`,
 					);
 				}
-				const priorPin = pinnedHeads.get(sourceRoot);
-				if (priorPin !== undefined && priorPin !== resolvedSha)
-					throw new SandboxError("transport", `runner worktree materialisation failed: source HEAD moved from pinned ${priorPin} to ${resolvedSha}; refusing to materialise a moved HEAD`);
+				// Anchored mode overrides process-global shared pins: the
+				// externally supplied expectedHeadSha is the trust anchor,
+				// so a legitimately advanced HEAD re-baselines the shared
+				// pin instead of being refused against a prior host's pin.
 				pinnedHeads.set(sourceRoot, resolvedSha);
 			} else {
 				const knownPin = pinnedHeads.get(sourceRoot);
@@ -4504,7 +4567,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (knownPin === undefined) pinnedHeads.set(sourceRoot, resolvedSha);
 			}
 			// F-2: pin dirty-source leaves at first acquire from this source.
-			if (!pinnedSourceLeaves.has(sourceRoot)) {
+			// Anchored mode always re-validates and overwrites the shared
+			// pin below, so a leaf pinned by an earlier unanchored host in
+			// this process cannot be trusted instead of the anchored blob.
+			if (expectedHeadSha !== undefined || !pinnedSourceLeaves.has(sourceRoot)) {
 				const pinEntries = listTree(sourceRoot, resolvedSha);
 				// F-2: fail closed if leaves cannot be pinned at
 				// acquire; never defer pinning into verifyPristine.
@@ -4732,6 +4798,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// the baseline or first-pinned as trusted. The pre-spawn
 			// gate below revalidates these stamps after that window.
 			let commandFingerprints: FileFingerprint[] | null = [];
+			// New pins stay pending until the pre-spawn tamper gate passes;
+			// a refused run must never baseline its captures as trusted.
+			const pendingCommandPins = new Map<string, string>();
 			if (options.spawn === undefined) {
 				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
 				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
@@ -4772,7 +4841,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 										? !sameUidWritableFile(fp.path) && !sameUidWritableDir(dirname(leafKey))
 										: !writableByNonOwner(fp.path) && !writableByNonOwner(dirname(leafKey)));
 							if (!trusted) { commandFingerprints = null; break; }
-							commandPins.set(leafKey, fp.stamp);
+							pendingCommandPins.set(leafKey, fp.stamp);
 						}
 					}
 				}
@@ -5198,6 +5267,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					"runner worktree is no longer pristine at the pinned commit; refusing to run in a tampered checkout",
 				);
 			}
+			// Tamper gate passed: commit this run's new command pins.
+			for (const [k, v] of pendingCommandPins) commandPins.set(k, v);
 			pinnedGit = pinnedGitFinal;
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
