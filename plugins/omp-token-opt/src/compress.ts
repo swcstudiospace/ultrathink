@@ -569,6 +569,11 @@ export function shrinkToolText(
 		let next = collapsed;
 		if (next.length > limit)
 			next = capInclusive ? headTailWithin(next, limit, text.length - collapsed.length) : headTail(next, limit, text.length - collapsed.length);
+		else if (next !== text) {
+			// F-1: pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained; without it callers deriving a prior from the original length overstate/understate against marker-less text. When the marker cannot fit a cap-inclusive budget, cut the collapsed text with the collapse omission as extraOmitted instead.
+			const marker = `\n… omitted ${text.length - collapsed.length} chars …\n`;
+			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, text.length - collapsed.length);
+		}
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
 		const saved = baseline - current;

@@ -34,6 +34,16 @@ describe("shrinkToolText", () => {
 		expect(out.text).toContain("×");
 	});
 
+	test("pure collapse under cap discloses dropped duplicates with a consistent marker (F-1)", () => {
+		const text = Array.from({ length: 300 }, () => "duplicate log line xyz").join("\n");
+		const out = shrinkToolText(text, 6000, true);
+		const m = out.text.match(/\n… omitted (\d+) chars …\n$/);
+		expect(m).not.toBeNull();
+		const head = out.text.slice(0, out.text.lastIndexOf("\n… omitted"));
+		expect(Number(m?.[1] ?? -1) + head.length).toBe(text.length);
+		expect(out.saved).toBeGreaterThan(0);
+	});
+
 	test("does not rewrite hashline source", () => {
 		const body = "const value = 1;\n".repeat(2000);
 		const text = `[src/index.ts#A1B2]\n${body}`;

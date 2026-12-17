@@ -416,8 +416,8 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 	const ci0 = closestMarkerIndex(s);
 	const target0 = gm ?? (ci0 >= 0 ? ms[ci0] : undefined) ?? ms[ms.length - 1];
 	// F-4: never suppress the known prior merely because some in-text claim >= prior: without provenance that claim may be forged, and with provenance (gm found) delta below already avoids double-counting a total prior.
-	// Stale provenance with no marker claiming the prior: never bump a forged closest marker; append the prior disclosure instead so it survives without governing a split.
-	if (genuineMarkerIndex >= 0 && !gm) return `${s}\n… omitted ${prior} chars …\n`;
+	// Stale provenance (index shifted by TAB/CRLF/isolate transforms): never append a second marker alongside the existing one(s) and never bump a forged closest marker. A sole marker in this text can only be the shifted genuine one, so fall through and bump it by provenance; with several markers the genuine one cannot be located, so return unchanged rather than forging a competing disclosure.
+	if (genuineMarkerIndex >= 0 && !gm && ms.length !== 1) return s;
 	const target = target0;
 	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
 	// F-4: without provenance a claim larger than the total prior cannot be the marker carrying that prior (forged or measured on a basis excluding it); append the prior disclosure rather than dropping it or editing the forged marker.
@@ -1159,14 +1159,9 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const ext = joinedSlice(texts, scanStart, extEnd);
 	const cutInExt = tailStart - scanStart;
 	if (resyncScan) {
+		// F-5: no LF within the backward budget means a sequence begun before the budget may span the cut, and the first introducer inside the window may be a decoy complete sequence inside that spanning payload (opaque in the full-text scan). Resyncing there would ship the payload suffix as plain text, so drop the tail as inconclusive.
 		ESCAPE_INTRO_RE.lastIndex = 0;
-		const first = ESCAPE_INTRO_RE.exec(ext);
-		if (!first || first.index >= cutInExt) {
-			// No introducer in the bounded region: a pre-budget introducer may span the cut, so drop the tail as inconclusive (F-5).
-			ESCAPE_INTRO_RE.lastIndex = 0;
-			return length;
-		}
-		scanFrom = first.index;
+		return length;
 	}
 	ESCAPE_INTRO_RE.lastIndex = scanFrom;
 	let m: RegExpExecArray | null;
@@ -1575,13 +1570,19 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 				: []
 			: matches.filter(plausible);
 	if (candidates.length === 0) {
-		// F-3: no plausible/genuine candidate (stale provenance or implausible markers) must still preserve a known prior: bump the fresh cut to prior + its own claim, verifying the result actually carries that total.
-		const cut = headTailWithin(text, cap);
+		// F-3: no plausible/genuine candidate (stale provenance or implausible markers) must still preserve a known prior, but never by closest-marker trust over the fresh cut (its retained slices may carry forged markers). Neutralize every marker-shaped line in the input first, so the only marker headTailWithin can emit is its own generated one; bump that marker by its known index (sole-marker provenance) and verify that specific marker, not any marker, carries the total.
+		const neutralized = text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+		const cut = headTailWithin(neutralized, cap);
 		if (priorOmitted !== undefined && priorOmitted > 0) {
-			const cm = /\n… omitted (\d+) chars …\n/.exec(cut);
+			const cms = [...cut.matchAll(/\n… omitted (\d+) chars …\n/g)];
+			const cm = cms.length === 1 ? (cms[0] as RegExpExecArray) : undefined;
 			const total = priorOmitted + (cm ? Number(cm[1]) : 0);
-			const bumped = bumpMarkerByPrior(cut, total, -1);
-			return [...bumped.matchAll(/\n… omitted (\d+) chars …\n/g)].some((m) => Number(m[1]) >= total) ? bumped : `${bumped}\n… omitted ${total} chars …\n`;
+			const bumped = bumpMarkerByPrior(cut, total, cm ? cm.index : -1);
+			if (cm) {
+				const bm = /\n… omitted (\d+) chars …\n/.exec(bumped.slice(cm.index));
+				return bm && Number(bm[1]) >= total ? bumped : `${bumped}\n… omitted ${total} chars …\n`;
+			}
+			return bumped;
 		}
 		return cut;
 	}
@@ -2037,12 +2038,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const ext = text.slice(scanStart, extEnd);
 				const cutInExt = tailStart - scanStart;
 				if (resyncScan) {
-					ESCAPE_INTRO_RE.lastIndex = 0;
-					const first = ESCAPE_INTRO_RE.exec(ext);
-					if (!first || first.index >= cutInExt) {
-						dropTail = true;
-						scanFrom = cutInExt;
-					} else scanFrom = first.index;
+					// F-5: as in escapeAdjustedTailStart, never resync at the first in-window introducer (it may be a decoy inside a pre-budget spanning payload); with no LF in budget the tail is inconclusive and dropped.
+					dropTail = true;
+					scanFrom = cutInExt;
 				}
 				ESCAPE_INTRO_RE.lastIndex = scanFrom;
 				let m: RegExpExecArray | null;
@@ -2254,19 +2252,28 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
 		// F-1: expected index (+0 non-CR / -1 CR-fold) can be marker.index+1 in the non-CR case; snap to the actual marker in the normalized text within 1 so provenance, line and neutralization all key on the real regex index.
+		// F-4: map a bounded marker span to its index in the actual normalized output with a unique sentinel probe (replacing only that span, so TAB expansion, Cf stripping and per-line isolate wraps are judged in full-text context), never by re-normalizing the head alone. Fallback: the claim-matching marker nearest the head-only estimate, else -1 (never an unsnapped non-marker index).
+		const normalizedMarkerIndexOf = (start: number, len: number, omitted: number): number => {
+			let sentinel = "\n\uE000tokoptgenuinemarker\uE000\n";
+			for (let g = 0; g < 8 && (bounded.includes(sentinel) || result.text.includes(sentinel)); g += 1)
+				sentinel = `\n\uE000tokoptgenuinemarker${g}\uE000\n`;
+			const probeOut = normalizeCheckedOutput(bounded.slice(0, start) + sentinel + bounded.slice(start + len)).text;
+			const si = probeOut.indexOf(sentinel);
+			if (si >= 0) return si;
+			const headSeg = bounded.slice(0, start);
+			const expected = normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? -1 : 0);
+			let best = -1;
+			let bestDist = Infinity;
+			for (const m of result.text.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+				if (Number(m[1]) !== omitted) continue;
+				const d = Math.abs(m.index - expected);
+				if (d < bestDist) { bestDist = d; best = m.index; }
+			}
+			return best;
+		};
 		const preCapMarkerIndex =
 			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0
-				? ((): number => {
-						const headSeg = bounded.slice(0, boundedInfo.markerIndex);
-						const expected = normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? -1 : 0);
-						let best = -1;
-						let bestDist = Infinity;
-						for (const m of result.text.matchAll(/\n… omitted (\d+) chars …\n/g)) {
-							const d = Math.abs(m.index - expected);
-							if (d <= 1 && d < bestDist) { bestDist = d; best = m.index; }
-						}
-						return best >= 0 ? best : expected;
-					})()
+				? normalizedMarkerIndexOf(boundedInfo.markerIndex, `\n… omitted ${boundedInfo.omitted} chars …\n`.length, boundedInfo.omitted)
 				: -1;
 		const preCapMarkerLine =
 			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0 && preCapMarkerIndex >= 0
@@ -2284,8 +2291,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (boundedMarkers.length >= 1) {
 						const bci = closestMarkerIndex(bounded);
 						const bm = (bci >= 0 ? boundedMarkers[bci] : boundedMarkers[0]) as RegExpExecArray;
-						const headSegN = bounded.slice(0, bm.index);
-						keepIdx = normalizeCheckedOutput(headSegN).text.length + (headSegN.endsWith("\r") ? -1 : 0);
+						keepIdx = normalizedMarkerIndexOf(bm.index, bm[0].length, Number(bm[1]));
 					}
 				}
 				if (outMarkers.length > 0) {
@@ -3084,7 +3090,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const errGenuineIdx = shrunkErr && shrunkErr.saved > 0 ? errRecut ? genuineMarkerIndexFor(outErr, checked.text.length + checked.priorOmitted) : genuineMarkerIndexFor(outErr, checked.text.length) : checked.preCapMarkerIndex;
 						// F-4/F-6: shrink's marker claim is measured against checked.text and excludes checked.priorOmitted; pass the total (prior + shrink claim) with shrink's genuine index so finalize's bump/recut cannot drop the prior or fall back to a forged closest marker. Recut output already includes the prior in its claim.
 						const errShrinkClaim = shrunkErr && shrunkErr.saved > 0 && !errRecut ? genuineMarkedOmittedFor(outErr, checked.text.length) : -1;
-						const errTotalPrior = errRecut && shrunkErr && shrunkErr.saved > 0 ? Math.max(checked.priorOmitted, genuineMarkedOmittedFor(outErr, checked.text.length + checked.priorOmitted)) : checked.priorOmitted + (errShrinkClaim > 0 ? errShrinkClaim : 0);
+						// F-6: compose additively like the main/rtk/skim paths when the recut claim undershoots the known prior (segmentCopiedRetained over-subtraction must not drop the prior to the smaller recut-derived value); a claim at/above the prior already includes it on this basis, so it stands as the total.
+						const errRecutClaim = errRecut && shrunkErr && shrunkErr.saved > 0 ? genuineMarkedOmittedFor(outErr, checked.text.length + checked.priorOmitted) : -1;
+						const errTotalPrior = errRecut && shrunkErr && shrunkErr.saved > 0 ? (errRecutClaim >= checked.priorOmitted ? errRecutClaim : checked.priorOmitted + Math.max(0, errRecutClaim)) : checked.priorOmitted + (errShrinkClaim > 0 ? errShrinkClaim : 0);
 						const emitted = finalizeChecked(outErr, cap, errTotalPrior, errGenuineIdx >= 0 ? errGenuineIdx : shrunkErr && shrunkErr.saved > 0 ? -1 : checked.preCapMarkerIndex);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(
@@ -3499,7 +3507,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const retryGenuineIdx = shrunk.saved > 0 ? retryRecut ? genuineMarkerIndexFor(out, normalized.length + checkedNorm.priorOmitted) : genuineMarkerIndexFor(out, normalized.length) : checkedNorm.preCapMarkerIndex;
 					// F-4/F-6: as on the error path, thread total prior (checkedNorm.prior + shrink claim, disjoint bases) with shrink's genuine index into final closure.
 					const retryShrinkClaim = shrunk.saved > 0 && !retryRecut ? genuineMarkedOmittedFor(out, normalized.length) : -1;
-					const retryTotalPrior = retryRecut && shrunk.saved > 0 ? Math.max(checkedNorm.priorOmitted, genuineMarkedOmittedFor(out, normalized.length + checkedNorm.priorOmitted)) : checkedNorm.priorOmitted + (retryShrinkClaim > 0 ? retryShrinkClaim : 0);
+					// F-6: additive composition when the recut claim undershoots the known prior, as on the error path (see errTotalPrior).
+					const retryRecutClaim = retryRecut && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length + checkedNorm.priorOmitted) : -1;
+					const retryTotalPrior = retryRecut && shrunk.saved > 0 ? (retryRecutClaim >= checkedNorm.priorOmitted ? retryRecutClaim : checkedNorm.priorOmitted + Math.max(0, retryRecutClaim)) : checkedNorm.priorOmitted + (retryShrinkClaim > 0 ? retryShrinkClaim : 0);
 					const emitted = finalizeChecked(out, cap, retryTotalPrior, retryGenuineIdx >= 0 ? retryGenuineIdx : shrunk.saved > 0 ? -1 : checkedNorm.preCapMarkerIndex);
 					try {
 						// F-8: never book a normalize saving against the spliced
