@@ -623,19 +623,42 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
 	if (toolName === "bash" && (skimArchiveSize() > 0 || phase === "pre")) {
 		// F-2: inline interpreter code (python -c, node -e, heredocs) builds targets dynamically with no script file to inspect, and a script may mutate then exit non-zero, so evict stat-less entries fail-closed regardless of isError.
+		// F-1: splice adjacent shell word parts (quotes/backslash removed) before testing interpreter/flag spellings, exactly as the host shell and the token loop below do, so py''thon3, 'python3', -''c and -c'code' are recognized.
+		const splicedToks = (raw: string): string[] => {
+			const out: string[] = [];
+			const re = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(raw)) !== null) {
+				const t0 = m[0];
+				let sp = "";
+				for (let ci = 0; ci < t0.length;) {
+					const ch = t0[ci] as string;
+					if (ch === "'" || ch === '"') {
+						const end = t0.indexOf(ch, ci + 1);
+						if (end < 0) { sp += t0.slice(ci + 1); break; }
+						const inner = t0.slice(ci + 1, end);
+						sp += ch === '"' ? inner.replace(/\\(["$`\\])/g, "$1") : inner;
+						ci = end + 1;
+					} else if (ch === "\\" && ci + 1 < t0.length) { sp += t0[ci + 1]; ci += 2; }
+					else { sp += ch; ci += 1; }
+				}
+				if (sp.length > 0) out.push(sp);
+			}
+			return out;
+		};
 		for (const s of strs) {
 			// F-6: scan per segment for an interpreter token followed (after any intervening flags/assignments, e.g. `python3 -u -c`, `node --input-type=module -e`, `bash -o pipefail -c`, `env python3 -c`) by -c/-e/--eval/stdin/heredoc, rather than requiring the flag immediately after the interpreter.
 			let inlineHit = /(?:<<-?\s*['"]?[A-Za-z_]|\beval\b)/.test(s);
 			if (!inlineHit) {
 				for (const seg of s.split(/[;&|\n]+/)) {
-					const toks = seg.split(/[\s"'`]+/).filter((t) => t.length > 0);
+					const toks = splicedToks(seg);
 					for (let i = 0; i < toks.length && !inlineHit; i += 1) {
 						const rawTok = (toks[i] as string).replace(/^[^A-Za-z0-9_./\\]+/, "").replace(/[)\]};:]+$/, "");
 						const b = rawTok.slice(Math.max(rawTok.lastIndexOf("/"), rawTok.lastIndexOf("\\")) + 1);
 						if (!/^(?:python(?:3)?|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh|fish|pwsh|powershell)(?:[-_.]?[0-9][0-9.]*)?(?:[-_.][A-Za-z0-9.-]*)?$/i.test(b) || /^(?:sh|bash|zsh|fish)(?:[-_.]?[0-9][0-9.]*)?(?:-|_|\.)[A-Za-z]/.test(b) && !/^(?:sh|bash|zsh|fish)(?:[-_.]?[0-9][0-9.]*)?$/.test(b) && !/^(?:sh|bash|zsh|fish)[0-9]/.test(b)) continue;
 						for (let j = i + 1; j < toks.length; j += 1) {
 							const t = toks[j] as string;
-							if (/^-\w*[cer]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
+							if (/^-\w*[cer]\b/.test(t) || /^-[A-Za-z]*[ce]/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
 							// F-1: flag arguments (python3 -W ignore -c, bash -o pipefail -c) are non-flag tokens whose predecessor is not a flag; never break on them — scan the whole window for a later -c/-e.
 						}
 					}
@@ -679,7 +702,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			perl: new Set(["-e", "-I", "-r", "-M", "-m"]), ruby: new Set(["-e", "-I", "-r", "-m", "-W"]),
 			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
 		};
-		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return _mm; // unrecorded $VAR (incl. HOME/PATH) stays unresolved/fail-closed, never expanded from plugin env })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
+		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return _mm; // unrecorded $VAR (incl. HOME/PATH) stays unresolved/fail-closed, never expanded from plugin env })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } }; // F-4: record every persistent assignment, not only HOME/PATH, so a prior-call $USER/$P/etc. is known here and expandShellPath fails closed instead of falling back to a divergent plugin-env value.
 outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later `export PATH=...` must not launder resolution of an earlier token in the same command. Assignments are recorded below only once token processing passes their segment terminator, plus a final flush for later calls (beginSession clears shellEnvOverrides per session at line ~2168).
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
@@ -824,7 +847,9 @@ outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later 
 							// F-2/F-3: logical segment after the token: join backslash-newline continuations (incl. backslash+blank+newline) and do not split on separators/newlines inside quotes or escaped, so a --pre/-exec/--output flag on a continued or quoted following line cannot evade the exclusions.
 							const segRestAfterTok = (() => { let out = ""; let inS = false; let inD = false; for (let ci = tokMatch.index + tok.length; ci < s.length; ci += 1) { const ch = s[ci] as string; if (inS) { if (ch === "'") inS = false; else out += ch; continue; } if (ch === "\\" && !inD) { let cj = ci + 1; while (cj < s.length && (s[cj] === " " || s[cj] === "\t")) cj += 1; if (s[cj] === "\n" || (s[cj] === "\r" && s[cj + 1] === "\n")) { out += " "; ci = cj + (s[cj] === "\r" ? 1 : 0); continue; } if (ci + 1 < s.length) { out += s[ci + 1]; ci += 1; } continue; } if (inD) { if (ch === '"') inD = false; else if (ch === "\\" && ci + 1 < s.length && '"$`\\\n'.includes(s[ci + 1] as string)) { if (s[ci + 1] !== "\n") out += s[ci + 1]; ci += 1; } else out += ch; continue; } if (ch === "'") { inS = true; continue; } if (ch === '"') { inD = true; continue; } if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") break; out += ch; } return out; })(); // splice adjacent shell word parts (quotes/backslash-escapes removed) so --pr''e, --pr\e, -ex''ec, --out''put match the exclusions below as the shell passes them
 							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(segRestAfterTok));
-							if (scriptTok === "tree" && /(?:^|[\s"'`(=])(?:--output(?:\s|=|$|["'])|-[A-Za-z]*o(?![A-Za-z]))/.test(segRestAfterTok)) allowlisted = false;
+							if (scriptTok === "tree" && /(?:^|[\s"'`(=])(?:--output(?:\s|=|$|["'])|-[A-Za-z]*o)/.test(segRestAfterTok)) allowlisted = false;
+							// F-2: a $-word after rg/find/tree may expand (in the host shell) to --pre/--pager/-exec/--output (or a short -o value) even when no contiguous spelling appears here, so any $ disqualifies the allowlist and fails closed instead of the trusted-bin skip.
+							if ((scriptTok === "rg" || scriptTok === "find" || scriptTok === "tree") && segRestAfterTok.includes("$")) allowlisted = false;
 							// F-2/F-5: `rg --pre <script>` runs a preprocessor and `--pager <cmd>` runs a pager command; neither is in command position, so exclude both (quoted or =-joined forms included) from the allowlist so they fail closed instead of skipping inspection/digest/post-run eviction.
 							if (scriptTok === "rg" && /(?:^|[\s"'`(=])(?:--pre|--pager)(?:\s|=|$|["'])/.test(segRestAfterTok)) allowlisted = false;
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
@@ -863,7 +888,7 @@ outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later 
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
-				if (!existsSync(canonTok)) { preRunScriptDigests.delete(canonTok); continue; }
+				if (!existsSync(canonTok)) { const hadPreRunDigest = preRunScriptDigests.has(canonTok); preRunScriptDigests.delete(canonTok); if (hadPreRunDigest && phase !== "pre") { forgetSkim(canonTok); forgetStatLessSkim(); markUntrustedScript(canonTok); } continue; } // F-3: a script recorded pre-run that deleted itself during the run is a self-rewriter (like a digest mismatch), never silently dropped.
 				// F-3: do NOT wipe every stat-less entry here: a script evicts only the paths its mention sets name (below, plus overflow fail-closed inside forgetSkimByMentionSets); stat-less entries for unmentioned paths survive under their expectedHash pin.
 				if (scriptTok.length > 1024) { preRunScriptDigests.delete(canonTok); forgetSkim(canonTok); forgetStatLessSkim(); continue; }
 				try {
