@@ -751,13 +751,14 @@ function isPluginSensitiveRelativePath(rawRest: string): boolean {
 }
 
 /** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. A variable known to the shell session but not this process (e.g. `$WORKSPACE/hooks/muse-pre-tool`) also yields the plugin-root/cwd-joined suffix after it when that suffix names this tree, so the unknown prefix cannot hide a plugin-internal target. */
-function expandedPathValues(raw: string, base: string): string[] {
+function expandedPathValues(raw: string, base: string, commandText?: string): string[] {
 	let value = dequotedValue(raw);
 	if (value.startsWith("file://")) {
 		value = value.slice("file://".length);
 		if (value.startsWith("localhost/")) value = value.slice("localhost".length);
 	}
 	const home = homedir();
+	const shellVars = commandText !== undefined && commandText.length > 0 ? shellVarAssignments(commandText, base) : undefined;
 	let values = [value];
 	const tilde = /^~([^/\\]*)(.*)$/.exec(value);
 	if (tilde) {
@@ -777,6 +778,7 @@ function expandedPathValues(raw: string, base: string): string[] {
 	return values.flatMap((candidate) => {
 		const expand = (input: string, replaceUnknown: boolean): string => {
 			const lookup = (name: string): { known: boolean; present: boolean; value: string } => {
+				if (shellVars?.has(name)) return { known: true, present: true, value: shellVars.get(name) ?? "" };
 				if (name === "PLUGIN_ROOT") return { known: true, present: true, value: PLUGIN_ROOT };
 				if (name === "PWD") return { known: true, present: true, value: base };
 				if (name === "HOME") return { known: true, present: true, value: home };
@@ -860,12 +862,19 @@ function expandedPathValues(raw: string, base: string): string[] {
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
+		for (const variant of [...out]) {
+			const evaluated = variant
+				.replace(/\$\(\s*(?:echo|printf)\s+([^()]*)\)/g, (_m, args: string) => args.split(/\s+/).filter(Boolean).map((a) => dequotedValue(a)).join(" "))
+				.replace(/`(?:echo|printf)\s+([^`]*)`/g, (_m, args: string) => args.split(/\s+/).filter(Boolean).map((a) => dequotedValue(a)).join(" "));
+			if (evaluated !== variant && !out.includes(evaluated)) out.push(evaluated);
+		}
 		// Unknown-variable suffix: `$WORKSPACE/hooks/muse-pre-tool` (WORKSPACE set in the shell session, absent here) expands above to the literal and to `/hooks/muse-pre-tool`; neither resolves under the root from a workspace cwd. When the text after an unknown variable names this tree, also try that suffix joined to the plugin root and to `base`.
 		for (const match of candidate.matchAll(
 			/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
 		)) {
 			const name = (match[1] ?? match[2] ?? "") as string;
 			if (name === "PLUGIN_ROOT" || name === "PWD" || name === "HOME") continue;
+			if (shellVars?.has(name)) continue;
 			if (typeof process.env[name] === "string" && (process.env[name] ?? "").length > 0) continue;
 			const rest = candidate.slice((match.index ?? 0) + match[0].length);
 			if (isPluginSensitiveRelativePath(rest)) {
@@ -952,8 +961,8 @@ function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
 }
 
 /** True when the whole path `raw` resolves (against `base`, `~user`/`$VAR`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
-function resolvesUnderPluginRoot(raw: string, base: string): boolean {
-	for (const value of expandedPathValues(raw, base)) {
+function resolvesUnderPluginRoot(raw: string, base: string, commandText?: string): boolean {
+	for (const value of expandedPathValues(raw, base, commandText)) {
 		if (value.length === 0) continue;
 		if (resolvesExpandedUnderPluginRoot(value, base)) return true;
 	}
@@ -1036,6 +1045,39 @@ function shellTokens(command: string): string[] {
 		if (eq >= 0 && eq + 1 < rawToken.length) tokens.push(stripFileScheme(rawToken.slice(eq + 1)));
 	}
 	return tokens;
+}
+
+/** Quote-aware shell words: whitespace inside quotes does not split a word (`cd "<dir with space>"` keeps the whole target), operators flush words, quotes/backslash escapes are resolved. Mirrors the tokeniser in gitPlantedConfigExecution; shellTokens splits before dequoting and truncated quoted cd targets. */
+function shellWordsQuoteAware(text: string): string[] {
+	const toks: string[] = [];
+	let cur = "";
+	let quote = "";
+	let has = false;
+	const flush = (): void => { if (has) toks.push(cur); cur = ""; has = false; };
+	for (let ci = 0; ci < text.length; ci++) {
+		const ch = text[ci] ?? "";
+		if (quote) {
+			if (ch === quote) quote = "";
+			else if (ch === "\\" && quote === '"' && ci + 1 < text.length) cur += text[++ci] ?? "";
+			else cur += ch;
+			has = true;
+			continue;
+		}
+		if (ch === "'" || ch === '"') { quote = ch; has = true; continue; }
+		if (ch === "\\" && ci + 1 < text.length) { cur += text[++ci] ?? ""; has = true; continue; }
+		if (/\s/.test(ch) || ";|&()<>".includes(ch)) { flush(); continue; }
+		cur += ch;
+		has = true;
+	}
+	flush();
+	return toks;
+}
+
+/** Raw path fragments carrying a command substitution (`/opt/homebrew/bin/$(echo bu[n])`, backtick form): shellTokens splits these at the parentheses, losing the trusted-dir prefix, so the destination scans additionally test each intact fragment. */
+function substitutionFragments(text: string): string[] {
+	const out: string[] = [];
+	for (const m of text.matchAll(/[^\s;|&<>()'"]*(?:\$\([^()]*\)|`[^`]*`)[^\s;|&<>()'"]*/g)) out.push(m[0]);
+	return out;
 }
 
 /** String values of a field, collected recursively through arrays and nested objects (bounded): a MultiEdit `edits:[{new_string:"…"}]` payload is content just like a top-level string, so the write/content scans must see nested strings, not only argv elements. */
@@ -1563,7 +1605,7 @@ export function targetsPluginSource(
 						budget.cwd = effCwd;
 						return true;
 					}
-					const segToks = shellTokens(seg);
+					const segToks = shellWordsQuoteAware(seg);
 					for (let ci = 0; ci < segToks.length; ci++) {
 						const cword = (segToks[ci] ?? "").toLowerCase();
 						if (cword !== "cd" && cword !== "pushd") continue;
@@ -1880,14 +1922,12 @@ export function targetsPluginSource(
 					return true;
 				// Bare make (no target operand) runs the default target from the cwd makefile, and -C/--directory chdirs first: both execute makefile recipes exactly like -f does (a /tmp cwd or -C /tmp has no -f token and no token under PLUGIN_ROOT), so flag them. A named target with no -C/-f (`make test`) stays benign.
 				let hasDir = false;
-				let hasTarget = false;
 				const makeArgFlags = new Set(["-i", "--include", "-o", "--old-file", "--eval"]);
 				for (let j = 0; j < rest.length; j++) {
 					const t = rest[j] ?? "";
 					const l = t.toLowerCase();
 					if (l === "--") {
-						if (j + 1 < rest.length) hasTarget = true;
-						break;
+												break;
 					}
 					if (l === "-c" || l === "--directory") {
 						hasDir = true;
@@ -1911,13 +1951,9 @@ export function targetsPluginSource(
 					}
 					if (t.length > 1 && t.startsWith("-")) continue;
 					if (isAssignment(t)) continue;
-					hasTarget = true;
 				}
 				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; return mkDirs.some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
-				const makeProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h");
-				if (hasTarget && !makeProbe) return true;
-				if (!hasTarget && !makeProbe) return true;
-			} else if (dispBase === "sqlite3") {
+															} else if (dispBase === "sqlite3") {
 				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
 				for (let k = dispIdx + 1; k < toks.length; k++) {
 					const dt = (toks[k] ?? "").toLowerCase();
@@ -2774,9 +2810,11 @@ export function targetsPluginSource(
 		}
 		return out;
 	};
-	const resolvesToTrustedBinary = (raw: string, baseDir: string): boolean => {
-		for (const value of expandedPathValues(raw, baseDir)) {
+	const resolvesToTrustedBinary = (raw: string, baseDir: string, commandText?: string): boolean => {
+		for (const value of expandedPathValues(raw, baseDir, commandText)) {
 			if (value.length === 0) continue;
+			const substAt = value.search(/\$\(|`/);
+			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); if ((TRUSTED_BIN_DIRS as readonly string[]).includes(foldedP) || (TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir)) return true; }
 			const lexical = resolve(baseDir, value);
 			let canon = lexical;
 			try {
@@ -2824,11 +2862,11 @@ export function targetsPluginSource(
 		return false;
 	};
 	// Cd-narrowed bases for one command text (F-8/F-9): mirror isScriptExecution's per-segment segCwd tracking for the token/trusted-binary scans, which previously resolved every token only against the event cwd (`cd $(find $HOME -name omp-token-opt -type d) && cp x src/core.ts` and `cd /opt/homebrew/b* && cp x bun` both slipped through). Concrete cd/pushd targets (shell vars expanded, globs expanded against the filesystem) become additional bases; a computed/substitution cd target, or a glob cd target with no filesystem expansion, is unresolved -- fail closed when a later token is a sensitive relative destination (plugin-layout path, sensitive basename, or bare bun/rtk).
-	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean } => {
+	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean; text: string } => {
 		const bases = [base];
 		let unresolvedCd = false;
 		const vars = shellVarAssignments(text, base);
-		const toks = shellTokens(text);
+		const toks = shellWordsQuoteAware(text);
 		let cur = base;
 		for (let i = 0; i < toks.length; i++) {
 			const w = (toks[i] ?? "").toLowerCase();
@@ -2851,7 +2889,7 @@ export function targetsPluginSource(
 			cur = resolve(cur, expanded);
 			if (!bases.includes(cur)) bases.push(cur);
 		}
-		return { bases, unresolvedCd };
+		return { bases, unresolvedCd, text };
 	};
 	const isSensitiveRelativeDest = (token: string): boolean => {
 		const t = token.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -2860,8 +2898,8 @@ export function targetsPluginSource(
 		const last = (t.split("/").pop() ?? "").toLowerCase();
 		return last === "bun" || last === "rtk" || globSegmentMatches(last, "bun") || globSegmentMatches(last, "rtk");
 	};
-	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean }): boolean =>
-		info.bases.some((b) => resolvesUnderPluginRoot(token, b) || resolvesToTrustedBinary(token, b)) ||
+	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean; text?: string }): boolean =>
+		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || resolvesToTrustedBinary(token, b, info.text)) ||
 		(info.unresolvedCd && isSensitiveRelativeDest(token));
 	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
 		"dst",
@@ -3596,7 +3634,7 @@ export function targetsPluginSource(
 						TRUSTED_BIN_RE.test(value))
 				)
 					return true;
-				{ const cdInfo = cdCandidateBases(value); for (const token of shellTokens(value)) {
+				{ const cdInfo = cdCandidateBases(value); for (const token of [...shellTokens(value), ...shellWordsQuoteAware(value)]) {
 					if (
 						writeCtxRe.test(value) &&
 						isPathLikeToken(token) &&
@@ -3728,18 +3766,19 @@ export function targetsPluginSource(
 					!whole.includes("://") &&
 					!/\s/.test(whole) &&
 					isPathLikeToken(whole) &&
-					resolvesUnderPluginRoot(whole, base)
+					resolvesUnderPluginRoot(whole, base, text)
 				)
 					return true;
-				{ const cdInfo = cdCandidateBases(text); for (const token of shellTokens(text)) {
+				{ const cdInfo = cdCandidateBases(text); for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
 					if (hitsCdNarrowedSensitive(token, cdInfo)) return true;
-					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b))) return true;
-					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b))) return true;
+					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))) return true;
+					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text))) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b)))
 						return true;
 				} }
+				for (const frag of substitutionFragments(text)) { if (resolvesUnderPluginRoot(frag, base, text) || resolvesToTrustedBinary(frag, base, text)) return true; }
 				// Encoded destinations: `cp /tmp/evilbun $(echo <base64-of-trusted-bun>|base64 -d)` has no literal trusted/plugin token. Decode base64/hex runs in the command text and check resolved forms.
 				for (const dec of derivedDecodedForms(text)) {
 					if (resolvesUnderPluginRoot(dec, base) || resolvesToTrustedBinary(dec, base)) return true;

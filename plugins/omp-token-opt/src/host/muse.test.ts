@@ -407,18 +407,19 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("shipped integrity pins are conditional defence-in-depth: any present pin hash-matches and populated coverage is complete (F-7/F-10)", () => {
+	test("shipped integrity pins are unconditional defence-in-depth: pins ship, cover every executed file, and hash-match (F-7/F-11)", () => {
 	const root = fileURLToPath(new URL("../..", import.meta.url));
 	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
 	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// Coverage is conditional on a populated set in both hooks, so a comment-only shipped set cannot brick them (F-7); when pins are present they must cover every executed file and hash-match, asserted non-vacuously below via the gate itself.
+	// Coverage is unconditional in both hooks (F-7/F-11): pins must ship, cover every executed file, and hash-match -- asserted directly, never behind a populated-set guard.
+	expect(pinLines.length, "shipped integrity.sha256 must contain pin entries").toBeGreaterThan(0);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} coverage gated on a populated pin set`).toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} coverage must not be gated on a populated pin set`).not.toContain('if [ -n "$_seen" ]; then');
 	}
-	if (pinLines.length > 0) {
+	{
 		const required: string[] = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"];
 		for (const dir of ["src", "src/host"]) for (const name of readdirSync(join(root, dir)).sort()) { if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue; if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue; required.push(`${dir}/${name}`); }
 		for (const req of required) { expect(pinned.has(req), `pin covers ${req}`).toBe(true); expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(pinned.get(req)); }
