@@ -3358,7 +3358,8 @@ describe("session↔PR binding commands", () => {
 		);
 		expect(viaLink.output).toMatchObject({
 			ok: false,
-			reason: "state path is not in a sessions directory",
+			reason: expect.stringContaining("state path is not in a sessions directory"),
+			next: expect.stringContaining("symlinked component"),
 		});
 		// Symlinked sessions dir (target also named sessions).
 		const realSessions = join(dir, "real", "sessions");
