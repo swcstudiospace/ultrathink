@@ -11,6 +11,8 @@
  * summary next to it.
  */
 import {
+	evidenceToken,
+	FINDINGS_LEDGER_MARKER,
 	isOpenForScoring,
 	ledgerCommentBlock,
 	type DriverScore,
@@ -58,17 +60,22 @@ function outcomeLine(outcome: VerdictOutcome): string {
 function stripDispositionMarkerLines(text: string): string {
 	return text
 		.split("\n")
-		.filter((l) => !/^\s*muse-disposition:\s+F-\d+\s+(false-positive|waived|disputed)\b/.test(l))
+		.filter(
+			(l) =>
+				!/^\s*muse-disposition:\s+F-\d+\s+(false-positive|waived|disputed)\b/.test(l) &&
+				!l.includes(FINDINGS_LEDGER_MARKER) &&
+				!l.includes("<!--"),
+		)
 		.join("\n");
 }
 
 /** One outstanding finding's summary line in the ledger rendering: id, severity, kind, location, title. */
 function ledgerFindingLine(finding: Finding): string {
 	const where = finding.location?.path
-		? ` · \`${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
+		? ` · \`${evidenceToken(finding.location.path)}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
 		: "";
 	const disputed = finding.disposition.status === "disputed" ? " (disputed)" : "";
-	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${stripDispositionMarkerLines(finding.title)}${disputed}`;
+	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${evidenceToken(stripDispositionMarkerLines(finding.title))}${disputed}`;
 }
 
 /**
@@ -348,7 +355,7 @@ export function buildVerdictComment(input: {
 		lines.push("", "Outstanding findings:");
 		for (const finding of finalFindings.slice(0, 10)) {
 			const where = finding.path
-				? `\`${finding.path}${finding.line ? `:${finding.line}` : ""}\` - `
+				? `\`${evidenceToken(finding.path)}${finding.line ? `:${finding.line}` : ""}\` - `
 				: "";
 			const firstLine = stripDispositionMarkerLines(finding.body)
 				.replace(/\s+/g, " ")

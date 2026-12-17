@@ -719,7 +719,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(renamed.findings[0]?.disposition.status).toBe("open");
 		expect(renamed.findings[0]?.location?.path).toBe("src/b.ts");
 	});
-	test("F-1 relocation: confirmed deletion + exactly one same-basename added file retargets and stays open; ambiguous match stays open; no match supersedes", () => {
+	test("F-4 relocation: confirmed deletion with any added file stays open at original path (no basename retarget/supersede); ambiguous match stays open", () => {
 		const relocated = seeded({
 			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
 		});
@@ -735,7 +735,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(rel.closed).toEqual([]);
 		expect(relocated.findings[0]?.disposition.status).toBe("open");
-		expect(relocated.findings[0]?.location?.path).toBe("src/new/util.ts");
+		expect(relocated.findings[0]?.location?.path).toBe("src/old/util.ts");
 		const ambiguous = seeded({
 			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
 		});
@@ -763,8 +763,8 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			},
 			{ round: 2, headSha: HEAD_B },
 		);
-		expect(del.closed).toHaveLength(1);
-		expect(gone.findings[0]?.disposition.status).toBe("superseded");
+		expect(del.closed).toEqual([]);
+		expect(gone.findings[0]?.disposition.status).toBe("open");
 	});
 	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
 		// No PR-author self-waiver ban: on this single-operator estate the

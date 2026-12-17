@@ -671,10 +671,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Heads fetchable on a listing/diff miss: every head this PR's ledger
 	// was raised on (seeded before the first round, so startRound
 	// re-adjudication can fetch a prior run's head) plus the current head.
-	const priorHeads = new Set<string>([
-		...ledger.findings.map((f) => f.headSha).filter((s) => typeof s === "string" && s.length > 0),
-		head,
-	]);
+	const FULL_SHA = /^[0-9a-f]{40}$/i;
+	const canonicalSha = (s: string): string => (FULL_SHA.test(s) ? s.toLowerCase() : s);
+	// Seed only well-formed full SHAs (lowercased): a forged ledger's
+	// arbitrary head strings must never reach git/fetch as a revision.
+	const priorHeads = new Set<string>(
+		[
+			...ledger.findings
+				.map((f) => f.headSha)
+				.filter((s) => typeof s === "string" && FULL_SHA.test(s)),
+			head,
+		].map(canonicalSha),
+	);
 	// Confirmed deletions/renames from the PR file list (status +
 	// previous_filename), so §3.1 closes only on a confirmed deletion and
 	// renames retarget. Any failure yields empty sets: no §3.1 closures.
@@ -734,7 +742,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		return prDiffCache;
 	};
-	const FULL_SHA = /^[0-9a-f]{40}$/;
+	const treeCache = new Map<string, Set<string> | undefined>();
 	// Re-adjudication snapshot (DESIGN §3): built from the REVIEWED head commit
 	// (git ls-tree/git show <headSha>), never the ambient cwd HEAD/worktree -
 	// in hosted CI the local checkout is the base tree. Fail-open only on a
@@ -748,32 +756,38 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				return { changedFiles: getPrFiles() };
 			}
 		}
+		const sha = canonicalSha(headSha);
 		const listTree = (): Set<string> | undefined => {
-			if (!FULL_SHA.test(headSha)) return undefined;
+			if (!FULL_SHA.test(sha)) return undefined;
+			if (treeCache.has(sha)) return treeCache.get(sha);
+			let result: Set<string> | undefined;
 			try {
 				// -z: NUL-terminated, never C-quoted (non-ASCII/control names stay literal).
-				let listed = run(["git", "ls-tree", "-r", "--name-only", "-z", headSha], {
+				let listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
 					cwd: input.cwd,
 					timeoutMs,
 				});
-				if (listed.exitCode !== 0 && priorHeads.has(headSha)) {
-					run(["git", "fetch", "--no-tags", "origin", headSha], { cwd: input.cwd, timeoutMs });
-					listed = run(["git", "ls-tree", "-r", "--name-only", "-z", headSha], {
+				if (listed.exitCode !== 0 && priorHeads.has(sha)) {
+					run(["git", "fetch", "--no-tags", "origin", sha], { cwd: input.cwd, timeoutMs });
+					listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
 						cwd: input.cwd,
 						timeoutMs,
 					});
 				}
-				if (listed.exitCode !== 0) return undefined;
-				// -z output is NUL-terminated and never C-quoted: split on NUL
-				// only, never trim (filenames may carry significant spaces).
-				// Non-empty output without NUL is a malformed listing: fail
-				// open (undefined) rather than guess at newline parsing.
-				if (listed.stdout.length === 0) return new Set<string>();
-				if (!listed.stdout.includes("\0")) return undefined;
-				return new Set(listed.stdout.split("\0").filter((l) => l.length > 0));
+				if (listed.exitCode === 0) {
+					// -z output is NUL-terminated and never C-quoted: split on NUL
+					// only, never trim (filenames may carry significant spaces).
+					// Non-empty output without NUL is a malformed listing: fail
+					// open (undefined) rather than guess at newline parsing.
+					if (listed.stdout.length === 0) result = new Set<string>();
+					else if (listed.stdout.includes("\0"))
+						result = new Set(listed.stdout.split("\0").filter((l) => l.length > 0));
+				}
 			} catch {
-				return undefined;
+				result = undefined;
 			}
+			treeCache.set(sha, result);
+			return result;
 		};
 		const treeFiles = listTree();
 		const diffDetails = getPrDiffDetails();
@@ -786,17 +800,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			fileContent: (path: string) => {
 				const normalised = normaliseFindingPath(path);
 				if (
-					!FULL_SHA.test(headSha) ||
-					normalised.startsWith("/") ||
-					normalised.split("/").includes("..") ||
-					normalised.includes("\0")
+					!FULL_SHA.test(sha) ||
+					normalised.length === 0 ||
+					normalised.split("/")[0] === ".." ||
+					/[\0-\x1f\x7f]/.test(normalised)
 				)
 					return undefined;
 				try {
-					const spec = `${headSha}:${normalised}`;
+					const spec = `${sha}:${normalised}`;
 					let shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
-					if (shown.exitCode !== 0 && priorHeads.has(headSha)) {
-						run(["git", "fetch", "--no-tags", "origin", headSha], {
+					if (shown.exitCode !== 0 && priorHeads.has(sha)) {
+						run(["git", "fetch", "--no-tags", "origin", sha], {
 							cwd: input.cwd,
 							timeoutMs,
 						});
@@ -823,7 +837,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The evidence is necessary, not sufficient: a clear also needs the review to
 	// drop the finding on the new head. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
-	const changedSince = (raisedHead: string, reviewedHead: string): ChangedRanges | undefined => {
+	const changedSince = (rawRaisedHead: string, rawReviewedHead: string): ChangedRanges | undefined => {
+		const raisedHead = canonicalSha(rawRaisedHead);
+		const reviewedHead = canonicalSha(rawReviewedHead);
 		if (raisedHead === reviewedHead) return new Map();
 		// Failures are cached per pair only: a later reviewed head from the
 		// same raised head gets its own diff attempt, so one failed pair
@@ -906,7 +922,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
 		const reviewedHead = result.headSha ?? head;
-		priorHeads.add(reviewedHead);
+		if (FULL_SHA.test(reviewedHead)) priorHeads.add(reviewedHead.toLowerCase());
 		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
 		try {
 			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {

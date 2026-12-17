@@ -121,6 +121,13 @@ export interface Finding {
 	 * ablation can compare rounds with and without a pack on record.
 	 */
 	kbPackPresent?: boolean;
+	/**
+	 * Earlier location paths this finding was retargeted from (confirmed
+	 * rename, or a re-raise at a new path), kept so reconcile can still
+	 * match a re-raise at any of those paths instead of allocating a
+	 * duplicate id. Newest last; never contains the current location path.
+	 */
+	priorPaths?: string[];
 }
 
 /** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
@@ -340,6 +347,7 @@ export function reconcileRound(
 	},
 ): ReconcileResult {
 	const openByKey = new Map<string, Finding>();
+	const aliasByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status === "open" || finding.disposition.status === "disputed") {
 			openByKey.set(
@@ -350,16 +358,29 @@ export function reconcileRound(
 				}),
 				finding,
 			);
+			// A finding retargeted to a new path (re-adjudication rename, or
+			// an earlier re-raise at a moved path) must still match a later
+			// re-raise at any prior path, or the round allocates a duplicate
+			// id and leaves the retargeted copy open at the new path.
+			for (const priorPath of finding.priorPaths ?? []) {
+				const aliasKey = findingMatchKey({ path: priorPath, kind: finding.kind, body: finding.body });
+				if (!aliasByKey.has(aliasKey)) aliasByKey.set(aliasKey, finding);
+			}
 		}
 	}
 	const raised: Finding[] = [];
 	const seen = new Set<string>();
 	for (const raw of raws) {
 		const key = findingMatchKey(raw);
-		const existing = openByKey.get(key);
+		const existing = openByKey.get(key) ?? aliasByKey.get(key);
 		if (existing) {
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
 			existing.headSha = input.headSha;
+			const prevPath = existing.location?.path;
+			if (raw.path && prevPath && prevPath !== raw.path) {
+				existing.priorPaths ??= [];
+				if (!existing.priorPaths.includes(prevPath)) existing.priorPaths.push(prevPath);
+			}
 			if (raw.path) {
 				existing.location = {
 					path: raw.path,
@@ -530,15 +551,10 @@ export function readjudicateLedger(
 				]),
 			)
 		: undefined;
-	const addedByBasename = new Map<string, string[]>();
-	for (const added of snapshot.addedFiles ?? []) {
-		const normalised = normaliseFindingPath(added);
-		const base = normalised.split("/").pop()?.toLowerCase() ?? "";
-		if (!base) continue;
-		const list = addedByBasename.get(base) ?? [];
-		list.push(normalised);
-		addedByBasename.set(base, list);
-	}
+	// No basename retarget: a same-basename added file is name evidence
+	// only — an attacker can plant a benign decoy there while the defect
+	// moves to a differently-named path. Any added file therefore defers
+	// a deletion closure below instead of retargeting or superseding.
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
 		const rawPath = finding.location?.path;
@@ -553,23 +569,47 @@ export function readjudicateLedger(
 			// tree may have been renamed/moved rather than deleted.
 			const renameTarget = renamesByLower?.get(path.toLowerCase());
 			if (renameTarget) {
-				if (finding.location) finding.location = { ...finding.location, path: renameTarget };
+				// Confirmed rename (similarity-detected by the PR API): retarget,
+				// stay open, and record the move — prior path alias + evidence —
+				// so the audit trail survives and reconcile still matches a
+				// re-raise at either path. Stamping this head also stops this
+				// round's reconcile from addressing it on silence alone.
+				if (finding.location) {
+					if (finding.location.path !== renameTarget) {
+						finding.priorPaths ??= [];
+						if (!finding.priorPaths.includes(finding.location.path))
+							finding.priorPaths.push(finding.location.path);
+					}
+					finding.location = { ...finding.location, path: renameTarget };
+				}
+				finding.headSha = input.headSha;
+				finding.disposition = {
+					...finding.disposition,
+					headSha: input.headSha,
+					evidence: `readjudicated: path ${shownPath} retargeted to ${evidenceToken(renameTarget)} via confirmed rename in PR diff at ${headToken}`,
+				};
 				continue;
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
-			// F-1: a delete+add relocation surfaces as removed+added, not as
-			// a rename. Exactly one same-basename added file means the code
-			// moved: retarget and stay open. An ambiguous basename match
-			// also stays open (never close on a guess).
-			const baseName = path.split("/").pop()?.toLowerCase() ?? "";
-			const addedMatches = baseName ? (addedByBasename.get(baseName) ?? []) : [];
-			if (addedMatches.length === 1) {
-				const target = addedMatches[0] as string;
-				if (finding.location) finding.location = { ...finding.location, path: target };
+			if ((snapshot.addedFiles?.length ?? 0) > 0) {
+				// Added files are unverified relocation candidates (a benign
+				// same-basename decoy, or the defect at a new name): never
+				// retarget on name alone and never supersede while one
+				// exists. Stay open at the original path, stamp this head so
+				// reconcile cannot address it on this round's silence, and
+				// record why. A reviewer re-raising the defect at its real
+				// new path binds here via kind+body alias matching in a
+				// later round only if retargeted then; otherwise it raises
+				// a new finding there and this one stays scored-open.
+				finding.headSha = input.headSha;
+				finding.disposition = {
+					...finding.disposition,
+					headSha: input.headSha,
+					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${snapshot.addedFiles?.length} added file(s) are unverified relocation candidates; stays open at ${headToken}`,
+				};
 				continue;
 			}
-			if (addedMatches.length > 1) continue;
 			finding.disposition = {
 				status: "superseded",
 				round: input.round,
@@ -613,7 +653,13 @@ function linesOutsideFences(body: string): string[] {
 	const lines: string[] = [];
 	let fenceChar = "";
 	let fenceLen = 0;
+	let inHtmlComment = false;
+	let inBlockquote = false;
 	for (const line of body.split("\n")) {
+		if (inHtmlComment) {
+			if (line.includes("-->")) inHtmlComment = false;
+			continue;
+		}
 		const fence = /^(`{3,}|~{3,})/.exec(line.trimStart());
 		if (fenceChar) {
 			if (fence && fence[1]?.startsWith(fenceChar) && fence[1].length >= fenceLen) {
@@ -634,6 +680,28 @@ function linesOutsideFences(body: string): string[] {
 			fenceLen = run.length;
 			continue;
 		}
+		// HTML comments (single- or multi-line): quoted marker text inside
+		// is never a disposition. Fail closed on any line carrying one.
+		if (line.includes("<!--")) {
+			if (!line.includes("-->", line.indexOf("<!--") + 4)) inHtmlComment = true;
+			continue;
+		}
+		// Blockquotes, including lazy continuation lines with no `>`:
+		// a marker there is quoted text, not the commenter's disposition.
+		if (/^\s*>/.test(line)) {
+			inBlockquote = true;
+			continue;
+		}
+		if (inBlockquote) {
+			if (line.trim() === "") {
+				inBlockquote = false;
+				lines.push(line);
+			}
+			continue;
+		}
+		// Indented code blocks (4+ spaces / tab): `line.trim()` would
+		// otherwise match a quoted marker as a plain disposition line.
+		if (/^(\t| {4,})/.test(line)) continue;
 		lines.push(line);
 	}
 	return lines;
@@ -805,6 +873,7 @@ export function ledgerCommentBlock(ledger: FindingLedger): string {
 
 const LEDGER_BLOCK_PATTERN = new RegExp(
 	`<!--\\s*${FINDINGS_LEDGER_MARKER}:(\\S+)\\s+(\\S+)\\s*-->`,
+	"g",
 );
 
 /**
@@ -813,7 +882,11 @@ const LEDGER_BLOCK_PATTERN = new RegExp(
  * start a fresh ledger rather than trusting a corrupt record.
  */
 export function parseLedgerFromComment(body: string): FindingLedger | undefined {
-	const match = LEDGER_BLOCK_PATTERN.exec(body);
+	// The real ledger is appended last; attacker text earlier in the
+	// comment (a forged block in a rendered path/title) must never win.
+	// Trust only the final blob, never fall back to an earlier one.
+	const matches = [...body.matchAll(LEDGER_BLOCK_PATTERN)];
+	const match = matches[matches.length - 1];
 	if (!match) return undefined;
 	try {
 		const parsed: unknown = JSON.parse(Buffer.from(match[2] as string, "base64").toString("utf8"));
