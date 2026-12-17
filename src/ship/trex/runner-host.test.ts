@@ -879,3 +879,54 @@ describe("review round fixes (F1-F8)", () => {
 		}
 	});
 });
+
+describe("review round-4 fixes (F1/F4)", () => {
+	test("F1: per-run trusted HOME is fresh and wiped — a $HOME/.bunfig.toml plant does not persist into the next run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const plant = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs=require('fs'); const path=require('path'); fs.writeFileSync(path.join(process.env.HOME, '.bunfig.toml'), 'x'); console.log(process.env.HOME);",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(plant.exitCode).toBe(0);
+		expect(plant.stdout).toContain(".trex-home-");
+		const second = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"const fs=require('fs'); const path=require('path'); console.log(process.env.HOME); console.log(fs.existsSync(path.join(process.env.HOME, '.bunfig.toml')) ? 'present' : 'absent');",
+			],
+			{ timeoutMs: 10_000, now: 2 },
+		);
+		expect(second.exitCode).toBe(0);
+		expect(second.stdout).toContain("absent");
+		expect(second.stdout.trim().split("\n")[0]).not.toBe(plant.stdout.trim());
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("F4: a plant above tempRoot fails pristine and is cleaned by removal", async () => {
+		const { dirname } = await import("node:path");
+		const planted = join(dirname(tempRoot), "node_modules");
+		if (existsSync(planted)) return;
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		mkdirSync(join(planted, "evil"), { recursive: true });
+		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
+		try {
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle().catch(() => undefined);
+			expect(existsSync(planted)).toBe(false);
+		} finally {
+			rmSync(planted, { recursive: true, force: true });
+		}
+	});
+});

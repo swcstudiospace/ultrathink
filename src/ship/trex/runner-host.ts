@@ -272,9 +272,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// this HOME, never the driver HOME, so a planted ~/.gitconfig or
 	// ~/.bunfig.toml cannot govern or execute inside the verdict process.
 	mkdirSync(tempRoot, { recursive: true });
-	const trustedHome = mkdtempSync(join(tempRoot, ".trex-home-"));
-	chmodSync(trustedHome, 0o700);
-	mkdirSync(join(trustedHome, ".config"), { recursive: true, mode: 0o700 });
+	// F1: trusted homes are per-run (see makeTrustedHome/trustedRunEnv
+	// below): a fresh empty home per verdict spawn, wiped when the run
+	// settles, so a payload plant ($HOME/.bunfig.toml, ~/.gitconfig)
+	// cannot persist into the next trusted spawn on this host. This
+	// set tracks the live ones so plantedAncestor can check them too.
+	const liveTrustedHomes = new Set<string>();
 	const runId = sanitiseRunId(
 		options.runId ??
 			(env.GITHUB_RUN_ID
@@ -358,21 +361,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		return gitEnv;
 	}
 	/**
+	 * Fresh empty trusted HOME for one verdict spawn (F1): mkdtemp
+	 * (0700 by construction) under tempRoot plus an empty `.config`.
+	 * Never reused across runs; {@link disposeTrustedHome} wipes it
+	 * when the run settles, so plants cannot carry over.
+	 */
+	function makeTrustedHome(): string {
+		const home = mkdtempSync(join(tempRoot, ".trex-home-"));
+		chmodSync(home, 0o700);
+		mkdirSync(join(home, ".config"), { recursive: true, mode: 0o700 });
+		liveTrustedHomes.add(home);
+		return home;
+	}
+	function disposeTrustedHome(home: string): void {
+		liveTrustedHomes.delete(home);
+		rmSync(home, { recursive: true, force: true });
+	}
+	/**
 	 * Environment for trusted (pinned-code) spawns (F3): the child must
 	 * not inherit the driver environment. Every inherited `GIT_*`
-	 * variable is dropped, HOME/XDG point at the host's private empty
+	 * variable is dropped, HOME/XDG point at the per-run private empty
 	 * home, and git config is pinned to /dev/null exactly as for host
 	 * git, so HOME gitconfig and inherited GIT_CONFIG_* cannot plant
 	 * fsmonitor/hooks/filter execution inside the verdict process.
 	 */
-	function trustedRunEnv(): Record<string, string> {
+	function trustedRunEnv(home: string): Record<string, string> {
 		const runEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(env)) {
 			if (value === undefined || key.startsWith("GIT_")) continue;
 			runEnv[key] = value;
 		}
-		runEnv.HOME = trustedHome;
-		runEnv.XDG_CONFIG_HOME = join(trustedHome, ".config");
+		runEnv.HOME = home;
+		runEnv.XDG_CONFIG_HOME = join(home, ".config");
 		runEnv.GIT_CONFIG_NOSYSTEM = "1";
 		runEnv.GIT_CONFIG_SYSTEM = devNull;
 		runEnv.GIT_CONFIG_GLOBAL = devNull;
@@ -386,15 +406,61 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * key that would execute a planted command for pinned code running
 	 * git in the worktree (F3). Listing executes nothing.
 	 */
+	/**
+	 * Streams git config names to a private scratch file (F2/F3):
+	 * stdout is a file fd, never a buffered pipe, so neither a large
+	 * legitimate listing nor a planted oversized config dies with
+	 * ENOBUFS. Returns null on spawn failure or listing >10MiB
+	 * (callers quarantine+retry or fail closed). An empty listing
+	 * (status 0, or 1 with no output e.g. after quarantine removed
+	 * the only config) is a successful empty list, not a failure.
+	 * The scratch file is read back through the same still-open fd.
+	 */
+	function streamConfigNames(cwd: string): string[] | null {
+		const scratch = mkdtempSync(join(tempRoot, ".trex-cfg-"));
+		let fd: number | undefined;
+		try {
+			const out = join(scratch, "out");
+			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+			const res = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
+				env: sanitisedEnv(),
+				timeout: hostGitTimeoutMs,
+				maxBuffer: 1024 * 1024,
+				stdio: ["ignore", fd, "pipe"],
+			});
+			const size = fstatSync(fd).size;
+			if (size > 10 * 1024 * 1024) return null;
+			if (res.error || (res.status !== 0 && !(res.status === 1 && size === 0))) return null;
+			const names: string[] = [];
+			const dec = new StringDecoder("utf8");
+			const buf = Buffer.alloc(65536);
+			let pending = "";
+			let n = 0;
+			while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+				pending += dec.write(buf.subarray(0, n));
+				let idx = pending.indexOf("\0");
+				while (idx >= 0) {
+					const rec = pending.slice(0, idx);
+					pending = pending.slice(idx + 1);
+					if (rec.length > 0) names.push(rec);
+					idx = pending.indexOf("\0");
+				}
+			}
+			pending += dec.end();
+			if (pending.length > 0) names.push(pending);
+			return names;
+		} catch {
+			return null;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+			rmSync(scratch, { recursive: true, force: true });
+		}
+	}
 	function dangerousConfigPresent(cwd: string): boolean {
-		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
-			encoding: "utf8",
-			env: sanitisedEnv(),
-			timeout: hostGitTimeoutMs,
-			maxBuffer: 10 * 1024 * 1024,
-		});
-		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return true;
-		for (const entry of listed.stdout.split("\0")) {
+		let names = streamConfigNames(cwd);
+		if (names === null && quarantineConfig(cwd)) names = streamConfigNames(cwd);
+		if (names === null) return true;
+		for (const entry of names) {
 			const key = entry.trim().toLowerCase();
 			if (key.length === 0) continue;
 			if (
@@ -552,27 +618,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		return listDriverNamesAttempt(cwd, true);
 	}
 	function listDriverNamesAttempt(cwd: string, allowQuarantine: boolean): DriverNames | null {
-		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
-			encoding: "utf8",
-			env: sanitisedEnv(),
-			timeout: hostGitTimeoutMs,
-			maxBuffer: 10 * 1024 * 1024,
-		});
-		// Any listing failure is repairable the same way: quarantine
-		// the planted config and retry once. Without this a small
-		// equals/control-bearing driver name (status 0 but an unsafe
-		// name, below) or malformed config (non-zero status) returned
-		// null on every call and bricked every host git operation -
-		// acquire, removal prune, and HEAD re-verification alike -
-		// for the rest of the job with no recovery path.
-		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") {
+		// Streamed listing (F2): no buffered-pipe ENOBUFS. Any failure
+		// (spawn error, oversized listing) is repairable the same way:
+		// quarantine the planted config and retry once, so an
+		// equals-bearing driver name or oversized config recovers on
+		// the same acquire instead of bricking every host git
+		// operation for the rest of the job (F3). The retry's empty
+		// listing (config gone) is a successful empty driver set.
+		const names = streamConfigNames(cwd);
+		if (names === null) {
 			if (allowQuarantine && quarantineConfig(cwd)) return listDriverNamesAttempt(cwd, false);
 			return null;
 		}
 		const filters = new Set<string>();
 		const diffs = new Set<string>();
 		const merges = new Set<string>();
-		for (const entry of listed.stdout.split("\0")) {
+		for (const entry of names) {
 			if (entry.length === 0) continue;
 			// With `-z` each name is NUL-terminated and contains no
 			// newline; a newline (or any control character / `=`)
@@ -1046,72 +1107,63 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	): VerifiedObject | null {
 		const dest = join(scratchDir, `obj-${randomUUID()}`);
 		const raw = join(scratchDir, `raw-${randomUUID()}`);
-		const rawFd = openSync(raw, "wx", 0o600);
-		let res: SpawnSyncReturns<Buffer>;
+		// F6: ONE still-open fd end to end. rawFd stays open across
+		// cat-file, header parse, and the raw->dest copy (positional
+		// reads, no reopen by path), and dest is opened O_RDWR|EXCL so
+		// it is verified through that same fd and returned pinned —
+		// no close/reopen window where a same-uid survivor's
+		// rename-over could substitute bytes before hashing.
+		const rawFd = openSync(
+			raw,
+			fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL,
+			0o600,
+		);
+		let outFd: number | undefined;
 		try {
 			// --batch emits raw contents (pretty-printing via
 			// `cat-file <type>` would reformat trees/commits so their
 			// bytes could not be rehashed against the OID at all).
-			res = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
+			const res = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
 				env: sanitisedEnv(),
 				timeout: hostGitTimeoutMs,
 				input: `${oid}\n`,
 				stdio: ["pipe", rawFd, "pipe"],
 			});
-		} finally {
-			closeSync(rawFd);
-		}
-		if (res.error || res.status !== 0) return null;
-		try {
+			if (res.error || res.status !== 0) return null;
 			// Batch framing: "<oid> <type> <size>\n<content>\n".
 			const head = Buffer.alloc(512);
-			const headFd = openSync(raw, "r");
-			let headLen: number;
-			try {
-				headLen = readSync(headFd, head, 0, head.length, 0);
-			} finally {
-				closeSync(headFd);
-			}
+			const headLen = readSync(rawFd, head, 0, head.length, 0);
 			const nl = head.subarray(0, headLen).indexOf(0x0a);
 			if (nl < 0) return null;
 			const fields = head.subarray(0, nl).toString("utf8").split(" ");
 			if (fields.length !== 3 || fields[0] !== oid || fields[1] !== type) return null;
 			const size = Number(fields[2]);
-			if (!Number.isInteger(size) || size < 0 || statSync(raw).size < nl + 1 + size) return null;
-			const inFd = openSync(raw, "r");
-			const outFd = openSync(dest, "wx", 0o600);
-			try {
-				const buf = Buffer.alloc(65536);
-				let remaining = size;
-				let offset = nl + 1;
-				while (remaining > 0) {
-					const n = readSync(inFd, buf, 0, Math.min(buf.length, remaining), offset);
-					if (n <= 0) return null;
-					writeSync(outFd, buf.subarray(0, n));
-					offset += n;
-					remaining -= n;
-				}
-			} finally {
-				closeSync(inFd);
-				closeSync(outFd);
-			}
-		} catch {
-			return null;
-		}
-		// Pin by fd: verify through the still-open outFd (the copy loop
-		// closed it above; reopen O_NOFOLLOW and keep it open, transferring
-		// ownership to the caller) so a same-uid survivor rename-over the
-		// scratch path after verification cannot substitute bytes.
-		try {
-			const fd = openSync(dest, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-			const size = fstatSync(fd).size;
-			if (!verifyObjectFd(fd, type, oid, size)) {
-				closeSync(fd);
+			if (!Number.isInteger(size) || size < 0 || fstatSync(rawFd).size < nl + 1 + size)
 				return null;
+			outFd = openSync(
+				dest,
+				fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL,
+				0o600,
+			);
+			const buf = Buffer.alloc(65536);
+			let remaining = size;
+			let offset = nl + 1;
+			while (remaining > 0) {
+				const n = readSync(rawFd, buf, 0, Math.min(buf.length, remaining), offset);
+				if (n <= 0) return null;
+				writeSync(outFd, buf.subarray(0, n));
+				offset += n;
+				remaining -= n;
 			}
+			if (!verifyObjectFd(outFd, type, oid, size)) return null;
+			const fd = outFd;
+			outFd = undefined;
 			return { fd, size };
 		} catch {
 			return null;
+		} finally {
+			closeSync(rawFd);
+			if (outFd !== undefined) closeSync(outFd);
 		}
 	}
 	function fetchBlobToFile(cwd: string, oid: string, scratchDir: string): VerifiedObject | null {
@@ -1247,18 +1299,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		return false;
 	}
-	/** F5: cleanup confined to the owned tempRoot subtree, inclusive. */
-	function cleanPlantedAncestors(startDir: string, stopDir: string): void {
+	/**
+	 * F4: cleanup mirrors plantedAncestor's full walk — every
+	 * ancestor to the filesystem root, plus HOME and any live
+	 * per-run trusted homes. A plant above tempRoot or in HOME
+	 * therefore cannot permanently fail pristine for later handles.
+	 * Safe because a handle only existed after pristine passed with
+	 * no plant present, so any plant found now was made during it.
+	 * `stopDir` is retained for call-site compatibility and ignored.
+	 */
+	function cleanPlantedAncestors(startDir: string, _stopDir?: string): void {
 		let anc = realpathOrResolve(startDir);
-		const stop = realpathOrResolve(stopDir);
-		if (anc !== stop && !anc.startsWith(`${stop}/`)) return;
 		for (;;) {
 			for (const name of ANCESTOR_PLANTS)
 				rmSync(join(anc, name), { recursive: true, force: true });
-			if (anc === stop) return;
 			const parent = dirname(anc);
-			if (parent === anc) return;
+			if (parent === anc) break;
 			anc = parent;
+		}
+		for (const home of [homedir(), ...liveTrustedHomes]) {
+			const homeReal = realpathOrResolve(home);
+			for (const name of ANCESTOR_PLANTS)
+				rmSync(join(homeReal, name), { recursive: true, force: true });
 		}
 	}
 	/**
@@ -2120,6 +2182,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					closeSync(blob2.fd);
 				}
 			}
+			// F-5 final local recheck (F-2 ls-files above already stream
+			// via hostGitRecords to a file fd, never a buffered pipe, so
+			// a near-1M-entry tree cannot ENOBUFS): no git spawn or blob
+			// fetch after the long pass-2 loop — purely local re-walk,
+			// parent re-assertion via hashFile, and link-target compare
+			// against pass-1 verified values, so a parent swap or plant
+			// made during pass 2 is caught before pristine is reported.
+			leaves.clear();
+			dirs.clear();
+			dirModes.clear();
+			visited = 0;
+			if (!walk(dir, "")) return false;
+			if (leaves.size !== expectedLeaves.length) return false;
+			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d)))
+				return false;
+			for (const entry of expectedLeaves) {
+				const actual3 = leaves.get(entry.path);
+				if (!actual3) return false;
+				if (entry.mode === "120000") {
+					if (!actual3.symlink) return false;
+					const want = verifiedLinks.get(entry.path);
+					if (want === undefined || readlinkSync(join(dir, entry.path)) !== want) return false;
+					if (!symlinkTargetResolvesContained(dir, entry.path, want)) return false;
+				} else {
+					if (actual3.symlink) return false;
+					if (((actual3.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+					const wantHash = verified.get(entry.path);
+					if (wantHash === undefined || hashFile(dir, entry.path, entry.oid) !== wantHash)
+						return false;
+				}
+			}
+			if (plantedAncestor(dirname(resolve(dir)))) return false;
 			return true;
 		} catch {
 			return false;
@@ -2590,12 +2684,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 			record.expiryRearm.add(rearmExpiry);
 			armExpiry(record.expiresAt, startNow);
+			const trustedHome = makeTrustedHome();
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({
 						cmd: [...cmd],
 						cwd: record.workdir,
-						env: trustedRunEnv(),
+						env: trustedRunEnv(trustedHome),
 						timeoutMs: runOptions.timeoutMs,
 						signal: controller.signal,
 						...(maxBytes === undefined
@@ -2623,6 +2718,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			} finally {
 				record.expiryRearm.delete(rearmExpiry);
 				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+				disposeTrustedHome(trustedHome);
 			}
 			return {
 				// A run ended by kill has no exit code of its own, whatever
