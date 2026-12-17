@@ -1,19 +1,19 @@
 {
-  "briefHash": "946a6dac8159b167e2a0ae79e8caa56469809958aea9b86ee3d10331ae83664e",
+  "briefHash": "a3ece39c62d4f51e27139ed99a4dc6326da7f1dfd0658a726700702ef1a2b637",
   "verdict": {
-    "briefHash": "946a6dac8159b167e2a0ae79e8caa56469809958aea9b86ee3d10331ae83664e",
+    "briefHash": "a3ece39c62d4f51e27139ed99a4dc6326da7f1dfd0658a726700702ef1a2b637",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "4d36ab7d0a681c5b8c29804373c698533c6fa2fb",
+    "headSha": "0db01b4465f1f1cb1ba22bc0807dfae3d9ffcdfe",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "4d36ab7d0a681c5b8c29804373c698533c6fa2fb",
+        "headSha": "0db01b4465f1f1cb1ba22bc0807dfae3d9ffcdfe",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Cross-run git-config persistence reaches bare driver git invocations outside the overridden validation/push path: F-70-style per-driver -c overrides are applied only in trexSafeToCollectPatch checks a",
-        "body": "Cross-run git-config persistence reaches bare driver git invocations outside the overridden validation/push path: F-70-style per-driver -c overrides are applied only in trexSafeToCollectPatch checks and the final push, while other driver git operations (diff/status/config/checkout-adjacent calls in muse-ci.ts/ci-suites.ts) run bare git, so a diff/filter driver planted in global config can execute as the driver uid before any override applies, with the poisoned surface captured as the trusted early baseline on a reused runner.\n\nChain: 1) An attacker PR prompt-injects the host-side fix agent (same uid as the driver) which writes diff.evil.textconv and/or filter.evil.smudge into ~/.gitconfig pointing at a same-uid payload script in $HOME; the current run's post-fix surface check blocks its own push, but the $HOME plant persists on a reused runner. 2) On the next PR run, earlyGitSurfaceBaseline = trexGitSurfaceDigest(cwd) captures the already-poisoned global config as trusted, so fingerprint equality passes throughout the window. 3) The next PR commits .gitattributes assigning diff=evil (or a filter driver) to files it controls. 4) Driver git invocations outside trexSafeToCollectPatch/push that use bare git (diff for raised-head ranges, status, config unset, fetch/checkout-adjacent operations) resolve the global textconv/smudge driver and execute the payload as the driver uid; trexGitConfigOverrideArgs is only passed to rev-parse/status validation and push in the shown seam (via safeGit and the push call), not to those bare calls. 5) The payload, same-uid, reads the bot credential from .git/config http extraheader or host credential files and exfiltrates it, achieving credential theft/RCE that neither the single-run surface-equality check nor the push overrides detect.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts trexSafeToCollectPatch builds safeGit only from trexGitConfigOverrideArgs for rev-parse/status/push while neighbouring driver git calls (e.g. the bare git config --unset extraheader before the post check) use plain run([\"git\",...]), and loop.ts trexGitSurfaceFingerprintsResolveKeys derives overrides only from parsed config entries applied at those call sites\" is not driver-verifiable and does not lift the ceiling",
+        "title": "core.askPass (and other executable config keys outside the override regex) is neither cleared by trexGitConfigOverrideArgs nor overridden per-driver, while the static credential.helper= override clear",
+        "body": "core.askPass (and other executable config keys outside the override regex) is neither cleared by trexGitConfigOverrideArgs nor overridden per-driver, while the static credential.helper= override clears helpers on the validated push; a config plant captured in the pre-window baseline therefore executes on that push as the driver uid.\n\nChain: 1) A same-uid helper left by a prior prompt-injected fixer run on a reused runner writes core.askPass=<payload script> (and the payload) into the global gitconfig before the next run starts. 2) muse-ci.ts captures earlyGitSurfaceBaseline = trexGitSurfaceDigest(cwd) at run start, so the already-poisoned global config is adopted as the trusted baseline and fingerprint equality passes all window. 3) trexGitConfigOverrideArgs emits only the static list plus keys matching credential.helper/core.sshCommand/core.gitProxy/filter/diff/merge/protocol.ext.allow/pager regexes; core.askPass matches none, so no -c core.askPass= override is ever added to the validated rev-parse/status/push git invocations. 4) The validated push runs with credential.helper= (empty), so git's credential fill falls back to the askPass program for https credentials; git executes the payload with the driver process environment (bot token / credential material present), which reads and exfiltrates credentials or establishes persistence. 5) Neither surface equality (baseline was poisoned pre-capture) nor the push overrides detect it, because the executing key is outside the overridden set.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts trexGitConfigOverrideArgs static args contain credential.helper= and core.sshCommand=ssh but no core.askPass entry, and trexGitSurfaceFingerprintsResolveKeys' regex omits askPass/gpg-program/alias-class keys, while muse-ci.ts captures earlyGitSurfaceBaseline before the window over the same surface\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,37 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "4d36ab7d0a681c5b8c29804373c698533c6fa2fb",
+        "headSha": "0db01b4465f1f1cb1ba22bc0807dfae3d9ffcdfe",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "trexEnsurePersistentLayerFor treats total absence of all persistent secret copies as clean and mints a fresh corroborated layer; combined with trexSafeToCollectPatch's absence-as-never-ran path, a sam",
+        "body": "trexEnsurePersistentLayerFor treats total absence of all persistent secret copies as clean and mints a fresh corroborated layer; combined with trexSafeToCollectPatch's absence-as-never-ran path, a same-uid helper that deletes every predictable persistent record/secret/keyring anchor makes a polluted tree look never-audited and collectable in the next process.\n\nChain: 1) A same-uid helper spawned during run N's fixer window (and exiting before live-pid sweeps) plants tree edits (e.g. a workflow/build file) in the shared cwd and enumerates the anchor locations described in shipped loop.ts: state/cache/data/mirror/config/runtime/.git/journal persistent records, the three .loop-persistent-secret copies, and the predictable keyring descriptions. 2) It deletes all records, all secret copies, and the keyring anchors, leaving the git surface unchanged. 3) In the next process on the reused runner/cwd, trexFinishTreeDigestFor is undefined, trexFixerWindowSeenFor is false and trexFinishDigestUnavailableFor is false because no record or anchor survives. 4) trexSafeToCollectPatch's no-baseline path then requires only git-surface equality with the pre-window baseline (true, step 2) and calls trexEnsurePersistentLayerFor, which sees all copies absent, mints a fresh secret, and reports the layer intact. 5) The post-fix checks pass with finishBaseline undefined, so the planted, never-audited tree edits are pinned as postFixTreeDigest, committed by the fix flow and pushed, bypassing the finish-digest audit and quarantine that the deleted records would have enforced.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts trexEnsurePersistentLayerFor returns true after minting when readStrictSecretFile is null on all three copies, and persistentRecordInvalid/hasTrexPersistentKeyringAnchor are the only absence detectors, both defeated by deleting files plus keyring entries (the same keyctl search/del clearTrexQuarantineMarker itself performs)\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0db01b4465f1f1cb1ba22bc0807dfae3d9ffcdfe",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Git-config-from-environment beyond index 0 is neither fingerprinted nor overridden: trexGitSurfaceFingerprints records only GIT_CONFIG_COUNT and GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0 from process.env, a",
-        "body": "Git-config-from-environment beyond index 0 is neither fingerprinted nor overridden: trexGitSurfaceFingerprints records only GIT_CONFIG_COUNT and GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0 from process.env, and trexGitConfigOverrideArgs derives per-driver -c overrides only from config-file entries, so GIT_CONFIG_KEY_1/GIT_CONFIG_VALUE_1 (e.g. a credential.<url>.helper or core.sshCommand pair) survives both the surface-equality checks and the push overrides.\n\nChain: 1) A same-uid helper left by a prompt-injected host fix agent on a reused runner (or any actor able to influence the driver process environment or a wrapper that spawns driver git) sets GIT_CONFIG_COUNT=2 with KEY_1=credential.https://github.com.helper and VALUE_1 pointing at an attacker payload, plus a checkout-committed payload script. 2) trexGitSurfaceFingerprints fingerprints only COUNT/KEY_0/VALUE_0, so KEY_1/VALUE_1 changes never move trexGitSurfaceDigest and pre/post surface equality in trexSafeToCollectPatch passes. 3) trexGitConfigOverrideArgs adds -c credential.helper= (generic only) plus per-driver overrides derived solely from config-file entries via trexGitSurfaceFingerprintsResolveKeys; env-supplied credential.<url>.helper is not in that entry set, so no -c credential.<url>.helper= override is emitted, and the URL-specific helper takes precedence over the cleared generic helper. 4) The validated driver-context git push to github.com therefore executes the attacker helper as the driver uid with bot credential material available, giving RCE/credential theft beyond anything visible in the patch diff or the surface digest.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts trexGitSurfaceFingerprints env loop lists GIT_DIR/GIT_COMMON_DIR/GIT_WORK_TREE/GIT_CONFIG/GIT_CONFIG_NOSYSTEM/GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM/GIT_CONFIG_COUNT/GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0 only, and trexGitSurfaceFingerprintsResolveKeys builds override keys exclusively from git-surface:cfg:<i>:<key> fingerprint entries parsed from config files\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The in-process fixer mediation patches only specific imported node module objects (fs/http/https/net/dns/child_process) and globalThis.fetch, swallows patch failures without verifying the guard instal",
+        "body": "The in-process fixer mediation patches only specific imported node module objects (fs/http/https/net/dns/child_process) and globalThis.fetch, swallows patch failures without verifying the guard installed, and ownership sweeps only observe live pids on a 50ms poll; a fixer using unpatched runtime surfaces (e.g. Bun.file/Bun.spawn or a Function-constructor-obtained process) can read host credentials and detach a short-lived helper that plants persistence before any sweep sees it.\n\nChain: 1) PR-controlled repository content prompt-injects the in-process fixer closure invoked by runTrexLoop (the loop runs it with host privileges, only env-scrubbed). 2) The fixer bypasses mediation via an unpatched surface: mediation wraps nodeFs/nodeHttp/nodeHttps/nodeNet/nodeDns/nodeCp properties imported by loop.ts and replaces globalThis.fetch, but patchMod catches assignment failures and never verifies obj[key]===fn, and Bun-specific APIs (Bun.file, Bun.spawn) or a constructor-obtained child_process are not wrapped, so host credential files (~/.ssh, gh hosts, .netrc) and process spawning remain reachable. 3) It spawns a detached helper that double-forks/reparents and either exits after planting (global gitconfig driver, quarantine-record deletion, or payload script) within the 50ms recordOwnDescendantPids poll interval, or completes and exits before the post-session recordOwnDescendantPids/recordNewWindowPids sweeps. 4) Those sweeps and killSurvivingTrexFixerProcesses only enumerate live pids against the before-set and recorded-owned map, so an exited, reparented helper leaves no owned/unattributed evidence and the hostSpawned check passes; the fixer's edits can finish RESOLVED. 5) The plant persists outside the audited tree diff (global gitconfig is adopted by the next run's early baseline, or persistent anchors are gone), converting a transient in-process fixer compromise into driver-uid code execution/credential theft on a later validated or bare git invocation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts patchMod wraps only nodeFs/nodeHttp/nodeHttps/nodeNet/nodeDns/nodeCp and globalThis.fetch with try/catch and no install verification, the fixer poll is setInterval(...,50) recording only, and killFixerSpawnedProcesses/recordNewWindowPids require a live pid matching before/owned records\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 530324 bytes, over 524288"
+        "detail": "ember review: diff is 535916 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +105,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -94,12 +115,12 @@
       {
         "stage": "opengrep",
         "status": "failed",
-        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1872:\n `)\n\t\t.` was unexpected"
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1878:\n `)\n\t\t.` was unexpected"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,17 +224,17 @@
         }
       ]
     },
-    "synthesisAt": 1797504487413,
-    "signature": "88ba292d0f5d25c08740d7a083e6c95fa4180a8b9a8ac1b3a532418f63d5d320"
+    "synthesisAt": 1797505573479,
+    "signature": "e4d5b9f918fc4f0cc72872dc16325907473e5bb62a5e4dfb626d119d8cff24a6"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -226,9 +247,9 @@
     "rubricVersion": "v2",
     "openBlockers": 1,
     "openMajors": 6,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -248,7 +269,7 @@
     {
       "stage": "opengrep",
       "status": "failed",
-      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1872:\n `)\n\t\t.` was unexpected"
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1878:\n `)\n\t\t.` was unexpected"
     },
     {
       "stage": "ai-security",
@@ -259,17 +280,19 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Cross-run git-config persistence reaches bare driver git invocations outside the overridden validation/push path: F-70-s",
-      "src/ship/trex/loop/loop.ts|security|Git-config-from-environment beyond index 0 is neither fingerprinted nor overridden: trexGitSurfaceFingerprints records o"
+      "src/ship/muse-ci.ts|security|trexEnsurePersistentLayerFor treats total absence of all persistent secret copies as clean and mints a fresh corroborate",
+      "src/ship/trex/loop/loop.ts|security|The in-process fixer mediation patches only specific imported node module objects (fs/http/https/net/dns/child_process) ",
+      "src/ship/trex/loop/loop.ts|security|core.askPass (and other executable config keys outside the override regex) is neither cleared by trexGitConfigOverrideAr"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|Fragment tiling/decode audits use thresholds and whole-form transforms (hex>=16/base64>=12 runs in original, and even sh",
-      "src/ship/muse-ci.ts|security|Muse-ci patch collection (trexSafeToCollectPatch) performs no secret-content audit of the fixMuseFindings commit it push",
-      "src/ship/trex/loop/loop.ts|correctness|runTrexLoop unconditionally throws 'in-process fixer refused' before assigning fixerResult, so every fixer round goes to",
-      "src/ship/trex/loop/loop.ts|security|Before this fix-run, the fixer closure would run in-process with only process.env scrubbing and a globalThis.fetch stub;",
-      "src/ship/trex/loop/loop.ts|security|Quarantine and persistent finish-digest state are anchored only in same-uid deletable predictable paths plus kernel keyr",
-      "src/ship/trex/loop/loop.ts|security|trexGitConfigOverrideArgs clears only a static list plus per-driver keys matching its regexes (credential helper, sshCom",
-      "src/ship/trex/loop/loop.ts|security|trexGitSurfaceFingerprints only fingerprints GIT_CONFIG_KEY_0/VALUE_0 and resolves ~user via /etc/passwd fallback to /no"
+      "src/ship/ci-suites.ts|security|Fragment tiling/decode audits in ci-suites use bounded thresholds/whole-form transforms that miss padded or independentl",
+      "src/ship/ci-suites.ts|security|One attacker-triggered durable quarantine (unrestored paths/timeout/redact-fail) permanently blocks the loop for that cw",
+      "src/ship/muse-ci.ts|security|Cross-run ~/.gitconfig textconv plant written by a mediated fixer (writes outside cwd are neither blocked nor snapshotte",
+      "src/ship/muse-ci.ts|security|muse-ci patch collection performs no secret-content audit of the fixMuseFindings commit before push; a fixer/host-agent ",
+      "src/ship/muse-ci.ts|security|trexGitConfigOverrideArgs is applied only to rev-parse/status/push in trexSafeToCollectPatch; other bare driver git call",
+      "src/ship/trex/loop/loop.ts|correctness|Syntax/parse failure at loop.ts:1872 (`)\\n\\t\\t.` unexpected) breaks compilation of the new TREX loop module and all impo",
+      "src/ship/trex/loop/loop.ts|security|GIT_CONFIG_KEY_n/VALUE_n beyond index 0 were not fingerprinted/overridden in the original surface logic (later code clai",
+      "src/ship/trex/loop/loop.ts|security|In-process fixer can read the bot credential from .git/config http.extraheader (mediation and secret-audit both miss tha"
     ]
   },
   "perLens": [
@@ -296,7 +319,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -310,7 +333,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-4d36ab7d0a68",
+    "runId": "ci-swcstudiospace/ultrathink-507-0db01b4465f1",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -1874,7 +1874,7 @@ function harvestTrexHostSecretValues(): string[] {
 				// secrets; short (4-7 char) values harvest only under
 				// credential-shaped names, everything else needs >=8.
 				!benignEnvValues.has(v.trim().toLowerCase()) &&
-				v.trim().length >= 8), // F-72: short benign values are never harvested as leak secrets, even under credential-shaped names
+				v.trim().length >= 8, // F-72: short benign values are never harvested as leak secrets, even under credential-shaped names
 		)
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
@@ -2142,9 +2142,31 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 /** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
 export function trexGitConfigOverrideArgs(cwd: string): string[] {
 	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "protocol.ext.allow=never", "-c", "diff.external="];
+	const pushed = new Set<string>();
+	const pushKey = (k: string): void => {
+		const key = k.trim();
+		if (!key || pushed.has(key.toLowerCase())) return;
+		pushed.add(key.toLowerCase());
+		args.push("-c", `${key}=${/^core\.sshcommand$/i.test(key) ? "ssh" : ""}`);
+	};
 	try {
-		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) args.push("-c", `${k}=${/^core\.sshcommand$/i.test(k) ? "ssh" : ""}`);
+		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) pushKey(k);
 	} catch { /* static generic overrides still apply */ }
+	// F-69: env-sourced GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n (any n, incl. beyond GIT_CONFIG_COUNT) must reach overrides directly -- fingerprint resolution alone can miss a URL-scoped credential.<url>.helper/core.sshCommand supplied only via env, which would survive the generic credential.helper= clear and execute on push/fetch.
+	{
+		const dangerous = /^(credential(\..*)?\.helper|core\.sshcommand|core\.gitproxy|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*\.ext(\.allow)?|pager\..+)$/i;
+		const idx = new Set<number>();
+		const declared = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? "", 10);
+		if (Number.isInteger(declared) && declared > 0) for (let i = 0; i < declared; i += 1) idx.add(i);
+		for (const name of Object.keys(process.env)) {
+			const m = /^GIT_CONFIG_KEY_(\d+)$/.exec(name);
+			if (m) idx.add(Number(m[1]));
+		}
+		for (const i of [...idx].sort((a, b) => a - b)) {
+			const ek = process.env[`GIT_CONFIG_KEY_${i}`];
+			if (ek && dangerous.test(ek.trim())) pushKey(ek);
+		}
+	}
 	return args;
 }
 function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {

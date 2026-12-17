@@ -37,6 +37,7 @@ import {
 	type StageRun,
 } from "./findings.ts";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
+import { hasSecretShape } from "../redact.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -79,6 +80,7 @@ import {
 	trexPersistentLayerIntactFor,
 	trexEnsurePersistentLayerFor,
 	trexGitConfigOverrideArgs,
+	trexHostSecretValues,
 	trexTreeDigest,
 } from "./trex/loop/loop.ts";
 import {
@@ -617,9 +619,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// git as anything but a full SHA, and end the revision list explicitly.
 		const diffArgv = [
 			"git",
+			...trexGitConfigOverrideArgs(input.cwd),
 			"-c",
 			"core.quotePath=false",
 			"diff",
+			"--no-ext-diff",
+			"--no-textconv",
 			"-U0",
 			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
 			"-w",
@@ -635,7 +640,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Fetch only a head this run has already reviewed (a raised head is a head
 			// of this PR's history), never an arbitrary SHA from a seeded ledger.
 			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
-				run(["git", "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs });
+				run(["git", ...trexGitConfigOverrideArgs(input.cwd), "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs }); // F-68: no bare git -- planted drivers must not execute on fetch either
 				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
 			}
 		}
@@ -1196,7 +1201,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-57: unset BEFORE the first post check pins the tree
 				// digest -- trexTreeDigest fingerprints .git/config, so
 				// unsetting between post calls mismatched every pin.
-				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
+				run(["git", ...trexGitConfigOverrideArgs(input.cwd), "config", "--local", "--unset", "http.https://github.com/.extraheader"], { // F-68: safe -c overrides on the config mutation too
 					cwd: input.cwd,
 					timeoutMs,
 				});
@@ -1225,6 +1230,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						ok: false,
 						error: "trex quarantine: HEAD/tree changed after fix window; refusing to push",
 					};
+				}
+			}
+			{
+				// F-70: secret-content audit of the exact fix commit before push -- a fixer/host-agent plant of credential-shaped or host-secret content in an allowed path must not be pushed uninspected. Added lines only (removing a secret is not a leak); drivers disabled and safe -c overrides applied so the audit itself cannot execute a planted driver.
+				const show = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", fixed.headSha], { cwd: input.cwd, timeoutMs });
+				if (show.exitCode !== 0) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+				}
+				const added = show.stdout.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n");
+				const hostSecrets = trexHostSecretValues().filter((s) => s.trim().length >= 4);
+				if (hasSecretShape(added) || hostSecrets.some((s) => added.includes(s))) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: fix commit contains secret-shaped/host-secret content; refusing to push" };
 				}
 			}
 			// F-58: push the exact validated commit, never the moving HEAD

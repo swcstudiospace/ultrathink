@@ -392,6 +392,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
 			if (s.length < 2) return false;
+			void opts?.allowSmallHead; // F-71: small fragments now count from any part/head unconditionally; option retained for callers
 			// F-61: long harvested values (PEM bodies, whole files) drive
 			// this DP per secret until the shared deadline and fail every
 			// honest artefact closed; exact/contiguous checks elsewhere
@@ -448,7 +449,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					}
 					for (let len = 1; len <= best; len += 1) {
 						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
-						if (len < 4 && s.length < 8 && !labelled && !(opts?.allowSmallHead && i === 0)) continue; // F-73: for >=8-char secrets, 1-3 char fragments count from any part
+						// F-71: 1-3 char fragments count from ANY part at every secret length -- a labelled<=28-char gate is bypassed by padding the fragment into long filler or appending filler after it. The >=2-fragment rule, distinct-parts snapshot and shared deadline bound false positives.
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
@@ -490,7 +491,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				})
 				.join("");
 		const transformedForms = (s: string): string[] => {
-			if (s.length < 4) return [];
+			if (s.length < 2) return []; // F-71: no >=4 threshold -- independently-encoded 2-3 char fragments must still transform/decode
 			const rev = [...s].reverse().join("");
 			const b64 = Buffer.from(s, "utf8").toString("base64");
 			const hex = Buffer.from(s, "utf8").toString("hex");
@@ -537,7 +538,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					pctOf(true),
 					pctOf(false),
 				]),
-			].filter((f) => f.length >= 4 && f !== s);
+			].filter((f) => f.length >= 2 && f !== s); // F-71: keep short forms (reversed/encoded 2-3 char fragments)
 		};
 		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
 		const reversedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> =>
@@ -566,7 +567,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// F-50: probe with a 3-char head so a rotation split into
 				// <=3-char fragments (no 4-char contiguous head) still gates in.
 				// F-58: no contiguous-head gate -- a 1-2 char first fragment never contains rot.slice(0,3) contiguously.
-				if (s.length <= 512 && (await fragmentCoverLeak(parts, rot, { allowSmallHead: true })))
+				if (await fragmentCoverLeak(parts, rot, { allowSmallHead: true })) // F-71: no length bound -- deadline fails closed instead
 					return true;
 			}
 			return false;
@@ -622,7 +623,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase() ? dec : m;
 			});
 		const decodeB64Runs = (t: string): string =>
-			t.replace(/[A-Za-z0-9+/_-]{3,}={0,2}/g, (m) => {
+			t.replace(/[A-Za-z0-9+/_-]{2,}={0,2}/g, (m) => { // F-71: decode 2-char-source padded b64 runs too (canonical gate below bounds false positives)
 				try {
 					const norm = m.replace(/-/g, "+").replace(/_/g, "/");
 					const dec = Buffer.from(norm, "base64").toString("utf8");
@@ -674,7 +675,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		};
 		const windowParts = [...decodedParts, fragWindowDecoded(allStrings), fragWindowDecoded(decodedParts)];
 		const encodedLeak = async (s: string): Promise<boolean> => {
-			if (s.length < 4) return false;
+			if (s.length < 2) return false; // F-71: short/independently-encoded fragments are audited too
 			const low = s.toLowerCase();
 			const cands = [...windowParts, decodeOnce(concatenated), decodeOnce(joined)];
 			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
