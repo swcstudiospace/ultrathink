@@ -564,7 +564,7 @@ describe("syncKb", () => {
 		expect(result.changedDocs).toEqual([]);
 		expect(result.removedDocs).toEqual([]);
 
-		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		docs.overview = "# Overview\n\nChanged upstream.\n";
 		const third = mutableFetch(docs, { hashes: true });
 		const changed = await syncKb(syncDeps(dir, third.fetch));
 		const docUrls = third.urls.filter((url) => url.includes("/doc/"));
@@ -582,7 +582,7 @@ describe("syncKb", () => {
 		await syncKb(syncDeps(dir, mutableFetch(docs).fetch));
 		const before = snapshot(dir);
 
-		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		docs.overview = "# Overview\n\nChanged upstream.\n";
 		await expect(
 			syncKb(syncDeps(dir, mutableFetch(docs, { failPath: "overview" }).fetch)),
 		).rejects.toBeInstanceOf(KbFetchError);
