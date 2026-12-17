@@ -96,7 +96,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { devNull, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
@@ -115,6 +115,7 @@ import {
 export type RunnerSpawn = (options: {
 	cmd: string[];
 	cwd?: string;
+	env?: Record<string, string | undefined>;
 	timeoutMs?: number;
 	signal?: AbortSignal;
 	maxStdoutBytes?: number;
@@ -266,6 +267,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// process's cwd, materialising a different directory than the handle
 	// names. After resolve() every consumer sees the same absolute path.
 	const tempRoot = resolve(rawTempRoot);
+	// Private empty HOME for trusted spawns (F3): pinned code runs with
+	// this HOME, never the driver HOME, so a planted ~/.gitconfig or
+	// ~/.bunfig.toml cannot govern or execute inside the verdict process.
+	mkdirSync(tempRoot, { recursive: true });
+	const trustedHome = mkdtempSync(join(tempRoot, ".trex-home-"));
+	chmodSync(trustedHome, 0o700);
+	mkdirSync(join(trustedHome, ".config"), { recursive: true, mode: 0o700 });
 	const runId = sanitiseRunId(
 		options.runId ??
 			(env.GITHUB_RUN_ID
@@ -347,6 +355,67 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
 		return gitEnv;
+	}
+	/**
+	 * Environment for trusted (pinned-code) spawns (F3): the child must
+	 * not inherit the driver environment. Every inherited `GIT_*`
+	 * variable is dropped, HOME/XDG point at the host's private empty
+	 * home, and git config is pinned to /dev/null exactly as for host
+	 * git, so HOME gitconfig and inherited GIT_CONFIG_* cannot plant
+	 * fsmonitor/hooks/filter execution inside the verdict process.
+	 */
+	function trustedRunEnv(): Record<string, string> {
+		const runEnv: Record<string, string> = {};
+		for (const [key, value] of Object.entries(env)) {
+			if (value === undefined || key.startsWith("GIT_")) continue;
+			runEnv[key] = value;
+		}
+		runEnv.HOME = trustedHome;
+		runEnv.XDG_CONFIG_HOME = join(trustedHome, ".config");
+		runEnv.GIT_CONFIG_NOSYSTEM = "1";
+		runEnv.GIT_CONFIG_SYSTEM = devNull;
+		runEnv.GIT_CONFIG_GLOBAL = devNull;
+		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
+		runEnv.GIT_TERMINAL_PROMPT = "0";
+		return runEnv;
+	}
+	/**
+	 * True when the effective git config for `cwd` (shared common-dir
+	 * config plus includes, listed under the sanitised env) carries a
+	 * key that would execute a planted command for pinned code running
+	 * git in the worktree (F3). Listing executes nothing.
+	 */
+	function dangerousConfigPresent(cwd: string): boolean {
+		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
+			encoding: "utf8",
+			env: sanitisedEnv(),
+			timeout: hostGitTimeoutMs,
+			maxBuffer: 10 * 1024 * 1024,
+		});
+		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return true;
+		for (const entry of listed.stdout.split("\0")) {
+			const key = entry.trim().toLowerCase();
+			if (key.length === 0) continue;
+			if (
+				key === "core.fsmonitor" ||
+				key === "core.hookspath" ||
+				key === "core.sshcommand" ||
+				key === "core.askpass" ||
+				key === "core.pager" ||
+				key === "core.attributesfile" ||
+				key === "core.editor" ||
+				key === "credential.helper" ||
+				key === "diff.external" ||
+				key === "include.path" ||
+				key.endsWith(".path") ||
+				/^filter\..+\.(clean|smudge|process)$/.test(key) ||
+				/^diff\..+\.(textconv|command)$/.test(key) ||
+				/^merge\..+\.driver$/.test(key)
+			) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -495,20 +564,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// null on every call and bricked every host git operation -
 		// acquire, removal prune, and HEAD re-verification alike -
 		// for the rest of the job with no recovery path.
-		const quarantineRetry = (): DriverNames | null =>
-			allowQuarantine && quarantineConfig(cwd)
-				? listDriverNamesAttempt(cwd, false)
-				: null;
-		if (listed.error) {
-			const code = (listed.error as NodeJS.ErrnoException).code;
-			if (code === "ENOBUFS" || code === "ETIMEDOUT") return quarantineRetry();
-			// A spawn failure other than overflow/timeout (e.g. git
-			// missing) is not config poisoning; still quarantine-retry
-			// when a common dir exists, which is a no-op fail-closed
-			// otherwise.
-			return quarantineRetry();
-		}
-		if (listed.status !== 0 || typeof listed.stdout !== "string") return quarantineRetry();
+		void allowQuarantine;
+		// F4: fail closed without touching the source config. Renaming
+		// the common-dir config aside on any transient listing failure
+		// (or one planted equals-bearing name) permanently removed
+		// legitimate remotes/identity and was never restored.
+		if (listed.error) return null;
+		if (listed.status !== 0 || typeof listed.stdout !== "string") return null;
 		const filters = new Set<string>();
 		const diffs = new Set<string>();
 		const merges = new Set<string>();
@@ -521,7 +583,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// strings (git splits at the first `=`, so `filter.a=b`
 			// would set `filter.a`), so refuse the whole listing
 			// (fail closed) instead of truncating or mis-overriding.
-			if (/[\x00-\x1f\x7f="\\:[\]]/.test(entry)) return quarantineRetry();
+			if (/[\x00-\x1f\x7f="\\:[\]]/.test(entry)) return null;
 			const key = entry.trim();
 			const filter = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
 			if (filter) filters.add(filter[1] as string);
@@ -843,15 +905,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const oidBytes = sha.length === 64 ? 32 : 20;
 			const entries: TreeEntry[] = [];
 			const seenPaths = new Set<string>();
-			const seenTrees = new Set<string>();
-			const stack: { oid: string; prefix: string }[] = [
-				{ oid: treeMatch[1] as string, prefix: "" },
+			// F1: cycle detection is per-ancestor (a valid tree may
+			// repeat the same subtree OID under sibling directories);
+			// the entry/depth/expansion caps bound repeated expansion.
+			let expansions = 0;
+			const stack: { oid: string; prefix: string; ancestors: string[] }[] = [
+				{ oid: treeMatch[1] as string, prefix: "", ancestors: [] },
 			];
 			while (stack.length > 0) {
-				const { oid: treeOid, prefix } = stack.pop() as { oid: string; prefix: string };
-				if (seenTrees.has(treeOid)) return null;
-				seenTrees.add(treeOid);
-				if (seenTrees.size > MAX_TREE_ENTRIES) return null;
+				const { oid: treeOid, prefix, ancestors } = stack.pop() as {
+					oid: string;
+					prefix: string;
+					ancestors: string[];
+				};
+				if (ancestors.includes(treeOid)) return null;
+				expansions += 1;
+				if (expansions > MAX_TREE_ENTRIES) return null;
 				const treePath = fetchObjectToFile(cwd, "tree", treeOid, scratch);
 				if (treePath === null) return null;
 				if (statSync(treePath).size > MAX_TREE_BYTES) return null;
@@ -881,7 +950,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							if (modeRaw === "40000" || modeRaw === "040000") {
 								if (depth + 1 > MAX_TREE_DEPTH) return null;
 								if (stack.length >= MAX_TREE_ENTRIES) return null;
-								stack.push({ oid, prefix: full });
+								stack.push({ oid, prefix: full, ancestors: [...ancestors, treeOid] });
 							} else {
 								if (seenPaths.has(full)) return null;
 								seenPaths.add(full);
@@ -1099,9 +1168,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * pristine passes, so any plant found at removal was planted
 	 * during that handle and is cleaned by removeWorktree.
 	 */
-	const ANCESTOR_PLANTS = ["node_modules", "bunfig.toml", "package.json", "tsconfig.json"];
+	const ANCESTOR_PLANTS = [
+		"node_modules",
+		"bunfig.toml",
+		".bunfig.toml",
+		"package.json",
+		"tsconfig.json",
+	];
+	function realpathOrResolve(p: string): string {
+		try {
+			return realpathSync(p);
+		} catch {
+			return resolve(p);
+		}
+	}
 	function plantedAncestor(startDir: string): boolean {
-		let anc = resolve(startDir);
+		let anc = realpathOrResolve(startDir);
 		for (;;) {
 			for (const name of ANCESTOR_PLANTS) {
 				try {
@@ -1112,15 +1194,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				}
 			}
 			const parent = dirname(anc);
-			if (parent === anc) return false;
+			if (parent === anc) break;
 			anc = parent;
 		}
+		// F9: HOME is often not an ancestor of tempRoot (e.g. /tmp).
+		const home = realpathOrResolve(homedir());
+		for (const name of ANCESTOR_PLANTS) {
+			try {
+				lstatSync(join(home, name));
+				return true;
+			} catch {
+				/* absent */
+			}
+		}
+		return false;
 	}
-	function cleanPlantedAncestors(startDir: string): void {
-		let anc = resolve(startDir);
+	/** F5: cleanup confined to the owned tempRoot subtree, inclusive. */
+	function cleanPlantedAncestors(startDir: string, stopDir: string): void {
+		let anc = realpathOrResolve(startDir);
+		const stop = realpathOrResolve(stopDir);
+		if (anc !== stop && !anc.startsWith(`${stop}/`)) return;
 		for (;;) {
 			for (const name of ANCESTOR_PLANTS)
 				rmSync(join(anc, name), { recursive: true, force: true });
+			if (anc === stop) return;
 			const parent = dirname(anc);
 			if (parent === anc) return;
 			anc = parent;
@@ -1225,7 +1322,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 	type AttrMap = Record<string, string>;
 	function escapeRegExpLiteral(char: string): string {
-		return ".+()|^${}".includes(char) ? `\\${char}` : char;
+		return ".+()|^${}*?[]".includes(char) ? `\\${char}` : char;
 	}
 	/** Translates one gitattributes glob to a RegExp; null when unsupported. */
 	function globToRegExp(pattern: string): RegExp | null {
@@ -1644,12 +1741,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const scratchDir = mkdtempSync(join(tmpdir(), "trex-blobs-"));
 		const adminDir = join(commonDir, "worktrees", token);
 		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
-		mkdirSync(adminDir, { recursive: true });
+		mkdirSync(adminDir, { recursive: true, mode: 0o755 });
+		chmodSync(adminDir, 0o755);
 		try {
 			writeFileSync(join(adminDir, "commondir"), `${commonDir}\n`);
 			writeFileSync(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
 			writeFileSync(join(adminDir, "HEAD"), `${sha}\n`);
-			mkdirSync(dir, { recursive: true });
+			mkdirSync(dir, { recursive: true, mode: 0o755 });
+			chmodSync(dir, 0o755);
 			writeFileSync(join(dir, ".git"), `gitdir: ${adminDir}\n`);
 			for (const entry of entries) {
 				const full = join(dir, entry.path);
@@ -1663,13 +1762,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								throw new Error(`unsafe parent directory for ${entry.path}`);
 						} catch (e) {
 							if (e instanceof Error && e.message.startsWith("unsafe")) throw e;
-							mkdirSync(cur);
+							mkdirSync(cur, { mode: 0o755 });
+							chmodSync(cur, 0o755);
 						}
 					}
 				}
 				assertSafeParents(dir, entry.path);
 				if (entry.mode === "160000") {
-					mkdirSync(full, { recursive: true });
+					mkdirSync(full, { recursive: true, mode: 0o755 });
+					chmodSync(full, 0o755);
 					continue;
 				}
 				const blobPath = fetchBlobToFile(sourceRoot, entry.oid, scratchDir);
@@ -1771,6 +1872,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
+			// F3: shared common-dir config must not arm fsmonitor/
+			// hooks/filters for pinned code that invokes git here.
+			if (dangerousConfigPresent(sourceRoot)) return false;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
 			// node_modules/bunfig.toml/package.json/tsconfig.json
@@ -1987,7 +2091,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// found now was planted during it. The per-acquisition
 		// parent itself was removed above; this covers tempRoot
 		// and its ancestors up to the filesystem root.
-		cleanPlantedAncestors(dirname(resolve(record.workdirParent)));
+		cleanPlantedAncestors(dirname(resolve(record.workdirParent)), tempRoot);
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -2400,6 +2504,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return await spawn({
 						cmd: [...cmd],
 						cwd: record.workdir,
+						env: trustedRunEnv(),
 						timeoutMs: runOptions.timeoutMs,
 						signal: controller.signal,
 						...(maxBytes === undefined
