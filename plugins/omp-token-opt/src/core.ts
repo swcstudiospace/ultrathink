@@ -617,7 +617,7 @@ const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", 
 function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string, phase: "pre" | "post" = "post"): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
 	// F-7: pre-run calls still record script digests even with an empty archive, or a script that rewrote itself during its first run has no pre-run digest to mismatch against post-run.
-	if (skimArchiveSize() === 0 && phase !== "pre") return;
+	if (skimArchiveSize() === 0 && phase !== "pre" && toolName !== "bash") return; // F-3/F-4: bash calls still record persisted shell state (+= env, hash -p, functions) for later calls even with an empty archive, instead of losing it at the post-phase early return
 	// F-2: relative script/mention tokens resolve against the host workspace for this call (event cwd, else the last host root set), never the plugin process cwd alone.
 	// F-2: a model-supplied cwd names this call's resolution base only; it must never re-point the session skim root for later remember/span calls.
 	const baseRoot = resolve(typeof cwd === "string" && cwd.length > 0 ? cwd : skimWorkspaceRoot());
@@ -806,7 +806,7 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 				const subFlagCtx = (name: string): boolean => segLastNonFlag === name && segPrev !== null && segPrev !== name && (segPrev.startsWith("-") || segPrevWasFlagArg); // flags between subcommand and target (`deno run --allow-all mutate`, `bun run --silent build`): segPrev is the last flag/its consumed arg while segLastNonFlag still names run/task
 				const isBunRunTarget = segInterpBase === "bun" && (segPrev === "run" || subFlagCtx("run"));
 				const isDenoTaskTarget = segInterpBase === "deno" && (segPrev === "task" || subFlagCtx("task")); // F-1/F-2: `bun run <name>`/`deno task <name>` dispatch via package.json/deno.json, not a script file named <name>
-				const bareTok = tok.replace(/"([^"\n]*)"|'([^'\n]*)'/g, (_m: string, a: string | undefined, b: string | undefined) => a ?? b ?? "");
+				const bareTok = tok.replace(/"([^"\n]*)"|'([^'\n]*)'/g, (_m: string, a: string | undefined, b: string | undefined) => a ?? b ?? "").replace(/\\[ \t]*\r?\n/g, "").replace(/\\([\s\S])/g, "$1"); // F-2: strip backslash escapes in bareTok itself (not only scriptTok) so segPrev stored from it matches loader/flag names (--requir\e, --load\er) in loaderCtx/flagArgHit/unkFlagArg and attached-flag checks, even with no following main token
 				const isCdFlag = pendingCd && !cdDashDash && tok !== "-" && bareTok.startsWith("-") && bareTok !== "--";
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");

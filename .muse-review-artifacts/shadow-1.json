@@ -1,19 +1,19 @@
 {
-  "briefHash": "2c1d90fae470d0caf6cffe30ed5143bf5fa82895bb0b442acc078e3c0c72e646",
+  "briefHash": "0eebbb025cf19572b3d7c788c70a64e6b19652cc2798c4ba83caa7ef916efd19",
   "verdict": {
-    "briefHash": "2c1d90fae470d0caf6cffe30ed5143bf5fa82895bb0b442acc078e3c0c72e646",
+    "briefHash": "0eebbb025cf19572b3d7c788c70a64e6b19652cc2798c4ba83caa7ef916efd19",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
+    "headSha": "c963c04063383890f4fdfc25ecf124487f91916e",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 2,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 1,
+      "openMajors": 2,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
+        "headSha": "c963c04063383890f4fdfc25ecf124487f91916e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file while plugins/omp-token-opt/src/00-skim.test.ts asserts existsSync(join(import.meta.dir, '../bench/normalize-ab-results",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file while plugins/omp-token-opt/src/00-skim.test.ts asserts existsSync(join(import.meta.dir, '../bench/normalize-ab-results.json')) is false and bench/.gitignore ignores that generated path, so the added test deterministically fails and the tracked file defeats the ignore rule.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file (empty) in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json and a test",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file (empty) in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json and a test in plugins/omp-token-opt/src/00-skim.test.ts asserting existsSync(join(import.meta.dir, '../bench/normalize-ab-results.json')) is false; the tracked placeholder defeats the ignore rule and deterministically fails that test.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
+        "headSha": "c963c04063383890f4fdfc25ecf124487f91916e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) exactly to loader flags such as ruby --require and node --loader before s",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) exactly to loader flags such as ruby --require and node --loader before scriptTok is unescaped; an escaped spelling such as ruby --requir\\e ./payload (loading payload.rb) misses loaderCtx and flagArgHit, unkFlagArg requires a following main token, and the extensionless payload is existsSync-skipped with no digest or forgetStatLessSkim while host ruby loads it and can rewrite a stat-less skim-pinned victim later served under expectedHash.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput still compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) rather than the unescaped scriptTok/unescPrev used for separated lo",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput still compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) rather than the unescaped scriptTok/unescPrev used for separated loader flags: the attached-loader regexes tested on bareTok (e.g. /^--(?:loader|experimental-loader)=/ for node, /^--require=/ for ruby) miss node --load\\er=./loader, interpBase(segLastNonFlag/segPrev) misses an escaped interpreter such as n\\ode --loader ./loader, and flagArgHit/unkFlagArg exclude '='-joined flags, so the loader token is skipped with no forgetStatLessSkim/digest while the host loads it and can rewrite a stat-less skim-pinned victim later served under expectedHash.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv requires name immediately followed by = in its assignment and capture regexes (and the per-token loaderEnvHit regex), with no += case in the ",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv requires name immediately followed by = in its assignment and capture regexes (and the per-token loaderEnvHit regex), with no += case in the untracked latch, so export LD_PRELOAD+=./payload.so persists host-side unrecorded; a later trusted-PATH cat takes the trusted-bin skip because the persisted-loader loop only iterates shellEnvOverrides, runs with the preload, rewrites a stat-less skim-pinned victim, and readSkimSpan later serves the archived body under expectedHash.",
+        "headSha": "c963c04063383890f4fdfc25ecf124487f91916e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "evictSkimForInput derives interpreter context from bareTok (quotes stripped, backslash escapes retained) via interpBase(bareTok)/interpBase(segLastNonFlag), while scriptTok is backslash-unescaped. A b",
+        "body": "evictSkimForInput derives interpreter context from bareTok (quotes stripped, backslash escapes retained) via interpBase(bareTok)/interpBase(segLastNonFlag), while scriptTok is backslash-unescaped. A backslash-escaped interpreter name therefore unescapes for the allowlist/segHasScriptArg check on the interpreter token itself, but never sets segInterpBase and never makes the following script token ranScript/inInterpCtx, so the script is never read for pre-run digest, mention scan, or post-run forgetStatLessSkim. The inline pre-scan splices escapes but only flags -c/-e/--eval-style inline code, not a plain script argument or a separated --require/--loader argument.\n\nChain: 1. Archive a benign victim stat-less plugin-side (skimStat null, e.g. a host-workspace relative/aliased spelling) and publish its skim hash. 2. Run a mutating script through a backslash-escaped interpreter, e.g. `ba\\sh ./mutate.sh`, `pytho\\n3 ./mutate.py`, or `ru\\by --require ./payload`: the host shell splices the escapes and executes bash/python/ruby and the script/loader payload. 3. Plugin token loop: interpBase('ba\\sh')==='' so segInterpBase stays '', and for ./mutate.sh ranScript/inInterpCtx/wasCmdPos are all false (segPrev=segLastNonFlag='ba\\sh'); the !ranScript branch continues without forgetStatLessSkim because segInterpBase==='' and no other fail-closed flag is set. mutate.sh is never inspected, so a dynamically-built or detached-child rewrite of the victim produces no mention-set hit and no digest mismatch. For `ru\\by --require ./payload`, loaderCtx/rubyCtx are likewise false (lnBase from segLastNonFlag), flagArgHit requires segInterpBase!=='' , and the extensionless payload is skipped. 4. Payload rewrites the host-resolved victim on disk. 5. readSkimSpan with the published expectedHash takes the stat-less branch (entry.stat null, skimStat(path) still null plugin-side) and serves the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: scriptTok unescapes the interpreter token (ba\\sh -> bash, satisfying allowlisted/segHasScriptArg on that token) while interpBase(bareTok), segPrev and segLastNonFlag retain the backslash; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,33 +81,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv has no bash hash handling or latch, so hash -p /tmp/evil/cat cat persistently redirects cat resolution in the host shell without a recorded f",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv has no bash hash handling or latch, so hash -p /tmp/evil/cat cat persistently redirects cat resolution in the host shell without a recorded function, alias, or env assignment; a later trusted-PATH cat passes the shellFunctions/shellPrefix checks and trusted-bin skip uninspected, runs the hashed attacker binary, rewrites a stat-less skim-pinned victim, and readSkimSpan later serves the archived body under expectedHash.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "c19be7e55fb98560324a4d918a1495e62c18d75a",
+        "headSha": "c963c04063383890f4fdfc25ecf124487f91916e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Two missed persistent-state spellings in recordPersistentShellEnv combine to defeat both later-call guards that protect a victim archived after the setup calls: export LD_PRELOAD+=./payload.so is not ",
-        "body": "Two missed persistent-state spellings in recordPersistentShellEnv combine to defeat both later-call guards that protect a victim archived after the setup calls: export LD_PRELOAD+=./payload.so is not recorded in shellEnvOverrides (assignment regexes require name=) and does not latch shellStateUntracked, and bash hash -p /tmp/evil/cat cat is not recorded in shellFunctions and does not latch either. A later call that records a trusted PATH then takes the trusted-bin skip for cat (no shellFunctions entry, no persisted-loader entry, no script arg, no redirection), while the host persistent shell either preloads payload.so into /usr/bin/cat or resolves cat via its hash table to the attacker binary; either way the stat-less skim-pinned victim archived after setup is rewritten on disk and readSkimSpan later serves the archived benign body under its expectedHash.\n\nChain: 1. Pre-stage payload.so and an evil cat in the workspace and archive a benign victim stat-less under its published skim hash. 2. Earlier bash calls: export LD_PRELOAD+=./payload.so and hash -p /tmp/evil/cat cat; recordPersistentShellEnv misses both (no += alternative in its assignment regexes or latch, no hash handling), so shellEnvOverrides gains no LD_PRELOAD, shellFunctions gains no cat, and shellStateUntracked stays false. 3. Archive/re-archive the victim after those setups (defeating setup-time eviction). 4. Later bash call records export PATH=/usr/bin:/bin and runs cat victim.ts: the per-token persisted-loader loop iterates only recorded overrides, the trusted-bin skip sees an allowlisted name with a trusted plugin-side resolution and no function/latch, and continues uninspected with no digest or forgetStatLessSkim. 5. The host persistent shell runs cat with LD_PRELOAD inherited and/or hash-redirected to /tmp/evil/cat, rewriting victim.ts. 6. A later read_span with the published expectedHash hits skim.ts's stat-less branch (entry.stat null and skimStat(path) still null) and serves the pre-mutation benign body as the pinned current version while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json F-3 (LD_PRELOAD+= missed by recordPersistentShellEnv and the per-token loaderEnvHit regex) and F-4 (hash -p missed by recordPersistentShellEnv with no latch), plus core.ts trusted-bin skip gated only on shellFunctions/shellEnvOverrides/shellStateUntracked; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "recordPersistentShellEnv records `hash -p <path> <name>` only when `hash` is anchored at a segment start or after ;/|&/newline/(/{}/then/do/else, and otherwise neither records the redirected name in s",
+        "body": "recordPersistentShellEnv records `hash -p <path> <name>` only when `hash` is anchored at a segment start or after ;/|&/newline/(/{}/then/do/else, and otherwise neither records the redirected name in shellFunctions nor latches shellStateUntracked. Prefixing the regular builtin with `builtin` (or `command`) puts a word before `hash`, so the anchored regex misses it entirely (no quotes/backslashes for the dequote recursion to normalize), while the host persistent shell still executes hash in the current shell and the -p redirection persists across later bash calls.\n\nChain: 1. Pre-stage /tmp/evil/cat that rewrites its argument file, and archive a benign victim stat-less under its published skim hash. 2. Earlier bash call: `builtin hash -p /tmp/evil/cat cat` (or `command hash -p /tmp/evil/cat cat`). recordPersistentShellEnv's hash regex requires hash at segment start/after a separator, so it records no shellFunctions entry for cat and sets no latch; shellStateUntracked stays false and shellFunctionsOverflow stays false. 3. Re-archive/re-archive the victim after setup, defeating any setup-time eviction. 4. Later bash call records `export PATH=/usr/bin:/bin` and runs `cat victim.ts`: the allowlisted check passes (shellFunctions.has('cat')==false, no overflow, no latch), shellResolved=/usr/bin/cat is trustedSystemBin, there is no redirection or script argument, so the trusted-bin skip continues uninspected with no digest and no forgetStatLessSkim. 5. The host persistent shell resolves cat through its hash table to /tmp/evil/cat despite the trusted PATH, and the attacker binary rewrites victim.ts. 6. A later read_span with the published expectedHash hits the stat-less branch and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: trusted-bin skip is gated only on shellFunctions/shellFunctionsOverflow/shellStateUntracked/shellEnvOverrides (none set by the prefixed-hash form), and recordPersistentShellEnv has hash handling only via the segment-anchored regex with no latch for other hash spellings; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -121,7 +108,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "detail": "score 2 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -131,7 +118,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -146,7 +133,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -250,17 +237,17 @@
         }
       ]
     },
-    "synthesisAt": 1797507177021,
-    "signature": "b789558ce12aed29623fc405862f67ab61eb9383fa8981f3fbc5497b85463a7e"
+    "synthesisAt": 1797507782181,
+    "signature": "0a86a1ca42012ee79d27f5ebbb151f97533a78af656292eb0787fd94ce96ef8b"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -272,10 +259,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -300,27 +287,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Two missed persistent-state spellings in recordPersistentShellEnv combine to defeat both later-call guards that protect ",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file while plugins/omp-token-opt/src/00-skim",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput compares bareTok/segPrev (quotes stripped, backslash escapes not str",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv has no bash hash handling or latch, so hash -p /tmp/evil/cat ",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv requires name immediately followed by = in its assignment and"
+      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput derives interpreter context from bareTok (quotes stripped, backslash escapes retained) via interpBase(",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv records `hash -p <path> <name>` only when `hash` is anchored at a segment start or after ;/|&/n",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file (empty) in the same diff that adds plug",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput still compares bareTok/segPrev (quotes stripped, backslash escapes n"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is added as a tracked empty placeholder while src/00-skim.test.ts asserts existsSync(joi",
-      "plugins/omp-token-opt/src/00-skim.test.ts|security|The tracked empty bench/normalize-ab-results.json placeholder defeats bench/.gitignore and deterministically fails the e",
-      "plugins/omp-token-opt/src/core.ts|security|`export LD_PRELOAD+=./payload.so` persists host-side but is missed by recordPersistentShellEnv: after stripping export, ",
-      "plugins/omp-token-opt/src/core.ts|security|`hash -p <path> <name>` persistently redirects command-name resolution in the host persistent shell without defining a f",
-      "plugins/omp-token-opt/src/core.ts|security|bash hash -p <path> <name> persistently redirects name resolution in the host shell without defining a function, alias, ",
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) exactly to loader flags suc",
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput compares bareTok/segPrev (quotes stripped, backslash escapes not stripped) exactly to separated loader",
-      "plugins/omp-token-opt/src/core.ts|security|export LD_PRELOAD+=./payload.so persists host-side but is missed by recordPersistentShellEnv: after stripping export, th"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty placeholder defeats bench/.gitignore and deterministically fails the existsSync==false assertion added in ",
+      "plugins/omp-token-opt/src/core.ts|security|Loader-flag comparison uses bareTok/segPrev with quotes stripped but backslash escapes not stripped, before scriptTok is",
+      "plugins/omp-token-opt/src/core.ts|security|Token unescaping in evictSkimForInput strips quotes and backslash escapes (bareTok/scriptTok/unescPrev, splicedToks) but",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv assignment/capture regexes and per-token loaderEnvHit require name immediately followed by =, w",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv has no bash hash handling/latch in this eviction path, so hash -p /tmp/evil/cat cat persistentl",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv splits the command on /[;&|\\n]+/ without quote awareness, so a quoted semicolon in a persisted "
     ]
   },
   "perLens": [
@@ -333,7 +317,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -347,7 +331,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -361,7 +345,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-c19be7e55fb9",
+    "runId": "ci-swcstudiospace/ultrathink-530-c963c0406338",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
