@@ -365,6 +365,28 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r8AnsiHash)).toBeNull();
 			}
+			// F-2/F-4/F-5 (round+1): env -C in any cluster/order/attached spelling, cd after prefix flags, and $'...'/$"..." after a prefix all move/decode segCwd/scriptTok so the ran script in sub/ (or dir/) is inspected instead of existsSync-skipped at baseRoot.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r9-chdir-ansi" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			for (const command of [`env -iC ${sub} ./mutate.sh`, `env -C=${sub} ./mutate.sh`, `env A=1 --chdir ${sub} ./mutate.sh`, `env --chd=${sub} ./mutate.sh`, `env -iuUSER -C ${sub} ./mutate.sh`, `builtin -x cd ${sub}; ./mutate.sh`, `command -v cd ${sub}; ./mutate.sh`, "env $'\\x2e/mutate.sh'", "builtin $'\\x2e/mutate.sh'", 'env $"./mutate.sh"', `env -C ${sub} $'\\x2e/mutate.sh'`]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r9Hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r9Hash)).toBeNull();
+			}
+			// F-3 (round+1): builtin/command-prefixed persistent writers (indirect declare, readonly, printf -v, export with redirections in other positions) are recorded or latched, so a later trusted-PATH cat evicts a victim archived after them.
+			for (const [sess, cmd] of [
+				["sess-skim-r9-builtin-indirect", "x=LD_PRELOAD; builtin declare $x=./payload.so"],
+				["sess-skim-r9-builtin-readonly", "builtin readonly LD_PRELOAD=./payload.so"],
+				["sess-skim-r9-command-printf", "command printf -v LD_PRELOAD ./payload.so"],
+				["sess-skim-r9-command-redir", "command 2>/dev/null export LD_PRELOAD=./payload.so"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r9pHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r9pHash)).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
