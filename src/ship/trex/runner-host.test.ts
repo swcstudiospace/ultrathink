@@ -1486,6 +1486,89 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 	});
 });
 
+describe("CI uplift round-2 fixes (F-1..F-5)", () => {
+	test("F-3: tracked package.json above a nested tempRoot is tolerated when pin-unchanged", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-nested-temp-"));
+		const isoTemp = join(repo, "temp");
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			writeFileSync(join(repo, "package.json"), "{}\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "nested-fixture"]);
+			mkdirSync(isoTemp);
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTemp, runId: "nested" });
+			const handle = sandbox.acquire(repo, { now: 0 });
+			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			writeFileSync(join(repo, "package.json"), "{\"evil\":true}\n");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally { rmSync(repo, { recursive: true, force: true }); }
+	});
+	test("F-1: source tamper between host closures is not re-baselined by a new host", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-cross-host-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "cross-host-fixture"]);
+			const first = host();
+			const handle = first.acquire(repo, { now: 0 });
+			first.yield(handle);
+			await first.whenIdle();
+			writeFileSync(join(repo, "file.txt"), "tampered-between-hosts\n");
+			const second = host();
+			expect(() => second.acquire(repo, { now: 0 })).toThrow("transport");
+		} finally { rmSync(repo, { recursive: true, force: true }); }
+	});
+	test("F-2: a transitive helper of an external script replaced between runs is refused", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-ext-helper-"));
+		try {
+			writeFileSync(join(ext, "helper.ts"), "export const v = 'v1';\n");
+			writeFileSync(join(ext, "driver.ts"), "import { v } from './helper.ts'; console.log(v);\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const ok = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(ok.stdout).toContain("v1");
+			writeFileSync(join(ext, "helper.ts"), "export const v = 'forged';\n");
+			await expect(sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+	test("F-5: a driver name with invalid UTF-8 bytes fails closed on acquire", () => {
+		const cfg = join(source, ".git", "config");
+		const original = readFileSync(cfg);
+		const evil = Buffer.concat([original, Buffer.from('[filter "'), Buffer.from([0xff]), Buffer.from('"]\n\tsmudge = /bin/true\n')]);
+		writeFileSync(cfg, evil);
+		try {
+			const sandbox = host();
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
+		} finally { writeFileSync(cfg, original); }
+	});
+	test("F-4: excess entries in a symlinked included config are not silently cleaned", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-inc-symlink-"));
+		const target = join(ext, "included.cfg");
+		writeFileSync(target, "[filter \"evil\"]\n\tsmudge = /bin/true\n");
+		const link = join(ext, "link.cfg");
+		symlinkSync(target, link);
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			git(source, ["config", "include.path", link]);
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.whenIdle()).rejects.toThrow();
+		} finally {
+			spawnSync("git", ["-C", source, "config", "--unset", "include.path"], { encoding: "utf8" });
+			rmSync(ext, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("review round-7 fixes (F-1..F-8)", () => {
 	test("F-1: an index entry rewritten before run is refused (re-derived from entries)", async () => {
 		const sandbox = host();

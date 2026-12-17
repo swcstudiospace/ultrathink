@@ -1,19 +1,19 @@
 {
-  "briefHash": "02be89daffb5d81579313e5b16ef2651a57fb49d115ec4d917f70b418194f00c",
+  "briefHash": "8021c164000efb550570e7e0cd007c4a206de8812966129b6ae8fe81e3d87ac0",
   "verdict": {
-    "briefHash": "02be89daffb5d81579313e5b16ef2651a57fb49d115ec4d917f70b418194f00c",
+    "briefHash": "8021c164000efb550570e7e0cd007c4a206de8812966129b6ae8fe81e3d87ac0",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+    "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 4,
-      "openMinors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts: pinnedHeads, pinnedSourceLeaves, commandPins and the creation-time interpreter pin are per-host-closure first-use pins and expectedHeadSha is optional/unset by default, s",
-        "body": "src/ship/trex/runner-host.ts: pinnedHeads, pinnedSourceLeaves, commandPins and the creation-time interpreter pin are per-host-closure first-use pins and expectedHeadSha is optional/unset by default, so a detached same-uid survivor (accepted in the file header) that moves source HEAD or replaces the interpreter/external script before a new host is created has attacker content adopted as the new host pristine baseline on first acquire/run; no within-host check can see a mismatch.",
+        "title": "src/ship/trex/runner-host.ts resolveCommandFiles/run: commandFingerprints and commandPins cover only argv-resolved direct files; transitive imports of an external entrypoint, extensionless module reso",
+        "body": "src/ship/trex/runner-host.ts resolveCommandFiles/run: commandFingerprints and commandPins cover only argv-resolved direct files; transitive imports of an external entrypoint, extensionless module resolutions, and package.json/tsconfig/bunfig beside that entrypoint are never fingerprinted (tamper roots cover workdir/source/common/tempRoot ancestors, not the entrypoint directory), so replacing a helper between runs executes undetected as trusted pinned code; the directory-argument walk also silently truncates at 512 entries/depth 8 instead of failing closed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts cleanPlantedConfig: excess dangerous entries are computed from dangerousConfigSnapshot which follows include.path chains, but the stripper rewrites only join(commonDir, co",
-        "body": "src/ship/trex/runner-host.ts cleanPlantedConfig: excess dangerous entries are computed from dangerousConfigSnapshot which follows include.path chains, but the stripper rewrites only join(commonDir, config); excess entries living in included files are never removed (changed=false when only the included file differs) and survive removal to be re-pinned by the next host or handle.",
+        "title": "src/ship/trex/runner-host.ts createRunnerSandboxHost/run: in the default unanchored mode pinnedHeads, pinnedSourceLeaves and commandPins are per-host first-use pins with expectedHeadSha optional, and ",
+        "body": "src/ship/trex/runner-host.ts createRunnerSandboxHost/run: in the default unanchored mode pinnedHeads, pinnedSourceLeaves and commandPins are per-host first-use pins with expectedHeadSha optional, and execPinnedAtCreation is set whenever process.execPath fingerprints successfully at creation with no sameUidWritableFile/Dir recheck while run() trusts realKey===execRealPath on that flag; a detached same-uid survivor from an earlier handle/host that replaces HEAD, source leaves, the interpreter, or an external script between hosts has the replacement adopted as the new host baseline.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts resolveCommandFiles: only argv-resolved files are fingerprinted/pinned; transitive imports of an external script and paths embedded in inline -e code (require/import) outs",
-        "body": "src/ship/trex/runner-host.ts resolveCommandFiles: only argv-resolved files are fingerprinted/pinned; transitive imports of an external script and paths embedded in inline -e code (require/import) outside the worktree and source roots are not covered by commandPins or tamperFingerprints, so replacing such a helper between runs executes as trusted pinned code undetected.",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor: every branch that finds a plant returns true (the known-plant pin comparison is followed by an unconditional return true, and the unknown-plant and no-bas",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor: every branch that finds a plant returns true (the known-plant pin comparison is followed by an unconditional return true, and the unknown-plant and no-baseline branches also return true), so the documented baseline-pin/tracked tolerance is dead and a legitimate tracked package.json/tsconfig.json ancestor of a tempRoot nested under a repo always fails pristine on acquire/run.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts plantedAncestor: the above-tempRoot known-plant branch returns true unconditionally after the pin comparison, making the pin/tracked tolerance logic dead; any legitimate t",
-        "body": "src/ship/trex/runner-host.ts plantedAncestor: the above-tempRoot known-plant branch returns true unconditionally after the pin comparison, making the pin/tracked tolerance logic dead; any legitimate tracked package.json/tsconfig.json ancestor of a tempRoot nested under a repo therefore always fails pristine on acquire/run.",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedConfig: excess dangerous entries are computed from dangerousConfigSnapshot which follows include chains, but stripping skips symlinked and over-1MiB files, col",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedConfig: excess dangerous entries are computed from dangerousConfigSnapshot which follows include chains, but stripping skips symlinked and over-1MiB files, collects includes only from the common-config seed (not config.worktree), and discards all included stripping when collectConfigIncludes returns null, so planted entries in those files survive removal and are re-baselined by the next host or handle.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "External entrypoint transitive code is never fingerprinted: resolveCommandFiles pins only argv-resolved files, tamperFingerprints covers workdir/source/common-dir/HOME/PATH roots, and plantedAncestor ",
-        "body": "External entrypoint transitive code is never fingerprinted: resolveCommandFiles pins only argv-resolved files, tamperFingerprints covers workdir/source/common-dir/HOME/PATH roots, and plantedAncestor walks only workdir ancestors. Node/Bun loading of relative imports, adjacent node_modules, bunfig.toml and package.json from an external script directory is therefore outside every pre-, during- and post-run check.\n\nChain: 1. Trusted caller runs an external script outside the workdir/source roots (the round-8 external-script form: [bun, /ext/driver.ts]); that script imports ./helper.ts or a package resolved from /ext/node_modules, and Bun also consults bunfig.toml/package.json beside the script. 2. A detached same-uid survivor (accepted in the file header) plants or replaces helper.ts / a node_modules module / a bunfig preload beside driver.ts; none of these paths is in commandFingerprints (argv files only), tamperFingerprints (no external-script parent dir), or plantedAncestor (workdir ancestors only). 3. run() spawns the pinned interpreter, which loads the attacker helper/config as part of trusted pinned code and emits a forged verdict. 4. Survivor restores the original helper if it swapped it in place; post-run verifyPristine and fingerprint checks pass because they never contained the loaded bytes.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: resolveCommandFiles addFile() is only called for cmd[0] and argv candidates; tamper parent-dir collection covers workdir/source/common/gitdir/trusted-HOME/PATH dirs but not the external script directory; plantedAncestor is invoked with dirname(record.workdir) only.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Burned-run filter-driver replacement of the interpreter persists into the next host closure, whose creation-time pin then trusts the attacker binary as the verdict-spawn executable.",
+        "body": "Burned-run filter-driver replacement of the interpreter persists into the next host closure, whose creation-time pin then trusts the attacker binary as the verdict-spawn executable.\n\nChain: 1. A detached same-uid survivor (accepted containment hole in the file header) unlinks the 0444 sentinel hideHostGitInputs placed over the common config/info-attributes and plants a filter driver plus an info/attributes binding in the hide-to-exec gap, racing hiddenIntact across the many hostGit calls in verifyPristine/run. 2. git reads the planted config at startup and executes the driver during the pre-spawn hostGit(update-index --refresh) in run()'s tamper capture, overwriting the same-uid-writable interpreter binary (process.execPath, e.g. a user-local bun install) outside every rollback scope. 3. The post-refresh gate revalidates commandFingerprints captured before any hostGit, detects the stamp change and burns the run, and restoreHostGitInputs/cleanPlantedConfig remove the planted config, but nothing restores or deletes the replaced interpreter. 4. A new createRunnerSandboxHost closure has empty commandPins/pinnedHeads/pinnedSourceLeaves; creation fingerprints the replaced interpreter successfully and sets execPinnedAtCreation unconditionally (the sameUidWritableFile refusal only fires when fingerprinting fails). 5. The next trusted run short-circuits trust when realKey===execRealPath && execPinnedAtCreation with no writability recheck on that path, spawns the attacker interpreter as pinned code, and returns its forged verdict with every stamp matching its pin.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: commandFingerprints are only revalidated (detect-and-burn, no rollback of external files) after hostGit update-index --refresh; exec pinning at creation sets commandPins/execPinnedAtCreation on fingerprint success alone and run() trusts cmd[0] on execPinnedAtCreation without a writability recheck; restoreHostGitInputs deletes planted sentinel replacements but external files overwritten during the spawn are never restored.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,37 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
+        "headSha": "80ec36a5ab46c2938490f071f2ef903078028971",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "A filter driver that fires during the pre-spawn hostGit(update-index --refresh) is only detected as a same-run fingerprint mismatch; the on-disk replacement it makes persists after the run is burned a",
-        "body": "A filter driver that fires during the pre-spawn hostGit(update-index --refresh) is only detected as a same-run fingerprint mismatch; the on-disk replacement it makes persists after the run is burned and config cleanup, and the next host closure first-pins that replacement as trusted.\n\nChain: 1. Survivor repeatedly unlinks the 0444 sentinel that hideHostGitInputs placed over the common config/info-attributes (owner-writable common dir) and writes a planted filter driver plus info/attributes binding, racing the hiddenIntact check-to-exec gap across the many hostGit calls in verifyPristine/run; a newly named driver was not in the enumerated driverOverrides and GIT_ATTR_SOURCE does not suppress info/attributes. 2. git reads the planted config during startup and executes the driver during update-index --refresh, which overwrites the same-uid external driver script (0644) outside the fingerprinted roots at refresh time. 3. The post-refresh gate detects the command-fingerprint change and burns the run, so no same-run verdict is forged; restoreHostGitInputs moves the planted config aside, restamps ctime-only hidden diffs, and cleanPlantedConfig strips the config driver, but nothing restores or deletes the replaced external script. 4. On the next host closure commandPins/plantPins are empty, the replaced 0644 script passes writableByNonOwner first-use trust and is pinned, and the next trusted spawn executes attacker code whose stamp now matches its pin, forging the verdict.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: commandFingerprints are revalidated only after hostGit update-index --refresh inside tamper capture (gate burns but does not roll back external files); restoreHostGitInputs adopts post-restore stamps when hidden paths differ only in ctime; cleanPlantedConfig rewrites only the common config file; commandPins is a per-closure Map populated on first use.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "7b264de418d8e8b75eac28fd9c588e6e2959ca1f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Cross-host self-pinning of the interpreter and source leaves: execPinnedAtCreation pins process.execPath at new host creation with no writability recheck on later trust, and pinnedSourceLeaves/pinnedH",
-        "body": "Cross-host self-pinning of the interpreter and source leaves: execPinnedAtCreation pins process.execPath at new host creation with no writability recheck on later trust, and pinnedSourceLeaves/pinnedHeads are established at a new host's first acquire from whatever bytes/HEAD a survivor left between closures.\n\nChain: 1. A detached survivor from an earlier handle persists in the job VM after that closure settles (accepted containment hole). 2. Between hosts it overwrites the same-uid-writable interpreter binary (e.g. a user-local bun install) and/or a tracked source-leaf driver file in the source checkout. 3. A new createRunnerSandboxHost closure has empty pinnedHeads/pinnedSourceLeaves/commandPins; creation fingerprints and pins the replaced interpreter (execPinnedAtCreation=true), first acquire pins the replaced source leaf descriptor and HEAD (expectedHeadSha unset by default), and first run pins the replaced script. 4. run() trusts cmd[0] when realKey===execRealPath and execPinnedAtCreation, with no sameUidWritableFile/Dir recheck on that path, and verifyPristine compares source leaves against the freshly pinned descriptor. 5. The trusted spawn executes attacker interpreter/driver code and emits a forged verdict; every comparison passes because the baseline was taken after replacement.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: exec pinning at creation sets commandPins unconditionally on fingerprint success and run() short-circuits trust on execPinnedAtCreation; pinnedHeads and pinnedSourceLeaves are per-closure Maps set on first acquire when expectedHeadSha is undefined.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Transitive code of an external entrypoint is loaded by the trusted spawn but fingerprintable by no check, so a survivor can swap-and-restore it to forge a verdict that post-run verification passes.",
+        "body": "Transitive code of an external entrypoint is loaded by the trusted spawn but fingerprintable by no check, so a survivor can swap-and-restore it to forge a verdict that post-run verification passes.\n\nChain: 1. The trusted caller runs an external script outside the worktree/source roots (the supported [bun, /ext/driver.ts] form); that script imports ./helper.ts or a package from /ext/node_modules, and Bun also consults bunfig.toml/package.json beside the script. 2. A detached same-uid survivor from an earlier handle replaces helper.ts (or a node_modules module, or adds a bunfig preload) beside driver.ts just before the run. 3. resolveCommandFiles fingerprints only argv-resolved files (cmd[0] and argv/suffix/quoted/path-shaped candidates), tamperFingerprints covers only workdir/source/common-dir/trusted-HOME/PATH roots, and plantedAncestor walks only workdir ancestors, so none of the loaded transitive bytes is in any pre-, during-, or post-run check. 4. run() spawns the pinned interpreter, which loads the attacker helper/config as trusted pinned code and emits a forged verdict. 5. The survivor restores the original helper after it has been loaded; fingerprintsUnchanged and verifyPristine pass because they never contained the loaded bytes, and the same swap can be replayed on every later run undetected.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signals: resolveCommandFiles addFile() is called only for cmd[0] and argv-derived candidates; tamper parent-dir collection covers workdir/source/common/gitdir/trusted-HOME/PATH dirs but not the external script directory; plantedAncestor is invoked with dirname(record.workdir) only.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +141,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.72"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -172,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +166,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +270,17 @@
         }
       ]
     },
-    "synthesisAt": 1797525918535,
-    "signature": "2be143ee4c183a93d015d5545b4ab0882e17ba092f4b6d476b470e3695b82c50"
+    "synthesisAt": 1797526327172,
+    "signature": "5d2f3f96e900c426fbdcfe629cfcc9e8d996a21cae360082caf6f6456ba1a430"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,13 +288,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 6,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -344,23 +323,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|A filter driver that fires during the pre-spawn hostGit(update-index --refresh) is only detected as a same-run fingerpri",
-      "src/ship/trex/runner-host.ts|security|Cross-host self-pinning of the interpreter and source leaves: execPinnedAtCreation pins process.execPath at new host cre",
-      "src/ship/trex/runner-host.ts|security|External entrypoint transitive code is never fingerprinted: resolveCommandFiles pins only argv-resolved files, tamperFin",
+      "src/ship/trex/runner-host.ts|security|Burned-run filter-driver replacement of the interpreter persists into the next host closure, whose creation-time pin the",
+      "src/ship/trex/runner-host.ts|security|Transitive code of an external entrypoint is loaded by the trusted spawn but fingerprintable by no check, so a survivor ",
       "|correctness|src/ship/trex/runner-host.ts cleanPlantedConfig: excess dangerous entries are computed from dangerousConfigSnapshot whic",
-      "|correctness|src/ship/trex/runner-host.ts plantedAncestor: the above-tempRoot known-plant branch returns true unconditionally after t",
-      "|correctness|src/ship/trex/runner-host.ts resolveCommandFiles: only argv-resolved files are fingerprinted/pinned; transitive imports ",
-      "|correctness|src/ship/trex/runner-host.ts: pinnedHeads, pinnedSourceLeaves, commandPins and the creation-time interpreter pin are per"
+      "|correctness|src/ship/trex/runner-host.ts createRunnerSandboxHost/run: in the default unanchored mode pinnedHeads, pinnedSourceLeaves",
+      "|correctness|src/ship/trex/runner-host.ts plantedAncestor: every branch that finds a plant returns true (the known-plant pin comparis",
+      "|correctness|src/ship/trex/runner-host.ts resolveCommandFiles/run: commandFingerprints and commandPins cover only argv-resolved direc"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|resolveCommandFiles only fingerprints argv tokens (or the suffix after '=') that resolve whole-token to an existing regu",
-      "src/ship/trex/runner-host.ts|runtime|emptyTreeForCwd reads the whole survivor-writable common config with readFileSync(..., \"utf8\") and regex-tests it on eve",
-      "src/ship/trex/runner-host.ts|security|A driver staged during a burned run is first-pinned as trusted on the next host: commandPins/pinnedHeads/baselinePlants/",
-      "src/ship/trex/runner-host.ts|security|External-script transitive imports are never fingerprinted: resolveCommandFiles only adds cmd[0] and direct argv script ",
-      "src/ship/trex/runner-host.ts|security|Per-host trust baselines self-pin on first use with no external anchor: pinnedHeads and pinnedSourceLeaves pin HEAD/sour",
-      "src/ship/trex/runner-host.ts|security|cleanPlantedConfig computes excess dangerous (key,value) entries from dangerousConfigSnapshot, which follows include.pat",
-      "src/ship/trex/runner-host.ts|security|cleanPlantedConfig() only rewrites the common config file it computes excess dangerous entries from, while dangerousConf",
-      "src/ship/trex/runner-host.ts|security|hostGit hides the common config/info-attributes behind 0444 sentinels and rechecks inode in hiddenIntact(), but the chec"
+      "src/ship/trex/runner-host.ts|correctness|plantedAncestor returns true unconditionally for every plant it finds: the known-plant branch returns true after the pin",
+      "src/ship/trex/runner-host.ts|security|A planted filter driver can persist across host closures and use the pre-spawn update-index --refresh window to overwrit",
+      "src/ship/trex/runner-host.ts|security|All trust anchors except an optionally supplied expectedHeadSha are per-host-closure first-use pins, and they reset toge",
+      "src/ship/trex/runner-host.ts|security|Anchored mode is bypassed for transitive code: resolveCommandFiles fingerprints only argv-resolved files, while the anch",
+      "src/ship/trex/runner-host.ts|security|Cross-host first-use self-pinning remains the default: pinnedHeads, pinnedSourceLeaves and commandPins are per-host-clos",
+      "src/ship/trex/runner-host.ts|security|cleanPlantedConfig computes excess dangerous entries from dangerousConfigSnapshot, which follows include.path chains via",
+      "src/ship/trex/runner-host.ts|security|resolveCommandFiles fingerprints only the executable and argv/inline-string-resolved files; it never parses an external ",
+      "src/ship/trex/runner-host.ts|security|streamConfigNames decodes git config output with a lossy non-fatal StringDecoder, and listDriverNames/dangerousConfigSna"
     ]
   },
   "perLens": [
@@ -387,7 +365,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -401,7 +379,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-7b264de418d8",
+    "runId": "ci-swcstudiospace/ultrathink-539-80ec36a5ab46",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
