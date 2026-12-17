@@ -501,8 +501,8 @@ export function readSkimSpan(
 			}
 		}
 	} else if (!isAbsolute(path) && skimBaseDir === undefined) {
-		// F-4: a relative stat-less entry with no host root resolved against process.cwd() (possibly a decoy) and cannot be validated; fail closed instead of serving under expectedHash while unresolved.
-		return null;
+		// F-5: a relative stat-less entry with no host root resolved against process.cwd() (possibly a decoy) and cannot be validated unpinned; serve only under its expectedHash pin while unresolved (rememberSkim's contract), never blind.
+		if (expectedHash === undefined) return null;
 	} else if (skimStat(path) !== null) {
 		// F-4: restore the previous span contract for stat-less entries: serve while the caller's own spelling still does not stat (hash mismatch already returned above). Judging by `path`, not the resolved key, keeps relative entries archived with no host root servable when a decoy exists at the process-cwd key (skimStat refuses relative paths with no root), while an absolute/host-root path that appears on disk still fails closed.
 		return null;

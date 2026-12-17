@@ -580,6 +580,8 @@ function markUntrustedScript(canonTok: string): void {
 	if (untrustedScripts.size >= 32 && !untrustedScripts.has(canonTok)) untrustedScripts.delete(untrustedScripts.values().next().value as string);
 	untrustedScripts.add(canonTok);
 }
+/** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
+const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
 function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string, phase: "pre" | "post" = "post"): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
 	// F-7: pre-run calls still record script digests even with an empty archive, or a script that rewrote itself during its first run has no pre-run digest to mismatch against post-run.
@@ -601,7 +603,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
 	if (overflow) forgetStatLessSkim();
 	// F-5: host-omitted bash input collects no strings and would skip every eviction below; an unknown bash call fails closed for stat-less entries.
-	if (toolName === "bash" && strs.length === 0) forgetStatLessSkim();
+	if (strs.length === 0 && (toolName === "bash" || toolName === undefined || !READONLY_SKIM_TOOLS.has(toolName))) forgetStatLessSkim();
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"), baseRoot);
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
@@ -639,7 +641,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 		let scriptReadBudget = SKIM_SCAN_MAX;
 		const interpBase = (t: string): string => {
 			const b = t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1);
-			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b : "";
+			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b.replace(/\d+(\.\d+)*$/, "") : "";
 		};
 		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs", ".", "source", "timeout", "stdbuf", "nohup", "setsid"]);
 		// F-2: flags of a command prefix that take a separated argument (sudo -u user, nice -n 10, timeout -s KILL); that argument is never the command/script.
@@ -780,8 +782,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						if (cdUnknown) { forgetStatLessSkim(); continue; }
 						if (existsSync(resolve(segCwd, scriptTok))) { /* segCwd-relative script */ }
 						else {
-							resolveOnPath(scriptTok, segCwd);
-							if (!(/^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")))) { forgetStatLessSkim(); continue; }
+							const resolvedOnPath = resolveOnPath(scriptTok, segCwd);
+							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
+							if (underWorkspace || !(/^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")))) { forgetStatLessSkim(); continue; }
 							else continue;
 						}
 					}
@@ -850,8 +853,6 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 		}
 	}
 }
-/** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
-const READONLY_SKIM_TOOLS = new Set(["read", "read_span", "grep", "glob", "ls", "list", "search", "find", "stat"]);
 const GRAPH_BUDGET_DEFAULT = 2_000;
 /** Most recent entries kept per seen-set; older entries are forgotten so a long session cannot grow them without limit. */
 const SEEN_MAX_ENTRIES = 4_096;
@@ -3437,7 +3438,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	{
 		host.on("toolCall", async (event) => {
 			try {
-				if (event.toolName !== "bash") return undefined;
+				if (event.toolName !== "bash") {
+					if (event.toolName && !READONLY_SKIM_TOOLS.has(event.toolName)) evictSkimForInput(event.input, event.toolName, false, event.cwd, "pre");
+					return undefined;
+				}
 				// F-6: inspect scripts/inline code BEFORE execution (a script may rewrite itself benign during the run, defeating post-hoc toolResult inspection); targets named pre-run are evicted now, and toolResult re-inspection still applies.
 				evictSkimForInput(event.input, "bash", false, event.cwd, "pre");
 				if (!caps.rewriteToolInput || !caps.inProcess) return undefined;
@@ -3769,8 +3773,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (sanitized || preCapped || joinedLength > rtkCap) {
 						const baseline = baselineTokens;
 						const normalizedTokens = estimateTokens(normalized);
-						const rtkRecutResult = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized) ? recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted, rtkPreCapMarkerIndex) : null;
-						const shrunk = rtkRecutResult !== null ? { text: rtkRecutResult.text, saved: 1, markerIndex: rtkRecutResult.markerIndex } : normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap, flags.normalizeOutput) : null;
+						const rtkRecutText = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized) ? recutMarkedOmitted(normalized, rtkCap, rtkPriorOmitted, rtkPreCapMarkerIndex) : null;
+						const rtkRecutMarker = rtkRecutText !== null ? /\n… omitted \d+ chars …\n/.exec(rtkRecutText) : null;
+						const shrunk = rtkRecutText !== null ? { text: rtkRecutText, saved: 1, markerIndex: rtkRecutMarker ? rtkRecutMarker.index : -1 } : normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap, flags.normalizeOutput) : null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const rtkRecut = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized);
 						const rtkLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };

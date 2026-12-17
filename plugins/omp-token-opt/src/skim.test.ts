@@ -142,6 +142,7 @@ describe("skimSource", () => {
 		const relHash = skimHashOf("virtual-only-rel.ts");
 		expect(relHash).not.toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, "35:x")).toBeNull();
+		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1)).toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBe("export const a = 1;");
 		clearSkimArchive();
 	});
