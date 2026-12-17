@@ -1,10 +1,10 @@
 {
-  "briefHash": "a346bcca5b2543ca67a9992b2b95b875b3ecd45dd9fdfc114f9ea50c17d009f2",
+  "briefHash": "02d96d4ab90f0ca72189ba98f18367d61227f739a505cdeac1b00eb4d417a02e",
   "verdict": {
-    "briefHash": "a346bcca5b2543ca67a9992b2b95b875b3ecd45dd9fdfc114f9ea50c17d009f2",
+    "briefHash": "02d96d4ab90f0ca72189ba98f18367d61227f739a505cdeac1b00eb4d417a02e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "544d067c1faeabc1597621ed431b6e4b3f61a20e",
+    "headSha": "65b3ff8d146dba538bb1e3a8d125da97c8332bec",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "544d067c1faeabc1597621ed431b6e4b3f61a20e",
+        "headSha": "65b3ff8d146dba538bb1e3a8d125da97c8332bec",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PATH is recorded: printf takes the trusted-system-bin skip and the script token it ",
-        "body": "Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PATH is recorded: printf takes the trusted-system-bin skip and the script token it prints is treated as a mere printf argument, so a script that mutates an archived victim is never read, its mentions never evict, and no taint latch ever fires.\n\nChain: 1. Attacker/source plants a benign-looking recorded PATH with `export PATH=/usr/bin:/bin` (recorded in shellEnvOverrides, latches no taint) and a host-side script ./mutate.sh that mutates a target via a runtime-built path or a detached child. 2. Victim is read and skim-archived stat-less before any script runs: entry stamp scriptTainted=false, core scriptRanTaint=false, expectedHash pin published in the skim marker. 3. Attacker runs `` `printf ./mutate.sh` ``: the tokenizer excludes backticks, so printf is judged as a bare allowlisted command; shellResolved=/usr/bin/printf is a trusted system bin, segHasRedir/segHasScriptArg are false, so the trusted-bin branch continues with no forgetStatLessSkim and no scriptRanTaint latch. 4. The following ./mutate.sh token has segPrev=printf, which is neither command prefix nor interpreter, so ranScript=false; with cdUnknown/flag/interpreter context all clear, the not-ran branch continues without eviction or taint, and the script is never canonicalized, read, or mention-scanned. 5. Host-side, the command substitution output ./mutate.sh executes as the command word and mutates the victim naming no token the plugin ever inspects. 6. read_span with expectedHash passes the handler scriptRanTaint gate (still false) and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: tokRe excludes backtick from token characters and the ranScript=false branch continues without forgetStatLessSkim/taint when cdUnknown/flag/interpreter context is clear, while the separate trustedSystemBin branch continues for allowlisted printf under recorded PATH=/usr/bin:/bin with no taint latch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immediately after '!' is judged not-ran, and the not-ran branch continues before the ",
+        "body": "Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immediately after '!' is judged not-ran, and the not-ran branch continues before the dollar/backtick and script-inspection checks, with cdUnknown/flag/interpreter context all clear. The script is never canonicalized, read, or mention-scanned, and scriptRanTaint never latches in either phase. The same gap applies to the backtick form '! `printf ./mutate.sh`', where the wasCmdPos-gated command-substitution check also does not fire for printf and the substituted path token is then judged not-ran after printf.\n\nChain: 1. Attacker/source plants ./mutate.sh that mutates a target via a runtime-built path or a detached child, naming no token the plugin inspects. 2. Victim is read and skim-archived stat-less before any script runs: entry stamp scriptTainted=false, core scriptRanTaint=false, expectedHash pin published in the skim marker. 3. Attacker runs '! ./mutate.sh' (or '! `printf ./mutate.sh`'): the '!' token is neither in cmdPrefix nor an assignment, so for the next token prevIsCmdish=false, wasCmdPos=false, ranScript=false, and segInterpBase/segFlagArgDone/segPrevWasFlagArg/cdUnknown are all clear. 4. The not-ran branch continues without forgetStatLessSkim, without the later dollar/backtick fail-closed check, and without canonicalizing or reading ./mutate.sh; the top-of-handler mention scan sees only the command string './mutate.sh', never the script content, so no mention eviction fires and no taint latch fires in pre or post phase. 5. Host-side, bash executes ./mutate.sh negated and it mutates the victim. 6. read_span with expectedHash passes the handler scriptRanTaint gate (still false) and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version. A victim archived stat-less after the run is likewise stamped clean.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix omits '!' (and the related then/do/else command-position keywords) while the not-ran continue sits before the scriptTok dollar/backtick check and the wasCmdPos-gated substSegPre check, so negated and then/do-wrapped script tokens never reach inspection or taint latching\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 614114 bytes, over 524288"
+        "detail": "ember review: diff is 618958 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797517927911,
-    "signature": "8aa965a0e45c782ea5f018869d5178cd28449244ff4c6f2872db9f58e0358de0"
+    "synthesisAt": 1797518436635,
+    "signature": "729915e16a6cb4a44fae70006313e45f01a3aa023c8176494cfd23ea08e0531a"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,14 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PAT"
+      "plugins/omp-token-opt/src/core.ts|security|Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immed"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore ignores as generated output, and t",
-      "plugins/omp-token-opt/src/core.ts|correctness|The unkFlagArg branch for an unenumerated separated interpreter flag only calls forgetStatLessSkim() for entries archive",
-      "plugins/omp-token-opt/src/core.ts|security|A script executed through command substitution used as the command word is never inspected: the token loop excludes back",
-      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word is never recognised as a ran script: e.g. `printf ./mutate",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the boundary, while clearing shell"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this",
+      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution-as-command-word bypass survives via a prefix that breaks wasCmdPos: in ! `printf ./mutate.",
+      "plugins/omp-token-opt/src/core.ts|security|xargs -a <script> executes the contents of its -a file host-side as a command list, but the plugin consumes that file to"
     ]
   },
   "perLens": [
@@ -290,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-544d067c1fae",
+    "runId": "ci-swcstudiospace/ultrathink-530-65b3ff8d146d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

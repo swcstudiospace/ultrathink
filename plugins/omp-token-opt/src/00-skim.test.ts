@@ -349,6 +349,11 @@ describe("tokenOpt", () => {
 				["sess-taint-unkflag", "node --unknown-loader payload-loader missing.mjs"],
 				["sess-taint-backtick", "`printf ./mutate.sh`"], // F-3 (review): a bare backtick word in command position runs the substituted script path host-side, so it must latch taint like the $VAR branch or a stat-less victim archived afterwards is served under its pin
 				["sess-taint-subst", "$(printf ./mutate.sh)"], // F-3 (review): $(...) in command position likewise
+				["sess-taint-backtick-bang", "! `printf ./mutate.sh`"], // F-2: a `!` prefix token breaks wasCmdPos for the inner substitution command, so the substituted script runs host-side with no taint latch unless the segment-prefix form fails closed too
+				["sess-taint-backtick-emptyq", "''`printf ./mutate.sh`"], // F-2: an empty quoted prefix spliced to the substitution likewise breaks wasCmdPos (the empty word becomes segPrev)
+				["sess-taint-backtick-emptydq", '""`printf ./mutate.sh`'], // F-2: likewise an empty double-quoted prefix
+				["sess-taint-subst-bang", "! $(printf ./mutate.sh)"], // F-2: $(...) form of the `!`-prefixed bypass
+				["sess-taint-subst-emptyq", "''$(printf ./mutate.sh)"], // F-2: $(...) form of the empty-quoted-prefix bypass
 				["sess-taint-backtick-interp", "bash `printf ./mutate.sh`"], // F-3 (review): backtick substitution after an interpreter likewise // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
@@ -857,7 +862,7 @@ describe("tokenOpt", () => {
 			}
 			// F-3 (review): a backtick/$(...) word in command position runs the substituted script path host-side, so a victim archived stat-less before it evicts instead of the substituted path existsSync-skipping uninspected in both phases.
 			handlers.get("session_start")?.({ sessionId: "sess-r1-backtick-before" }, {});
-			for (const command of ["`printf ./mutate.sh`", "$(printf ./mutate.sh)", "bash `printf ./mutate.sh`", '"$(printf ./mutate.sh)"']) {
+			for (const command of ["`printf ./mutate.sh`", "$(printf ./mutate.sh)", "bash `printf ./mutate.sh`", '"$(printf ./mutate.sh)"', "! `printf ./mutate.sh`", "''`printf ./mutate.sh`", '""`printf ./mutate.sh`', "! $(printf ./mutate.sh)", "''$(printf ./mutate.sh)", "if true; then `printf ./mutate.sh`; fi"]) {
 				clearSkimArchive(); rememberSkim(victim, body); const btHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, btHash), command).toBeNull();
