@@ -437,19 +437,26 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const run: Run = (argv, opts) => {
 		// F-69: injection is unconditional and per-key idempotent -- never keyed on absence of a single marker pair (a caller-supplied -c core.askPass= used to skip every other safe override). Existing -c pairs for overridden keys are dropped so the full safe set wins (last-wins), then the complete set is inserted once.
 		if (argv[0] === "git") {
+			// F-70 (round 2): strip caller -c/--config in ALL forms (-c k=v, --config k=v, -ck=v, --config=k=v, --config-env) before the subcommand, for override keys AND any dangerous key -- a non-exact form must never survive beside the safe set.
 			const overrides = trexGitConfigOverrideArgs(input.cwd);
 			const overrideKeys = new Set<string>();
-			for (let i = 0; i + 1 < overrides.length; i += 2) {
-				const kv = overrides[i + 1] ?? "";
-				overrideKeys.add(kv.split("=")[0]?.toLowerCase() ?? "");
+			for (let i = 0; i + 1 < overrides.length; i += 1) {
+				if ((overrides[i] === "-c" || overrides[i] === "--config") && overrides[i + 1]) overrideKeys.add((overrides[i + 1] as string).split("=")[0]?.toLowerCase() ?? "");
 			}
+			const dangerousKey = (k: string): boolean => /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand|attributesfile)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command|binary)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify)|remote\..+\.(uploadpack|receivepack|proxy)|uploadpack\.packobjectshook|receive\.packobjectshook|gc\..*|core\.compression)/i.test(k.trim());
+			const dropKv = (kv: string): boolean => { const k = kv.split("=")[0]?.toLowerCase() ?? ""; return overrideKeys.has(k) || dangerousKey(k); };
 			const rest: string[] = [];
+			const valueGlobals = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "-p", "--paginate", "--no-pager", "--no-replace-objects", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--html-path", "--man-path", "--info-path"]);
 			for (let i = 1; i < argv.length; i += 1) {
-				if ((argv[i] === "-c" || argv[i] === "-c") && argv[i + 1] !== undefined && overrideKeys.has((argv[i + 1] as string).split("=")[0]?.toLowerCase() ?? "")) {
-					i += 1;
-					continue;
-				}
-				rest.push(argv[i] as string);
+				const a = argv[i] as string;
+				if (a === "--") { rest.push(a); for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; }
+				if (a === "-c" || a === "--config" || a === "--config-env") { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
+				if (a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
+				if (a.startsWith("--config-env=")) continue;
+				if (a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
+				rest.push(a);
+				if (valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; }
+				if (!a.startsWith("-")) { for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; } // subcommand reached: rest is argv verbatim
 			}
 			return botOrBase(["git", ...overrides, ...rest], opts);
 		}
@@ -544,7 +551,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		run,
 		seams: input.ciSuites,
 	});
-	earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd) ?? earlyGitSurfaceBaseline; // F-72: seed revalidation inside createCiSuitesSession may clear the quarantine marker (rewriting .git/config); re-capture so the driver's own clear never invalidates the baseline
+	// F-79: do NOT re-capture after session creation -- driver's own quarantine clears rewrite .git/config, but trexTreeDigest/surface now normalize driver-owned sections, so the pre-window baseline stays valid and a plant during session setup correctly mismatches instead of being adopted.
 	// Findings ledger (Greptile-Parity Phase 2): seeded from the ledger the
 	// previous run embedded in the verdict comment, so finding ids stay
 	// stable across runs of this PR. Fail-open like the workflow-file
@@ -1259,18 +1266,40 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			{
 				// F-70: secret-content audit of the exact fix commit before push -- a fixer/host-agent plant of credential-shaped or host-secret content in an allowed path must not be pushed uninspected. Added lines only (removing a secret is not a leak); drivers disabled and safe -c overrides applied so the audit itself cannot execute a planted driver.
-				const show = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", fixed.headSha], { cwd: input.cwd, timeoutMs }); // F-67: unquote unicode/special paths so +++ b/ parsing cannot miss a forbidden workflow file
-				if (show.exitCode !== 0) {
+				// F-67 (round 2): audit EVERY commit in base..tip (not tip only), collecting destinations from +++ b/, --- a/, and rename/copy from/to headers -- a 100% rename emits no +++ line and intermediate commits must not escape.
+				const safeAuditGit = ["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false"];
+				const baseShaOk = /^[0-9a-f]{40}$/.test(headSha);
+				const revList = baseShaOk ? run([...safeAuditGit, "rev-list", "--reverse", `${headSha}..${fixed.headSha}`], { cwd: input.cwd, timeoutMs }) : null;
+				const auditCommits = revList && revList.exitCode === 0 ? revList.stdout.split("\n").map((s) => s.trim()).filter((s) => /^[0-9a-f]{40}$/.test(s)) : [];
+				if (baseShaOk && (!revList || revList.exitCode !== 0 || auditCommits.length === 0)) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
 				}
-				// F-72: forbidden-fixer-file audit on the exact fix commit -- a deferred timer/helper edit committed during the long fix window (e.g. .github/workflows/*) must be refused before push, whatever the secret audit says.
-				const changedPaths = [...show.stdout.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => (m[1] as string).trim()).filter((p) => p !== "/dev/null");
+				let patchTextAll = "";
+				const changedPathsAll = new Set<string>();
+				for (const sha of auditCommits.length ? auditCommits : [fixed.headSha]) {
+					const show = run([...safeAuditGit, "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
+					if (show.exitCode !== 0) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+					}
+					// F-68 (round 2): binary patches carry no auditable text lines -- fail closed, never vacuously pass, on any binary blob in the pushed range.
+					if (/^Binary files .* differ$/m.test(show.stdout) || /^GIT binary patch$/m.test(show.stdout)) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: fix commit contains a binary patch; refusing to push unaudited content" };
+					}
+					patchTextAll += `${show.stdout}\n`;
+					for (const m of show.stdout.matchAll(/^\+\+\+ b\/(.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
+					for (const m of show.stdout.matchAll(/^--- a\/(.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
+					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
+					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
+				}
+				const changedPaths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 				if (changedPaths.some((p) => isForbiddenFixerFile(p))) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: fix commit touches a forbidden fixer file; refusing to push" };
 				}
-				const patchLines = show.stdout.split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++"));
+				const patchLines = patchTextAll.split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++"));
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
@@ -1291,11 +1320,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const hexDec = (y: string): string => y.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8")));
 				const b64Dec = (y: string): string => y.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } });
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
+				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const decodeForms = (x: string): string[] => {
-					const chain = chainDec(x); const hex = hexDec(x); const b64 = b64Dec(x);
-					return [x, x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), rot13(x), b32dec(x), xorDec(x), chain, hex, b64,
-						chainDec(hex), chainDec(b64), hexDec(chain), b64Dec(chain), hexDec(b64), b64Dec(hex),
-						chainDec(hexDec(chain)), chainDec(b64Dec(chain)), hexDec(chainDec(b64)), b64Dec(chainDec(hex)), hexDec(b64Dec(chain)), b64Dec(hexDec(chain))];
+					const forms: string[] = [x];
+					let cur = x;
+					for (let i = 0; i < 6; i += 1) {
+						const n1 = b64Dec(hexDec(chainDec(cur)));
+						const n2 = chainDec(b64Dec(hexDec(cur)));
+						let changed = false;
+						for (const f of [n1, n2]) if (f !== cur) { forms.push(f); changed = true; }
+						cur = n2;
+						if (!changed) break;
+					}
+					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), rot13(x), b32dec(x), xorDec(x), chainDec(x), hexDec(x), b64Dec(x), rot13(cur));
+					return [...new Set(forms)];
 				};
 				const decodedFormsAdded = decodeForms(audited);
 				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
@@ -1316,8 +1354,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							if (i >= sn.length) continue;
 							const remaining = sn.length - i;
 							const minLen = remaining >= 4 ? 4 : 1;
-							for (let len = minLen; len <= Math.min(remaining, 16); len += 1) {
-								if (remaining - len > 0 && remaining - len < 4 && len < remaining) continue; // a non-final fragment may not strand a <4 tail
+							// F-71 (round 2): no 16-char piece cap and no stranding skip -- fragments >16 chars or a <4 final tail after a long piece must still tile (earliest-end dominance is sound: any continuation after a later occurrence also follows the earliest).
+							for (let len = minLen; len <= remaining; len += 1) {
 								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
 								if (at < 0) continue;
 								const end = at + len;
@@ -1336,7 +1374,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						const ln = normAlnum(line);
 						const next = new Map(dp);
 						for (const [i2, used] of dp) {
-							for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
+							for (let len = 1; len <= sn.length - i2; len += 1) { // F-71 (round 2): no 8-char cap -- a >8-char fragment in one distinct line (filler elsewhere) must tile
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
 								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);

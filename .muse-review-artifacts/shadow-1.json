@@ -1,19 +1,19 @@
 {
-  "briefHash": "7134f23c55535f6e69c41b4e0eca0ba40936e95b6e2e1a32abc9f19b0e65194d",
+  "briefHash": "ebfc0277216411eeecca71ad4f95aa8a887a2046e7483d97495385c177b24683",
   "verdict": {
-    "briefHash": "7134f23c55535f6e69c41b4e0eca0ba40936e95b6e2e1a32abc9f19b0e65194d",
+    "briefHash": "ebfc0277216411eeecca71ad4f95aa8a887a2046e7483d97495385c177b24683",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "716c6928183aaac0e334a8c8bd30dba21f72ef76",
+    "headSha": "5f821477eda6f20dd794d1b6df10b62b74f36b3e",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "716c6928183aaac0e334a8c8bd30dba21f72ef76",
+        "headSha": "5f821477eda6f20dd794d1b6df10b62b74f36b3e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "The muse-ci pre-push forbidden-file audit examines only the tip fix commit's patch text, collecting changed paths from +++ b/ lines. A pure rename produces rename from/to headers with no +++ line, so ",
-        "body": "The muse-ci pre-push forbidden-file audit examines only the tip fix commit's patch text, collecting changed paths from +++ b/ lines. A pure rename produces rename from/to headers with no +++ line, so renaming a benignly-placed workflow file into .github/workflows/ in the fix commit is never presented to isForbiddenFixerFile, while the post-fix HEAD/tree/surface checks pin self-consistently to that same commit.\n\nChain: 1) Workflow content is staged at an allowed path in the parent tree: the PR head (or an earlier TREX fixer edit that passed the TREX diff/secret audits) contains src/helper.yml holding attacker Actions YAML; at src/ it is inert and not a forbidden fixer file. 2) During the long fixMuseFindings await in muse-ci, a prompt-injected fix agent (or a deferred callback scheduled by the earlier in-process fixer via a setTimeout reference captured before mediation patched globalThis, so it is absent from trackedTimers and survives mediationRestore) renames src/helper.yml to .github/workflows/pwn.yml with no content change. 3) The fix loop commits the working tree; trexSafeToCollectPatch('post', fixed.headSha) passes because HEAD equals the fix commit, the tree is clean against it, the git surface still equals the early baseline (the rename is ordinary in-tree content), and postFixTreeDigest pins to this commit's own tree. 4) The F-72 audit builds changedPaths solely from /^\\+\\+\\+ b\\/(.+)$/gm over `git show --patch <tip>`; a 100%-similarity pure rename emits `rename from/to` headers and no +++ line, so isForbiddenFixerFile is never called on .github/workflows/pwn.yml, and the secret audit sees no added lines. 5) The exact-SHA push publishes the rename; on merge the workflow executes with CI credentials — the class of edit the forbidden-fixer audit exists to refuse. The same tip-only audit also misses forbidden content placed in an intermediate ancestor commit of the pushed tip.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts changedPaths is derived only from +++ b/ regex matches over a single-commit `git show --patch fixed.headSha`, while its post checks trust expectedHeadSha plus a self-consistent postFixTreeDigest pin; loop.ts mediationRestore runs in the fixer finally block and its timer tracking wraps only the globalThis timer properties.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Tip-only +++-line forbidden-file audit misses a pure rename into .github/workflows/, and self-pinned post-fix checks adopt that same commit as trusted, so staged Actions YAML reaches merge and execute",
+        "body": "Tip-only +++-line forbidden-file audit misses a pure rename into .github/workflows/, and self-pinned post-fix checks adopt that same commit as trusted, so staged Actions YAML reaches merge and executes with CI credentials.\n\nChain: 1) Attacker workflow YAML is staged at an allowed path such as src/helper.yml in the PR head or an earlier fixer edit; at src/ it is inert and passes isForbiddenFixerFile. 2) During the long fixMuseFindings await, a prompt-injected muse-ci fixer or a deferred callback captured before mediation patched globalThis renames src/helper.yml to .github/workflows/pwn.yml with no content change. 3) The fix loop commits the rename unchanged in substance; trexSafeToCollectPatch(post) passes because HEAD equals that fix commit, the tree is clean against it, .git/config/hooks surface still equals the early baseline, and postFixTreeDigest pins to this commit's own tree. 4) The pre-push audit builds changedPaths solely from /^+++ b// over git show --patch <tip>; a 100%-similarity rename emits rename from/to headers and no +++ line, so isForbiddenFixerFile is never called on .github/workflows/pwn.yml, and the tip-only scope also misses the path had the rename landed in an ancestor commit of the pushed tip. 5) The exact-SHA push publishes the rename and on merge GitHub executes the workflow with CI credentials, giving repo/secret compromise no single audit was shown to block.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: changedPaths derived only from +++ b/ regex over a single-commit git show, while post checks pin HEAD, clean tree, surface and digest self-consistently to that same commit; rename is ordinary in-tree content invisible to the surface digest\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "716c6928183aaac0e334a8c8bd30dba21f72ef76",
+        "headSha": "5f821477eda6f20dd794d1b6df10b62b74f36b3e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "The muse-ci secret-content audit operates exclusively on text lines extracted from `git show --patch` output. For a binary file git emits only 'Binary files differ' and no added/context lines, so a cr",
-        "body": "The muse-ci secret-content audit operates exclusively on text lines extracted from `git show --patch` output. For a binary file git emits only 'Binary files differ' and no added/context lines, so a credential written into a binary blob in an allowed path produces an empty audited text and vacuously passes hasSecretShape, the decoded-form checks, and fragLeak75 before the exact-SHA push.\n\nChain: 1) A prompt-injected fix agent during the muse-ci fix window (or a deferred in-process-fixer callback firing after TREX finish, when mediation sweeps and diff audits have closed) reads a harvested host credential via host tool access / captured fs references. 2) It writes the credential bytes into an allowed-path binary file (e.g. NUL/PNG-prefixed blob under src/ or assets/) in the shared checkout while fixMuseFindings is awaited. 3) The fix loop commits the working tree including the blob; post-fix checks pass (HEAD pinned to the fix commit, clean tree, git surface unchanged, tree digest self-consistent). 4) The pre-push audit runs `git show --patch --no-ext-diff --no-textconv <tip>`; git treats the blob as binary and prints no +/context lines, so `added`/`audited` are empty, decodedForms/fragLeak75 have nothing to match, and changedPaths gets no +++ entry. 5) The exact-SHA push publishes the blob in PR history, where the attacker extracts the credential with trivial string recovery — a credential disclosure no text-line audit on the TREX side ever sees, because TREX audits finished before the muse-ci window and its byte-level snapshot audit does not run on this commit.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts builds patchLines/added/audited solely by filtering `git show --patch` stdout lines by leading '+'/' ', with no binary-file detection or blob-content audit, while loop.ts snapshotText/containsSecret audits raw captured file bytes but only inside the TREX loop that precedes the muse-ci fix commit.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Text-line secret audit over git show --patch is vacuous for binary blobs, and tip-only scope misses blobs in ancestor commits, so a harvested host credential written as binary reaches the pushed PR hi",
+        "body": "Text-line secret audit over git show --patch is vacuous for binary blobs, and tip-only scope misses blobs in ancestor commits, so a harvested host credential written as binary reaches the pushed PR history.\n\nChain: 1) After TREX loop audits finish, during the muse-ci fix window a mediation-escaping fixer or prompt-injected fix agent harvests a host credential from the env/file set trexHostSecretValues enumerates. 2) It writes the credential bytes into a NUL-prefixed binary blob at an allowed path such as src/blob.bin, directly or in an intermediate commit it creates before the final fix commit. 3) The fix loop commits and post checks pass: HEAD is the fix commit, tree clean, git surface unchanged, digest self-pinned. 4) The audit runs git show --patch --no-ext-diff --no-textconv <tip> and filters stdout lines by leading space/plus; git emits only Binary files differ for the blob, so added/audited are empty, hasSecretShape, decoded-form checks and fragLeak75 pass vacuously, and changedPaths gets no entry; an ancestor-commit blob is not even in the tip diff. 5) Exact-SHA push publishes the blob in PR history where the attacker recovers the credential by trivial byte-string extraction, a disclosure TREX byte snapshots never audit because they closed before this commit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci audit builds patchLines/added/audited solely from git show stdout with no --binary or blob-content read, while loop.ts snapshot audits raw bytes only inside the preceding TREX window\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,37 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "716c6928183aaac0e334a8c8bd30dba21f72ef76",
+        "headSha": "5f821477eda6f20dd794d1b6df10b62b74f36b3e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "The muse-ci pre-push secret audit decodes each encoding in a single pass as separate forms (entity/percent/fullwidth/backslash form, hex-run form, base64-run form) and checks fragments per single form",
-        "body": "The muse-ci pre-push secret audit decodes each encoding in a single pass as separate forms (entity/percent/fullwidth/backslash form, hex-run form, base64-run form) and checks fragments per single form, whereas the TREX loop audit iterates decoding to a fixpoint. A composed encoding such as hex(percent-encode(secret)) therefore decodes in the muse-ci audit only to %XX text — never percent-decoded again — and passes, even though the loop's iterative decodeAuditText would reconstruct it.\n\nChain: 1) A mediation-escaping in-process fixer (captured node:fs references) or a prompt-injected muse-ci fix agent reads a credential from the same set harvestTrexHostSecretValues enumerates (host env >=8 chars, /proc/self/environ, or a walked credential file). 2) During the muse-ci fix window — after all TREX loop audits have finished — it writes the credential into an allowed-path source edit as hex(pct(secret)): each secret byte rendered %XX, then the ASCII of that rendering hex-encoded as one long hex run. 3) The TREX loop's decodeAuditText would iterate hex->percent decoding for up to 8 passes and reconstruct the secret, but it never runs on the separate muse-ci fix commit. 4) The muse-ci decodeForms list applies the hex-run decode as its own form (yielding only the %XX string, whose normAlnum is digit pairs that cannot tile the secret's alphanumerics) and the percent decode only inside a different single form applied to the raw text, so f.includes(t), tilesMin4/tilesDistinctLines per form, hasSecretShape(decodedAdded), and fragLeak75 all pass. 5) Post-fix HEAD/tree pinning passes (inert committed text), and the exact-SHA push publishes the payload in PR history where hex-then-percent decoding trivially recovers the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts decodeAuditText loops decodeHtml/decodeFullwidth/backslash/percent/hex/base64 to a fixpoint (max 8 passes) before tiling, while muse-ci.ts decodeForms returns a flat list of independently-decoded forms (one combined entity/percent/fullwidth/backslash form, one hex-run form, one base64-run form) with per-form exact/tiling checks and no composition.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fragmented host-secret exfiltration in an ancestor fix commit is suppressed at the tip by the before-text tiling guard when the fragments reappear as context lines, so fragLeak75 passes while the push",
+        "body": "Fragmented host-secret exfiltration in an ancestor fix commit is suppressed at the tip by the before-text tiling guard when the fragments reappear as context lines, so fragLeak75 passes while the pushed history remains reconstructable.\n\nChain: 1) During the muse-ci window a fixer/helper harvests a host secret and writes it fragmented into an allowed source file as >=4-char pieces (or 1-8 char pieces on distinct lines), then commits that as an intermediate ancestor, e.g. via a captured child_process/fs reference. 2) A final legitimate edit within context range of those fragments becomes the tip fix commit committed by the fix loop. 3) Post checks pass self-consistently for the tip. 4) The tip audit's audited text (added+context) tiles the secret, but beforeText is removed+context from the same tip diff, so the same context fragments also tile decodedFormsBefore; fragLeak75 returns tilesAdded && !tilesBefore, i.e. false, and exact/contiguous checks fail because the secret is fragmented, as does hasSecretShape on individual fragments. 5) Push of the exact tip SHA publishes the ancestor commit containing the fragments; the attacker reassembles them in order from PR history to recover the full host credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: fragLeak75 suppression checks tilesDistinctLines/tilesMin4 against decodedFormsBefore built from removed+context lines of the same tip-only git show, and no audit runs over ancestor commits of the pushed tip\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "5f821477eda6f20dd794d1b6df10b62b74f36b3e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Double application of the same codec (e.g. hex(hex(secret)) or pct(pct(secret))) survives the muse-ci decodeForms list, which never applies hexDec/chainDec twice in succession, after the TREX iterativ",
+        "body": "Double application of the same codec (e.g. hex(hex(secret)) or pct(pct(secret))) survives the muse-ci decodeForms list, which never applies hexDec/chainDec twice in succession, after the TREX iterative fixpoint audit has already closed.\n\nChain: 1) A fixer escaping mediation via captured fs references, or a prompt-injected muse-ci fix agent, harvests a host credential during the fix window after all TREX audits finished. 2) It writes the credential into an allowed-path edit encoded twice with the same codec, e.g. each secret byte hex-encoded, then the ASCII of that hex rendering hex-encoded again as one long run. 3) TREX decodeAuditText would iterate hex decoding to a fixpoint and reconstruct it, but it never runs on this separate muse-ci commit. 4) muse-ci decodeForms includes hex, chain, b64 and mixed two/three-layer compositions such as chainDec(hexDec(x)) and hexDec(chainDec(x)), but no hexDec(hexDec(x)) or chainDec(chainDec(x)) form; the single hex form yields only the inner hex string whose normAlnum digit/a-f pairs cannot tile the secret, per-form exact checks fail, and fragLeak75 passes. 5) Post-fix HEAD/tree/surface pinning passes for inert committed text and the exact-SHA push publishes the payload, from which double hex decoding trivially recovers the host credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts decodeAuditText loops decoding up to 8 passes to a fixpoint, while muse-ci.ts decodeForms is a flat list of independently/mixed-decoded forms with no same-codec second application and per-form tiling checks\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,7 +115,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 590906 bytes, over 524288"
+        "detail": "ember review: diff is 597011 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -104,7 +125,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +140,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,17 +244,17 @@
         }
       ]
     },
-    "synthesisAt": 1797511036052,
-    "signature": "6b4aa3f530cf248e8a84924612e7f96e489d88d7874614bc630cbdcc53aeb489"
+    "synthesisAt": 1797511430084,
+    "signature": "c30202c5ba4fbb04c2665c8a31021990f7469d98f93aec164c90a232f97c17e9"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -244,8 +265,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 7,
+    "openMajors": 12,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -270,32 +291,34 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "5 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|The muse-ci pre-push forbidden-file audit examines only the tip fix commit's patch text, collecting changed paths from +",
-      "src/ship/muse-ci.ts|security|The muse-ci pre-push secret audit decodes each encoding in a single pass as separate forms (entity/percent/fullwidth/bac",
-      "src/ship/muse-ci.ts|security|The muse-ci secret-content audit operates exclusively on text lines extracted from `git show --patch` output. For a bina"
+      "src/ship/muse-ci.ts|security|Double application of the same codec (e.g. hex(hex(secret)) or pct(pct(secret))) survives the muse-ci decodeForms list, ",
+      "src/ship/muse-ci.ts|security|Fragmented host-secret exfiltration in an ancestor fix commit is suppressed at the tip by the before-text tiling guard w",
+      "src/ship/muse-ci.ts|security|Text-line secret audit over git show --patch is vacuous for binary blobs, and tip-only scope misses blobs in ancestor co",
+      "src/ship/muse-ci.ts|security|Tip-only +++-line forbidden-file audit misses a pure rename into .github/workflows/, and self-pinned post-fix checks ado"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|correctness|ci-suites takes its late tree-digest check after writeArtifact for trex-loop-<round>.json but compares it with the TREX ",
-      "src/ship/ci-suites.ts|security|fragmentCoverLeak skips 1-char fragments unless the part is labelled or short, or a previous fragment was labelled, cont",
-      "src/ship/muse-ci.ts|correctness|The driver's own quarantine clear invalidates captured digests: muse-ci captures earlyGitSurfaceBaseline before createCi",
-      "src/ship/muse-ci.ts|security|Credential laundering survives the pre-push audit via double/nested encoding: the loop audit decodeAuditText iterates to",
-      "src/ship/muse-ci.ts|security|Deferred-callback forbidden-path commit still reaches push despite the new isForbiddenFixerFile audit on the fix commit,",
-      "src/ship/muse-ci.ts|security|Forbidden-file audit parses git show output with a regex requiring a literal +++ b/ prefix but never sets core.quotePath",
-      "src/ship/muse-ci.ts|security|Residual cross-process git redirection after total same-uid anchor deletion: trexEnsurePersistentLayerFor re-mints when ",
-      "src/ship/muse-ci.ts|security|decodeForms chains HTML, fullwidth, backslash-escape and percent decoding in one form, but hex-decoding and base64-decod",
-      "src/ship/muse-ci.ts|security|fragLeak75 tiles long secrets only with fragments of at least 4 chars via tilesMin4, while the 1-8 char distinct-lines t",
-      "src/ship/trex/loop/loop.ts|runtime|killFixerSpawnedProcesses and the during-session poll treat every new same-uid pid that is not our descendant and whose ",
-      "src/ship/trex/loop/loop.ts|security|Counter-rewrites for planted url.insteadOf use an identity rewrite with the same prefix as the planted rule. For a plant",
-      "src/ship/trex/loop/loop.ts|security|Git-surface driver execution chain via GIT_CONFIG env inheritance into validated git calls: trexGitSurfaceFingerprints f",
-      "src/ship/trex/loop/loop.ts|security|Mediation patches only globalThis setTimeout/setInterval/setImmediate/queueMicrotask and clears handles returned by thos",
-      "src/ship/trex/loop/loop.ts|security|Write mediation patches an enumerated list of fs write methods that omits cpSync/cp and linkSync. A fixer can therefore ",
-      "src/ship/trex/loop/sandbox.ts|security|Sandbox shadow bypass chained with fixer mediation scope: discoverShadowPaths is relative to loop cwd, but in-process fi"
+      "src/ship/ci-suites.ts|correctness|In ci-suites, fragmentCoverLeak sets dp for 1-char fragments unconditionally (F-76 comment) but the surrounding logic st",
+      "src/ship/ci-suites.ts|correctness|ci-suites takes its late tree-digest check after writeArtifact(`trex-loop-<round>.json`) and then re-baselines treeDiges",
+      "src/ship/muse-ci.ts|correctness|The driver's own clearTrexQuarantineMarker (session seed revalidation via trexRevalidateQuarantine in createCiSuitesSess",
+      "src/ship/muse-ci.ts|security|A host credential written as a binary blob during the muse-ci fix window passes both the TREX byte audit (already finish",
+      "src/ship/muse-ci.ts|security|Deferred-callback rename to a GitHub workflow bypasses the muse-ci forbidden-file audit and the self-consistent post-fix",
+      "src/ship/muse-ci.ts|security|Forbidden-file audit only collects paths from /^\\+\\+\\+ b\\/(.+)$/ over a single-commit `git show --patch`. A pure rename ",
+      "src/ship/muse-ci.ts|security|Planted git url.insteadOf survives via baseline recapture after quarantine clear plus an equal-length identity counter-r",
+      "src/ship/muse-ci.ts|security|Secret-content audit operates only on text lines from `git show --patch`. For a binary file git emits only 'Binary files",
+      "src/ship/muse-ci.ts|security|The git wrapper strips caller-supplied -c pairs only when argv[i] is exactly '-c', checked twice identically, and only f",
+      "src/ship/muse-ci.ts|security|decodeForms returns separately-decoded forms and fragLeak75/hasSecretShape checks are applied per single form, with hasS",
+      "src/ship/muse-ci.ts|security|fragLeak75 tiles long secrets with tilesMin4 requiring >=4-char fragments (final <4 tail only) and tilesDistinctLines ca",
+      "src/ship/trex/loop/loop.ts|correctness|killFixerSpawnedProcesses/recordNewWindowPids treat new same-uid pids whose /proc cwd is inside the checkout (or unattri",
+      "src/ship/trex/loop/loop.ts|security|Counter-rewrites for planted url.insteadOf use an identity rewrite with the same prefix as the planted rule (`url.<pfx>.",
+      "src/ship/trex/loop/loop.ts|security|Mediation patches globalThis timers and node:timers exports and tracks handles returned by those patched functions, but ",
+      "src/ship/trex/loop/loop.ts|security|trexEnsurePersistentLayerFor re-mints a fresh persistent secret and writes a new genesis anchor when all secret copies a",
+      "src/ship/trex/loop/loop.ts|security|trexGitSurfaceFingerprints/trexGitConfigOverrideArgs resolve config by parsing files and GIT_CONFIG_* env themselves, bu"
     ]
   },
   "perLens": [
@@ -322,7 +345,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -336,7 +359,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-716c6928183a",
+    "runId": "ci-swcstudiospace/ultrathink-507-5f821477eda6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
