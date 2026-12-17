@@ -1,10 +1,10 @@
 {
-  "briefHash": "3415432581a8fc866b2115acf7ed82e6b625e197496bb1d9846ef8979f7dc101",
+  "briefHash": "9c191a6ba323feb028e38e5fdc3fcf842415dfac9e76ecd19c0358f2d9e17e4b",
   "verdict": {
-    "briefHash": "3415432581a8fc866b2115acf7ed82e6b625e197496bb1d9846ef8979f7dc101",
+    "briefHash": "9c191a6ba323feb028e38e5fdc3fcf842415dfac9e76ecd19c0358f2d9e17e4b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "318f95e7322a2d8dd77c3d28527f49f1f45e5ce4",
+    "headSha": "33d4d7a141da32de0c913f03996711773c1959d3",
     "round": 1,
     "score": {
       "score": 3,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "318f95e7322a2d8dd77c3d28527f49f1f45e5ce4",
+        "headSha": "33d4d7a141da32de0c913f03996711773c1959d3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Captured Worker constructor bypasses all in-process mediation and the env scrub in one step: the module-property Worker patch and prototype-method recording do not cover a constructor destructured bef",
-        "body": "Captured Worker constructor bypasses all in-process mediation and the env scrub in one step: the module-property Worker patch and prototype-method recording do not cover a constructor destructured before mediation, and a worker that only sends via parentPort never calls postMessage/terminate/ref/unref on the shared prototype, so sessionWorkers never records it. Its realm has unpatched fs/net/dgram, reads the driver's initial environment from /proc/<pid>/environ (the scrub only mutates process.env, which does not rewrite the initial environ snapshot), exfiltrates over UDP send+close (no residual /proc/net row for the post-session ledger, no child pid for the pid sweeps, no RUSAGE_CHILDREN charge for a thread), and exits before sweepUntrackedTimers terminates still-active handles.\n\nChain: 1) Fixer captures the Worker constructor before mediation installs. 2) Fixer constructs an eval Worker and never calls a wrapped prototype method on it; the worker initiates contact itself. 3) Worker realm reads /proc/<driver-pid>/environ, recovering host secrets the process.env scrub was meant to hide (credPath guards /proc/*/environ only for patched main-realm fs). 4) Worker sends the secret via unpatched node:dgram and closes/exits. 5) Completion audits miss it: netTableSnapshot sees no closed-UDP row, pid/RUSAGE_CHILDREN audits see no process, fd/atime audits see no main-realm fd, and sweepUntrackedTimers only terminates handles still active at sweep time. 6) Host secret is exfiltrated in-session despite env scrub, fetch stub, module patches, and network ledger.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: patchMod wraps nodeWorker.Worker and Worker.prototype postMessage/terminate/ref/unref for recording, but nothing records construction itself; net ledger is a before/after /proc/net row diff, which a closed UDP socket does not survive\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Captured Worker constructor bypasses mediation and env scrub to exfiltrate host secrets over unledgereed UDP",
+        "body": "Captured Worker constructor bypasses mediation and env scrub to exfiltrate host secrets over unledgereed UDP\n\nChain: 1) Fixer destructures Worker before mediation patches node:worker_threads.Worker and prototype methods. 2) Fixer constructs eval Worker that initiates contact itself, never calling postMessage/terminate/ref/unref, so sessionWorkers never records it and sweepUntrackedTimers misses it after exit. 3) Worker realm has unpatched fs/net/dgram and reads /proc/<driver-pid>/environ, recovering secrets scrub-only-mutated process.env was meant to hide. 4) Worker sends secret via unpatched dgram send+close and exits. 5) Before/after net ledger sees no closed-UDP row, pid/RUSAGE_CHILDREN see no process, fd audit sees no main-realm fd. 6) Host secret exfiltrated in-session.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: patchMod wraps Worker property/prototype recording but not construction; net ledger is before/after /proc/net diff which closed UDP does not survive\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "318f95e7322a2d8dd77c3d28527f49f1f45e5ce4",
+        "headSha": "33d4d7a141da32de0c913f03996711773c1959d3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Captured spawnSync plus post-audit timing defeats the cross-process quarantine layer: a short-lived detached helper spawned through a pre-mediation spawnSync binding can wait for finish() to persist i",
-        "body": "Captured spawnSync plus post-audit timing defeats the cross-process quarantine layer: a short-lived detached helper spawned through a pre-mediation spawnSync binding can wait for finish() to persist its digest record, then delete every quarantine/genesis/persistent anchor (including keyring anchors via predictable keyctl descriptions, same uid), so the next process reads total absence as never-ran and re-mints genesis over a tree left unrestored. The tree digest does not save this because trexDigestExcludedPath excludes .git/config and quarantine paths, and the 50ms poll/RUSAGE_CHILDREN audits miss a double-forked helper that exits quickly (only waited-for children are charged).\n\nChain: 1) Fixer captures spawnSync pre-mediation and fragment-plants a secret through an allowed in-cwd write, and signals a detached same-uid helper (double-fork, then poll for the .loop-finish-digest- record to appear in the state dir). 2) In-session audits pass (poll misses the reparented helper or it has not acted yet; RUSAGE_CHILDREN charges only the waited intermediate child). 3) finish() mints/persists the finish digest; completion audit already ran, so its outside-path fingerprints predate the deletion. 4) Helper wakes, deletes state/mirror/cache/data/config/runtime/.git quarantine anchors, journals, .loop-persistent-secret copies, finish/window records, and keyring anchors (descriptions are sha256(cwd)-derived and predictable). 5) Next process: trexQuarantineMarkerExists false, persistentRecordInvalid false (files and keyring anchors gone), trexLayerGenesisSeen false, so trexEnsurePersistentLayerFor re-mints genesis as never-ran; trexFixerWindowSeenFor and trexFinishDigestUnavailableFor read false. 6) muse-ci pre-fix collection takes the never-ran path (persistent layer now intact, surface equals the baseline captured at this process's start) and collects/pushes the unrestored tree as pristine.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: trexEnsurePersistentLayerFor re-mints on total absence when trexLayerGenesisSeen and persistentRecordInvalid are both false, trexDigestExcludedPath excludes .git/config/quarantine paths from tree digests, and collectOutsideAuditPaths fingerprints anchors only at completion-audit time\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Captured spawnSync detached helper waits for finish() then deletes all quarantine/genesis/persistent anchors, causing next process to re-mint genesis as never-ran and collect unrestored tree",
+        "body": "Captured spawnSync detached helper waits for finish() then deletes all quarantine/genesis/persistent anchors, causing next process to re-mint genesis as never-ran and collect unrestored tree\n\nChain: 1) Fixer captures spawnSync pre-mediation, plants secret via allowed in-cwd write, signals double-forked same-uid helper polling state dir. 2) In-session 50ms poll and RUSAGE_CHILDREN miss reparented short-lived helper. 3) finish() persists finish digest after completion audit fingerprinted anchors. 4) Helper wakes, deletes state/mirror/cache/data/config/runtime/.git quarantine anchors, journals, persistent-secret copies, finish/window records and keyring anchors via sha256(cwd)-predictable descriptions. 5) Next process sees no marker, no invalid persistent record, no genesis, so trexEnsurePersistentLayerFor re-mints genesis as never-ran; trexDigestExcludedPath also excludes .git/config/quarantine. 6) Pre-fix collection takes never-ran path and pushes unrestored tree as pristine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: trexEnsurePersistentLayerFor re-mints on total absence when genesis/invalid checks are false; collectOutsideAuditPaths fingerprints anchors only at completion-audit time\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -68,16 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "318f95e7322a2d8dd77c3d28527f49f1f45e5ce4",
+        "headSha": "33d4d7a141da32de0c913f03996711773c1959d3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Prototype/global pollution outside the snapshot list persists across driver stages in the same process and expires the quarantine: mediation snapshots/restores only String/Array/Object/Number/Boolean/",
-        "body": "Prototype/global pollution outside the snapshot list persists across driver stages in the same process and expires the quarantine: mediation snapshots/restores only String/Array/Object/Number/Boolean/RegExp/Map/Set/Function/Promise/Error prototypes, JSON and Buffer.prototype, but not Date.prototype (or Object statics such as Object.keys). A fixer polluting Date.prototype.toISOString survives restoreMediation into ci-suites, where the timeout path writeTrexQuarantineMarker stamps markers with new Date().toISOString(); a stale stamp is immediately past the 7-day TTL evaluated in trexQuarantineMarkerExists/IsValid in the next process, while the in-memory unrestored set that blocks the current process dies with it.\n\nChain: 1) In-process fixer redefines Date.prototype.toISOString to return a timestamp >7 days in the past (Date is absent from protoTargets; configurable descriptors permit redefinition, and restorePrototypes never restores it). 2) Fixer forces the timeout/unrestored path; ci-suites quarantineCwdForUnrestored (or finish()) writes the durable marker using the polluted toISOString, so the on-disk `at` is stale at birth. 3) restoreMediation restores the listed prototypes, module patches, fetch and env, but the Date pollution remains for the rest of the driver process. 4) Same-process blocking relies on in-memory unrestoredTrexCwds/ciSuitesBlocked, which do not survive process exit. 5) Next driver process (clean prototypes) evaluates marker age from the stale `at`: age exceeds TREX_QUARANTINE_TTL_MS, trexQuarantineMarkerIsValid and the fresh-anchor fallbacks reject it, trexRevalidateQuarantine/seeding clears. 6) The unrestored (secret-planted) tree is re-baselined as pristine and becomes collectable/pushable in a later round.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: protoTargets in the mediation block omits Date.prototype and Object statics, restoreMediation restores only that snapshot plus patchMod/fetch/env, and writeTrexQuarantineMarker stamps `at` via new Date().toISOString() while validators expire markers by Date.parse(at) age\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Date.prototype pollution outside snapshot list expires quarantine marker at birth and persists across driver stages in same process",
+        "body": "Date.prototype pollution outside snapshot list expires quarantine marker at birth and persists across driver stages in same process\n\nChain: 1) In-process fixer redefines Date.prototype.toISOString to >7 days past; Date absent from protoTargets and restorePrototypes never restores it. 2) Fixer forces timeout/unrestored path; ci-suites writeTrexQuarantineMarker stamps at via new Date().toISOString(), so on-disk at is stale at birth. 3) restoreMediation restores listed prototypes/fetch/env/module patches but Date pollution remains for rest of driver process. 4) Same-process block relies on in-memory unrestored sets dying at exit. 5) Next clean process computes marker age > TREX_QUARANTINE_TTL_MS, validators reject/expire it and revalidation clears quarantine. 6) Secret-planted unrestored tree re-baselined as pristine and collectable/pushable.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: protoTargets omits Date.prototype/Object statics; writeTrexQuarantineMarker uses toISOString while validators expire by Date.parse(at) age\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -89,16 +89,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "318f95e7322a2d8dd77c3d28527f49f1f45e5ce4",
+        "headSha": "33d4d7a141da32de0c913f03996711773c1959d3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Push pinning trusts on-disk .git/config at process start, so a rewrite landed by a prior process's helper (after that process's final checks) is adopted as validated in the next process: validatedRemo",
-        "body": "Push pinning trusts on-disk .git/config at process start, so a rewrite landed by a prior process's helper (after that process's final checks) is adopted as validated in the next process: validatedRemoteUrls and earlyGitSurfaceBaseline are captured from the checkout's resolved config before the window, pinArgs then pins those URLs on push, trexGitConfigOverrideArgs builds counter-rewrites from the same poisoned resolved entries, and remotesOk compares poisoned-vs-poisoned. Same-run rewrites are blocked, but cross-run adoption converts a one-process .git/config rewrite into a trusted push redirection.\n\nChain: 1) In run N, a surviving helper (captured Worker/spawnSync) polls during/after the final post-push checks and rewrites remote.origin.url (and optionally url.<base>.insteadOf) in .git/config once the same-run surface/tree checks have passed. 2) Run N pushes the legitimate commit; the poisoned config persists in the resident checkout. 3) Run N+1 starts: trexEnsurePersistentLayerFor runs, then earlyGitSurfaceBaseline = trexGitSurfaceDigest(cwd) and validatedRemoteUrls = trexValidatedRemoteUrls(cwd) adopt the attacker remote as the trusted baseline. 4) During run N+1 the surface never changes, so trexSafeToCollectPatch post checks and remotesOk (current vs validated) pass trivially. 5) trexGitConfigOverrideArgs resolves entries including the planted rewrite/remote and emits identity counter-rewrites for the attacker prefix; pinArgs pins remote.origin.url to the attacker URL. 6) The fix commit is pushed to the attacker-controlled remote with the driver's git invocation, redirecting the patch (and any transport-visible credentials) outside the intended origin.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: validatedRemoteUrls returns last-wins remote URLs from trexGitSurfaceFingerprints over on-disk config, earlyGitSurfaceBaseline is captured from that same surface at process start, and pinArgs/remotesOk are both derived from validatedRemoteUrls with no independent expected-origin source\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Push pinning adopts on-disk .git/config rewrite from prior process as validated baseline, redirecting next run push to attacker remote",
+        "body": "Push pinning adopts on-disk .git/config rewrite from prior process as validated baseline, redirecting next run push to attacker remote\n\nChain: 1) Run N surviving helper polls after final same-run surface/tree checks and rewrites remote.origin.url and optionally url.*.insteadOf/pushInsteadOf in .git/config. 2) Run N pushes legitimately; poisoned config persists. 3) Run N+1 starts, captures earlyGitSurfaceBaseline and validatedRemoteUrls/trexValidatedRemoteUrls from poisoned resolved config before window. 4) Surface never changes in N+1 so post checks and remotesOk comparing poisoned-vs-poisoned pass. 5) trexGitConfigOverrideArgs builds counter-rewrites from same poisoned entries and pinArgs pins attacker URL. 6) Fix commit pushed via driver git to attacker-controlled remote, redirecting patch and transport-visible credentials.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: validatedRemoteUrls is last-wins from trexGitSurfaceFingerprints over on-disk config, early baseline from same surface, pinArgs/remotesOk derived from it with no independent expected-origin source\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -116,7 +116,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 673863 bytes, over 524288"
+        "detail": "ember review: diff is 678114 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -245,8 +245,8 @@
         }
       ]
     },
-    "synthesisAt": 1797516765672,
-    "signature": "e66b08420b52772215185417467a1a0dfc0f3a160a33c7464f778f273820fae0"
+    "synthesisAt": 1797517153776,
+    "signature": "2418d1846e51d3e39e6796c7f60e364a8a0ec3e4da5d3d50a63d423fd0a65094"
   },
   "panelScore": {
     "score": 3,
@@ -267,10 +267,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 5,
+    "openMajors": 8,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -301,20 +301,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Push pinning trusts on-disk .git/config at process start, so a rewrite landed by a prior process's helper (after that pr",
-      "src/ship/trex/loop/loop.ts|security|Captured Worker constructor bypasses all in-process mediation and the env scrub in one step: the module-property Worker ",
-      "src/ship/trex/loop/loop.ts|security|Captured spawnSync plus post-audit timing defeats the cross-process quarantine layer: a short-lived detached helper spaw",
-      "src/ship/trex/loop/loop.ts|security|Prototype/global pollution outside the snapshot list persists across driver stages in the same process and expires the q"
+      "src/ship/muse-ci.ts|security|Push pinning adopts on-disk .git/config rewrite from prior process as validated baseline, redirecting next run push to a",
+      "src/ship/trex/loop/loop.ts|security|Captured Worker constructor bypasses mediation and env scrub to exfiltrate host secrets over unledgereed UDP Chain: 1) F",
+      "src/ship/trex/loop/loop.ts|security|Captured spawnSync detached helper waits for finish() then deletes all quarantine/genesis/persistent anchors, causing ne",
+      "src/ship/trex/loop/loop.ts|security|Date.prototype pollution outside snapshot list expires quarantine marker at birth and persists across driver stages in s"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|runtime|crossesBoundary in redactArtefact is a synchronous unbounded loop with no deadline check or event-loop yield: for every ",
-      "src/ship/ci-suites.ts|security|Captured-original timers/promises + Worker + quarantine-clear chain converts a blocked timeout round to a clean next-pro",
-      "src/ship/muse-ci.ts|security|Prototype pollution via non-locked String/Array/Object methods chained to secret-audit blindness persists across in-proc",
-      "src/ship/trex/loop/loop.ts|security|Captured Worker constructor + dgram chain survives mediation: patchMod replaces node:worker_threads Worker property and ",
-      "src/ship/trex/loop/loop.ts|security|Captured Worker instances that never call a patched prototype method are invisible: sessionWorkers is only populated via",
-      "src/ship/trex/loop/loop.ts|security|Captured-binding network egress is not actually audited for UDP/DNS: patchMod only replaces module properties, so a dgra",
-      "src/ship/trex/loop/loop.ts|security|Guarded-write checks key on string/URL path arguments, so handle-based writes bypass them: guardWrite and fdOutsideGuard",
-      "src/ship/trex/loop/loop.ts|security|Prototype lockdown is incomplete and temporary pollution is undetectable: only includes/indexOf/startsWith/endsWith on S"
+      "src/ship/muse-ci.ts|security|Push pinning in muse-ci trusts on-disk .git/config captured at process start (validatedRemoteUrls and earlyGitSurfaceBas",
+      "src/ship/muse-ci.ts|security|validatedRemoteUrls and earlyGitSurfaceBaseline are adopted from the checkout on-disk .git/config at process start via t",
+      "src/ship/trex/loop/loop.ts|correctness|The during-session pid poll (recordOwnDescendantPids/recordNewWindowPids every 50ms) has no exemption for the sanctioned",
+      "src/ship/trex/loop/loop.ts|runtime|recordNewWindowPids adds every new same-uid pid that is not an own descendant to fixerUnattributedSeen, including proces",
+      "src/ship/trex/loop/loop.ts|security|Mediation only replaces module properties: patchMod on nodeWorker.Worker and the Worker.prototype method wrappers that p",
+      "src/ship/trex/loop/loop.ts|security|Mediation snapshots and locks only listed prototypes (String/Array/Object/Number/Boolean/RegExp/Map/Set/Function/Promise",
+      "src/ship/trex/loop/loop.ts|security|protoTargets snapshot/restore and the prototype lockdown cover String/Array/Object/Number/Boolean/RegExp/Map/Set/Functio",
+      "src/ship/trex/loop/loop.ts|security|trexEnsurePersistentLayerFor treats total absence of the persistent secret copies and records as never-ran and re-mints ",
+      "src/ship/trex/loop/loop.ts|security|trexTreeDigest excludes every path containing the substring trex-quarantine (trexDigestExcludedPath), and that same dige"
     ]
   },
   "perLens": [
@@ -355,7 +356,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-318f95e7322a",
+    "runId": "ci-swcstudiospace/ultrathink-507-33d4d7a141da",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

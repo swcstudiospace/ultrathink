@@ -84,6 +84,8 @@ import {
 	trexGitConfigOverrideArgs,
 	trexHostSecretValues,
 	trexValidatedRemoteUrls,
+	trexExpectedRemoteUrl,
+	trexRemoteUrlMatchesRepo,
 	trexTreeDigest,
 	isForbiddenFixerFile,
 } from "./trex/loop/loop.ts";
@@ -543,7 +545,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
 	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
 	let earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window. F-72: let, re-captured after session seed below
-	const validatedRemoteUrls = trexValidatedRemoteUrls(input.cwd); // F-67 (round 3): origin URL(s) validated at baseline capture; pinned on push and re-verified after the secret audit
+	// F-69: origin is validated against the independent driver-supplied repo slug, never adopted from on-disk config alone -- a poisoned remote.origin.url/url.insteadOf present at process start mismatches the expected slug, so the validated map carries the EXPECTED origin and the push-time re-check (curRemotes vs validated) fails closed instead of comparing poisoned against poisoned. No configured origin keeps the legacy empty-map behaviour.
+	const expectedOriginUrl = trexExpectedRemoteUrl(input.repo);
+	const configuredRemoteUrls = trexValidatedRemoteUrls(input.cwd);
+	const validatedRemoteUrls = new Map<string, string>();
+	if (expectedOriginUrl && configuredRemoteUrls.has("origin")) validatedRemoteUrls.set("origin", trexRemoteUrlMatchesRepo(configuredRemoteUrls.get("origin") as string, input.repo) ? (configuredRemoteUrls.get("origin") as string) : expectedOriginUrl);
+	for (const [n69, u69] of configuredRemoteUrls) if (n69 !== "origin" || !validatedRemoteUrls.has("origin")) validatedRemoteUrls.set(n69, u69);
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -1598,7 +1605,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return { ok: false, error: "trex quarantine: HEAD/tree/git surface changed after secret audit; refusing to push" };
 				}
 			}
-			const pinArgs = [...validatedRemoteUrls].flatMap(([n, u]) => ["-c", `remote.${n}.url=${u}`]);
+			const pinArgs = [...validatedRemoteUrls].flatMap(([n, u]) => ["-c", `remote.${n}.url=${u}`, "-c", `url.${u}.insteadof=${u}`, "-c", `url.${u}.pushinsteadof=${u}`, "-c", `url.${u}/.insteadof=${u}/`, "-c", `url.${u}/.pushinsteadof=${u}/`, "-c", `remote.${n}.url=${u}/`]); // F-69: pin the independently expected origin (not the on-disk value) plus identity insteadOf counters, so a planted rewrite cannot rewire the push even if the pre-push check is bypassed
 			const push = run(["git", ...trexGitConfigOverrideArgs(input.cwd), ...pinArgs, "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation (incl. per-driver keys), so a planted helper/hook/sshCommand/filter cannot execute on push
 				cwd: input.cwd,
 				timeoutMs,

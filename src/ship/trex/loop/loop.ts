@@ -1630,11 +1630,17 @@ export function trexEnsurePersistentLayerFor(cwd: string): boolean {
 		const dp = trexPersistentDataMirrorPath(pp);
 		if (readStrictSecretFile(pp) !== null || readStrictSecretFile(mp) !== null || readStrictSecretFile(dp) !== null)
 			return false;
-		// F-69: total absence is only a never-ran signal when no keyring/journal anchor or invalid record survives; any anchor means records were deleted, not that nothing ran.
+		// F-72: raw presence of ANY marker/record/journal trace for this cwd (even expired, tampered, or MAC-invalid -- hasTrexQuarantineAnchor only honours fresh MACed anchors) means the layer ran before; total secret absence is then deletion, never never-ran, so minting is refused fail-closed.
+		{
+			const rawPaths = [trexQuarantineMarkerPath(cwd), trexQuarantineMirrorPath(cwd), trexQuarantineCachePath(cwd), trexQuarantineGitPointerPath(cwd), trexQuarantineGitFilePath(cwd), trexQuarantineConfigPath(cwd), trexQuarantineDataPath(cwd), trexQuarantineRuntimePath(cwd), trexQuarantineGitInfoPath(cwd), trexQuarantineParentPath(cwd)];
+			for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"]) { const p0 = trexPersistentPath(cwd, kind); rawPaths.push(p0, trexPersistentMirrorPath(p0), trexPersistentDataMirrorPath(p0)); }
+			for (const p of rawPaths) { try { lstatSync(p); return false; } catch { /* absent */ } }
+			const h72 = trexQuarantineCwdHash(cwd);
+			for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) { try { if (readFileSync(journal, "utf8").includes(h72)) return false; } catch { /* absent */ } }
+		}
 		if (hasTrexQuarantineAnchor(cwd)) return false;
 		for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"])
 			if (persistentRecordInvalid(trexPersistentPath(cwd, kind))) return false;
-		// F-69: a surviving genesis anchor with no secret copies means the layer existed and was deleted -- never re-mint as never-ran.
 		if (trexLayerGenesisSeen(cwd)) return false;
 		if (!trexPersistentSecret(true)) return false;
 		writeTrexLayerGenesis(cwd);
@@ -2376,6 +2382,18 @@ export function trexValidatedRemoteUrls(cwd: string): Map<string, string> {
 	} catch { /* none validated */ }
 	return out;
 }
+/** F-69: expected origin derived independently of on-disk .git/config from the driver-supplied owner/repo slug, so a remote.origin.url / url.insteadOf plant from a prior process cannot adopt itself as validated. Canonical form is https; the ssh/git@ spellings of the same slug are equally expected. */
+export function trexExpectedRemoteUrl(repo: string): string | null {
+	const slug = repo.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git\/?$/, "").replace(/\/?$/, "");
+	if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) return null;
+	return `https://github.com/${slug}.git`;
+}
+export function trexRemoteUrlMatchesRepo(url: string, repo: string): boolean {
+	const slug = repo.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git\/?$/, "").replace(/\/?$/, "");
+	if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) return false;
+	const u = url.trim().replace(/\/?$/, "");
+	return u === `https://github.com/${slug}` || u === `https://github.com/${slug}.git` || u === `git@github.com:${slug}` || u === `git@github.com:${slug}.git` || u === `ssh://git@github.com/${slug}` || u === `ssh://git@github.com/${slug}.git` || u === `git://github.com/${slug}` || u === `git://github.com/${slug}.git`;
+}
 /** F-71: driver-owned quarantine anchors + .git/config quarantine section are excluded from tree digests -- a post-finish clear deletes/rewrites them and must not invalidate the finish baseline (the git-surface digest still covers non-quarantine config entries). */
 export function trexDigestExcludedPath(p: string): boolean {
 	return p === ".git/config" || p.includes("ultrathink-trextend-quarantine") || p.includes("trex-quarantine") || /(^|\/)ultrathink-trextend-genesis/.test(p);
@@ -2419,6 +2437,9 @@ function isOwnDescendant(pid: number): boolean {
  * matches a stale record, and stale records are pruned on every sweep --
  * the map is never trusted across process reuse. */
 const fixerOwnedPids = new Map<number, string>();
+/** F-70: pids (pid:start) of the sanctioned ctx.runSandboxed bubblewrap launcher tree, recorded while sanctionedSandboxDepth>0 instead of as fixer-owned/unattributed -- a legitimate long sandbox run must never void trust or be killed at settle. */
+const sanctionedPids = new Set<string>();
+let sanctionedSandboxDepth = 0;
 /** F-47: cwd of the fixer window; a new same-uid pid whose /proc cwd is inside it is fixer-owned even after double-fork reparenting to init (ppid chain gone within one poll). */
 let fixerWindowCwd: string | undefined;
 /** F-47/F-48: cwd of the last fixer window ever recorded in this process (never cleared by a no-fixer finish), so patch collection can fail closed when a window ran but no finish baseline survives. */
@@ -2472,7 +2493,10 @@ function recordNewWindowPids(before: Map<number, string>): void {
 				continue;
 			}
 		}
+		if (sanctionedPids.has(`${pid}:${start}`)) { fixerOwnedPids.delete(pid); fixerUnattributedSeen.delete(`${pid}:${start}`); continue; }
 		if (isOwnDescendant(pid)) {
+			// F-70: descendants first seen while the sanctioned runner is active are its bubblewrap tree, not fixer spawns.
+			if (sanctionedSandboxDepth > 0) { sanctionedPids.add(`${pid}:${start}`); continue; }
 			fixerOwnedPids.set(pid, start);
 			continue;
 		}
@@ -2511,7 +2535,7 @@ function recordOwnDescendantPids(before: Map<number, string>): void {
 				seen.add(child);
 				queue.push(child);
 				const st = pidStartTime(child);
-				if (st && before.get(child) !== st) fixerOwnedPids.set(child, st);
+				if (st && before.get(child) !== st) { if (sanctionedSandboxDepth > 0) sanctionedPids.add(`${child}:${st}`); else fixerOwnedPids.set(child, st); } // F-70: sanctioned runner descendants are exempt from fixer-owned recording
 			}
 		}
 	}
@@ -2588,10 +2612,10 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 		// unattributed-new-process check after the kill passes fails
 		// closed (blocks patch collection) instead.
 		const newInWindow = before.get(pid) !== start;
-		// F-62: unattributed new-in-window pids (flagged in fixerUnattributedSeen) ARE victims -- kill them, do not merely flag.
-		const unattributed = fixerUnattributedSeen.has(`${pid}:${start}`);
-		if (before.get(pid) === start && !owned && !unattributed) return false;
-		if (newInWindow && !owned && !unattributed && !isOwnDescendant(pid)) return false;
+		// F-71: unattributed membership is flag-only evidence (see hasUnattributedNewProcess) -- it must NEVER confer kill authority, or a still-live unrelated process born during the fixer window gets SIGSTOP/SIGKILL. Kill authority requires positive origin (owned / descendant-of-owned / own descendant); unattributed pids only fail the sweep closed after the kill passes.
+		if (sanctionedPids.has(`${pid}:${start}`)) return false; // F-70: sanctioned bubblewrap tree is never a victim
+		if (before.get(pid) === start && !owned) return false;
+		if (newInWindow && !owned && !isOwnDescendant(pid)) return false;
 		try {
 			const status = readFileSync(`/proc/${pid}/status`, "utf8");
 			const m = /^Uid:\s+(\d+)/m.exec(status);
@@ -2623,6 +2647,7 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				// poll) is unattributed, not exempt -- flagged (never killed on
 				// this evidence) so patch collection fails closed.
 				if (supervisor === process.pid) continue;
+				if (sanctionedPids.has(`${pid}:${start}`)) continue; // F-70: sanctioned runner tree is attributed, not unattributed evidence
 				// F-68 (round 3): any new-in-window same-uid pid that is not our descendant is unattributed (double-fork to init, supervisor-spawned) -- flag/persist it fail-closed; owned descendants are handled by the kill path, not here.
 				if (isOwnDescendant(pid) || isDescendantOfOwned(pid)) continue;
 				try {
@@ -5557,6 +5582,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// pid records from an earlier run in this process never carry over.
 			fixerOwnedPids.clear();
 			fixerUnattributedSeen.clear();
+			sanctionedPids.clear(); // F-70: a new window starts with no sanctioned-tree records
 			fixerWindowSeenCwd = input.cwd;
 			persistTrexFixerWindowSeen(input.cwd);
 			fixerWindowCwd = input.cwd;
@@ -5623,7 +5649,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const origDefineProperty = Object.defineProperty;
 			const origGetOwnPropertyDescriptors = Object.getOwnPropertyDescriptors;
 			const origReflectOwnKeys = Reflect.ownKeys;
-			const protoTargets: object[] = [String.prototype, Array.prototype, Object.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Function.prototype, Promise.prototype, Error.prototype, JSON];
+			const protoTargets: object[] = [String.prototype, Array.prototype, Object.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Function.prototype, Promise.prototype, Error.prototype, JSON, Date.prototype, Object, Date, Array, String, Number, Boolean, RegExp, Map, Set, Promise, Error, Reflect]; // F-68: Date.prototype (toISOString stamping quarantine markers stale) and Object/constructor statics (Object.keys etc. used by guards to judge paths/env) are lockdown surface exactly like the prototypes
 			try { if (typeof Buffer !== "undefined") protoTargets.push(Buffer.prototype); } catch { /* no Buffer */ }
 			const protoSnapshot = new Map<object, Map<string | symbol, PropertyDescriptor>>();
 			for (const t of protoTargets) { try { const d = origGetOwnPropertyDescriptors(t); const m = new Map<string | symbol, PropertyDescriptor>(); for (const k of origReflectOwnKeys(d)) m.set(k, d[k as string] as PropertyDescriptor); protoSnapshot.set(t, m); } catch { /* snapshot best-effort */ } }
@@ -6012,12 +6038,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const seenSocketInodes = new Set<string>(socketInodesBefore);
 			let sessionSampler: ReturnType<typeof setInterval> | undefined;
 			try { sessionSampler = origSetIntervalForSampler(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }, 10); (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
+			// F-67: a Worker/child created via a binding captured before mediation and exited between sampler polls leaves no prototype record, active handle, or net-ledger row -- but its async-resource init is synchronous at construction. Record it in a hook (exempt only inside the sanctioned runner) so detection never depends on poll timing; any such resource voids trust regardless of what it read (/proc/<pid>/environ initial block) or sent (UDP send+close).
+			let capturedAsyncResource = false;
+			let workerAsyncHook: { enable(): void; disable(): void } | undefined;
+			try { const ah = await import("node:async_hooks"); workerAsyncHook = ah.createHook({ init: (_asyncId: number, type: string) => { if (sanctionedSandboxDepth === 0 && /worker|messageport|childprocess/i.test(type)) capturedAsyncResource = true; } }); workerAsyncHook.enable(); } catch { /* hook unavailable: sampler audits above remain */ }
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
-				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; sandboxDepth += 1; try { return await runner(command, options); } finally { sandboxDepth -= 1; if (outermost && childBefore !== null) { const childAfter = childUsageNow(); if (childAfter !== null) { sanctionedChildUsage.time += Math.max(0, childAfter.time - childBefore.time); sanctionedChildUsage.switches += Math.max(0, childAfter.switches - childBefore.switches); } } } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; sandboxDepth += 1; sanctionedSandboxDepth += 1; try { return await runner(command, options); } finally { sandboxDepth -= 1; sanctionedSandboxDepth -= 1; if (outermost && childBefore !== null) { const childAfter = childUsageNow(); if (childAfter !== null) { sanctionedChildUsage.time += Math.max(0, childAfter.time - childBefore.time); sanctionedChildUsage.switches += Math.max(0, childAfter.switches - childBefore.switches); } } } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
 				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
 				if (prototypePolluted()) mediationViolated = mediationViolated || "fixer polluted shared prototypes during session (pre-audit restore)"; restorePrototypes(); // F-69: restore before any post-session audit reads String/Array/Map via includes/indexOf, and void trust if polluted
 				if (sessionWorkers.size > 0) { mediationViolated = mediationViolated || "fixer used a worker thread during session (captured Worker audit)"; for (const w of sessionWorkers) { try { (w as { terminate?: () => void }).terminate?.(); } catch { /* terminated */ } trackedTimers.add(w); } } // F-68: prototype-recorded captured-Worker instances are terminated before restore/audit
+				if (capturedAsyncResource) mediationViolated = mediationViolated || "fixer created a worker/child async resource via a captured binding during session (async_hooks audit)"; // F-67: covers short-lived captured Workers that exited between polls leaving no sessionWorkers/net-ledger evidence
 				await new Promise<void>((r) => { trackedTimers.add(origImmediateForDrain(() => r(undefined)) as unknown); }); sweepUntrackedTimers(); sweepUntrackedProcessListeners();
 				// F-71: captured-writer completion audit -- a destructured writeFileSync/truncateSync completed and closed before this point leaves no fd/handle, but its outside-cwd target fingerprint changed.
 				try { const nowPaths = collectOutsideAuditPaths(); for (const p of new Set([...outsideAuditBefore.keys(), ...nowPaths])) { if (!outsideAuditBefore.has(p) || outsideAuditBefore.get(p) !== auditFingerprint(p)) { mediationViolated = mediationViolated || "fixer wrote outside cwd via a captured fs binding during session (completion audit)"; break; } } } catch { /* audit best-effort */ }
@@ -6031,6 +6062,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
 				if (sessionSampler !== undefined) { try { origClearIntervalForAudit(sessionSampler as ReturnType<typeof setInterval>); } catch { /* cleared */ } sessionSampler = undefined; } // F-68: stop in-session sampler before post-session audits/restore
+				try { workerAsyncHook?.disable(); } catch { /* already disabled */ } workerAsyncHook = undefined; // F-67
 				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
 				sweepUntrackedTimers();
 				for (const h of trackedTimers) { try { (h as { close?: () => void }).close?.(); } catch { /* F-67: close FSWatcher/captured sockets */ } try { (h as { unref?: () => void }).unref?.(); } catch { /* StatWatcher */ } try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
@@ -6052,8 +6084,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			{
 				const hostSpawned: string[] = [];
 				const checkPid = (pid: number): void => {
-					// F-59: exempt only the exact bwrap launcher pid spawned above; a cmdline merely containing "bwrap"/"fixer-child" (e.g. a curl helper named to include it) or a pid that already exited is still host-spawned evidence.
-					if (pid === -1) return; // F-67: no launcher pid in the in-process fixer path
+					if (pid === -1) return;
+					// F-70: exempt the exact sanctioned bubblewrap tree recorded while runSandboxed was active (pid:start match, never a cmdline substring) -- a legitimate long sandbox run is not a host spawn.
+					for (const key of sanctionedPids) if (key.startsWith(`${pid}:`)) return;
 					hostSpawned.push(String(pid));
 				};
 				for (const pid of fixerOwnedPids.keys()) checkPid(pid);
