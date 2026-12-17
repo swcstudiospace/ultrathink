@@ -67,8 +67,13 @@ function stampRecord(
 	// ship/workRepos/plan/result. (No-key writers strip below via the
 	// undefined seal, so legacy migration never launders provenance.)
 	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
-		const { originSeal: _dropped, ...rest } = record;
-		return rest;
+		// Present-but-invalid seal (or a caller that never verified): strip.
+		// Seal-absent legacy with an explicit unverified check migrates:
+		// fall through and reseal over the caller's cleaned patch.
+		if (record.originSeal !== undefined || priorVerified === undefined) {
+			const { originSeal: _dropped, ...rest } = record;
+			return rest;
+		}
 	}
 	const seal = sealForRecordWithKey(
 		anchorKey,
@@ -1299,11 +1304,7 @@ export function markShipMerged(
 				// F-9: a legacy branch-style pr.head names no GitHub head and
 				// can never corroborate in find; stamp GitHub's head when the
 				// caller verified it, falling back to pr.head only otherwise.
-				headSha: isValidHead(pr.head)
-					? pr.head
-					: isValidHead(opts.githubHeadSha)
-						? opts.githubHeadSha
-						: pr.head,
+				headSha: isValidHead(opts.githubHeadSha) ? opts.githubHeadSha : pr.head,
 				outcome: "passed",
 				...(opts.mergeSha
 					? { detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }

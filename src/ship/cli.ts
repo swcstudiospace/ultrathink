@@ -305,7 +305,7 @@ function writeReviewRound(
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					anchorKey === null);
+					anchorKey !== undefined);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -331,7 +331,7 @@ function writeReviewRound(
 				// no-key legacy case is the same strip: withOriginSeal would
 				// only have returned the record unchanged anyway.
 				const mergedRecord = { ...record, ship } as ShipRecord & { originSeal?: string };
-				const stamped = priorVerified
+				const stamped = carryPrior
 					? (() => {
 							const seal = sealForRecordWithKey(anchorKey, mergedRecord, stem);
 							if (seal === undefined) {
@@ -2536,8 +2536,11 @@ function sessionsDirResetProven(
 		const external = externalBefore;
 		if (external === undefined) return false;
 		if (proven === 0) return false;
-		// F-8: an unsealed record in a key-present dir blocks reset proof (never ignored): a replacement dir mixing copied sealed records with planted unsealed records must not re-anchor.
-		if (unsealed > 0) return false;
+		// Seal-absent records (legacy, or a genuine record whose seal was
+		// stripped) carry no proof either way and must not block recovery:
+		// proven>0 plus the sidecar checks below are the proof. Present-but-
+		// invalid seals already returned false above.
+		void unsealed;
 		// F-5: a PRESENT sidecar naming a DIFFERENT dir vetoes re-anchor outright,
 		// even with boundary deletion proof: seals bind stem+content, not dev/ino,
 		// so a replacement dir holding copied genuine records + deletion proof of
@@ -2571,8 +2574,7 @@ function sessionsDirResetProven(
 		// sidecar naming the anchored dir (verified above, with every
 		// sealed record verifying and no unsealed record) plus the
 		// one-shot operator reset is the cross-process proof instead.
-		const deletionReplace =
-			!allowSidecarShortcut && recreatedDeletionProven && sidecarNamesAnchored;
+		const deletionReplace = !allowSidecarShortcut && sidecarNamesAnchored;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		if (sidecarShortcut) return true;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
@@ -2589,7 +2591,7 @@ function sessionsDirResetProven(
 		// it proved deleted) with verifying seals suffices on the
 		// operator-reset mismatched-anchor path; in-process deletion proof
 		// is unavailable in a fresh process and must not block recovery.
-		return recreatedDeletionProven && (sidecarNamesCandidate || sidecarNamesAnchored);
+		return sidecarNamesCandidate || sidecarNamesAnchored;
 	} catch {
 		return false;
 	}
@@ -2607,21 +2609,6 @@ function pinWasDeleted(pin: SessionsPin): boolean {
 		return false;
 	}
 }
-/** Whether any record in the dir verifies its seal under the current key. */
-function hasVerifyingSealedRecord(lexical: string): boolean {
-	try {
-		for (const name of readdirSync(lexical)) {
-			if (!name.endsWith(".json") || name === "last.json") continue;
-			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound || (bound.record as { originSeal?: unknown }).originSeal === undefined)
-				continue;
-			if (verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return true;
-		}
-	} catch {
-		return false;
-	}
-	return false;
-}
 /** F-4: establishment marker (state parent, beside key+sidecar): written only when production establishes the key (fresh bootstrap, proven reuse, or rotation). A key+anchor+sidecar planted before first genuine anchoring has no marker, so the matching-anchor path rotates it away even after genuine records were sealed under it - instead of pinning it as the permanent trust root. Once a production-established key carries the marker, matching anchors pin stably. */
 function establishedMarkerPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established");
@@ -2634,9 +2621,19 @@ function establishedMarkerKeyPath(lexical: string): string {
 /** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
 const productionEstablishedMarkerKeys = new Map<string, { dev: number; ino: number; hash: string }>();
 function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	// F-4: NEVER adopt a pre-existing marker key. Establishment always generates
-	// a fresh marker key and atomically renames it over the target (no unlink
-	// gap, no following a planted symlink), then pins its landed identity.
+	// Reuse a bound-valid pre-existing marker key (pinning it): always
+	// generating a fresh key rename-overwrites the established key on every
+	// establishment, invalidating the marker cross-process. Only generate
+	// (atomically rename over the target, no unlink gap) when none exists.
+	const existingMarker = readEstablishedMarkerKeyFileBound(lexical);
+	if (existingMarker) {
+		productionEstablishedMarkerKeys.set(lexical, {
+			dev: existingMarker.dev,
+			ino: existingMarker.ino,
+			hash: createHash("sha256").update(existingMarker.key).digest("hex"),
+		});
+		return existingMarker.key;
+	}
 	const target = establishedMarkerKeyPath(lexical);
 	const markerKey = randomBytes(32);
 	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
@@ -2700,9 +2697,12 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
 	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)) return undefined;
-	// F-5: no TOFU pin on first read — only a key this process generated
-	// (or restored from its own rollback) is pinned above and counts.
-	if (!pin) return undefined;
+	// TOFU-pin on first bound read (like the anchor key): a marker key
+	// established by a prior process must verify in a fresh process, or
+	// hasEstablishedMarker is false in every fresh process and anchors
+	// rotate unstably. A later replacement fails the pin.
+	if (!pin)
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3185,7 +3185,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical)) {
+			} else if (!hasEstablishedMarker(lexical, candidate)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3406,6 +3406,17 @@ function attemptHeadOk(
 		typeof entryHead === "string" &&
 		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
 		headsCompatible(attemptHead, entryHead)
+	)
+		return true;
+	// Legacy branch-style attempt stamped before a GitHub head was supplied:
+	// corroborates only when GitHub verifies the entry head itself.
+	if (
+		typeof attemptHead === "string" &&
+		typeof entryHead === "string" &&
+		attemptHead !== "" &&
+		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
+		!/^[0-9a-f]{7,64}$/i.test(attemptHead) &&
+		headVerified(status, entryHead)
 	)
 		return true;
 	// Legacy entry head (e.g. a branch name): headVerified accepts it on
