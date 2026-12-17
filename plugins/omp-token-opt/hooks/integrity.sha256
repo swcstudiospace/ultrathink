@@ -3,12 +3,16 @@
 # files -- ownership/mode, the manifest-launcher parse, and
 # targetsPluginSource remain the anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Every shipped entry must hash-match its file (any malformed/short/
-# non-hex/traversal/extra-field entry or mismatch fails closed in the
-# hooks). Pins are defence-in-depth only: this file ships comment-only
-# (zero entries) and the hooks must not brick the binding on an empty
-# pin set; when entries are present they must hash-match and cover every
-# executed file (hooks/muse-pre-tool, hooks/muse-prompt,
+# Every entry must hash-match its file (any malformed/short/non-hex/
+# traversal/extra-field entry or mismatch fails closed in the hooks).
+# Required-pin coverage is enforced unconditionally: entries must cover
+# every executed file (hooks/muse-pre-tool, hooks/muse-prompt,
 # .muse-plugin/plugin.json, and every executed TypeScript module:
 # src/*.ts and src/host/*.ts except *.test.ts, index-test-helpers.ts,
-# host/contract.ts and host/fake-host.ts) or the hooks fail closed.
+# host/contract.ts and host/fake-host.ts) or the hooks fail closed
+# without spawning bun, so an empty/comment-only pin set never disables
+# pin checking. Populate every pin in the same commit as a source change.
+# NOTE: entries must be regenerated with sha256sum after any pinned-file
+# change; this checkout's sandbox denied shell execution, so no entries
+# could be computed here -- regenerate before shipping or the hooks fail
+# closed (secure, but the binding stays inert until pins are populated).

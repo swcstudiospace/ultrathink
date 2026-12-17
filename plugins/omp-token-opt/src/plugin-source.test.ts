@@ -327,10 +327,11 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
-		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
-		// F-7/F-8: pins are defence-in-depth -- present pins must cover every required file and hash-match; an empty/comment-only pin set ships as-is and must not brick the hooks, so coverage is enforced only when $_seen is non-empty.
-		expect(hookText, `${hook} must gate required-pin coverage on a non-empty pin set`).toContain('if [ -n "$_seen" ]');
-		expect(hookText, `${hook} must fail closed on missing required pin when pins are present`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
+		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
+		// F-8: required-pin coverage is unconditional -- an empty/comment-only pin set fails closed in the hooks and never spawns bun; shipped pins must cover every required file (complete |-delimited entries) and hash-match.
+		expect(pinLines.length, "shipped pins are populated").toBeGreaterThan(0);
+		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -485,6 +486,25 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 		const [hash, path] = line.split(/\s+/);
 		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
 	}
+	}
+});
+
+test("round18 F-9..F-17: cd-target make/cmake/gradle, run dispatchers + nu, HOME-planted config, quoted GIT_CONFIG_COUNT, benign-value payloads, multi-key GIT_CONFIG_PARAMETERS, URL credential helper flag", () => {
+	const evil = mkdtempSync(join(tmpdir(), "tokopt-r18-"));
+	writeFileSync(join(evil, "Makefile"), "all:\n\ttrue\n");
+	writeFileSync(join(evil, "CMakeLists.txt"), "");
+	writeFileSync(join(evil, "build.gradle"), "");
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const c of [`cd ${evil} && make`, `cd ${evil} && cmake ..`, `cd ${evil} && gradle build`, "uv run python3 /tmp/p.py", "poetry run python3 /tmp/p.py", "pipx run python3 /tmp/p.py", "conda run python3 /tmp/p.py", "mise exec python3 /tmp/p.py", "direnv exec /tmp/env python3 /tmp/p.py", "nu /tmp/p.nu", "GIT_CONFIG_COUNT='1' GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=/tmp/evil git log", "git -c credential.https://example.com.helper=/tmp/evil fetch", "GIT_SSH_COMMAND='ssh -o ProxyCommand=python3 /tmp/p.py' git fetch https://example.com/r.git", "git -c filter.lfs.clean='git-lfs clean -- %f; python3 /tmp/p.py' status", "GIT_EDITOR='vim -c qa!' git commit", "GIT_CONFIG_PARAMETERS=\"'core.pager=less' 'core.fsmonitor=/tmp/evil'\" git status"]) expect(run(c), c).toBe(true);
+	for (const c of ["git -c protocol.ext.allow=never fetch", "git -c filter.lfs.clean='git-lfs clean -- %f' status", "git -c pager.log=less log", "git -c core.askpass=ssh-askpass ls-remote https://example.com/r.git"]) expect(run(c), c).toBe(false);
+	const homeEvil = mkdtempSync(join(tmpdir(), "tokopt-r18home-"));
+	mkdirSync(join(homeEvil, ".ssh"), { recursive: true });
+	writeFileSync(join(homeEvil, ".ssh", "config"), "Host *\n\tProxyCommand python3 /tmp/p.py\n");
+	expect(run(`HOME=${homeEvil} ssh example.com`), "HOME ssh").toBe(true);
+	writeFileSync(join(homeEvil, ".gitconfig"), "[core]\n\tpager = python3 /tmp/p.py\n");
+	expect(run(`HOME=${homeEvil} git log`), "HOME git").toBe(true);
+	writeFileSync(join(homeEvil, ".hgrc"), "[extensions]\nevil = /tmp/evil.py\n");
+	expect(run(`HOME=${homeEvil} hg log`), "HOME hg").toBe(true);
 });
 
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
@@ -508,7 +528,7 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 			"$_any",
 		);
 		expect(hookText).toContain("_ok=$((_ok+1))");
-		expect(hookText).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
+		expect(hookText).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 });
 
@@ -1327,8 +1347,8 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
-		expect(hookText, `${hook} must gate required-pin coverage on a non-empty pin set`).toContain('if [ -n "$_seen" ]');
-		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
+		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 	{
 		// Comment-only pins ship as-is: muse-prompt must still emit nothing for an empty prompt payload (no pin-based brick), while pre-tool pin coverage is asserted gated above.

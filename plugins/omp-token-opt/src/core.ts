@@ -927,9 +927,14 @@ function shellTokens(command: string): string[] {
 			continue;
 		}
 		if (rawToken.includes("://")) {
-			// Only a `file://` value after `=` (`--dest=file:///abs/...`) is a local path; any other scheme word is a URL, dropped whole.
+			// Only a `file://` value after `=` (`--dest=file:///abs/...`) is a local path; any other scheme word is a URL, dropped whole. Exception: a `://` in the part before `=` is a git config key with URL context (`git -c credential.https://example.com.helper=/tmp/evil`), not a URL operand -- keep the whole token (and its =value) so the inline git -c scan still sees the credential.*.helper key.
 			const eq = rawToken.indexOf("=");
 			const value = eq >= 0 ? rawToken.slice(eq + 1) : "";
+			if (eq > 0 && rawToken.slice(0, eq).includes("://")) {
+				tokens.push(rawToken);
+				if (value.length > 0) tokens.push(stripFileScheme(value));
+				continue;
+			}
 			if (value.startsWith("file://")) {
 				const stripped = stripFileScheme(value);
 				if (stripped.length > 0) tokens.push(stripped);
@@ -1044,7 +1049,7 @@ export function targetsPluginSource(
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT =
-		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar|class|csx|cmake)$/i;
+		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar|class|csx|cmake|nu)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
 		"python",
 		"python3",
@@ -1072,6 +1077,7 @@ export function targetsPluginSource(
 		"ts-node",
 		"pwsh",
 		"powershell",
+		"nu",
 	]);
 	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
@@ -1142,7 +1148,7 @@ export function targetsPluginSource(
 	};
 	const isInterpreterBase = (base: string): boolean =>
 		INTERPRETERS.has(base) ||
-		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell|go|java|tsx|ts-node)\d*(?:\.\d+)*(?:-config)?$/.test(
+		/^(?:python|pypy|micropython|ipython|ruby|perl|php|lua|node|nodejs|bun|deno|dash|ash|ksh|mksh|tclsh|sh|bash|zsh|swift|julia|osascript|gdb|groovy|rscript|pwsh|powershell|go|java|tsx|ts-node|nu)\d*(?:\.\d+)*(?:-config)?$/.test(
 			base,
 		);
 	// Wrapper prefixes that merely launch the real command, with the flags that consume a following value token: `timeout 5 cmd`, `timeout -k 2 5 cmd`, `sudo -u user cmd`, `env X=1 cmd`, `command cmd`, `exec cmd`, `nice -n 5 cmd`, `stdbuf -oL cmd`-style. `timeout` also consumes its duration operand.
@@ -1321,16 +1327,19 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bpip\d*|\buv\b|\bhg\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bnu\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bpip\d*|\buv\b|\bpoetry\b|\bpipx\b|\bconda\b|\bmise\b|\bdirenv\b|\bhg\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.nu\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
-		budget: { calls: number; chars: number } = { calls: 0, chars: 0 },
+		budget: { calls: number; chars: number; cwd?: string } = { calls: 0, chars: 0 },
 		cwd = "",
 	): boolean => {
 		// Depth caps nesting, but a flat command with many dispatchers (`find ... -exec ... -exec ...`) chains through suffix recursion at the same shallow depth, so a call/char budget bounds total work instead: past it, only flag when the remaining text still carries an interpreter/script marker (fail closed on the suspicious remainder, never hang the hook).
 		budget.calls++;
 		budget.chars += text.length;
+		// The effective cwd rides the shared budget so every recursive call (substitutions, chained segments, do/then bodies, dispatcher suffixes) probes make/cmake/gradle build files under the caller's cwd, not process.cwd(); the segment loop below narrows it per `cd` target and restores it after.
+		if (cwd.length > 0) budget.cwd = cwd;
+		const effCwd = cwd.length > 0 ? cwd : (budget.cwd ?? "");
 		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
 			return SCRIPT_MARKER.test(text.toLowerCase());
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
@@ -1447,7 +1456,29 @@ export function targetsPluginSource(
 					if (ptail.some((t) => t.includes("$SUBST") || t.includes("$"))) return true;
 				}
 			}
-			return segments.some((s) => isScriptExecution(s, depth + 1, budget));
+			// Recurse per segment with the cwd narrowed by any preceding `cd`/`pushd` in this command (`cd /tmp/evil && make` probes /tmp/evil, not the event cwd), restoring the entry cwd afterwards so sibling branches never inherit a leaked target.
+			{
+				let segCwd = effCwd;
+				for (const seg of segments) {
+					budget.cwd = segCwd;
+					if (isScriptExecution(seg, depth + 1, budget)) {
+						budget.cwd = effCwd;
+						return true;
+					}
+					const segToks = shellTokens(seg);
+					for (let ci = 0; ci < segToks.length; ci++) {
+						const cword = (segToks[ci] ?? "").toLowerCase();
+						if (cword !== "cd" && cword !== "pushd") continue;
+						let tj = ci + 1;
+						while (tj < segToks.length && (segToks[tj] ?? "").startsWith("-") && segToks[tj] !== "--" && segToks[tj] !== "-") tj++;
+						if (segToks[tj] === "--") tj++;
+						const tgt = segToks[tj] ?? "";
+						if (tgt.length > 0 && tgt !== "-") segCwd = resolve(segCwd.length > 0 ? segCwd : process.cwd(), tgt);
+					}
+				}
+				budget.cwd = effCwd;
+				return false;
+			}
 		}
 		const toksRaw = shellTokens(substituted);
 		// Leading shell keywords (`do`/`then`/`if`/`while`/`!`/`{`) merely prefix the real command (`do python3 $f` after the `;` split); strip them so the loop body is inspected.
@@ -1601,10 +1632,7 @@ export function targetsPluginSource(
 				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
 				const cfgTok = attached ? rawTok.slice(2).replace(/^=/, "") : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				const cfgEq = cfgTok.indexOf("=");
-				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgVal) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey))) return true; }
-				if (/^pager\./i.test(cfgTok) && cfgEq > 0 && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
-				if (/^filter\./i.test(cfgTok) && /\.(?:clean|smudge|process)\s*=/i.test(cfgTok) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
-				if (/^gpg\..+\.program$/i.test(cfgTok.slice(0, cfgEq).trim()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
+				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); const pIdx = attached ? j : j + 1; const valToks = [cfgVal]; let vi = pIdx + 1; if ((toks[vi] ?? "") === cfgVal) vi++; const GIT_SUBS = new Set(["status", "log", "diff", "fetch", "push", "pull", "commit", "checkout", "switch", "restore", "merge", "rebase", "cherry-pick", "revert", "am", "add", "rm", "mv", "grep", "blame", "show", "branch", "tag", "stash", "clean", "clone", "ls-remote", "submodule", "config", "help", "version", "rev-parse", "difftool", "mergetool", "apply", "archive", "bisect", "shortlog", "whatchanged", "range-diff", "diff-tree", "for-each-ref", "ls-files", "ls-tree", "cat-file", "init", "gc", "fsck", "describe", "format-patch", "notes", "remote", "worktree"]); for (; vi < toks.length; vi++) { const lt = (toks[vi] ?? "").toLowerCase(); if (GIT_SUBS.has(lt)) break; valToks.push(toks[vi] ?? ""); } const cfgValFull = valToks.join(" ").trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgValFull) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey) || /^pager\./i.test(cfgKey) || (/^filter\./i.test(cfgKey) && /\.(?:clean|smudge|process)$/.test(cfgKey)) || /^gpg\..+\.program$/.test(cfgKey))) return true; }
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -1784,7 +1812,7 @@ export function targetsPluginSource(
 					if (isAssignment(t)) continue;
 					hasTarget = true;
 				}
-				if (true) { const makeBase0 = cwd.length > 0 ? cwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, v)); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, l.slice("--directory=".length))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, (rest[j] ?? "").slice(2).replace(/^=/, ""))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; return mkDirs.some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
+				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, v)); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, l.slice("--directory=".length))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, (rest[j] ?? "").slice(2).replace(/^=/, ""))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; return mkDirs.some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
 				const makeProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h");
 				if (hasTarget && !makeProbe) return true;
 				if (!hasTarget && !makeProbe) return true;
@@ -2033,7 +2061,7 @@ export function targetsPluginSource(
 					const cand = [val.replace(/^['"]+/, ""), ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
 				}
-				const sshConfigHasExecCommand = (): boolean => { try { for (const f of [join(homedir(), ".ssh", "config"), "/etc/ssh/ssh_config"]) { let content = ""; try { content = readFileSync(f, "utf8"); } catch { continue; } for (const m of content.matchAll(/^\s*(?:ProxyCommand|LocalCommand)\s+(.+)$/gim)) { const v = (m[1] ?? "").trim(); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } } catch { return false; } return false; };
+				const sshConfigHasExecCommand = (): boolean => { try { for (const f of (() => { const hs: string[] = []; for (const m of text.matchAll(/\bHOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const hv = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (hv.length > 0) hs.push(hv); } return [...(hs.length > 0 ? hs : [homedir()]).map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"]; })()) { let content = ""; try { content = readFileSync(f, "utf8"); } catch { continue; } for (const m of content.matchAll(/^\s*(?:ProxyCommand|LocalCommand)\s+(.+)$/gim)) { const v = (m[1] ?? "").trim(); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } } catch { return false; } return false; };
 				// Implicit default config (F-8/F-12): plain `ssh host` reads ~/.ssh/config (and the system config) before connecting, so a ProxyCommand/LocalCommand actually planted there runs via the user shell with no -F or inline token here to unwrap. Flag only when such a directive is present in the real config files; a merely possible default config stays benign, as do `-F none`, probes, and no-operand usage.
 				{
 					const sshRest = toks.slice(dispIdx + 1);
@@ -2123,7 +2151,7 @@ export function targetsPluginSource(
 						}
 						if (t.length > 0) { pmSub = t.toLowerCase(); break; }
 					}
-					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = cwd.length > 0 ? cwd : process.cwd(); if (existsSync(join(resolve(pmBase, pmDir.length > 0 ? pmDir : "."), "package.json"))) return true; }
+					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); if (existsSync(join(resolve(pmBase, pmDir.length > 0 ? pmDir : "."), "package.json"))) return true; }
 					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
@@ -2236,14 +2264,44 @@ export function targetsPluginSource(
 										l === "--show" || l === "--dry" || l === "--init" && false,
 								);
 				if (!probe && !listOnly) return true;
-			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv") {
-				// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
+			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv" || dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
+				// Run dispatchers launch a command after an ordinary subcommand word: `uv run CMD`, `poetry run CMD`, `pipx run CMD`, `conda run CMD`, `mise exec CMD`, `direnv exec <dir> CMD`. The launched command is never in command position, so unwrap the suffix after run/exec (skipping the dispatcher's arg-taking flags and `--`) and recurse; an interpreter-first suffix flags even with no operand. Version/help probes carry no run/exec word and stay benign below.
 				const rest = toks.slice(dispIdx + 1);
+				if (dispBase !== "pip" && dispBase !== "pip3") {
+					const restLow0 = rest.map((t) => (t ?? "").toLowerCase());
+					const runAt0 = restLow0.indexOf(dispBase === "mise" || dispBase === "direnv" ? "exec" : "run");
+					if (runAt0 >= 0) {
+						const runArgFlags = new Set(["-n", "--name", "-p", "--python", "--prefix", "--project", "--with", "--with-editable", "--spec", "--pip-args", "--backend", "--suffix", "--requirement", "-r", "--package", "--directory", "-C", "--cd", "--env", "-E", "-j", "--jobs", "--env-file", "--clone", "-c", "--config", "-a", "--arg"]);
+						let s0 = runAt0 + 1;
+						while (s0 < rest.length) {
+							const t0 = rest[s0] ?? "";
+							if (t0 === "--") { s0++; break; }
+							if (t0.length > 1 && t0.startsWith("-")) {
+								const eq0 = t0.indexOf("=");
+								const fl0 = (eq0 >= 0 ? t0.slice(0, eq0) : t0).toLowerCase();
+								s0 += eq0 < 0 && runArgFlags.has(fl0) && (rest[s0 + 1] ?? "").length > 0 ? 2 : 1;
+								continue;
+							}
+							break;
+						}
+						const suffix0 = rest.slice(s0).join(" ").trim();
+						if (suffix0.length > 0) {
+							if (isInterpreterBase(tokenBase((rest[s0] ?? "").toLowerCase()))) return true;
+							if (SCRIPT_EXT.test((rest[s0] ?? "").toLowerCase())) return true;
+							if (isScriptExecution(suffix0, depth + 1, budget)) return true;
+						}
+					}
+				}
+				if (dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
+					// Non-run subcommands of these dispatchers execute nothing here (install/list/version); the run/exec suffix above is the only launch shape.
+				} else {
+				// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const pipSubAt = restLow.findIndex((l) => l === "install" || l === "wheel");
 				if (pipSubAt >= 0) {
 					const tail = rest.slice(pipSubAt + 1);
 					if (tail.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")) || tail.some((t) => /^(?:-e|--editable|-r|--requirement)(?:=|$)/.test((t ?? "").toLowerCase()))) return true;
+				}
 				}
 			} else if (dispBase === "hg") {
 				// Inline `--config extensions.NAME=...` loads that extension module at startup (F-10); planted .hg/hgrc extensions are scanned in hgPlantedConfigExecution.
@@ -2282,7 +2340,7 @@ export function targetsPluginSource(
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (!cmakeProbe) { const cmakeBase = cwd.length > 0 ? cwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if (rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, t ?? ""), "CMakeLists.txt")))) return true; }
+				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if (rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, t ?? ""), "CMakeLists.txt")))) return true; }
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
@@ -2345,7 +2403,7 @@ export function targetsPluginSource(
 					) &&
 					!hasPositional &&
 					!hasLocator;
-				if (!probe && !hasLocator) { const gradleBase = cwd.length > 0 ? cwd : process.cwd(); return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].some((n) => existsSync(join(gradleBase, n))); }
+				if (!probe && !hasLocator) { const gradleBase = effCwd.length > 0 ? effCwd : process.cwd(); return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].some((n) => existsSync(join(gradleBase, n))); }
 				if (!probe) return true;
 			}
 		}
@@ -3512,16 +3570,54 @@ export function targetsPluginSource(
 function isBenignConfigValue(fullKey: string, value: string): boolean {
 	const v = value.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
 	if (v.length === 0) return true;
+	// Any shell separator/expansion/substitution anywhere in the value is a trailing payload (`git-lfs clean -- %f; python3 p`, `ssh ... && python3 p`), never a routine config value.
+	if (/[;|&$`<>\\\n\r]/.test(v)) return false;
 	const key = fullKey.trim().toLowerCase();
-	const first = (v.split(/\s+/)[0] ?? "").replace(/^['"]+/, "");
+	const toks = v.split(/\s+/).filter((t) => t.length > 0);
+	const first = (toks[0] ?? "").replace(/^['"]+/, "").replace(/['"]+$/, "");
 	const base1 = first.split(/[\\/]/).pop()?.toLowerCase() ?? "";
 	const has = (set: string[]): boolean => set.includes(base1);
+	if (key === "protocol.ext.allow") return ["never", "user"].includes(v.toLowerCase());
+	if (key === "core.askpass") return toks.length === 1 && has(["ssh-askpass", "ksshaskpass", "pinentry", "pinentry-qt", "lxqt-pinentry", "gpg-agent", "false", "true"]);
+	if (key === "core.gitproxy") return has(["ssh", "socat", "connect", "nc", "ncat", "connect-proxy"]) && !/(?:proxycommand|localcommand)/i.test(v);
 	if (key === "core.pager" || key.startsWith("pager.")) return has(["less", "cat", "more", "most"]);
 	if (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) return has(["osxkeychain", "store", "cache", "libsecret", "wincred", "manager", "manager-core", "gnome-keyring", "ksecretservice", "netrc"]);
-	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key)) return v.includes("git-lfs");
+	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key)) return /^(?:[^\s]*\/)?git-lfs\s+(?:clean\s+--\s+%f|smudge\s+--\s+%f|filter-process)$/.test(v);
 	if (key === "core.fsmonitor") return ["true", "false", "builtin"].includes(v.toLowerCase());
-	if (key === "core.sshcommand") return has(["ssh", "plink", "tortoiseplink"]);
-	if (key === "core.editor" || key === "sequence.editor") return has(["vi", "vim", "nvim", "nano", "emacs", "code", "codium", "gedit", "kate", "notepad", "subl", "pico"]);
+	if (key === "core.sshcommand") {
+		if (!has(["ssh", "plink", "tortoiseplink"])) return false;
+		if (/(?:proxycommand|localcommand|permitlocalcommand)/i.test(v)) return false;
+		const argFlags = new Set(["-i", "-l", "-p", "-J", "-W", "-w", "-b", "-c", "-e", "-m", "-o", "-r", "-s", "-a", "-t", "-T", "-D", "-L", "-R", "-F", "--config"]);
+		for (let i = 1; i < toks.length; i++) {
+			const t = toks[i] ?? "";
+			const tl = t.toLowerCase();
+			if (t === "--") return false;
+			if (tl === "-f" && t.length > 2) return false;
+			if (/^-f.+/.test(tl) && !tl.startsWith("--")) return t.slice(2).replace(/^=/, "").toLowerCase() === "none";
+			if (tl.startsWith("--config=")) return tl.slice("--config=".length) === "none";
+			if (t.length > 1 && t.startsWith("-")) {
+				if (t.includes("=") && argFlags.has(tl.slice(0, tl.indexOf("=")))) continue;
+				if (argFlags.has(tl)) {
+					if (tl === "-f" || tl === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; }
+					i++;
+				}
+				continue;
+			}
+			return false;
+		}
+		return true;
+	}
+	if (key === "core.editor" || key === "sequence.editor") {
+		if (!has(["vi", "vim", "nvim", "nano", "emacs", "code", "codium", "gedit", "kate", "notepad", "subl", "pico"])) return false;
+		const okFlags = new Set(["-f", "--foreground", "--new-window", "--wait", "-n", "-b", "--line-number", "--reuse-window", "-g", "--goto"]);
+		for (const t of toks.slice(1)) {
+			if (/^\+[0-9]+$/.test(t) || /^%[a-zA-Z]$/.test(t) || t === "%%") continue;
+			if (okFlags.has(t.toLowerCase())) continue;
+			if (!t.startsWith("-") && !t.startsWith("+")) continue;
+			return false;
+		}
+		return true;
+	}
 	if (key === "help.browser" || key === "web.browser") return has(["lynx", "w3m", "firefox", "chromium", "google-chrome", "chrome", "safari", "open", "xdg-open", "www-browser"]);
 	if (key === "diff.external" || key === "diff.tool" || key === "merge.tool" || /^diff\..+\.(?:command|textconv)$/.test(key) || /^merge\..+\.driver$/.test(key)) return has(["diff", "difft", "delta", "meld", "kdiff3", "vimdiff", "nvimdiff"]);
 	if (key === "gpg.program" || /^gpg\..+\.program$/.test(key)) return has(["gpg", "gpg2", "gpgsm", "ssh-keygen", "signify", "minisign"]);
@@ -3571,7 +3667,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 				dir = parent;
 			}
 		}
-		try { const h1 = join(homedir(), ".hgrc"); if (existsSync(h1)) files.push(h1); const h2 = join(homedir(), ".config", "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } catch { /* no home */ }
+		try { const cmdHomes: string[] = []; for (const m of text.matchAll(/\bHOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const hv = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (hv.length > 0) cmdHomes.push(hv); } const cmdXdgs: string[] = []; for (const m of text.matchAll(/\bXDG_CONFIG_HOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const xv = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (xv.length > 0) cmdXdgs.push(xv); } const homes = cmdHomes.length > 0 ? cmdHomes : [homedir()]; for (const h of homes) { const h1 = join(h, ".hgrc"); if (existsSync(h1)) files.push(h1); } const xdgs = cmdXdgs.length > 0 ? cmdXdgs : homes.map((h) => join(h, ".config")); for (const xd of xdgs) { const h2 = join(xd, "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } } catch { /* no home */ }
 		const builtins = new Set(["color", "convert", "evolve", "extdiff", "fetch", "graphlog", "histedit", "hgk", "lfs", "mq", "patchbomb", "progress", "prune", "purge", "rebase", "record", "relink", "strip", "transplant", "undo", "unshelve", "amend", "destined", "uncommit", "view"]);
 		const seen = new Set<string>();
 		for (const file of files) {
@@ -3648,9 +3744,11 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
 			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v)) return true; } }
 			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
-			const gcpM = gcpText.match(/((?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow)|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s']*))/i);
-			if (gcpM && !isBenignConfigValue(gcpM[1] ?? "", gcpM[2] ?? gcpM[3] ?? gcpM[4] ?? "")) return true;
-			const countM = /\bGIT_CONFIG_COUNT=(\d+)/.exec(text);
+			for (const gcpM of gcpText.matchAll(/((?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow)|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s']*))/gi)) {
+				if (!isBenignConfigValue(gcpM[1] ?? "", gcpM[2] ?? gcpM[3] ?? gcpM[4] ?? "")) return true;
+			}
+			for (const countVal of envVal("GIT_CONFIG_COUNT")) {
+			const countM = [null, countVal];
 			if (countM) {
 				const isEnvExecKey = (k: string, v: string): boolean =>
 					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.gitproxy" || k === "core.askpass" || k === "core.editor" || k === "sequence.editor" || /^gpg\..+\.program$/.test(k) || k === "core.alternaterefscommand" || k === "help.browser" || k === "web.browser" || k === "diff.external" || k === "credential.helper" ||
@@ -3665,6 +3763,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
 					if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2)) return true;
 				}
+			}
 			}
 		}
 		// Subcommands of every git invocation in the command, and whether any invocation forces pagination (-p/--paginate before its subcommand, e.g. `git -p blame`): core.pager must be checked for those too, not only the fixed paging set on the last invocation.
@@ -3735,7 +3834,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				dir = parent;
 			}
 		}
-		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); const xdgCfg = join(homedir(), ".config", "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } catch { /* no home */ }
+		try { const cmdHomes: string[] = []; for (const m of text.matchAll(/\bHOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const hv = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (hv.length > 0) cmdHomes.push(hv); } const cmdXdgs: string[] = []; for (const m of text.matchAll(/\bXDG_CONFIG_HOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const xv = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (xv.length > 0) cmdXdgs.push(xv); } const homes = cmdHomes.length > 0 ? cmdHomes : [homedir()]; for (const h of homes) { const homeCfg = join(h, ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } const xdgs = cmdXdgs.length > 0 ? cmdXdgs : homes.map((h) => join(h, ".config")); for (const xd of xdgs) { const xdgCfg = join(xd, "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
 		const filtery = new Set(["add", "checkout", "switch", "restore", "diff", "status", "stash", "grep", "merge", "cherry-pick", "rebase", "am", "pull"]);
 		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index", "grep", "blame"]);
