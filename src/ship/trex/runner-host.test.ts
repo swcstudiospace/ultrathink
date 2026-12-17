@@ -106,9 +106,9 @@ describe("acquire and run", () => {
 		await expect(sandbox.run(handle, [""], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
 			"bad-command",
 		);
-		await expect(
-			sandbox.run(handle, [BUN, ""], { timeoutMs: 1_000, now: 1 }),
-		).rejects.toThrow("bad-command");
+		await expect(sandbox.run(handle, [BUN, ""], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"bad-command",
+		);
 		await expect(sandbox.run(handle, ["x"], { timeoutMs: 0, now: 1 })).rejects.toThrow(
 			"bad-command",
 		);

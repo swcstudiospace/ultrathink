@@ -331,24 +331,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (top.error || top.status !== 0 || sourceRoot.length === 0) {
 				const detail =
 					top.error?.message ?? (String(top.stderr ?? "").trim() || "not a git worktree");
-				throw new SandboxError(
-					"transport",
-					`runner worktree materialisation failed: ${detail}`,
-				);
+				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const dir = handleDir(free);
 			// A previous crashed host may have left this slot's dir behind;
 			// it is this host's own temp area, so clearing it is safe.
 			rmSync(dir, { recursive: true, force: true });
-			const pruned = spawnSync("git", ["-C", sourceRoot, "worktree", "prune"], { encoding: "utf8" });
+			const pruned = spawnSync("git", ["-C", sourceRoot, "worktree", "prune"], {
+				encoding: "utf8",
+			});
 			if (pruned.error || pruned.status !== 0) {
 				const detail =
 					pruned.error?.message ??
 					(String(pruned.stderr ?? "").trim() || "git worktree prune failed");
-				throw new SandboxError(
-					"transport",
-					`runner worktree materialisation failed: ${detail}`,
-				);
+				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const added = spawnSync(
 				"git",
@@ -442,18 +438,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					() => {
 						let checkNow = baseNow + (Date.now() - armedAt);
 						try {
-							checkNow = Math.max(
-								checkNow,
-								resolveCheckedNow(runOptions.now, "run"),
-							);
+							checkNow = Math.max(checkNow, resolveCheckedNow(runOptions.now, "run"));
 						} catch {
 							checkNow = Number.POSITIVE_INFINITY;
 						}
-						if (
-							live.get(record.slot) === record &&
-							!record.killed &&
-							checkNow < record.expiresAt
-						) {
+						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt) {
 							armExpiry(checkNow);
 							return;
 						}
