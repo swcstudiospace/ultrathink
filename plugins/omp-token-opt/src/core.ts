@@ -650,7 +650,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			// F-6: scan per segment for an interpreter token followed (after any intervening flags/assignments, e.g. `python3 -u -c`, `node --input-type=module -e`, `bash -o pipefail -c`, `env python3 -c`) by -c/-e/--eval/stdin/heredoc, rather than requiring the flag immediately after the interpreter.
 			let inlineHit = /(?:<<-?\s*['"]?[A-Za-z_]|\beval\b)/.test(s);
 			if (!inlineHit) {
-				for (const seg of s.split(/[;&|\n]+/)) {
+				for (const seg of s.replace(/\\[ \t]*\r?\n/g, " ").split(/[;&|\n]+/)) { // F-1: join backslash-newline continuations first so an interpreter and its -c/-e flag on a continued line stay in one segment
 					const toks = splicedToks(seg);
 					for (let i = 0; i < toks.length && !inlineHit; i += 1) {
 						const rawTok = (toks[i] as string).replace(/^[^A-Za-z0-9_./\\]+/, "").replace(/[)\]};:]+$/, "");
@@ -703,7 +703,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
 		};
 		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return _mm; // unrecorded $VAR (incl. HOME/PATH) stays unresolved/fail-closed, never expanded from plugin env })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } }; // F-4: record every persistent assignment, not only HOME/PATH, so a prior-call $USER/$P/etc. is known here and expandShellPath fails closed instead of falling back to a divergent plugin-env value.
-outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later `export PATH=...` must not launder resolution of an earlier token in the same command. Assignments are recorded below only once token processing passes their segment terminator, plus a final flush for later calls (beginSession clears shellEnvOverrides per session at line ~2168).
+outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, " "); // F-1: join backslash-newline continuations before tokenizing so a continued line keeps segPrev/segInterpBase instead of resetting at the newline // F-4: never pre-scan the whole string: a later `export PATH=...` must not launder resolution of an earlier token in the same command. Assignments are recorded below only once token processing passes their segment terminator, plus a final flush for later calls (beginSession clears shellEnvOverrides per session at line ~2168).
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
 			let segPrev: string | null = null;
@@ -852,6 +852,8 @@ outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later 
 							if ((scriptTok === "rg" || scriptTok === "find" || scriptTok === "tree") && segRestAfterTok.includes("$")) allowlisted = false;
 							// F-2/F-5: `rg --pre <script>` runs a preprocessor and `--pager <cmd>` runs a pager command; neither is in command position, so exclude both (quoted or =-joined forms included) from the allowlist so they fail closed instead of skipping inspection/digest/post-run eviction.
 							if (scriptTok === "rg" && /(?:^|[\s"'`(=])(?:--pre|--pager)(?:\s|=|$|["'])/.test(segRestAfterTok)) allowlisted = false;
+							// F-2: RIPGREP_CONFIG_PATH (prefix assignment in this command, or recorded from an earlier standalone/export assignment) can supply a --pre/--pager that never appears as a token here, so its presence disqualifies the rg allowlist/trusted-bin skip.
+							if (scriptTok === "rg" && (shellEnvOverrides.has("RIPGREP_CONFIG_PATH") || /(?:^|[\s"'`(=])RIPGREP_CONFIG_PATH\s*=/.test(s.slice(0, tokMatch.index)))) allowlisted = false;
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
 							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { forgetStatLessSkim(); continue; }
