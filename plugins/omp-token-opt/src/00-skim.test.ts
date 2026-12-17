@@ -267,6 +267,20 @@ describe("tokenOpt", () => {
 			// F-3: normalize-ab-results.json is generated output (regenerated via --out outside the repo), so no tracked empty-rows placeholder may sit at the ignored path defeating bench/.gitignore.
 			expect(existsSync(join(import.meta.dir, "../bench/normalize-ab-results.json")), "normalize-ab-results.json placeholder must be deleted (generated output/gitignored)").toBe(false);
 			expect(readFileSync(join(import.meta.dir, "../bench/.gitignore"), "utf8")).toContain("normalize-ab-results.json");
+			// F-3: inline-code, bun install/test, deno test and loader executions latch script taint, so a victim archived stat-less AFTER them is stamped tainted and not served under its hash.
+			for (const [sess, cmd] of [
+				["sess-taint-inline", "python3 -c 'pass'"],
+				["sess-taint-heredoc", "bash <<EOF\ntrue\nEOF"],
+				["sess-taint-bun-install", "bun install"],
+				["sess-taint-bun-test", "bun test"],
+				["sess-taint-deno-test", "deno test"],
+				["sess-taint-loader", "node --loader payload-loader missing.mjs"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				rememberSkim(victim, body); const tHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, tHash), cmd).toBeNull();
+			}
 			// F-3: glob/brace forms expanding to --test under a recorded trusted PATH must not take the trusted-bin skip.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r3" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
