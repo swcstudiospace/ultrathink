@@ -699,7 +699,13 @@ describe("round-3 hardening regressions (F1-F7)", () => {
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
 			writeFileSync(configPath, `${original}[filter "a=b"]\n\tsmudge = cat\n`);
-			expect(() => sandbox.acquire(source, { now: 1 })).toThrow("transport");
+			// F4: an equals-bearing driver name is quarantined (config
+			// renamed aside) and the acquire recovers, instead of
+			// bricking every later host git operation for the job.
+			const recovered = sandbox.acquire(source, { now: 1 });
+			expect(existsSync(join(recovered.workdir, "file.txt"))).toBe(true);
+			sandbox.yield(recovered);
+			await sandbox.whenIdle();
 		} finally {
 			writeFileSync(configPath, original);
 			unset("core.eol");
