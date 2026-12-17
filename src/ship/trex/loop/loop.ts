@@ -2167,8 +2167,8 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		const hashLines: string[] = [];
 		for (const l of text.split(/\r?\n/)) {
 			const hm = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(l);
-			if (hm) { hashSection = (hm[1] as string).toLowerCase() + (hm[2] ? `.${hm[2]}` : ""); if (isGenesisSection(hashSection)) continue; }
-			if (isGenesisSection(hashSection)) continue;
+			if (hm) { hashSection = (hm[1] as string).toLowerCase() + (hm[2] ? `.${hm[2]}` : ""); if (isGenesisSection(hashSection) || /^ultrathink\.trex-quarantine-/i.test(hashSection)) continue; } // F-72: driver's own quarantine section excluded from file-hash lines too, not only cfg entries
+			if (isGenesisSection(hashSection) || /^ultrathink\.trex-quarantine-/i.test(hashSection)) continue; // F-72
 			if (/^\s*(?:http\.)?extraheader\s*=/i.test(l)) continue;
 			hashLines.push(l);
 		}
@@ -5889,7 +5889,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			// F-71: completion audit for captured (destructured-then-closed) fs writers -- fingerprint credential files and outside-cwd symlink targets before the session; any size/mtime/ctime change after voids trust.
 			type AuditEnt = { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean };
-			const auditFingerprint = (p: string): string | null => { try { const st = origStatSyncForAudit(p); return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`; } catch { return null; } };
+			const auditFingerprint = (p: string): string | null => { try { const st = origStatSyncForAudit(p); return `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.atimeMs}:${st.ino}`; } catch { return null; } }; // F-68: include atime (a read of /proc/self/environ or a credential file moves only atime) so capture-only reads are audited too
 			const collectOutsideAuditPaths = (): Set<string> => {
 				const out = new Set<string>();
 				const addTarget = (targetAbs: string, depth: number): void => {
@@ -5920,6 +5920,37 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 				};
 				scanCwd(fixerCwdEarly, 12);
+				// F-68: fingerprint every quarantine/genesis/finish/window anchor (and their dirs, whose mtime/ctime move on entry create/delete) plus the resolved .git/config carrying genesis records, so a captured-binding fixer deleting any anchor via any syscall (incl. keyctl-spawned helpers) voids trust at completion audit instead of letting a later process re-mint genesis over the polluted tree.
+				try {
+					const hash68 = trexQuarantineCwdHash(fixerCwdEarly);
+					for (const p of [
+						"/proc/self/environ",
+						trexQuarantineMarkerPath(fixerCwdEarly),
+						trexQuarantineMirrorPath(fixerCwdEarly),
+						trexQuarantineGitPointerPath(fixerCwdEarly),
+						trexQuarantineCachePath(fixerCwdEarly),
+						trexQuarantineGitFilePath(fixerCwdEarly),
+						trexQuarantineConfigPath(fixerCwdEarly),
+						trexQuarantineDataPath(fixerCwdEarly),
+						trexQuarantineRuntimePath(fixerCwdEarly),
+						trexQuarantineGitInfoPath(fixerCwdEarly),
+						trexQuarantineParentPath(fixerCwdEarly),
+						join(trexQuarantineBaseDir(), `.host-secret-${hash68}`),
+						join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"),
+						trexQuarantineMirrorJournalPath(),
+						resolveGitConfigPath(fixerCwdEarly),
+						join(fixerCwdEarly, ".git", "config"),
+						trexQuarantineBaseDir(),
+						dirname(trexQuarantineBaseDir()),
+						dirname(trexQuarantineMirrorPath(fixerCwdEarly)),
+						dirname(trexQuarantineCachePath(fixerCwdEarly)),
+						dirname(trexQuarantineDataPath(fixerCwdEarly)),
+						dirname(trexQuarantineConfigPath(fixerCwdEarly)),
+						dirname(trexQuarantineRuntimePath(fixerCwdEarly)),
+						dirname(trexQuarantineParentPath(fixerCwdEarly)),
+						dirname(trexQuarantineGitInfoPath(fixerCwdEarly)),
+					]) out.add(p);
+				} catch { /* anchor audit best-effort */ }
 				return out;
 			};
 			const outsideAuditBefore = new Map<string, string | null>();
@@ -6542,6 +6573,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		const secretEdit =
 			actualChangedFiles.find((p, i) => {
+				// F-69: a directory whose mtime/ctime moved because the fixer created/deleted/renamed a file inside it has no text to audit (snapshotText is null for dirs) -- it is not a secret edit; only its file children are audited.
+				if (preFixerSnapshot.fingerprints.get(p)?.startsWith("d:") || afterFixerSnapshot.fingerprints.get(p)?.startsWith("d:")) return false;
 				const after = afterTexts[i] ?? null;
 				// F-50: a changed file whose contents could not be captured
 				// (uncaptured/oversized beyond spill) is unauditable -- fail

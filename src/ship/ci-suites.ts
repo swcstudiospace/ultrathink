@@ -1209,7 +1209,8 @@ export async function createCiSuitesSession(
 	// fresh session for the same cwd (seeded from the module-level registry).
 	// F-70: a durable marker from an earlier process whose loop later settled clean clears by tree re-check at seed time, unless an abandoned loop is still live in this process.
 	if (!abandonedTrexLoopsByCwd.has(cwd) && (unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd))) {
-		try { await trexRevalidateQuarantine(cwd); } catch { /* fail closed: marker still quarantines */ }
+		// F-71: a successful revalidation clears only loop.ts's set/marker; also clear this module's own set or trexLoopQuarantined below stays true for the process lifetime.
+		try { if (await trexRevalidateQuarantine(cwd)) unrestoredTrexCwds.delete(cwd); } catch { /* fail closed: marker still quarantines */ }
 	}
 	let trexLoopQuarantined =
 		abandonedTrexLoopsByCwd.has(cwd) ||

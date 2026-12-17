@@ -459,7 +459,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (preSubcommand && a.startsWith("--config-env=")) continue;
 				if (preSubcommand && a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
 				rest.push(a);
-				if (preSubcommand && valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; }
+				if (preSubcommand && valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix" || a === "--html-path" || a === "--man-path" || a === "--info-path") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-70: --html-path/--man-path/--info-path also take a separate-operand value; consuming it keeps preSubcommand true so a following attacker -c is still stripped
 				if (preSubcommand && !a.startsWith("-")) preSubcommand = false; // first bare token is the subcommand
 			}
 			return botOrBase(["git", ...overrides, ...rest], opts);
