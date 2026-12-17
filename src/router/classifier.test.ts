@@ -731,6 +731,21 @@ describe("classifier chain", () => {
 		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: "Editors. ".repeat(300) })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
+	test("round-22: deferred Jev envelope graft, Object.assign mutation, bounded long fragment, Multiply completion span", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const assignWrap = (sourceId: string): TierClassifier => {
+			const classify = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; Object.assign(a, [await backend(input)]); return a[0] as ClassifierOutcome; };
+			return { name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify };
+		};
+		expect(await new ClassifierChain([assignWrap("one"), assignWrap("two")]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		const jev = createJevTierClassifier({ enabled: true, decide: async () => ({ answers: { tier: { choice: "high" } } }), canSendToJev: consent });
+		const donor = stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b");
+		expect(await new ClassifierChain([jev as TierClassifier, donor]).classify({ prompt: "fix the bug in the router file" })).toEqual({ status: "ok", tier: "high", confidenceScore: 0.05 });
+		expect(confidencePromptView("editors fix this task ".repeat(700))).toBe("");
+		const filler = Array.from({ length: 20 }, (_, i) => `Filler${i}.`).join(" ");
+		expect(confidencePromptView(`Editors. This assignment. ${filler}\nMultiply.\nplain question`)).toBe("plain question");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

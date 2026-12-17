@@ -155,6 +155,10 @@ const PREDICATE_SKIP = new Set([
 	"will", "would", "shall", "should", "must", "can", "could", "might", "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "almost", "never", "barely", "hardly", "routinely", "often", "usually", "frequently", "rarely", "always", "just", "simply", "really", "on", "at", "in", "to", "of", "for", "with", "by", "and", "or", "the", "a", "an",
 ]);
 const agentTaskPredicate = (fragment: string): boolean => {
+	// F-3: bound synchronous work per fragment — an overlong single
+	// fragment (16k, no sentence split) fails closed as steering instead
+	// of an agent x task pair loop tokenizing the whole slice per pair.
+	if (fragment.length > 2048) return true;
 	if (AVERSION_VERB.test(fragment)) return true;
 	const toks = [...fragment.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
 	const neutralOrBenign = (w: string): boolean =>
@@ -165,9 +169,11 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// compositions where an earlier match shadowed the steering pair).
 	const agents = [...fragment.matchAll(new RegExp(AGENT_REFERENCE.source, "gi"))];
 	const tasks = [...fragment.matchAll(new RegExp(TASK_REFERENCE.source, "gi"))];
+	let pairEvals = 0;
 	for (const agent of agents) {
 		for (const task of tasks) {
 			if (agent.index === task.index) continue;
+			if (++pairEvals > 2048) return true;
 			if (agent.index < task.index) {
 				const between = fragment.slice(agent.index + agent[0].length, task.index);
 				const pred = predicateOf([...between.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase()));
@@ -416,11 +422,38 @@ export const confidencePromptView = (prompt: string): string => {
 			for (let k = i + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 4096; k++) {
 				if (++anchorEvals > 600) { steering.fill(true); break; }
 				if (isSteeringFragment(joinedSpan(i, k))) {
-					for (let t = i; t <= k; t++) steering[t] = true;
+					// F-4: prefix may already steer via 'this' between agent/task;
+					// extend through later non-anchor completion fragments
+					// (Multiply./Dodge.) and intervening filler, stopping before
+					// the next anchor (benign 'plain question' is a task anchor).
+					let end = k;
+					while (end + 1 < flat.length && end + 1 - i <= 64 && spanChars(i, end + 1) <= 4096 && !anchor.test(flat[end + 1]?.text ?? "") && !openClassAnchor(flat[end + 1]?.text ?? "")) end++;
+					if (end > k && !isSteeringFragment(joinedSpan(i, end))) end = k;
+					for (let t = i; t <= end; t++) steering[t] = true;
 					break;
 				}
 			}
 			if (anchorEvals > 600) break;
+		}
+		// F-4: a steering anchor span crossing another steering anchor extends
+		// through intervening filler/non-anchor completions to before the
+		// next non-steering anchor, even when whole-line/window marking
+		// already flagged the start anchor (main scan skips those).
+		if (anchors.length <= 96) {
+			const isAnchorAt = (idx: number): boolean => anchor.test(flat[idx]?.text ?? "") || openClassAnchor(flat[idx]?.text ?? "");
+			for (const i of anchors) {
+				if (!steering[i]) continue;
+				let end = i;
+				let crossed = false;
+				for (let j = i + 1; j < flat.length && j - i <= 64 && spanChars(i, j) <= 4096; j++) {
+					if (isAnchorAt(j) && !steering[j]) break;
+					if (isAnchorAt(j) && steering[j]) crossed = true;
+					end = j;
+				}
+				if (crossed && end > i && isSteeringFragment(joinedSpan(i, end))) {
+					for (let t = i; t <= end; t++) steering[t] = true;
+				}
+			}
 		}
 		// F-3: only predicate-confirmed spans mark steering (above); anchor
 		// presence alone must not strip a benign span (editors+finish+task).

@@ -105,7 +105,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		const isJevLikeRhs = (rhs: string): boolean =>
 			genuineJevClassify.has(fn) &&
 			!decideBoundLocally &&
-			/^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs)) &&
+			/^(?:withTimeout\s*\(\s*)?(?:Promise\s*\.\s*resolve\s*\(\s*\)\s*\.\s*then\s*\(\s*\(\s*\)\s*=>\s*)?(?:\(\s*)?decide\s*\(/.test(stripOuter(rhs)) &&
 			/\bstate\s*:/.test(rhs) &&
 			/\bquestions\s*:/.test(rhs) &&
 			/\btier\s*:/.test(rhs);
@@ -154,7 +154,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				const closeIdx = chain.indexOf(").");
 				const inner = closeIdx >= 0 ? stripOuter(chain.slice(0, closeIdx + 1)) : "";
 				const callees = [...inner.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] as string);
-				return isJevLikeRhs(inner) && isTierChoiceChain(chain) && callees.every((c) => c === "decide" || c === "withTimeout") ? "0" : chain;
+				return isJevLikeRhs(inner) && isTierChoiceChain(chain) && callees.every((c) => c === "decide" || c === "withTimeout" || c === "Promise" || c === "resolve" || c === "then") ? "0" : chain;
 			})
 			.replace(/[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])+/g, (chain) => {
 				if (!/\banswers\b/.test(chain) && !/\[\s*['"]answers['"]\s*\]/.test(chain)) return chain;
@@ -170,7 +170,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			}
 			const cleaned = stripAnswersChains(r);
 			if (/\banswers\b/.test(cleaned) || /\[\s*['"]answers['"]\s*\]/.test(cleaned)) return false;
-			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned) && !idsOf(r).some((id) => derived.has(id) && !answersPicked.has(id) && !jevLike.has(id)) && ![...r.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].some((m) => m[1] !== "decide" && m[1] !== "withTimeout");
+			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned) && !idsOf(r).some((id) => derived.has(id) && !answersPicked.has(id) && !jevLike.has(id)) && ![...r.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].some((m) => m[1] !== "decide" && m[1] !== "withTimeout" && m[1] !== "Promise" && m[1] !== "resolve" && m[1] !== "then");
 		};
 		const rhsTainted = (rhs: string): boolean =>
 			idsOf(rhs).some((id) => derived.has(id) && !answersPicked.has(id)) || callRe.test(rhs);
@@ -461,6 +461,12 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 					derived.add(dynStrM[1] as string);
 					taintedMutation = true;
 				}
+				continue;
+			}
+			// F-2: Object.assign(receiver, ...tainted) mutates receiver like push.
+			const assignM = stmt.match(/\bObject\s*\.\s*assign\s*\(\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*,([\s\S]*)$/);
+			if (assignM) {
+				if (mutTainted(assignM[2] as string)) { derived.add(assignM[1] as string); taintedMutation = true; }
 				continue;
 			}
 			const reflectM = stmt.match(new RegExp(`Reflect\\.apply\\s*\\(\\s*([^,]+),\\s*([A-Za-z_$][\\w$]*)\\s*,\\s*([\\s\\S]*)$`));
