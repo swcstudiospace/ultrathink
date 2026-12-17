@@ -758,7 +758,7 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(
 	entry: ShipHistoryEntry,
-	preserveMergeProvenance = false,
+	preserveMergeProvenance = true,
 ): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
@@ -774,7 +774,11 @@ function cleanPriorEntry(
 	const mergeAttempts = Array.isArray(entry.attempts)
 		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
 		: [];
-	const keepMergeProvenance = preserveMergeProvenance && entry.phase === "merged";
+	// F-8: preserve genuine merge provenance on every carried-history path
+	// regardless of the stored phase (a partial/corrupt phase must not erase
+	// mergedAt + passed attempts stepFind corroborates), never only on the
+	// paths that remembered to pass preserve=true.
+	const keepMergeProvenance = preserveMergeProvenance;
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,

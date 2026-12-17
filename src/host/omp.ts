@@ -1470,8 +1470,10 @@ export function recordEditAttribution(
 						...kept
 					} = record;
 					const pruned = { ...kept, workRepos: [edited] } as unknown as typeof record;
-					const seal = sealForRecordWithKey(anchorKey, pruned, stem);
-					return seal !== undefined ? { ...pruned, originSeal: seal } : pruned;
+					// F-4: never stamp a fresh HMAC over an unverified prior, even
+					// pruned: write honestly unsealed (strip any stale seal).
+					const { originSeal: _staleSeal, ...unsealed } = pruned;
+					return unsealed as unknown as typeof record;
 				}
 				if (!verified) return undefined;
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
@@ -1507,8 +1509,9 @@ export function recordEditAttribution(
 			// drive mismatch warnings in the newly sealed record.
 			if (!verified && sealable) {
 				// F-6/F-4: drop unverified clarifications and the MAC-covered
-				// plan/result/decisions bodies (not only the plan label), or the
-				// stamp below launders tampered bodies into attested content.
+				// plan/result/decisions bodies (not only the plan label), and
+				// never stamp over the unverified prior: write honestly
+				// unsealed below instead of resealing kept/unverified content.
 				const {
 					ship: _droppedShip,
 					repoMismatch: _mismatch,
@@ -1516,9 +1519,10 @@ export function recordEditAttribution(
 					plan: _plan,
 					result: _result,
 					decisions: _decisions,
+					originSeal: _staleSeal,
 					...rest
 				} = next;
-				next = rest as unknown as typeof next;
+				return rest as unknown as typeof next;
 			}
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating

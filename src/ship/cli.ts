@@ -442,7 +442,7 @@ function authorOk(
 	recordedAuthor: string | undefined,
 	authUser: string | undefined | null,
 ): boolean {
-	if (!statusAuthor || authUser === undefined || authUser === null) return false;
+	if (!statusAuthor || !authUser) return false;
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
@@ -2347,27 +2347,37 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
  */
 function sessionsDirResetProven(lexical: string): boolean {
 	const key = readTrustedAnchorKey(lexical);
-	// F-6: with no usable key there is no trust root to prove the directory
-	// against, so the proof is vacuous for a non-empty dir: an attacker who
-	// deleted anchor+key and swaps in a planted mirror (plus the reset env in
-	// a fresh agent-invoked process) must not re-anchor it by rotating in a
-	// fresh key. An empty dir has no planted records to attest and may still
-	// bootstrap first anchoring on an operator reset.
-	if (key === null || key === undefined) {
-		try {
-			return !readdirSync(lexical).some((name) => name.endsWith(".json"));
-		} catch {
-			return false;
-		}
-	}
+	// F-5: last.json is the never-stamped mirror (stem "last"), so it can
+	// neither prove nor disprove the directory; every other .json is a
+	// candidate proof record.
+	let names: string[];
 	try {
-		for (const name of readdirSync(lexical)) {
-			if (!name.endsWith(".json")) continue;
+		names = readdirSync(lexical);
+	} catch {
+		return false;
+	}
+	const records = names.filter((name) => name.endsWith(".json") && name !== "last.json");
+	if (key === null || key === undefined) {
+		// F-5/F-6: no trust root to prove a non-empty dir against. Only a
+		// dir with no session records at all may bootstrap first anchoring
+		// (key created fresh); any record present fails closed.
+		return records.length === 0;
+	}
+	// F-5: with an existing key an empty (or seal-less) replacement mirror
+	// proves nothing and must not re-anchor/rotate the key: require at
+	// least one sealed record verifying under the key, require every
+	// sealed record to verify, and ignore unsealed legacy records (they
+	// carry no proof either way) plus the never-stamped last.json.
+	try {
+		let proven = 0;
+		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
 			if (!bound) return false;
+			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
+			proven++;
 		}
-		return true;
+		return proven > 0;
 	} catch {
 		return false;
 	}
@@ -3172,7 +3182,6 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				if (liveOk && liveNeedsCorroboration && liveMergeAttempts.length === 0) liveOk = false;
 				if (
 					liveOk &&
-					liveGhSha !== undefined &&
 					liveNeedsCorroboration &&
 					!liveMergeAttempts.some(
 						(a) =>
@@ -3185,8 +3194,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					ship.mergedAt !== undefined &&
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
-						(liveGhMergedMs !== undefined &&
-							(!Number.isFinite(liveGhMergedMs) || ship.mergedAt !== liveGhMergedMs)))
+						(liveGhMergedMs === undefined ||
+							!Number.isFinite(liveGhMergedMs) ||
+							ship.mergedAt !== liveGhMergedMs))
 				)
 					liveOk = false;
 				if (liveOk)
@@ -3200,7 +3210,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						if (
 							tok !== undefined &&
 							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
-							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
+							liveGhSha === undefined ||
+							!headsCompatible(tok, liveGhSha))
 						) {
 							liveOk = false;
 							break;
@@ -3253,7 +3264,6 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				if (needsCorroboration && mergeAttempts.length === 0) return false;
 				if (
 					needsCorroboration &&
-					(status?.mergeSha ?? status?.mergeCommitSha) !== undefined &&
 					!mergeAttempts.some(
 						(a) =>
 							typeof a.detail === "string" && /^merge\s+[0-9a-f]{7,64}$/i.test(a.detail),
@@ -3278,10 +3288,12 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						status?.state !== "MERGED" ||
 						typeof e.mergedAt !== "number" ||
 						!Number.isFinite(e.mergedAt) ||
-						// F-6: gh dropping mergedAt cannot corroborate or refute a
-						// recorded mergedAt (recorded under a gh that supplied it).
-						(ghMergedMs !== undefined &&
-							(!Number.isFinite(ghMergedMs) || e.mergedAt !== ghMergedMs))
+						// F-6: a present mergedAt must corroborate against
+						// GitHub's; a gh that omits mergedAt cannot corroborate
+						// it, so it fails instead of verifying on head/author.
+						(ghMergedMs === undefined ||
+							!Number.isFinite(ghMergedMs) ||
+							e.mergedAt !== ghMergedMs)
 					)
 						return false;
 				}
@@ -3293,9 +3305,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
-						// F-6: a gh that drops mergeCommit neither corroborates nor
-						// refutes a recorded token; only a present ghSha must match.
-						if (ghSha && !headsCompatible(tok, ghSha)) return false;
+						// F-6: a present token must corroborate against
+						// GitHub's merge SHA; a gh that omits it cannot
+						// corroborate, so the token fails closed.
+						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;
