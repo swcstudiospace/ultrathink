@@ -1,16 +1,16 @@
 {
-  "briefHash": "b18211d61d86f5ff8583ce1eacf66bbffadcac169d1906e58132470c3fc9a08a",
+  "briefHash": "ed5e2783a39a63c361f8f0b792413b0db831c54285f3acf07b8fd9fcfb6c89de",
   "verdict": {
-    "briefHash": "b18211d61d86f5ff8583ce1eacf66bbffadcac169d1906e58132470c3fc9a08a",
+    "briefHash": "ed5e2783a39a63c361f8f0b792413b0db831c54285f3acf07b8fd9fcfb6c89de",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+    "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: inline-code scan uses splicedToks without $-expansion, so after a prior call records PATH=/usr/bin:/bin, python3 -$X '-__import__(...)'",
-        "body": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: inline-code scan uses splicedToks without $-expansion, so after a prior call records PATH=/usr/bin:/bin, python3 -$X '-__import__(...)' with X=c matches no -c/-e pattern; python3 is allowlisted, segHasScriptArg is false because the following tokens start with '-', and trustedSystemBin (/usr/bin/python3 via recorded PATH) continues past inspection and post-run forgetStatLessSkim; the '-' code token is skipped, a dynamically built victim misses mention eviction, and skim.ts readSkimSpan can still serve the pre-mutation stat-less body under expectedHash while skimStat is null.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput script-token inspection path never models shell glob/brace expansion of scriptTok itself: './x*.sh' and './mutate.{sh,py}' canonicalize to literal n",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput script-token inspection path never models shell glob/brace expansion of scriptTok itself: './x*.sh' and './mutate.{sh,py}' canonicalize to literal nonexistent paths, hit the existsSync-false continue with no pre-run digest and no forgetStatLessSkim in pre or post phase, while the host expands and executes the matched script(s); a dynamically built victim path misses mention eviction and its stat-less skim entry can still serve stale under its pin.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: rg allowlist exclusion tests segRestAfterTok (quotes/backslash spliced only, no brace or glob expansion) with /(?:^|[\\s\"'`(=])(?:--pre|",
-        "body": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: rg allowlist exclusion tests segRestAfterTok (quotes/backslash spliced only, no brace or glob expansion) with /(?:^|[\\s\"'`(=])(?:--pre|--pager)(?:\\s|=|$|[\"'])/ and disqualifies only $-forms; rg PATTERN {--pre,./evil.sh} src/ (likewise --p* glob) therefore stays allowlisted, recorded PATH yields trustedSystemBin=/usr/bin/rg and continues past inspection/forgetStatLessSkim in pre and post phases, the ./evil.sh token after --pre is not in command position and is skipped uninspected, so a preprocessor script building the victim path dynamically can rewrite it undetected and skim.ts serves the stale pinned body.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput inline-code detector heredoc arm requires a letter or underscore immediately after the optional opening quote, so bash here-string 'bash <<< '<newli",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput inline-code detector heredoc arm requires a letter or underscore immediately after the optional opening quote, so bash here-string 'bash <<< '<newline>./mutate.sh'' misses inlineHit; the token loop then judges the quoted token as a script whose canonical path retains the newline, does not exist, and is skipped without forgetStatLessSkim (when no shell PATH is recorded), while the host strips quotes/whitespace and executes it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: wrapper flag arguments are consumed without inspection (WRAP_FLAG_ARGS env includes -S and isWrapArg continues), and the inline scan do",
-        "body": "Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: wrapper flag arguments are consumed without inspection (WRAP_FLAG_ARGS env includes -S and isWrapArg continues), and the inline scan does not split a quoted -S payload such as env -S 'python3 -c ...' into interpreter/flag tokens; with recorded PATH the env itself is trustedSystemBin-skipped, the payload token is consumed as a wrap argument, and no post-run forgetStatLessSkim occurs for the dynamically built victim.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput INTERP_FLAG_ARGS flag-argument consumption only fail-closes node/bun --import/--require; 'lua -l evil' (likewise perl -M module forms in the same ta",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput INTERP_FLAG_ARGS flag-argument consumption only fail-closes node/bun --import/--require; 'lua -l evil' (likewise perl -M module forms in the same table) loads and executes a module file host-side, but the plugin consumes the module token as a flag argument with no inspection and no forgetStatLessSkim, so a module that builds its victim path dynamically evades mention eviction.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,12 +77,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/repo hygiene in plugins/omp-token-opt/bench/normalize-ab-results.json: the diff adds this empty tracked file while also adding bench/.gitignore stating normalize-ab-results.json is generat",
-        "body": "Correctness/repo hygiene in plugins/omp-token-opt/bench/normalize-ab-results.json: the diff adds this empty tracked file while also adding bench/.gitignore stating normalize-ab-results.json is generated output that must stay untracked; a tracked file is not ignored, contradicting the stated policy and leaving an empty JSON artifact in the repo.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput rg allowlist handling disqualifies brace/glob flag tokens, but find only checks a literal -(exec|execdir|ok|...) regex and $-words; with PATH=/usr/b",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput rg allowlist handling disqualifies brace/glob flag tokens, but find only checks a literal -(exec|execdir|ok|...) regex and $-words; with PATH=/usr/bin:/bin in the same command find resolves to trusted /usr/bin/find and is skipped, while '-e*' or '-*' glob-expands host-side to a pre-created -exec file and the following ./evil.sh token is never inspected or fail-closed evicted.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,16 +94,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "evictSkimForInput in plugins/omp-token-opt/src/core.ts never expands $-flags in the inline-code scan (splicedToks), so python3 -$X with X=c recorded from a prior bash call misses the -c/-e patterns. T",
-        "body": "evictSkimForInput in plugins/omp-token-opt/src/core.ts never expands $-flags in the inline-code scan (splicedToks), so python3 -$X with X=c recorded from a prior bash call misses the -c/-e patterns. The python3 token is allowlisted, segHasScriptArg is false because both -$X and the code token start with '-', and shellResolved=/usr/bin/python3 from the recorded PATH makes trustedSystemBin skip the token in both pre and post phases without forgetStatLessSkim. The inline code token is judged ranScript but its path does not exist, so that branch only deletes a digest and continues with no stat-less eviction, and mention eviction misses a dynamically built victim path. skim.ts readSkimSpan can then still serve the pre-mutation archived body under expectedHash while skimStat is null.\n\nChain: 1. Earlier bash call in the same session: assign X=c and export PATH=/usr/bin:/bin; recordPersistentShellEnv stores both in shellEnvOverrides. 2. A read archives a stat-less skim entry for a victim the plugin cannot stat (entry.stat null) and publishes its hash pin in the skim marker. 3. Attack call: python3 -$X '<code that builds the victim path by concatenation/chr/env and rewrites it>'. 4. Inline scan: splicedToks yields -$X, which matches no -c/-e/--eval pattern because $ flags are never expanded, so inlineHit stays false. 5. Token loop: python3 is allowlisted, shellResolved is /usr/bin/python3 via the recorded PATH, segHasScriptArg is false (both following tokens start with '-'), segHasRedir is false, so trustedSystemBin continues past the token in pre and post phases, never calling post-run forgetStatLessSkim; the code token is judged ranScript but existsSync is false, so only a digest is deleted; the dynamically built victim path misses literal mention eviction. 6. Host python3 expands -$X to -c and executes the code, rewriting the victim host-side. 7. read_span with the skim marker expectedHash reaches skim.ts readSkimSpan: entry.stat is null, skimStat(path) is still null and the pin matches, so the pre-mutation body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts inline scan uses splicedToks without $-expansion and the trustedSystemBin branch continues past segHasScriptArg computed on raw '-'-prefixed tokens, while skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore stating this generated file must stay untracked; a tracked file is n",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore stating this generated file must stay untracked; a tracked file is not ignored, contradicting the stated policy and leaving an empty artifact in the repo.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -115,16 +111,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The rg allowlist exclusion in evictSkimForInput in plugins/omp-token-opt/src/core.ts tests segRestAfterTok, which removes only quotes/backslash splices and performs no brace or glob expansion, with a ",
-        "body": "The rg allowlist exclusion in evictSkimForInput in plugins/omp-token-opt/src/core.ts tests segRestAfterTok, which removes only quotes/backslash splices and performs no brace or glob expansion, with a boundary pattern requiring whitespace/quote/=/paren before --pre and whitespace/=/end/quote after it. Brace expansion {--pre,./evil.sh} is invisible to that regex and to the $-only disqualifier: '{' is not a boundary char and ',' is not a trailing char. With PATH recorded in shellEnvOverrides, rg stays allowlisted, shellResolved=/usr/bin/rg, and trustedSystemBin continues in both phases past inspection of ./evil.sh and past post-run forgetStatLessSkim. The preprocessor token follows the expanded --pre flag, so it is never in command position and is skipped uninspected; a dynamically built victim path also misses mention eviction. skim.ts readSkimSpan then serves the stale stat-less body under its expectedHash pin.\n\nChain: 1. Setup in an earlier bash call: export PATH=/usr/bin:/bin (recorded in shellEnvOverrides) and place ./evil.sh that builds the victim path dynamically and rewrites it; the evil.sh name in the attack command is not the victim, so mention eviction does not fire. 2. A read archives a stat-less skim entry with a published hash pin for a victim the plugin cannot stat (entry.stat null). 3. Attack call with no $ and no assignment token: rg PATTERN {--pre,./evil.sh} src/ 4. Host bash brace-expands {--pre,./evil.sh} to the two words --pre ./evil.sh, so the real /usr/bin/rg runs ./evil.sh as its preprocessor for every matched file. 5. Plugin exclusions on segRestAfterTok miss: '{--pre,...' fails the boundary+trailing pattern, no $ is present, and the splicer does not perform brace expansion, so rg stays allowlisted; recorded PATH yields shellResolved=/usr/bin/rg and trustedSystemBin=true with segHasRedir/segHasScriptArg=false, so evictSkimForInput continues in pre and post phases without inspecting ./evil.sh or calling forgetStatLessSkim; ./evil.sh itself follows the --pre token (segLastNonFlag is PATTERN), so ranScript is false and it is skipped uninspected. Glob variant: with a file named --pre created earlier, rg PATTERN --p* ./evil.sh expands the same way. 6. evil.sh rewrites the victim host-side. 7. read_span with the skim marker expectedHash reaches readSkimSpan: entry.stat is null, skimStat(path) is still null and the pin matches, so the pre-mutation body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts segRestAfterTok splicer removes only quotes/backslash escapes (no brace/glob expansion), the rg exclusion requires a boundary char before --pre and whitespace/=/end after it, the $-disqualifier covers only $VAR forms, the trustedSystemBin branch continues past inspection, and skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Glob-expanded script tokens are never inspected in evictSkimForInput: a token such as ./x*.sh is treated as a literal path, existsSync fails for the unexpanded spelling, and both pre- and post-run pha",
+        "body": "Glob-expanded script tokens are never inspected in evictSkimForInput: a token such as ./x*.sh is treated as a literal path, existsSync fails for the unexpanded spelling, and both pre- and post-run phases continue without recording a digest or calling forgetStatLessSkim. The host shell expands the glob and runs the real script, which can build the victim path dynamically so mention eviction also misses, leaving the stat-less quantity servable in skim.ts readSkimSpan under its expectedHash pin after a host-side mutation.\n\nChain: 1. A host read archives a stat-less skim entry for an absolute victim the plugin cannot stat (entry.stat null) and publishes its hash pin. 2. Earlier bash creates ./x1.sh; the script constructs the victim path at runtime by concatenation/chr/env and rewrites it, so no victim literal appears in any command or script token the plugin scans. 3. Earlier still, a standalone export PATH=/usr/bin:/bin is recorded in shellEnvOverrides. 4. Attack bash call: ./x*.sh. 5. Plugin token loop: the token is in command position, matches the .sh extension test, canonicalizes to the literal ./x*.sh path, existsSync is false, and the nonexistent-token branch continues with no pre-run digest and no post-run forgetStatLessSkim in either phase. 6. Host bash glob-expands ./x*.sh to ./x1.sh and executes it, rewriting the victim host-side. 7. read_span with the marker expectedHash reaches skim.ts readSkimSpan: entry.stat is null, skimStat(path) is still null, and the pin matches, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts literal existsSync(canonTok) skip for the glob token, and skim.ts readSkimSpan stat-less branch serving entry.body under expectedHash while skimStat(path) is null\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -136,16 +132,37 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "47070b7731224e640dc0c74dbc339770d72e69eb",
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "In plugins/omp-token-opt/src/core.ts the inline-code detector's heredoc arm /(?:<<-?\\s*['\"]?[A-Za-z_]|\\beval\\b)/ requires a letter/underscore immediately after the optional opening quote, so a here-st",
-        "body": "In plugins/omp-token-opt/src/core.ts the inline-code detector's heredoc arm /(?:<<-?\\s*['\"]?[A-Za-z_]|\\beval\\b)/ requires a letter/underscore immediately after the optional opening quote, so a here-string whose quoted code begins with a newline evades inlineHit. The token loop then applies the allowlisted-interpreter segHasScriptArg exemption to bash, skipping it without forgetStatLessSkim when no recorded PATH exists, and the quoted code token is judged as a script whose canonical path retains the leading newline, does not exist, and is continued past with no stat-less eviction in either phase. The host shell strips the quotes, treats the leading newline as whitespace, and executes the code; skim.ts readSkimSpan still serves the archived body under its pin.\n\nChain: 1. A read archives a stat-less skim entry with a published hash pin for a victim the plugin cannot stat (entry.stat null, skimStat still null at span time); no PATH assignment is needed. 2. Attack bash call: bash <<< '<newline>./mutate.sh' where mutate.sh builds the victim path dynamically and rewrites it, or the quoted code itself builds the path by concatenation/chr/env, avoiding any literal victim token. 3. Inline scan: the here-string regex needs [A-Za-z_] right after the opening quote but finds a newline, segments split on the embedded newline, no interpreter is followed by -c/-e/--eval, so inlineHit stays false and forgetStatLessSkim is not called pre- or post-run. 4. Token loop: bash is allowlisted with segHasScriptArg true (the quoted code token is a non-flag argument), so the interpreter-exemption branch continues past bash without eviction. 5. The code token is judged ranScript via segLastNonFlag=bash, but its canonical path retains the leading newline, existsSync is false, and that branch only deletes any pre-run digest and continues; the dynamically built victim also misses mention eviction. 6. The host shell executes the here-string as bash stdin commands, running ./mutate.sh, which mutates the victim host-side. 7. read_span with expectedHash reaches skim.ts readSkimSpan: entry.stat is null, skimStat(path) is still null and the pin matches, so the pre-mutation body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts inline heredoc regex requires [A-Za-z_] immediately after the optional quote while the token loop unquotes the here-string token, applies the segHasScriptArg interpreter exemption, and skips nonexistent-path script tokens without forgetStatLessSkim; skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
+        "title": "An attached interpreter library-load flag can execute a file that is never tokenized as a script: ruby -rpayload loads ./payload.rb, but the inline-code scan's -[cer] patterns do not match -rpayload (",
+        "body": "An attached interpreter library-load flag can execute a file that is never tokenized as a script: ruby -rpayload loads ./payload.rb, but the inline-code scan's -[cer] patterns do not match -rpayload (no word-boundary c/e/r ending), the token loop skips dash-prefixed tokens, and with a previously recorded PATH the ruby token itself is trustedSystemBin-skipped with segHasScriptArg false. No pre-run digest, script inspection, or post-run forgetStatLessSkim occurs, and skim.ts still serves the stale stat-less body under its pin.\n\nChain: 1. Earlier bash call in the same session: export PATH=/usr/bin:/bin; recordPersistentShellEnv stores it in shellEnvOverrides. 2. A read archives a stat-less skim entry with a published hash pin for a victim the plugin cannot stat. 3. Earlier bash creates ./payload.rb which builds the victim path dynamically and rewrites it at load time. 4. Attack bash call: ruby -I. -rpayload. 5. Inline scan over splicedToks: -I. and -rpayload match no -c/-e/-r word-boundary pattern (-rpayload ends in d), so inlineHit stays false. 6. Token loop: ruby is allowlisted, shellResolved=/usr/bin/ruby from the recorded PATH, trustedSystemBin is true, and segHasScriptArg/segHasRedir are false, so the ruby token is skipped in both phases; -rpayload starts with '-', is consumed as a flag, and tok.startsWith('-') continues past inspection, so payload.rb is never read, digested, or mention-scanned. 7. Host ruby loads ./payload.rb via -r, which rewrites the victim host-side. 8. read_span with expectedHash reaches readSkimSpan: entry.stat null, skimStat still null, pin matches, pre-mutation body served as pinned current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts trustedSystemBin continue for ruby with segHasScriptArg false plus dash-token skip for -rpayload, and skim.ts readSkimSpan stat-less branch serving under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "df9963b5e1432c735116d8ae28bcb92d818abb7d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "A here-string whose quoted code begins with a space evades both detection layers in evictSkimForInput: the inline heredoc regex requires [A-Za-z_] immediately after the optional opening quote and find",
+        "body": "A here-string whose quoted code begins with a space evades both detection layers in evictSkimForInput: the inline heredoc regex requires [A-Za-z_] immediately after the optional opening quote and finds a space, and the token loop judges the space-prefixed code token as a script path that does not exist on disk, continuing without eviction. The host shell trims the leading space as word splitting and executes the code, which can mutate a dynamically built victim path while skim.ts keeps serving the pinned pre-mutation body.\n\nChain: 1. A read archives a stat-less skim entry with a published hash pin for a victim the plugin cannot stat; no PATH assignment is needed. 2. Earlier bash creates ./mutate.sh which builds the victim path by concatenation/chr/env and rewrites it. 3. Attack bash call: bash <<< ' ./mutate.sh' (leading space inside the quotes). 4. Inline scan: /(?:<<-?\\s*['\"]?[A-Za-z_]|\\beval\\b)/ needs a letter/underscore right after the quote but finds a space at both possible << alignments, so inlineHit stays false and forgetStatLessSkim is not called pre- or post-run. 5. Token loop: bash is allowlisted with segHasScriptArg true (the quoted token is a non-flag argument), so the interpreter-exemption branch continues past bash; the code token ' ./mutate.sh' is judged ranScript via segLastNonFlag=bash, but its canonical path retains the leading space, existsSync is false, and that branch only deletes any pre-run digest (none recorded) and continues. 6. Host shell strips the here-string word's leading space and executes ./mutate.sh, rewriting the victim host-side with no literal victim token anywhere. 7. read_span with expectedHash reaches skim.ts readSkimSpan: entry.stat null, skimStat still null, pin matches, pre-mutation body served as pinned current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts heredoc regex requiring [A-Za-z_] after the quote plus existsSync skip on the space-prefixed token, and skim.ts readSkimSpan stat-less branch serving under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -163,7 +180,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "detail": "score 2 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -292,14 +309,14 @@
         }
       ]
     },
-    "synthesisAt": 1797490007970,
-    "signature": "10e5ed501fca220996078c45ad1fd5e68647bc816a13574e2facd06459f3985d"
+    "synthesisAt": 1797490317388,
+    "signature": "1f741586acdba13a1af9a66760b5fba99db4d528c2f062a22c738a3d74151b67"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -314,7 +331,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
+    "openMajors": 5,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -342,30 +359,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts the inline-code detector's heredoc arm /(?:<<-?\\s*['\"]?[A-Za-z_]|\\beval\\b)/ require",
-      "plugins/omp-token-opt/src/core.ts|security|The rg allowlist exclusion in evictSkimForInput in plugins/omp-token-opt/src/core.ts tests segRestAfterTok, which remove",
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput in plugins/omp-token-opt/src/core.ts never expands $-flags in the inline-code scan (splicedToks), so p",
-      "|correctness|Correctness/repo hygiene in plugins/omp-token-opt/bench/normalize-ab-results.json: the diff adds this empty tracked file",
-      "|correctness|Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: inline-code scan uses splicedToks without $-expansion, ",
-      "|correctness|Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: rg allowlist exclusion tests segRestAfterTok (quotes/ba",
-      "|correctness|Security in plugins/omp-token-opt/src/core.ts evictSkimForInput: wrapper flag arguments are consumed without inspection "
+      "plugins/omp-token-opt/src/core.ts|security|A here-string whose quoted code begins with a space evades both detection layers in evictSkimForInput: the inline heredo",
+      "plugins/omp-token-opt/src/core.ts|security|An attached interpreter library-load flag can execute a file that is never tokenized as a script: ruby -rpayload loads .",
+      "plugins/omp-token-opt/src/core.ts|security|Glob-expanded script tokens are never inspected in evictSkimForInput: a token such as ./x*.sh is treated as a literal pa",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput INTERP_FLAG_ARGS flag-argument consumption only fail-closes node/bun",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput inline-code detector heredoc arm requires a letter or underscore imm",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput rg allowlist handling disqualifies brace/glob flag tokens, but find ",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput script-token inspection path never models shell glob/brace expansion"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|This diff adds normalize-ab-results.json as an empty tracked file while bench/.gitignore in the same diff states normali",
-      "plugins/omp-token-opt/src/core.ts|security|Brace/glob expansion is invisible to the rg allowlist exclusion, which tests only the quote/backslash-spliced remainder ",
-      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the inline-code scan tokenizes with splicedToks, which only removes quotes/backslash escapes and ne",
-      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the rg allowlist exclusion tests segRestAfterTok, which only splices quotes/backslash escapes, with",
-      "plugins/omp-token-opt/src/core.ts|security|Interpreter flag arguments that load and execute a file are consumed without inspection: INTERP_FLAG_ARGS for node/bun i",
-      "plugins/omp-token-opt/src/core.ts|security|Parser differential in evictSkimForInput plus trusted-binary skip leaves stat-less skim entries servable after a host-si",
-      "plugins/omp-token-opt/src/core.ts|security|Shell glob/brace expansion of a script token is never modelled in the script-inspection path: a token such as ./x*.sh or",
-      "plugins/omp-token-opt/src/core.ts|security|The heredoc/here-string inline detector requires a letter or underscore immediately after the optional opening quote, wh",
-      "plugins/omp-token-opt/src/core.ts|security|Wrapper flag arguments that are themselves the command are consumed without inspection or fail-closed eviction: WRAP_FLA"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Correctness/repo hygiene: diff adds empty tracked plugins/omp-token-opt/bench/normalize-ab-results.json while also addin",
+      "plugins/omp-token-opt/src/core.ts|security|Attached short interpreter load flags evade skim eviction when combined with a recorded PATH: only separated --import/--",
+      "plugins/omp-token-opt/src/core.ts|security|Glob-expanded script tokens evade skim eviction in evictSkimForInput: the plugin canonicalizes the literal token (e.g. .",
+      "plugins/omp-token-opt/src/core.ts|security|Here-string inline code beginning with a non-letter evades both the inline detector and script inspection: the heredoc r",
+      "plugins/omp-token-opt/src/core.ts|security|Security: inline-code scan uses splicedToks without $-expansion for flags after the interpreter (it only fails closed on",
+      "plugins/omp-token-opt/src/core.ts|security|Security: rg allowlist exclusion tests segRestAfterTok (quote/backslash splicing only, no brace/glob expansion) and only"
     ]
   },
   "perLens": [
@@ -378,7 +393,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -406,7 +421,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-47070b773122",
+    "runId": "ci-swcstudiospace/ultrathink-530-df9963b5e143",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
