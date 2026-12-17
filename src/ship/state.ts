@@ -766,6 +766,7 @@ export interface BindShipResult {
  */
 /** F-4/F-5: no review provenance (rounds/reviewWaiver/attempts/pending/waiting) or mergedAt ever carries across a GitHub-verified bind/mark-merged stamp. Prior provenance is unauthenticated file content: a same-inode rewrite before the caller's snapshot can tag forged passed rounds with the genuine head, and the locked rechecks only detect changes after that snapshot - so preservation would launder the forgery under the verified ref. Callers supply fresh rounds/attempts where needed (base `rounds: []`, the merge attempt). History entries are stripped the same way (F-4/F-7): carried-over entries are equally unauthenticated, and stepFind verifies history by ref fields alone, so verbatim history would persist forged provenance as verified history. */
 function stripProvenance<T extends Partial<ShipState>>(ship: T): T {
+	delete ship.blockedReason;
 	delete ship.mergedAt;
 	delete ship.rounds;
 	delete ship.reviewWaiver;
@@ -789,7 +790,6 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	// F-16: blockedReason/nudgedAt are unauthenticated prior state; never
 	// carry them across a GitHub-verified reseal.
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
-	if (typeof source.blockedReason === "string") kept.blockedReason = source.blockedReason;
 	stripProvenance(kept);
 	return kept;
 }
@@ -930,7 +930,6 @@ export function bindShip(
 				const ship: ShipState = {
 					phase: "pr-open",
 					rounds: [],
-					attempts: [],
 					pr,
 					...(Array.isArray(prior.history)
 						? {
@@ -1121,10 +1120,12 @@ export function markShipMerged(
 						opts.mergeSha !== undefined &&
 						(recordedSha?.toLowerCase() ?? undefined) !== opts.mergeSha.toLowerCase();
 					const bothOmitted = opts.mergedAt === undefined && opts.mergeSha === undefined;
+					void bothOmitted;
 					const needsRepair =
 						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) ||
+						(opts.mergedAt === undefined && priorMergedAt !== undefined) ||
 						shaMismatch ||
-						(bothOmitted && (priorMergedAt !== undefined || recordedToken !== undefined));
+						(opts.mergeSha === undefined && recordedToken !== undefined);
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
@@ -1133,14 +1134,14 @@ export function markShipMerged(
 					// F-5/F-6: persist the GitHub-named value when present; when gh
 					// omitted it (opts undefined), keep the prior recorded mergedAt
 					// instead of erasing genuine provenance with a tokenless stamp.
-					const mergedAt = bothOmitted ? undefined : (opts.mergedAt ?? priorMergedAt);
+					const mergedAt = opts.mergedAt;
 					// F-7: a corrective stamp records only the fresh single merge attempt,
 					// exactly like the non-corrective path: preserving prior attempts would
 					// carry attacker-invented passed review/merge attempts (and, via
 					// priorForHead, history) under the GitHub-verified merged stamp.
 					// F-5/F-6: persist the GitHub-named SHA when present; when gh
 					// omitted it, keep the prior recorded SHA rather than erasing it.
-					const effectiveSha = bothOmitted ? undefined : (opts.mergeSha ?? recordedSha);
+					const effectiveSha = opts.mergeSha;
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,

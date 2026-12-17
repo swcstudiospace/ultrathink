@@ -479,7 +479,13 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			// retries after about six drops and never reached the core field set.
 			const fieldBudget = fields.length;
 			const triedProbes = new Set<string>();
-			for (let attempt = 0; r.exitCode !== 0 && attempt < fieldBudget; attempt++) {
+			// F-8: every cumulative (named or fallback) drop is recorded
+			// here and excluded from all subsequent probe trial fields.
+			const dropped = new Set<string>();
+			// F-8: budget must cover every single-drop probe sweep plus a
+			// cumulative drop per extra culprit (mergeCommit+headRepository,
+			// baseRefName alone), not just one outer iteration per field.
+			for (let attempt = 0; r.exitCode !== 0 && attempt < fieldBudget * 4; attempt++) {
 				const text = `${r.stderr}\n${r.stdout}`;
 				if (!/unknown.*field|invalid.*field/i.test(text)) return undefined;
 				const named = new Set(
@@ -506,10 +512,10 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"mergedAt",
 						"baseRefName",
 						"author",
-					].filter((f) => fields.includes(f) && !triedProbes.has(f));
+					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {
-						const trial = fields.filter((f) => f !== cand);
+						const trial = fields.filter((f) => f !== cand && !dropped.has(f));
 						if (!trial.includes("state") || !trial.includes("headRefOid") || !trial.includes("url"))
 							continue;
 						triedProbes.add(cand);
@@ -527,12 +533,18 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						}
 					}
 					if (probed) break;
+					// Multiple culprits: every single drop still contains
+					// another culprit. Permanently drop the lowest-priority
+					// candidate and restart the single-drop sweep on the
+					// reduced set (triedProbes cleared for the new sweep);
+					// never fail while an untried candidate remains.
 					const drop = candidates[0];
 					if (!drop) return undefined;
 					triedProbes.clear();
 					named.add(drop);
 				}
-				fields = fields.filter((f) => !named.has(f));
+				for (const f of named) dropped.add(f);
+				fields = fields.filter((f) => !named.has(f) && !dropped.has(f));
 				if (!fields.includes("state") || !fields.includes("headRefOid") || !fields.includes("url"))
 					return undefined;
 				r = view(fields.join(","));

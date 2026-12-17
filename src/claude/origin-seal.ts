@@ -103,14 +103,10 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
 	if (existing && !replaceCorrupt) {
-		const bound = readAnchorKeyFileBound(lexical);
-		if (!bound) return undefined;
-		trustedAnchorKeys.set(lexical, {
-			dev: bound.dev,
-			ino: bound.ino,
-			hash: createHash("sha256").update(bound.key).digest("hex"),
-		});
-		return bound.key;
+		// F-9/F-10: return exactly the key readTrustedAnchorKey validated
+		// and pinned; a second bound read could adopt/re-pin a key file
+		// replaced between the reads.
+		return existing;
 	}
 	if (existing === undefined && !replaceCorrupt) return undefined;
 	// F-10: never unlink the live key at its predictable hashed path before

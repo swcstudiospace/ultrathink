@@ -325,7 +325,7 @@ describe("bindShip", () => {
 					pr: PR7,
 					updatedAt: 2,
 				},
-				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", updatedAt: 5 },
+				{ phase: "merged", rounds: [], pr: PR7, updatedAt: 5 },
 			],
 			updatedAt: 100,
 		});
@@ -552,7 +552,7 @@ describe("bindShip", () => {
 		expect(result.ship?.waiting).toBeUndefined();
 		expect(result.ship?.pending).toBeUndefined();
 		// Attempts for the old head (any outcome) do not survive a head change.
-		expect(result.ship?.attempts).toEqual([]);
+		expect(result.ship?.attempts).toBeUndefined();
 	});
 
 	test("re-binding the same PR after merged/blocked archives it and starts clean in pr-open", () => {

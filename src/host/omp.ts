@@ -1455,12 +1455,9 @@ export function recordEditAttribution(
 			// resealed it; legacy records carry and are stamped below.
 			// F-5/F-6: uniform strip-detection - in a key-present dir every
 			// unverified prior prunes (sealed or stripped), never self-heals as-is.
-			const sealable = !verified && record.originSeal !== undefined;
-			const legacyKeyPresent =
-				!verified &&
-				record.originSeal === undefined &&
-				anchorKey !== null &&
-				anchorKey !== undefined;
+			const keyPresent = anchorKey !== null && anchorKey !== undefined;
+			const sealable = !verified && (record.originSeal !== undefined || keyPresent);
+			const legacyKeyPresent = !verified && record.originSeal === undefined && keyPresent;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be

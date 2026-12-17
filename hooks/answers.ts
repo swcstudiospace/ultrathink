@@ -60,7 +60,8 @@ async function main(): Promise<void> {
 			// carried into a fresh seal; only answers to live questions are.
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				record.originSeal !== undefined;
+				(record.originSeal !== undefined ||
+					(anchorKey0 !== null && anchorKey0 !== undefined));
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
@@ -68,11 +69,10 @@ async function main(): Promise<void> {
 					: [];
 			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
 			matched = applied.matched;
-			const currentXml = prunePrior
-				? ""
-				: existsSync(xmlPath)
-					? readFileSync(xmlPath, "utf8")
-					: (record.result?.xml ?? "");
+			// F-11: the seal covers result.xml in the JSON record, not the
+			// unauthenticated companion file; never carry companion content
+			// into a resealed record. The companion is written back below.
+			const currentXml = prunePrior ? "" : (record.result?.xml ?? "");
 			const xml = injectClarificationsXml(currentXml, applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
