@@ -5434,7 +5434,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// ancestor dirs) the run produced, like the recheck-clean path.
 			!(
 				(classified.kind === "clean" || classified.kind === "env-gap") &&
-				isKeptArtifactPath(p, check.requiredArtifacts)
+				isKeptArtifactPath(p, check.requiredArtifacts) &&
+				// F-72: only an artifact that already existed in the pre-run baseline is kept -- a NEW kept-artifact write is PR-code plant under the writable artifact bind that was never in the reviewed head tree, and keeping it let finish() mint the trusted finish baseline over it and muse-ci collect it into the pushed fix commit. New plants are restored like every other allowed write.
+				beforeInitial.fingerprints.has(p)
 			),
 	);
 	if (allowedInitialWritesNow.length > 0) {
@@ -5665,6 +5667,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			const selfFdBefore = new Set<string>();
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) selfFdBefore.add(String(n)); } catch { /* no /proc */ }
+			// F-67: native-activity baseline for captured Bun.dlopen/process.dlopen refs (property patches cannot intercept a captured function): driver-pid thread ids + loaded-object map. A surviving FFI pthread or a newly dlopen-ed library is visible here at settle/in-session even though no JS handle, pid, or socket row ever existed.
+			const nativeTasksBefore = new Set<string>();
+			try { for (const n of origReaddirForAudit("/proc/self/task")) nativeTasksBefore.add(String(n)); } catch { /* no /proc */ }
+			const nativeMapsBefore = new Set<string>();
+			try { for (const line of readFileSync("/proc/self/maps", "utf8").split("\n")) { const p = line.trim().split(/\s+/).slice(5).join(" "); if (p && !p.startsWith("[") && !nativeMapsBefore.has(p)) nativeMapsBefore.add(p); } } catch { /* no /proc */ }
+			const nativeTaskSet = (): Set<string> => { const s = new Set<string>(); try { for (const n of origReaddirForAudit("/proc/self/task")) s.add(String(n)); } catch { /* no /proc */ } return s; };
 			// F-67: mediation state is declared before setup and restored by an outer finally, so a setup failure cannot poison the driver process.
 			let mediationViolated = "";
 			// F-69 (overlap): globalThis intrinsic bindings (Date/Buffer/...) snapshotted after mediation patches install (below, like the process object) -- a fixer assignment to globalThis.Date persisted past restore because only prototypes/constructors were snapshot/locked, poisoning later driver clock reads (quarantine marker stamping/TTL). Populated at the process-snapshot point; checked/restored like prototypes.
@@ -6070,7 +6078,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:")) socketInodesBefore.add(t); } catch { /* raced */ } } } catch { /* no /proc */ }
 			const seenSocketInodes = new Set<string>(socketInodesBefore);
 			let sessionSampler: ReturnType<typeof setInterval> | undefined;
-			try { sessionSampler = origSetIntervalForSampler(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }, 10); (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
+			try { sessionSampler = origSetIntervalForSampler(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI/dloopen binding during session (in-session thread ledger)"; } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }, 10); (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
 			// F-67: a Worker/child created via a binding captured before mediation and exited between sampler polls leaves no prototype record, active handle, or net-ledger row -- but its async-resource init is synchronous at construction. Record it in a hook (exempt only inside the sanctioned runner) so detection never depends on poll timing; any such resource voids trust regardless of what it read (/proc/<pid>/environ initial block) or sent (UDP send+close).
 			let capturedAsyncResource = false;
 			let asyncHookEnabled = false; // F-67 (overlap): RUSAGE_CHILDREN sanctioned subtraction is allowed only when this deterministic hook was live for the whole session
@@ -6079,6 +6087,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					try { const r = resource as { terminate?: () => unknown; kill?: (s?: string) => unknown; close?: () => unknown } | null; if (type === "Timeout") { try { origClearTimeoutForAudit(resource as ReturnType<typeof setTimeout>); } catch { /* cleared */ } } else if (type === "Immediate") { try { origClearImmediateForAudit?.(resource as ReturnType<typeof setImmediate>); } catch { /* cleared */ } } else if (r && typeof r.terminate === "function") void r.terminate(); else if (r && typeof r.kill === "function") r.kill("SIGKILL"); else if (r && typeof r.close === "function") r.close(); } catch { /* best-effort synchronous termination */ } } } }); workerAsyncHook.enable(); asyncHookEnabled = true; } catch { /* hook unavailable: sampler audits above remain; RUSAGE subtraction stays disabled (fail closed) */ }
 			// F-68: snapshot the process object now (after mediation patched process.dlopen/on/once/... above, so the wrappers are the baseline) -- prototypePolluted/restorePrototypes then check and restore process.kill/resourceUsage/exit/etc. statics a fixer assigns via Buffer/process surfaces, and lockdown prevents reassignment during the session.
 			try { const pd = origGetOwnPropertyDescriptors(process); const pm = new Map<string | symbol, PropertyDescriptor>(); for (const k of origReflectOwnKeys(pd)) pm.set(k, pd[k as string] as PropertyDescriptor); protoSnapshot.set(process, pm); const gd = origGetOwnPropertyDescriptors(globalThis); globalBindingSnapshot = new Map(); for (const gn of GLOBAL_BINDING_NAMES) { const gdsc = gd[gn] as PropertyDescriptor | undefined; if (gdsc && "value" in gdsc) globalBindingSnapshot.set(gn, gdsc); } applyGlobalLockdown(); applyProtoLockdown(); } catch { /* process/global snapshot best-effort */ } // F-69 (overlap): snapshot global bindings HERE (after mediation patches, so wrappers are the baseline -- same point as the process snapshot) and lock them like process statics
+			// F-68: snapshot+lock the mutable builtin module-exports objects themselves (node:fs, fs/promises, net/http/https/dns/dgram/child_process/worker_threads/module/timers) exactly like prototypes/process -- a fixer reassigning readFileSync/writeFileSync to a captured pre-mediation original through createRequire or a captured module object must trip prototypePolluted/module-pollution at settle and cannot land the reassignment at all while locked. Snapshotted AFTER all patchMod installs above, so the wrappers are the baseline restored by restorePrototypes before mediationRestore re-points them at the genuine originals.
+			try { for (const mo of [nodeFs, fsPromises, nodeNet, nodeHttp, nodeHttps, nodeDns, nodeDgram, nodeCp, nodeWorker, nodeModule, nodeTimers] as unknown[]) { if (!mo || (typeof mo !== "object" && typeof mo !== "function") || protoSnapshot.has(mo as object)) continue; try { const d = origGetOwnPropertyDescriptors(mo as object); const m = new Map<string | symbol, PropertyDescriptor>(); for (const k of origReflectOwnKeys(d)) m.set(k, d[k as string] as PropertyDescriptor); protoSnapshot.set(mo as object, m); } catch { /* best-effort per module */ } } applyProtoLockdown(); } catch { /* module snapshot best-effort */ }
+			// F-67: lock the mediated Bun egress/FFI properties non-writable for the session (subset only -- Bun also enters no polluted-check snapshot, so unrelated Bun props are untouched); restore the original descriptors via mediationRestore.
+			try { const bunObj = (globalThis as unknown as { Bun?: Record<string, unknown> }).Bun; if (bunObj) for (const bk of ["spawn", "spawnSync", "$", "dlopen", "connect", "serve", "file", "write"]) { try { const bd = origGetOwnPropertyDescriptors(bunObj)[bk] as PropertyDescriptor | undefined; if (bd && "value" in bd && bd.writable) { origDefineProperty(bunObj, bk, { ...bd, writable: false }); mediationRestore.push(() => { try { origDefineProperty(bunObj, bk, bd); } catch { /* restored */ } }); } } catch { /* best-effort */ } } } catch { /* no Bun */ }
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; const rootsBefore = sanctionedRootCount; sandboxDepth += 1; sanctionedSandboxDepth += 1; try { return await runner(command, { ...options, onSpawn: (pid) => { sanctionedRootCount += 1; const st = pidStartTime(pid); sanctionedPids.add(st ? `${pid}:${st}` : `${pid}:`); } }); } finally { sandboxDepth -= 1; sanctionedSandboxDepth -= 1; if (outermost && childBefore !== null && asyncHookEnabled && sanctionedRootCount > rootsBefore) { // F-67 (overlap): subtract the RUSAGE_CHILDREN delta only for a run that registered an exact sanctioned root AND ran under the live provenance hook (which independently flags any captured-binding spawn overlapping the run) -- never the whole outermost delta by depth alone
@@ -6096,6 +6108,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-68: captured-binding network ledger -- any new non-listener socket row (incl. TIME_WAIT left by a completed exfil) voids trust; listener rows created during the session also flag via new active handles swept above.
 				try { for (const row of netTableSnapshot()) { if (!netBefore.has(row) && !row.endsWith(":0A")) mediationViolated = mediationViolated || "fixer used a captured network binding during session (new socket in OS network table)"; } } catch { /* audit best-effort */ }
 				try { const childNow = childUsageNow(); if (childNow !== null && childrenUsageBefore !== null) { const unattributedTime = childNow.time - childrenUsageBefore.time - sanctionedChildUsage.time; const unattributedSwitches = childNow.switches - childrenUsageBefore.switches - sanctionedChildUsage.switches; if (unattributedTime > 0.0005 || unattributedSwitches >= 3) mediationViolated = mediationViolated || "fixer spawned a host process via a captured binding during session (children resource-usage audit)"; } } catch { /* audit best-effort */ } // F-70: catches short-lived captured-spawnSync helpers that exited before any pid poll/sweep and left no net-ledger row
+				// F-67/F-68: settle native audit -- a captured Bun.dlopen/process.dlopen FFI block (open/read/sendto/close in one synchronous native call) leaves no JS handle/pid/socket row, but a surviving native thread, any thread the in-session sampler ever saw, a newly loaded shared object in /proc/self/maps, or a reassigned builtin module export (module objects are in protoSnapshot) is durable evidence. MEDIATION failures above already void trust; this closes the captured-FFI path.
+				try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI binding during session (thread ledger)"; } catch { /* no /proc */ }
+				try { for (const line of readFileSync("/proc/self/maps", "utf8").split("\n")) { const p = line.trim().split(/\s+/).slice(5).join(" "); if (p && !p.startsWith("[") && !nativeMapsBefore.has(p)) { mediationViolated = mediationViolated || "fixer loaded a native library via a captured dlopen binding during session (maps ledger)"; break; } } } catch { /* no /proc */ }
+				if (prototypePolluted()) mediationViolated = mediationViolated || "fixer reassigned builtin module exports or shared prototypes during session (module-exports audit)";
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
@@ -6364,6 +6380,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							)
 								return true;
 						}
+						// F-68: comma/space/semicolon-separated HEX literals (0xNN,0xNN,...) xor-ed with one key byte are the same exfiltration in a form the decimal-sequence scan above, decodeAuditText and hasSecretShape all miss -- check every hex-literal sequence by derived key exactly like the decimal form.
+						const hexSeqs = after.match(/0x[0-9a-fA-F]{1,2}(?:[ ,;]+0x[0-9a-fA-F]{1,2}){7,}/g) ?? [];
+						for (const seq of hexSeqs) {
+							const nums = seq.split(/[ ,;]+/).map((tok) => Number.parseInt(tok, 16)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+							if (nums.length < secretBytes.length) continue;
+							const key = (nums[0] as number) ^ (secretBytes[0] as number);
+							if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ key) === secretBytes[i])) return true;
+						}
 					}
 				}
 			}
@@ -6405,11 +6429,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const hit = occCache.get(sub);
 					if (hit) return hit;
 					const starts: number[] = [];
-					// F-68: deadline-check inside the occurrence scan (every 1024 finds), not only every 256 pops -- one pop scanning a 1-char substring of a multi-MiB text collected millions of starts synchronously, starving heartbeat timers far past fragDeadline. Expiry flags fail-closed below and stops collection.
+					// F-70: chunk-bounded occurrence scan -- a single native indexOf for an absent substring scans the whole multi-MiB text before any JS deadline check can run, and one length can be all-absent so the periodic find-count check never fires. Search bounded windows (overlap sub.length-1 so boundary matches are not missed; only starts in the window's own CH span are collected per window) and check the deadline per window and on absent scans, so one pop cannot run far past fragDeadline.
 					let occChecks = 0;
-					for (let i = t.indexOf(sub); i >= 0; i = t.indexOf(sub, i + 1)) {
-						starts.push(i);
-						if ((++occChecks & 1023) === 0 && Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; }
+					const OCC_CHUNK = 65_536;
+					for (let base = 0; base + sub.length <= t.length; base += OCC_CHUNK) {
+						if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; }
+						const slice = t.slice(base, Math.min(t.length, base + OCC_CHUNK + Math.max(0, sub.length - 1)));
+						for (let i = slice.indexOf(sub); i >= 0 && i < OCC_CHUNK; i = slice.indexOf(sub, i + 1)) {
+							starts.push(base + i);
+							if ((++occChecks & 1023) === 0 && Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; }
+						}
+						if (fragDeadlineExceeded) break;
 					}
 					occCache.set(sub, starts);
 					return starts;
@@ -6433,7 +6463,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					const { pos, used } = queue[qi] as { pos: number; used: Used };
 					for (let len = 1; len <= form.length - pos; len += 1) {
-						if (fragDeadlineExceeded) break; // F-68: occOf expiry (set inside its scan) stops this pop's remaining lengths at once, not at the next 256-pop check
+						if (fragDeadlineExceeded || Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } // F-70: deadline checked per fragment length too -- occOf chunk scans are bounded per window, but trying every length for an absent/long form must not accumulate far past fragDeadline across lengths within one pop
 						for (const start of occOf(form.slice(pos, pos + len))) {
 							const end = start + len;
 							if (used.some(([a, b]) => start < b && a < end)) continue;
@@ -6459,6 +6489,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						changed = false;
 						for (const pos of [...reachable]) {
 							for (let len = 1; len <= form.length - pos; len += 1) {
+								if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } // F-70: per-length deadline inside the fallback closure scan as well
 								if (!reachable.has(pos + len) && t.includes(form.slice(pos, pos + len))) {
 									reachable.add(pos + len);
 									changed = true;
@@ -6677,17 +6708,23 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		{
 			const xorSeqHit = (texts: readonly (string | null)[]): boolean => {
 				const nums: number[] = [];
-				for (const t of texts)
+				const hexNums: number[] = [];
+				for (const t of texts) {
 					for (const seq of t?.match(/\d{1,3}(?:[ ,;]\d{1,3}){3,}/g) ?? [])
 						for (const tok of seq.split(/[ ,;]+/)) nums.push(Number(tok));
+					// F-68: hex-literal xor sequences (0xNN,...) tile/check exactly like decimal ones -- gather them into their own stream so a hex-xor split across files is caught here too.
+					for (const seq of t?.match(/0x[0-9a-fA-F]{1,2}(?:[ ,;]+0x[0-9a-fA-F]{1,2}){3,}/g) ?? [])
+						for (const tok of seq.split(/[ ,;]+/)) hexNums.push(Number.parseInt(tok, 16));
+				}
+				const numsAll: number[][] = [nums, hexNums];
 				for (const sec of hostSecretValues) {
 					const sb = Buffer.from(sec, "utf8");
 					if (sb.length < 8) continue;
-					for (let i = 0; i + sb.length <= nums.length; i += 1) {
-						const key = (nums[i] as number) ^ (sb[0] as number);
+					for (const stream of numsAll) for (let i = 0; i + sb.length <= stream.length; i += 1) {
+						const key = (stream[i] as number) ^ (sb[0] as number);
 						let ok = true;
 						for (let j = 0; j < sb.length; j += 1)
-							if (((nums[i + j] as number) ^ key) !== sb[j]) {
+							if (((stream[i + j] as number) ^ key) !== sb[j]) {
 								ok = false;
 								break;
 							}
@@ -6949,7 +6986,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot) &&
 				// F-45: keep ancestor dirs of a nested exact artifact too --
 				// restoring `dist` would recursively delete `dist/out.txt`.
-				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts)),
+				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts) && afterFixerSnapshot.fingerprints.has(p)), // F-72: new kept-artifact plants (absent from the post-fixer baseline) are restored, never kept into the finish baseline
 		);
 		if (allowedRecheckWrites.length > 0) {
 			const unrestoredRecheckWrites = await restorePaths(

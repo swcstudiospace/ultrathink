@@ -1115,6 +1115,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
+	// F-69: driver-pid thread count at the verified pre-fix point. A native thread created via captured FFI during the fix window runs under this pid with no JS handle and survives every pid sweep -- its presence at post time (count above the pre-fix baseline) means committed content can still be rewritten after the fix commit, so pinning its tree digest as trusted is refused.
+	let driverThreadBaseline: number | undefined;
+	const selfThreadCount = (): number => { try { return readdirSync("/proc/self/task").length; } catch { return -1; } };
 	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
 	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
 		// F-70: only the CURRENT round's artefact is restored to its HEAD/pre-write state -- the finish baseline fingerprinted prior rounds' artefacts as they existed at finish, so restoring/deleting every trex-loop-*.json could never match from round 2 onward (prior untracked artefacts were deleted around the digest). Current = highest round number present (rounds increase monotonically; ci-suites writes trex-loop-<round>.json after finish()). Plain digest first when it already matches the baseline (artefact not yet written).
@@ -1177,6 +1180,32 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const fields = line.split("\t").slice(1);
 					if (fields.some((p) => isForbiddenFixerFile(p.trim()))) return false;
 				}
+				// F-69: re-compare the committed content with the TREX finish baseline instead of only pinning the first observed post-fix digest -- (a) no surviving native thread in this pid beyond the verified pre-fix thread baseline (a pthread_create survivor from captured FFI has no JS handle/pid row and kills no sweep), and (b) every path in base..tip byte-equals its blob in the validated HEAD commit and differs from its base blob exactly as the range diff states, so content written during the fix window that rode into the commit -- or written after it -- cannot pass on a clean-porcelain technicality (ignored/assume-unchanged paths).
+				if (driverThreadBaseline !== undefined) { const tc = selfThreadCount(); if (tc < 0 || tc > driverThreadBaseline) return false; }
+				{
+					const tipTree = run([...safeGit, "ls-tree", "-r", expectedHeadSha], { cwd: input.cwd, timeoutMs });
+					if (tipTree.exitCode !== 0) return false;
+					const tipPaths = new Set<string>();
+					for (const l of tipTree.stdout.split("\n")) { const m = /^100(?:644|755|120000) blob [0-9a-f]{40}\t(.+)$/.exec(l.trim()); if (m) tipPaths.add(m[1] as string); }
+					for (const line of range.stdout.split("\n")) {
+						if (!line.trim()) continue;
+						const fields = line.split("\t").slice(1).map((p) => p.trim());
+						for (const p of fields) {
+							if (!p || p === "/dev/null") continue;
+							const atTip = run([...safeGit, "show", `${expectedHeadSha}:${p}`], { cwd: input.cwd, timeoutMs });
+							const atBase2 = run([...safeGit, "show", `${baseSha}:${p}`], { cwd: input.cwd, timeoutMs });
+							if (fields.length >= 2 && p === fields[0]) continue; // rename/copy source: tip content is judged at its destination below
+							if (atTip.exitCode === 0) {
+								let onDisk = "";
+								try { onDisk = readFileSync(join(input.cwd, p), "utf8"); } catch { return false; }
+								if (onDisk !== atTip.stdout) return false;
+								if (tipPaths.has(p) && atBase2.exitCode === 0 && atBase2.stdout === atTip.stdout) return false; // listed changed but content identical to base via a non-range path -- re-compare against the finish-era base content, never pin a mismatch
+							} else if (atBase2.exitCode === 0) {
+								try { readFileSync(join(input.cwd, p), "utf8"); return false; } catch { /* deleted in tip: absent on disk is correct */ }
+							}
+						}
+					}
+				}
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
 				// F-57: pin the first post-fix digest; every later post call
@@ -1203,7 +1232,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (baseline !== undefined) {
 			try {
 				const ok = (await trexDigestWithArtefactRestoredToHead()) === baseline; // F-71: prior-state restore around the digest, as in the ci-suites late audit
-				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) return false; if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; } // F-69: surface must still match the pre-window baseline, chained to the verified finish digest
+				if (ok) { finishBaselineVerifiedAtPre = true; driverThreadBaseline = selfThreadCount(); if (gitSurfaceBaseline === undefined) return false; if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; } // F-69: surface must still match the pre-window baseline, chained to the verified finish digest; F-69: record driver thread baseline here so the post phase can refuse a surviving FFI thread
 				return ok;
 			} catch {
 				return false;
@@ -1402,7 +1431,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
 				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
-				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; });
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0x[0-9a-fA-F]{1,2}(?:[,\s;]+0x[0-9a-fA-F]{1,2}){3,}/g, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-68: hex-literal xor sequences decode exactly like decimal ones -- previously only decimal byte sequences were decoded, so 0xNN xor literals passed hasSecretShape and the host-secret tiling checks
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
 				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
 						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
@@ -1548,26 +1577,27 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const pathFragLeak = ((): boolean => {
 					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 					const orders = [paths, [...paths].sort()];
-					secretLoop: for (const s of hostSecrets) {
+					for (const s of hostSecrets) {
 						const sn = normAlnum(s.trim()).toLowerCase(); // F-71: tokens below are lowercased into `low`; compare in the same case or mixed-case fragments never match
 						if (sn.length < 8) continue; // F-72: path-fragment tiling only for >=8 secrets; short/common values tile coincidentally across ordinary paths
 						for (const ps of orders) {
 							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
-							const seen = new Set<string>(["0:0:0"]); const queue: [number, number, number][] = [[0, 0, 0]]; let steps = 0; let head = 0;
-							while (head < queue.length) {
-								if (++steps > 200_000 || Date.now() > auditDeadline) continue secretLoop; // F-70: inconclusive -- distinguished from a proven tiling (which returns true below)
-								const [pos, ti, used] = queue[head++] as [number, number, number];
-								if (pos === sn.length && used >= 2) return true;
-								if (ti >= toks.length) continue;
-								const skipKey = `${pos}:${ti + 1}:${used}`;
-								if (!seen.has(skipKey)) { seen.add(skipKey); queue.push([pos, ti + 1, used]); }
-								const low = (toks[ti] as string).toLowerCase();
-								for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
-									if (!low.includes(sn.slice(pos, pos + len))) continue;
-									const k = `${pos + len}:${ti + 1}:${used + 1}`;
-									if (!seen.has(k)) { seen.add(k); queue.push([pos + len, ti + 1, used + 1]); }
+							// F-71: polynomial token-order DP (states = secret-offset x tokens-used capped at 2, one fragment per token in path order) replaces the exponential BFS whose 200k-step/deadline abandonment reported inconclusive as no-leak -- a fixer blowing the old budget with many paths while splitting the secret into 1-3 char filename fragments now still tiles. Deadline expiry during the DP is inconclusive and fails CLOSED (return true), never as no-leak.
+							let states = new Set<string>(["0:0"]);
+							for (const tok of toks) {
+								if (Date.now() > auditDeadline) return true;
+								const low = tok.toLowerCase();
+								const next = new Set(states);
+								for (const st of states) {
+									const [posRaw, usedRaw] = st.split(":"); const pos = Number(posRaw); const used = Number(usedRaw);
+									for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
+										if (low.includes(sn.slice(pos, pos + len))) next.add(`${pos + len}:${Math.min(used + 1, 2)}`);
+									}
 								}
+								states = next;
+								if (states.has(`${sn.length}:2`)) return true;
 							}
+							if (states.has(`${sn.length}:2`)) return true;
 						}
 					}
 					return false;

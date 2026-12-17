@@ -424,29 +424,23 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
-		const releaseOwner = Promise.withResolvers<void>();
 		let done: Promise<{ status: string }> | undefined;
 		try {
-			// Injected logical clock: staleness is judged against a clock that
-			// only advances when this test advances it, so a CI event-loop stall
-			// cannot make a live guard look stale. The heartbeat interval and
-			// sleeps stay real, so the beat must still land after each advance
-			// or the rival reclaims.
-			let now = 1_000_000;
-			const clock = () => now;
-			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
+			// F-73: REAL clock and a REAL-TIME hold -- the owner stays busy for a wall-clock duration well past staleMs (no injected frozen/advanced clock and no release promise resolved only after the rival probe), so the ONLY thing keeping the guard fresh is startWorktreeHeartbeat actually beating. If heartbeating stopped, lastBeat would freeze and the rival would reclaim once real elapsed time passes staleMs, failing every assertion below.
+			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50 };
 			done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
-					await releaseOwner.promise;
+					await sleep(2_600);
 					return "done";
 				},
 				base,
 			);
+			await sleep(120);
+			const startBeat = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat as number;
 			const attempts: string[] = [];
-			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
+			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold, real time).
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
-				now += 200;
 				await sleep(200);
 				attempts.push(
 					registerSession(
@@ -485,11 +479,13 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// a rival elect probe still parks against the live guard.
 			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
 			expect(guard.owner).toBe("owner-a");
+			// F-73: the beat actually advanced in real time during the hold (a stopped heartbeat freezes lastBeat at startBeat and the rival attempts above would have reclaimed) and stays within staleMs of the real clock.
+			expect(guard.lastBeat).toBeGreaterThan(startBeat);
+			expect(Date.now() - guard.lastBeat).toBeLessThan(960);
 			const probe = electFsmOwner("run-1", { ...base, worktreeDir: b.dir, owner: "owner-b" });
 			expect(probe.status).toBe("parked");
 			if (probe.status !== "parked") throw new Error("unreachable");
 			expect(probe.holder.owner).toBe("owner-a");
-			releaseOwner.resolve();
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
@@ -506,9 +502,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			).toBe("owner");
 			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base);
 		} finally {
-			// F-59: always release the owner so a failed assertion fails
-			// fast instead of hanging on the unbounded promise.
-			releaseOwner.resolve();
+			// F-73: the owner hold is a bounded real-time sleep, so awaiting it here always terminates.
 			await done?.catch(() => undefined);
 			a.cleanup();
 			b.cleanup();
