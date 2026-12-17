@@ -620,8 +620,59 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: fail closed
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
-			// F-72: long harvested secrets (PEM ~1-2k) -- per-rotation fragment DP is unbounded and exceeds the deadline on honest artefacts; contiguous rotation in doubled joined text is the only check (exact checks elsewhere cover in-order fragments).
-			if (s.length > 128) return (joinedParts + joinedParts).includes(s);
+			// F-72: long harvested secrets (PEM ~1-2k) -- per-rotation fragment DP is unbounded and exceeds the deadline on honest artefacts (exact checks elsewhere cover in-order fragments).
+			// F-69: the doubled-joined check tested the ORIGINAL secret, but a rotated publication contains the ROTATION contiguously/fragmented (suffix before prefix, split across strings) -- neither in-order DP, char-reversed DP, nor that check matches it. One doubled-secret DP covers every rotation at fragmentCoverLeak cost: states are positions in s+s (start k in 1..n-1, fragment bucket, labelled flag) keeping the smallest start per state (dominance: any exact landing for a larger start is enumerated as a shorter length for the smallest start at the same position); per-part snapshot, longest-prefix binary search, 1-char fragments only from labelled parts, deadline/yield fail-closed like fragmentCoverLeak.
+			if (s.length > 128) {
+				if ((joinedParts + joinedParts).includes(s)) return true;
+				const dbl = s + s;
+				const n = s.length;
+				type RotState = { pos: number; bucket: number; lab: boolean; start: number };
+				let states = new Map<string, RotState>();
+				for (let start = 1; start < n; start += 1) states.set(`${start}:0:0`, { pos: start, bucket: 0, lab: false, start });
+				let rotOps = 0;
+				const rotExceeded = async (): Promise<boolean> => {
+					rotOps += 1;
+					if (rotOps % 256 === 0) {
+						if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+						await yieldToLoop();
+					}
+					return scanBudgetExceeded;
+				};
+				let rotPartIdx = 0;
+				for (const part of parts) {
+					rotPartIdx += 1;
+					if (rotPartIdx % 16 === 0) {
+						if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+						await yieldToLoop();
+					}
+					if (part.length === 0) continue;
+					const labelled = part.trim().length <= 3 || /^[^:=\s]{1,24}\s*[:=]\s*\S{1,3}$/.test(part.trim());
+					const snap = new Map(states);
+					for (const st of snap.values()) {
+						if (await rotExceeded()) return true;
+						let lo = 1;
+						let hi = Math.min(dbl.length - st.pos, st.start + n - st.pos);
+						let best = 0;
+						while (lo <= hi) {
+							if (await rotExceeded()) return true;
+							const mid = (lo + hi) >> 1;
+							if (part.includes(dbl.slice(st.pos, st.pos + mid))) { best = mid; lo = mid + 1; } else hi = mid - 1;
+						}
+						for (let len = 1; len <= best; len += 1) {
+							if (await rotExceeded()) return true;
+							if (len === 1 && !(labelled || st.lab)) continue;
+							const npos = st.pos + len;
+							if (npos === st.start + n) return true; // exact rotation tiling (one fragment = contiguous rotation in this part; >=2 fragments = fragmented rotation, suffix before prefix)
+							const nbucket = Math.min(2, st.bucket + 1);
+							const nlab = labelled || st.lab;
+							const key = `${npos}:${nbucket}:${nlab ? 1 : 0}`;
+							const cur = states.get(key);
+							if (!cur || st.start < cur.start) states.set(key, { pos: npos, bucket: nbucket, lab: nlab, start: st.start });
+						}
+					}
+				}
+				return false;
+			}
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;

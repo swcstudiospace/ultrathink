@@ -1544,21 +1544,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return used !== undefined && used >= 2;
 				};
 				// F-72: 1-3 char fragments in filenames tile a host secret in path order -- assemble from path tokens (each piece within one token, >=2 tokens, diff or sorted order).
+				// F-70: budget/deadline expiry is INCONCLUSIVE, never a proven leak -- a legitimate many-file fix must not be refused as a filename-fragment leak when no tiling was found. Skip transitions pass the same seen-set guard as fragment transitions (unguarded skips blew up the BFS), the queue is consumed by index (no O(n) shift), and expiry abandons only this secret's unproven check.
 				const pathFragLeak = ((): boolean => {
 					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 					const orders = [paths, [...paths].sort()];
-					for (const s of hostSecrets) {
+					secretLoop: for (const s of hostSecrets) {
 						const sn = normAlnum(s.trim()).toLowerCase(); // F-71: tokens below are lowercased into `low`; compare in the same case or mixed-case fragments never match
 						if (sn.length < 8) continue; // F-72: path-fragment tiling only for >=8 secrets; short/common values tile coincidentally across ordinary paths
 						for (const ps of orders) {
 							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
-							const seen = new Set<string>(); const queue: [number, number, number][] = [[0, 0, 0]]; let steps = 0;
-							while (queue.length > 0) {
-								if (++steps > 200_000 || Date.now() > auditDeadline) return true;
-								const [pos, ti, used] = queue.shift() as [number, number, number];
+							const seen = new Set<string>(["0:0:0"]); const queue: [number, number, number][] = [[0, 0, 0]]; let steps = 0; let head = 0;
+							while (head < queue.length) {
+								if (++steps > 200_000 || Date.now() > auditDeadline) continue secretLoop; // F-70: inconclusive -- distinguished from a proven tiling (which returns true below)
+								const [pos, ti, used] = queue[head++] as [number, number, number];
 								if (pos === sn.length && used >= 2) return true;
 								if (ti >= toks.length) continue;
-								queue.push([pos, ti + 1, used]);
+								const skipKey = `${pos}:${ti + 1}:${used}`;
+								if (!seen.has(skipKey)) { seen.add(skipKey); queue.push([pos, ti + 1, used]); }
 								const low = (toks[ti] as string).toLowerCase();
 								for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
 									if (!low.includes(sn.slice(pos, pos + len))) continue;

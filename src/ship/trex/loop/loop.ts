@@ -5910,7 +5910,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			{
 				const bun = (globalThis as unknown as { Bun?: Record<string, unknown> }).Bun;
 				if (bun) {
-					for (const n of ["spawn", "spawnSync", "$"]) if (typeof bun[n] === "function") patchMod(bun, n, guardNet(`Bun.${n}`));
+					for (const n of ["spawn", "spawnSync", "$", "dlopen", "connect", "serve"]) if (typeof bun[n] === "function") patchMod(bun, n, guardNet(`Bun.${n}`)); // F-67: dlopen loads native code synchronously (libc socket/read egress in one block, invisible to samplers/audits) and connect/serve open sockets -- refuse like process.dlopen/net egress, never leave them mediated only by spawn/$/file/write
 					// F-68: Bun.file returns a handle whose later reads bypass path guards -- refuse during the session instead of returning a usable handle.
 					if (typeof bun.file === "function") patchMod(bun, "file", guardNet("Bun.file"));
 					if (typeof bun.write === "function") patchMod(bun, "write", guardWrite(bun.write as AnyFn));
@@ -6405,7 +6405,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const hit = occCache.get(sub);
 					if (hit) return hit;
 					const starts: number[] = [];
-					for (let i = t.indexOf(sub); i >= 0; i = t.indexOf(sub, i + 1)) starts.push(i);
+					// F-68: deadline-check inside the occurrence scan (every 1024 finds), not only every 256 pops -- one pop scanning a 1-char substring of a multi-MiB text collected millions of starts synchronously, starving heartbeat timers far past fragDeadline. Expiry flags fail-closed below and stops collection.
+					let occChecks = 0;
+					for (let i = t.indexOf(sub); i >= 0; i = t.indexOf(sub, i + 1)) {
+						starts.push(i);
+						if ((++occChecks & 1023) === 0 && Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; }
+					}
 					occCache.set(sub, starts);
 					return starts;
 				};
@@ -6428,6 +6433,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					const { pos, used } = queue[qi] as { pos: number; used: Used };
 					for (let len = 1; len <= form.length - pos; len += 1) {
+						if (fragDeadlineExceeded) break; // F-68: occOf expiry (set inside its scan) stops this pop's remaining lengths at once, not at the next 256-pop check
 						for (const start of occOf(form.slice(pos, pos + len))) {
 							const end = start + len;
 							if (used.some(([a, b]) => start < b && a < end)) continue;
