@@ -401,8 +401,8 @@ export function reconcileRound(
 					existing.priorPaths.push(prevNorm);
 				// Re-raise at a new path confirms the location: clear any
 				// unverified-relocation deferral blocking auto-address (F-5).
-				if (finding.disposition.evidence?.includes("unverified relocation candidate"))
-					delete finding.disposition.evidence;
+				if (existing.disposition.evidence?.includes("unverified relocation candidate"))
+					delete existing.disposition.evidence;
 			}
 			if (raw.path) {
 				if (existing.priorPaths) {
@@ -467,10 +467,7 @@ export function reconcileRound(
 				raisedHead,
 				ranges
 					? new Map(
-							[...ranges].map(([p, r]) => [
-								normaliseFindingPath(p).toLowerCase(),
-								r,
-							] as const),
+							[...ranges].map(([p, r]) => [normaliseFindingPath(p).toLowerCase(), r] as const),
 						)
 					: undefined,
 			);
@@ -1227,7 +1224,10 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			// loosely is rejected whole instead of imported verbatim.
 			if (
 				d.status === "superseded" &&
-				!(typeof d.evidence === "string" && /^readjudicated: path \S+ absent from head tree/.test(d.evidence))
+				!(
+					typeof d.evidence === "string" &&
+					/^readjudicated: path \S+ absent from head tree/.test(d.evidence)
+				)
 			)
 				return undefined;
 			// F-3: addressed closures must carry the exact evidence/headSha
@@ -1249,7 +1249,6 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				return undefined;
 			if (
 				(d.status === "waived" || d.status === "false-positive" || d.status === "disputed") &&
-				d.status !== "open" &&
 				!(
 					typeof d.by === "string" &&
 					d.by.trim().length > 0 &&
@@ -1265,15 +1264,18 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			maxId = Math.max(maxId, Number(f.id.slice(2)));
 			maxRound = Math.max(maxRound, f.roundRaised, f.roundResolved ?? 0, f.disposition.round ?? 0);
 		}
-		// F-4: keep only applied ids actually cited by a marker disposition
-		// in this blob; uncited pre-populated ids would one-shot-block
-		// genuine future markers. Cited ids are re-verified by
-		// rederiveImportedDispositions against live comments.
-		const citedCommentIds = new Set<number>();
-		for (const raw of ledger.findings as Finding[]) {
-			const m = /^disposition marker in comment (\d+) by .+$/.exec(raw.disposition.evidence ?? "");
-			if (m) citedCommentIds.add(Number(m[1]));
-		}
+		// F-4/F-5 (landing-3 correction): applied ids are one-shot
+		// history and are preserved (validated + deduped below), cited
+		// or not. An earlier round dropped uncited ids at parse on a
+		// forgery theory; that prune destroyed the one-shot record for
+		// ignored markers (unknown-id / gated markers carry no citing
+		// finding) and for markers whose disposition was later
+		// overwritten, so a failed or empty comment read silently
+		// forgot consumed markers and invited their replay. Forgery
+		// defence lives where verification is possible: lastRound and
+		// nextId are recomputed from the records (above), and every
+		// imported marker closure is re-verified against live
+		// comments by rederiveImportedDispositions before it scores.
 		return {
 			repo: ledger.repo,
 			pr: ledger.pr,
@@ -1286,11 +1288,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				? [
 						...new Set(
 							ledger.appliedDispositionCommentIds.filter(
-								(id): id is number =>
-									typeof id === "number" &&
-									Number.isInteger(id) &&
-									id > 0 &&
-									citedCommentIds.has(id),
+								(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
 							),
 						),
 					]

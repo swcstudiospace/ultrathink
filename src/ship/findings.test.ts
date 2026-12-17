@@ -741,7 +741,6 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				evidence: "disposition marker in comment 999 by acme",
 			},
 		});
-		forgedWaived.roundResolved = 9;
 		forgedWaived.appliedDispositionCommentIds = [999, 555];
 		const reopened = rederiveImportedDispositions(forgedWaived, {
 			comments: [],
@@ -904,7 +903,10 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 	test("round3 F-3/F-4/F-5/F-6 regressions", () => {
 		const blob = (obj: unknown) =>
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
-		// F-4: lastRound/nextId recomputed, uncited applied ids dropped.
+		// F-4: lastRound/nextId recomputed from the records; applied ids
+		// are one-shot history and survive parse uncited (landing-3
+		// correction: the uncited-id prune destroyed consumed-marker
+		// history - see parseLedgerFromComment's F-4/F-5 note).
 		const empty = parseLedgerFromComment(
 			blob({
 				repo: "acme/app",
@@ -918,7 +920,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(empty?.lastRound).toBe(0);
 		expect(empty?.nextId).toBe(1);
-		expect(empty?.appliedDispositionCommentIds).toEqual([]);
+		expect(empty?.appliedDispositionCommentIds).toEqual([4242]);
 		// F-3: addressed without evidence/headSha rejected whole; a
 		// well-formed imported addressed still reopens in rederive.
 		const forged = JSON.parse(
@@ -935,7 +937,6 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				evidence: "addressed: location src/a.ts changed between x and y",
 			},
 		});
-		addr.roundResolved = 2;
 		rederiveImportedDispositions(addr, { comments: [], allowedAuthors: ["acme"] });
 		expect(addr.findings[0]?.disposition.status).toBe("open");
 		// F-6: a list-indented fence is code on GitHub; its marker is quoted.
