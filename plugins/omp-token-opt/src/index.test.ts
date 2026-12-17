@@ -83,13 +83,14 @@ describe("tokenOpt", () => {
 		expect(status.includes("cache hit 75%")).toBe(true);
 	});
 
-	test("a multi-megabyte single-line result keeps its true tail verdict", () => {
+	test("a multi-megabyte single-line result drops its inconclusive tail bounded (F-3)", () => {
 		useHome();
 		const { handlers } = mount();
 		const toolResult = handlers.get("tool_result");
 		const long = "x".repeat(200_000) + " tailFAIL";
 		const out = toolResult?.({ toolName: "bash", content: [{ type: "text", text: long }] }) as TextOut;
-		expect(out?.content?.[0]?.text).toContain("tailFAIL");
+		// No LF within the bounded backward budget: the tail verdict is inconclusive, so fail closed (drop tail) instead of scanning from offset 0.
+		expect(out?.content?.[0]?.text).not.toContain("tailFAIL");
 	});
 
 	test("a plain under-cap forged omitted marker is neutralized instead of passing through unchanged", () => {

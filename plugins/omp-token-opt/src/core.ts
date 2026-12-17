@@ -692,6 +692,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	// F-2: relative script/mention tokens resolve against the host workspace for this call (event cwd, else the last host root set), never the plugin process cwd alone.
 	// F-2: a model-supplied cwd names this call's resolution base only; it must never re-point the session skim root for later remember/span calls.
 	const baseRoot = resolve(typeof cwd === "string" && cwd.length > 0 ? cwd : skimWorkspaceRoot());
+	const cwdOmitted = !(typeof cwd === "string" && cwd.length > 0); // F-2 (review): host-omitted cwd proves no resolution base for relative script/mention tokens; the skimWorkspaceRoot() fallback above must not be treated as the true cwd (see the relative-script fail-closed at the script-token judgment below)
 	const strs: string[] = [];
 	let overflow = false;
 	const walk = (v: unknown, d: number): void => {
@@ -1060,6 +1061,7 @@ const segHasInlineCode = interpBase(scriptTok) !== "" && (segRestAfterTok.includ
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
 				if (cdUnknown) { if (phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } forgetStatLessSkim(); continue; } // F-3: a ran script under an unknown cwd ran host-side, so latch taint like a readable ran script
+				if (cwdOmitted && seededShellCwd === null && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(scriptTok)) { const pwdAlt2 = process.env.PWD; const pwdProves = typeof pwdAlt2 === "string" && pwdAlt2.length > 0 && isAbsolute(pwdAlt2) && resolve(pwdAlt2) !== segCwd && existsSync(resolve(pwdAlt2, scriptTok)); if (!pwdProves) { if (phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } clearSkimArchive(); setSkimWorkspaceRoot(baseRoot); continue; } } // F-2 (review): host omitted cwd and no recorded cd proves it, so a relative script judged against the skimWorkspaceRoot() fallback may be a decoy/missing while the true script in the real cwd runs uninspected; its mentions/detached mutations are unknown, so fail closed for every entry (stat-pinned included, which would otherwise revalidate against the fallback-root file) instead of existsSync-judging at the wrong root. A script existing only at the visible PWD is still inspected there below (F-6).
 				// F-5: a script token built from a shell variable absent in the plugin env cannot be resolved; fail closed instead of existsSync-skipping it.
 				if (scriptTok.includes("$") || scriptTok.startsWith("~") || scriptTok.includes("`") || scriptTok.includes("$(") || substSegPre.includes("`") || substSegPre.includes("$(")) { // F-6: // F-3 (review): a backtick/$(...) segment prefix (e.g. bash `printf ./mutate.sh`) likewise cannot be resolved plugin-side, so fail closed here instead of existsSync-skipping the fragmented substituted path ~/mutate.sh and python3 ~/mutate.py expand ~ host-side, but expandShellPath rejects ~ as unrecorded-HOME provenance, so fail closed here like $VAR tokens instead of canonTok resolving to nonexistent segCwd/~/... and existsSync-skipping the ran script with no digest/scan/stat-less eviction
 					const expanded = expandShellPath(scriptTok);
@@ -1744,9 +1746,8 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const ext = joinedSlice(texts, scanStart, extEnd);
 	const cutInExt = tailStart - scanStart;
 	if (resyncScan) {
-		// F-1/F-5: a sequence begun before the budget may span the cut and the first introducer inside the window may be a decoy inside that payload, so resyncing there is unsafe; resolve exactly with a chunked forward scan from offset 0, which keeps a plain run's tail and advances past a genuinely spanning sequence.
-		const spanning = spanningEscapeEndForward((a, b) => joinedSlice(texts, a, b), length, tailStart);
-		return spanning > tailStart ? spanning : tailStart;
+		// F-3 (review): no LF within TAIL_ESCAPE_SCAN_MAX resyncs inconclusively; never fall back to a forward scan from offset 0 (unbounded O(n) plus repeated joinedSlice chunking on a multi-megabyte single line, per tool result/finalize). Fail closed bounded: drop the tail.
+		return length;
 	}
 	ESCAPE_INTRO_RE.lastIndex = scanFrom;
 	let m: RegExpExecArray | null;
@@ -2390,7 +2391,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
 		const hadShellShadow = shellFunctions.size > 0 || shellFunctionsOverflow || shellStateUntracked || shellEnvLoaderEvicted || shellEnvEvicted || [...shellEnvOverrides].some(([nm, v]) => isLoaderEnvName(nm) && (v === null || v.length > 0)) || unrecordedHostLoaderEnv(); // F-2 (review): CDPATH/PROMPT_COMMAND/trap hooks (latched in shellStateUntracked) and non-LD loader env (PYTHONPATH/NODE_OPTIONS/RUBYOPT/…) recorded in the previous session survive in the persistent host shell across the clear below, so they must count here (and thus in the shellStateUntracked recomputation below) even when their installation latched no scriptRanTaint, or a later CDPATH-redirected relative script or trusted-bin token under the retained hook/loader takes the existsSync/trusted-bin skip uninspected and a stat-less victim archived in the new session is stamped clean and served under its hash pin // F-4 (round+1): a shell function/alias (or hash -p redirect, recorded in shellFunctions) or persisted LD_/DYLD_ loader installed in the previous session survives in the persistent host shell after the clears below, and its definition never latched scriptRanTaint (the definition token took the trusted-bin skip and executed nothing), so nothing would survive plugin-side: the next session's bare cat would take the trusted-bin skip with fnShadowed now false, host-execute the retained shadow/loader which can spawn a detached mutator, and a stat-less victim archived in the new session would be stamped clean and served under its hash pin after the mutator rewrites it via a runtime-built path
-		const hadScriptTaint = false; // F-2 (review): reset per session — preserving the module-global latch (incl. the omitted-input strs.length===0 latch) across sessions permanently disabled stat-less span retrieval for the process lifetime; clearSkimArchive above resets skim-level taint and shellStateUntracked below still fails closed per-token for retained shadow/loader state
+		const hadScriptTaint = scriptRanTaint; // F-4 (review): preserve the latch across the boundary — a detached child spawned by a script in the previous session may outlive it and mutate a stat-less victim archived in the new session, so clearSkimArchive below must be followed by the re-latch at the assignment below instead of stamping new-session victims clean
 		clearSkimArchive();
 		preRunScriptDigests.clear();
 		untrustedScripts.clear();
@@ -2665,9 +2666,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const ext = text.slice(scanStart, extEnd);
 				const cutInExt = tailStart - scanStart;
 				if (resyncScan) {
-					// F-1/F-5: as in escapeAdjustedTailStart, never resync at the first in-window introducer (it may be a decoy inside a pre-budget spanning payload); resolve exactly with a chunked forward scan from offset 0, keeping a plain run's tail and advancing past a spanning sequence.
-					const spanning = spanningEscapeEndForward((a, b) => text.slice(a, b), text.length, tailStart);
-					if (spanning > tailStart) tailStart = spanning;
+					// F-3 (review): as in escapeAdjustedTailStart, never scan forward from offset 0 when no LF is found within TAIL_ESCAPE_SCAN_MAX (unbounded O(n) per call on a multi-megabyte single line); fail closed bounded by dropping the tail.
+					dropTail = true;
+					tailStart = text.length;
 					scanFrom = cutInExt;
 				}
 				ESCAPE_INTRO_RE.lastIndex = scanFrom;
