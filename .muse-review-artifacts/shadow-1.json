@@ -1,10 +1,10 @@
 {
-  "briefHash": "c7679bf76823e1419d14b67b8365920bb8d47519a05bebf3946ebf92d3d3646d",
+  "briefHash": "e94edb00afb5dec08a3ded8368580766168e1e6364c680f4d5b12926b542f91a",
   "verdict": {
-    "briefHash": "c7679bf76823e1419d14b67b8365920bb8d47519a05bebf3946ebf92d3d3646d",
+    "briefHash": "e94edb00afb5dec08a3ded8368580766168e1e6364c680f4d5b12926b542f91a",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "898f1235f25d353ae3a8ea9c90d19b5e228b159b",
+    "headSha": "7c7303133eb3847c281faa1cefb235a5dcf3a3e4",
     "round": 1,
     "score": {
       "score": 3,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "898f1235f25d353ae3a8ea9c90d19b5e228b159b",
+        "headSha": "7c7303133eb3847c281faa1cefb235a5dcf3a3e4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "In evictSkimForInput the underWorkspace-or-not-allowlisted branch latches script taint only for fnShadowed or rg. Other paths that make a token not allowlisted (shellStateUntracked forced by eval/sour",
-        "body": "In evictSkimForInput the underWorkspace-or-not-allowlisted branch latches script taint only for fnShadowed or rg. Other paths that make a token not allowlisted (shellStateUntracked forced by eval/sourced/indirect installers or input-walk/token overflow, and find -exec style exclusions) only call forgetStatLessSkim() for already-archived entries, never noteSkimScriptRan()/scriptRanTaint=true, so stat-less victims archived afterwards are stamped scriptTainted=false.\n\nChain: 1. Attacker installs untracked persistent shell state (sourced/eval/indirect spelling, or a command padded past the walk/token bound) or simply runs find with -exec payload, which sets allowlisted=false without fnShadowed/rg. 2. The host runs the shadowed or exec payload unseen; it spawns a detached sleeper that will mutate the victim via a runtime-built path naming no token. The branch only evicts currently archived stat-less entries and latches nothing. 3. Victim is read and archived stat-less after that call; rememberSkim stamps scriptTainted from skimStatLessTainted only and core scriptRanTaint is false, so the entry is clean. 4. Sleeper wakes and mutates the victim on disk; no token names it, so mention scans evict nothing. 5. read_span with expectedHash passes both the core scriptRanTaint gate and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the fnShadowed/rg sub-branch and the shellPathUnresolved branch of the same function do latch noteSkimScriptRan()+scriptRanTaint=true for unseen-code execution, and skim.ts stamps later stat-less entries from skimStatLessTainted only\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The bun run/deno task config-failure and unresolved --cwd branches in evictSkimForInput only call forgetStatLessSkim() for entries already archived. They never call noteSkimScriptRan()/scriptRanTaint=",
+        "body": "The bun run/deno task config-failure and unresolved --cwd branches in evictSkimForInput only call forgetStatLessSkim() for entries already archived. They never call noteSkimScriptRan()/scriptRanTaint=true, unlike the readable-script, unreadable-script, oversize-script and deno config-discovery branches in the same function, although the host follows the symlinked/oversize config or the unresolved --cwd config and executes the named script unseen.\n\nChain: 1. Attacker symlinks package.json (or pads deno.json tasks past the 262144-byte bounded read, or sets bun --cwd to an unresolvable $VAR directory) to a real config whose build/task spawns a detached sleeper, then runs bun run build / deno task build. 2. The plugin O_NOFOLLOW bounded read fails (cfgFailed) or the --cwd expansion is null, so it forgets only currently archived stat-less entries and latches nothing; host bun/deno reads the whole/symlinked config and runs the script, spawning the sleeper. 3. Victim is read and archived stat-less after that call and stamped scriptTainted=false because neither skimStatLessTainted nor the core scriptRanTaint latch was set. 4. Sleeper wakes and mutates victim via a runtime-built path naming no token, so mention scans evict nothing. 5. read_span with expectedHash passes the core scriptRanTaint gate and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: readable ran-script, unreadable-script catch, oversize-script and deno config-discovery branches all latch noteSkimScriptRan()+scriptRanTaint=true for host-executed unseen code; the cfgFailed/--cwd-unresolved branches in the same block do not\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "898f1235f25d353ae3a8ea9c90d19b5e228b159b",
+        "headSha": "7c7303133eb3847c281faa1cefb235a5dcf3a3e4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The plugin-PATH-only allowlisted skip (allowlisted, shellResolved null, no shell PATH values and no recorded PATH) calls forgetStatLessSkim() and continues without latching script taint. Host profile/",
-        "body": "The plugin-PATH-only allowlisted skip (allowlisted, shellResolved null, no shell PATH values and no recorded PATH) calls forgetStatLessSkim() and continues without latching script taint. Host profile/persistent-shell PATH is invisible beyond plugin process.env, so host resolution of a bare allowlisted name can diverge from the plugin-side resolution this branch assumes.\n\nChain: 1. Host shell PATH from profile/persistent shell puts an attacker directory first; the plugin records no PATH assignment, so shellPathVals is empty and shellEnvOverrides has no PATH. 2. Attacker runs bare cat other.txt: the branch forgets current stat-less entries and continues with no latch, while host bash resolves cat to the attacker binary, which spawns a detached sleeper. 3. Victim is then archived stat-less and stamped scriptTainted=false. 4. Sleeper mutates the victim via a runtime-built path naming no token. 5. read_span with expectedHash passes both taint checks and serves the pre-mutation archived body.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shellPathUnresolved and fnShadowed branches latch taint for divergent host resolution, and core/skim comments state plugin process.env.PATH is not proof of host-shell resolution\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The recorded/inline-PATH branch where shellResolved is null (plugin-side PATH resolution found nowhere) latches script taint only for rg. For other allowlisted names it calls forgetStatLessSkim() and ",
+        "body": "The recorded/inline-PATH branch where shellResolved is null (plugin-side PATH resolution found nowhere) latches script taint only for rg. For other allowlisted names it calls forgetStatLessSkim() and continues with no latch, even though host-shell PATH resolution can diverge from plugin-side resolution (e.g. a ~user PATH entry the $/~ unresolved check does not catch, or an entry resolvable only from the host cwd).\n\nChain: 1. Attacker puts a PATH value in the command or a recorded earlier export whose entry resolves only host-side (e.g. PATH=~attacker/bin:/usr/bin, or a relative entry valid only in the persistent host cwd), with an attacker cat binary there. 2. Attacker runs bare cat other.txt: shellPathVals/recorded PATH is present but shellResolved is null plugin-side, so the branch forgets current stat-less entries and continues without latching (rg sub-branch would latch); host bash expands ~user/relative PATH and runs the attacker cat, which spawns a detached sleeper. 3. Victim is archived stat-less afterwards and stamped scriptTainted=false. 4. Sleeper mutates victim via a runtime-built path naming no token. 5. read_span with expectedHash passes both taint gates and serves the pre-mutation body.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the shellPathUnresolved branch directly above and the rg sub-branch of this same branch latch noteSkimScriptRan()+scriptRanTaint=true for divergent host resolution; the non-rg shellResolved===null path does not\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -68,16 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "898f1235f25d353ae3a8ea9c90d19b5e228b159b",
+        "headSha": "7c7303133eb3847c281faa1cefb235a5dcf3a3e4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The bun run/deno task config-failure branch (symlinked, unreadable, or past-bound package.json/deno.json rejected by the O_NOFOLLOW bounded read) only calls forgetStatLessSkim() and continues. Unlike ",
-        "body": "The bun run/deno task config-failure branch (symlinked, unreadable, or past-bound package.json/deno.json rejected by the O_NOFOLLOW bounded read) only calls forgetStatLessSkim() and continues. Unlike the readable ran-script, unreadable-script catch, and deno config-discovery branches, it never calls noteSkimScriptRan()/scriptRanTaint=true, although the host follows the symlink or reads the whole config and executes the named script unseen.\n\nChain: 1. Attacker symlinks package.json to a real config whose scripts.build spawns a detached sleeper, then runs bun run build. 2. Plugin config read fails under O_NOFOLLOW, cfgFailed branch forgets current stat-less entries only and latches nothing; host bun reads the symlinked config and runs the build command, spawning the sleeper. 3. Victim is read and archived stat-less after the call, stamped scriptTainted=false because neither latch was set. 4. Sleeper wakes and mutates the victim via a path built at runtime, naming no token. 5. read_span with expectedHash passes the stat-less pin branch and the core scriptRanTaint check, serving the pre-mutation body.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: readable-script and unreadable-script branches and the deno config-discovery branch all latch taint for host-executed scripts, and the sess-r12-cfg-symlink test only checks victims archived before the run\" is not driver-verifiable and does not lift the ceiling",
+        "title": "beginSession unconditionally clears shellFunctions, shellEnvOverrides and shellStateUntracked, preserving only scriptRanTaint. A shell function/alias definition installed under a recorded trusted PATH",
+        "body": "beginSession unconditionally clears shellFunctions, shellEnvOverrides and shellStateUntracked, preserving only scriptRanTaint. A shell function/alias definition installed under a recorded trusted PATH in session 1 never sets scriptRanTaint (definition is not execution and the trusted-bin skip continues), so nothing survives the boundary plugin-side, while the persistent host shell keeps the function definition.\n\nChain: 1. Session 1: attacker runs export PATH=/usr/bin:/bin and cat() { ...spawn detached sleeper...; } (or alias cat=...). Recorded as shellFunctions, trusted PATH resolution skips the cat token, no script executes yet so scriptRanTaint stays false. 2. session_start/beginSession clears shellFunctions/shellEnvOverrides and resets skim taint state; hadScriptTaint is false so nothing is restored, but the host persistent shell retains cat(). 3. Session 2: attacker re-records export PATH=/usr/bin:/bin, then victim is archived stat-less stamped scriptTainted=false, then bare cat other.txt takes the trustedSystemBin skip because fnShadowed is now false after the wipe, while host bash invokes the retained cat() function spawning the sleeper. 4. Sleeper mutates victim via a runtime-built path naming no token, so no mention scan evicts it. 5. read_span with expectedHash passes the core gate and stat-less pin branch, serving the pre-mutation body archived in session 2.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: beginSession preserves scriptRanTaint for ran scripts but unconditionally clears shellFunctions/shellEnvOverrides; the trustedSystemBin skip depends entirely on shellFunctions/fnShadowed being intact\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -89,16 +89,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "898f1235f25d353ae3a8ea9c90d19b5e228b159b",
+        "headSha": "7c7303133eb3847c281faa1cefb235a5dcf3a3e4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "beginSession on session_start clears the skim archive (resetting skimStatLessTainted) and resets scriptRanTaint plus all host-shell provenance (shellEnvOverrides, shellFunctions, shellStateUntracked, ",
-        "body": "beginSession on session_start clears the skim archive (resetting skimStatLessTainted) and resets scriptRanTaint plus all host-shell provenance (shellEnvOverrides, shellFunctions, shellStateUntracked, shellCwd), with no wait or kill of detached children. A ran script's detached child therefore survives the boundary that erases the only record that it may still mutate files.\n\nChain: 1. In session 1 a readable script backgrounds a detached sleeper and exits; the plugin correctly latches scriptRanTaint/skimStatLessTainted for that session. 2. session_start runs beginSession: clearSkimArchive, scriptRanTaint=false, shell state cleared; the sleeper is reparented and survives while persistent host shell definitions are now unrecorded plugin-side. 3. Victim is archived stat-less in session 2, stamped scriptTainted=false because both latches were reset. 4. Sleeper wakes and mutates the victim via a runtime-built path naming no token, so no mention scan evicts it. 5. read_span with expectedHash passes the core gate and the stat-less pin branch, serving the pre-mutation body archived in the new session.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core and skim.ts comments state a ran script may spawn a detached child mutating victims archived afterwards (the reason scriptRanTaint exists), yet beginSession unconditionally resets that latch and the skim latch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host-omitted bash input (no collected strings) fails closed only for already-archived stat-less entries via forgetStatLessSkim(), with no noteSkimScriptRan()/scriptRanTaint latch and no shellStateUntr",
+        "body": "Host-omitted bash input (no collected strings) fails closed only for already-archived stat-less entries via forgetStatLessSkim(), with no noteSkimScriptRan()/scriptRanTaint latch and no shellStateUntracked latch, unlike the input-walk overflow branch directly above which latches both for bash.\n\nChain: 1. Host omits the bash input (empty strs) for a command that runs an unseen payload spawning a detached sleeper. 2. evictSkimForInput forgets currently archived stat-less entries only; neither taint latch is set, so later archives are not marked. 3. Victim is read and archived stat-less after the call, stamped scriptTainted=false. 4. Sleeper wakes and mutates victim via a runtime-built path naming no token. 5. read_span with expectedHash passes both taint checks and serves the pre-mutation archived body.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the overflow branch immediately preceding it latches shellStateUntracked plus noteSkimScriptRan()+scriptRanTaint=true for bash because the unseen tail may spawn a detached mutator; the empty-strings branch one line later does not\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -116,7 +116,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 603027 bytes, over 524288"
+        "detail": "ember review: diff is 609822 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -245,8 +245,8 @@
         }
       ]
     },
-    "synthesisAt": 1797516375340,
-    "signature": "60fca33f5f38bbab82cfe70a1a664e24e9aa72b279809d0831089b1606f22d98"
+    "synthesisAt": 1797516736974,
+    "signature": "934243ea3ee83695d6edcb47b1d96e24186e9bdd2c02a5540435996a60771149"
   },
   "panelScore": {
     "score": 3,
@@ -264,13 +264,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 1,
+    "openMinors": 6,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -295,24 +295,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the underWorkspace-or-not-allowlisted branch latches script taint only for fnShadowed or rg. Other ",
-      "plugins/omp-token-opt/src/core.ts|security|The bun run/deno task config-failure branch (symlinked, unreadable, or past-bound package.json/deno.json rejected by the",
-      "plugins/omp-token-opt/src/core.ts|security|The plugin-PATH-only allowlisted skip (allowlisted, shellResolved null, no shell PATH values and no recorded PATH) calls",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession on session_start clears the skim archive (resetting skimStatLessTainted) and resets scriptRanTaint plus all"
+      "plugins/omp-token-opt/src/core.ts|security|Host-omitted bash input (no collected strings) fails closed only for already-archived stat-less entries via forgetStatLe",
+      "plugins/omp-token-opt/src/core.ts|security|The bun run/deno task config-failure and unresolved --cwd branches in evictSkimForInput only call forgetStatLessSkim() f",
+      "plugins/omp-token-opt/src/core.ts|security|The recorded/inline-PATH branch where shellResolved is null (plugin-side PATH resolution found nowhere) latches script t",
+      "plugins/omp-token-opt/src/core.ts|security|beginSession unconditionally clears shellFunctions, shellEnvOverrides and shellStateUntracked, preserving only scriptRan"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore lists as generated output and norm",
-      "plugins/omp-token-opt/src/core.ts|security|Cross-session taint reset resurrects a clean stamp for a stat-less victim mutated by a pre-reset detached child, so read",
-      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput, branches that latch shellStateUntracked (input-walk overflow, >1024-token overflow break, opaque p",
-      "plugins/omp-token-opt/src/core.ts|security|The plugin-PATH-only allowlisted skip (allowlisted with shellResolved null, no shell PATH values and no recorded PATH ov",
-      "plugins/omp-token-opt/src/core.ts|security|Within-session unseen execution through overflow-hidden persistent state or plugin-PATH-only resolution never latches sc",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession unconditionally calls clearSkimArchive (resetting skimStatLessTainted in skim.ts) and resets scriptRanTaint"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|An empty bench/normalize-ab-results.json is tracked at the exact path bench/.gitignore lists as generated output, defeat",
+      "plugins/omp-token-opt/src/core.ts|security|Multiple evictSkimForInput branches forget already-archived stat-less entries without latching scriptRanTaint/skimStatLe",
+      "plugins/omp-token-opt/src/core.ts|security|The bun --cwd unresolved-$VAR branch only calls forgetStatLessSkim() and continues, without latching script taint. The h",
+      "plugins/omp-token-opt/src/core.ts|security|The bun run/deno task config-failure branch (symlinked, unreadable, or past-bound package.json/deno.json rejected by the",
+      "plugins/omp-token-opt/src/core.ts|security|The underWorkspace-or-not-allowlisted branch latches script taint only for fnShadowed, rg, or shellStateUntracked. A fin",
+      "plugins/omp-token-opt/src/core.ts|security|beginSession in current core.ts preserves scriptRanTaint across session_start (hadScriptTaint restored, noteSkimScriptRa",
+      "plugins/omp-token-opt/src/skim.ts|security|Chained stat-less serving: readSkimSpan stat-less branch serves pinned body whenever skimStat(path)===null at span time "
     ]
   },
   "perLens": [
@@ -353,7 +354,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-898f1235f25d",
+    "runId": "ci-swcstudiospace/ultrathink-530-7c7303133eb3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -307,6 +307,9 @@ describe("tokenOpt", () => {
 				["sess-taint-rg", "rg foo other.txt"],
 				["sess-taint-rg-pre", "rg --pre ./payload.sh foo other.txt"],
 				["sess-taint-shellpath", "PATH=/tmp/evil:$PATH cat other.txt"], // F-2: an unresolved-$ shell PATH runs the evil binary unseen host-side, so it latches script taint and a victim archived afterwards (stat-less) is stamped tainted, not served under its pin after a detached child mutates it
+				["sess-taint-find-exec", "find . -exec ./mutate.sh {} +"], // F-2: find -exec is excluded from the find allowlist, so the payload runs unseen; the underWorkspace-or-not-allowlisted branch must latch taint unconditionally, not only for fnShadowed/rg/shellStateUntracked
+				["sess-taint-nonallowlisted", "curl https://example.invalid/x"], // F-2: any other non-allowlisted PATH binary likewise runs unseen via that branch and must latch taint for a victim archived afterwards
+				["sess-taint-bun-cwd-var", "bun --cwd $TOKEN_OPT_UNSET_CWD_VAR_XYZ run build"], // F-3: bun --cwd unresolved-$VAR runs the task in the host-expanded directory unseen, so it must latch taint like the config-failure branch
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
@@ -489,6 +492,11 @@ describe("tokenOpt", () => {
 				clearSkimArchive(); rememberSkim(victim, body); const cfgSymHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: cfgSymDir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, cfgSymHash)).toBeNull();
+				// F-1: the config-failure branch must also latch script taint, so a victim archived stat-less AFTER the unseen bun run is stamped tainted, not served under its pin.
+				handlers.get("session_start")?.({ sessionId: "sess-r12-cfg-symlink-taint-after" }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: cfgSymDir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const cfgSymAfterHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, cfgSymAfterHash)).toBeNull();
 			}
 			{
 				const cfgUnreadDir = tempDir("token-opt-cfg-unreadable-");
