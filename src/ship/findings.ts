@@ -952,18 +952,17 @@ export function applyDispositionMarkers(
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
 	for (const comment of comments) {
 		if (appliedIds.has(comment.id)) continue;
-		// One-shot semantics: every comment carrying a marker line is
-		// recorded seen below whether honoured or ignored, so an ignored
-		// marker (unknown id, author/reason gate, already resolved) is
-		// never replayed on a later run once its finding exists.
-		const recordSeen = () => {
-			if (!appliedIds.has(comment.id)) {
-				appliedIds.add(comment.id);
-				ledger.appliedDispositionCommentIds?.push(comment.id);
-			}
-		};
+		// One-shot semantics (issue #543, owner ruling 2026-12-18): a
+		// comment id is recorded ONLY when one of its markers was actually
+		// applied (see the end of this loop). An ignored marker - author
+		// gate, reason gate, unknown finding id, already machine-resolved -
+		// never burns its id, so the same comment is re-judged on a later
+		// run and a corrected or newly-applicable marker in it can still
+		// be consumed. The previous record-on-ignore behaviour burned the
+		// one-shot of markers the driver itself had refused (e.g. every
+		// human marker while the allowlist derived the org slug).
+		let appliedFromComment = false;
 		const visibleLines = linesOutsideFences(comment.body);
-		const hasMarkerLine = visibleLines.some((l) => MARKER_PATTERN.test(l.trim()));
 		// The bot's own verdict comments render finding text verbatim; a
 		// marker-shaped line inside one is quoted evidence, not a disposition.
 		// Anchored to a whole line (a quoted substring does not exempt a
@@ -975,15 +974,11 @@ export function applyDispositionMarkers(
 			.some((l) =>
 				verdictMarkers.some((marker) => l.trim() === marker || l.trim().startsWith(marker)),
 			);
-		if (isVerdictComment) {
-			if (hasMarkerLine) recordSeen();
-			continue;
-		}
+		if (isVerdictComment) continue;
 		const authorLower = comment.author.trim().toLowerCase();
 		for (const line of visibleLines) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
-			recordSeen();
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();
@@ -1046,11 +1041,12 @@ export function applyDispositionMarkers(
 			};
 			if (status === "disputed") delete finding.roundResolved;
 			else finding.roundResolved = input.round;
-			if (!appliedIds.has(comment.id)) {
-				appliedIds.add(comment.id);
-				ledger.appliedDispositionCommentIds?.push(comment.id);
-			}
+			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
+		}
+		if (appliedFromComment && !appliedIds.has(comment.id)) {
+			appliedIds.add(comment.id);
+			ledger.appliedDispositionCommentIds?.push(comment.id);
 		}
 	}
 	return { applied, ignored };
