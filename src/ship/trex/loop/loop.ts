@@ -1007,15 +1007,9 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 	} catch {
 		/* absent */
 	}
-	for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"]) {
-		try {
-			deleteTrexPersistentKeyringAnchor(trexPersistentPath(cwd, kind));
-		} catch {
-			/* absent */
-		}
-	}
+	// F-69: finish-digest/digest-unavailable/fixer-window records are evidence, not quarantine state -- a clean settle must never erase them, else absence-as-safe at collection can pass for a later unverified window.
 	unrestoredTrexCwds.delete(cwd);
-	fixerUnattributedSeen.clear();
+	// F-69: fixerUnattributedSeen is evidence too -- never clear it on a clean settle.
 	try {
 		unrestoredTrexCwds.delete(realpathSync(cwd));
 	} catch {
@@ -1034,11 +1028,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexQuarantineGitInfoPath(cwd),
 		trexQuarantineParentPath(cwd),
 		join(trexQuarantineBaseDir(), `.host-secret-${hash}`),
-		// F-58: clear persistent finish-digest state with the quarantine --
-		// a stale digest/unavailable/window record must not outlive a clean settle.
-		trexPersistentPath(cwd, "finish-digest"),
-		trexPersistentPath(cwd, "digest-unavailable"),
-		trexPersistentPath(cwd, "fixer-window"),
+		// F-69: finish-digest/digest-unavailable/fixer-window persistent records (and mirrors below) are retained as evidence across a clean settle.
 		// F-61: clear unattributed evidence with the quarantine so a clean
 		// settle does not leave a permanent block behind.
 		// F-57: pass cwd -- with no argument trexQuarantineCwdHash(undefined)
@@ -1047,13 +1037,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		// resurrect from the mirror copy.
 		trexUnattributedEvidencePath(cwd),
 		trexPersistentMirrorPath(trexUnattributedEvidencePath(cwd)),
-		trexPersistentMirrorPath(trexPersistentPath(cwd, "finish-digest")),
-		trexPersistentMirrorPath(trexPersistentPath(cwd, "digest-unavailable")),
-		trexPersistentMirrorPath(trexPersistentPath(cwd, "fixer-window")),
 		trexPersistentDataMirrorPath(trexUnattributedEvidencePath(cwd)),
-		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "finish-digest")),
-		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "digest-unavailable")),
-		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "fixer-window")),
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -1061,23 +1045,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 			/* best-effort */
 		}
 	}
-	// F-71: filter BOTH the primary journal and the cache-dir mirror the same way, so no surviving same-uid anchor (quarantine or genesis line for this cwd) keeps reporting after a clean settle.
-	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
-	try {
-		const lines = readFileSync(journal, "utf8")
-			.split("\n")
-			.filter((l) => {
-				try {
-					return (JSON.parse(l) as { cwdHash?: unknown }).cwdHash !== hash;
-				} catch {
-					return l.length > 0;
-				}
-			});
-		writeFileNoFollow(journal, Buffer.from(lines.length ? `${lines.join("\n")}\n` : ""));
-	} catch {
-		/* absent */
-	}
-	}
+	// F-69: journal lines for this cwd are retained as evidence across a clean settle -- filtering them would erase the record that a fixer window/quarantine ran.
 	try {
 		const cfgPath = join(cwd, ".git", "config");
 		const cfg = readFileSync(cfgPath, "utf8");
@@ -2322,8 +2290,8 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 			const pfx = e.value.trim();
 			if (pfx) pushArg(`url.${pfx}.${suffix}=${pfx}`);
 			for (const ru of remotes) if (!pfx || ru.startsWith(pfx)) pushArg(`url.${ru}.${suffix}=${ru}`);
-			// F-74: an exact-URL planted prefix ties an identity rewrite at equal length with no documented command-scope tie win -- counter it with a strictly longer identity prefix (remote URL + '/') and point the remote at that exact form, so the longest-match rule itself defeats the planted rewrite.
-			if (pfx) for (const r of remoteEntries) if (r.url === pfx) { pushArg(`url.${pfx}/.${suffix}=${pfx}/`); if (r.name) pushArg(`remote.${r.name}.url=${pfx}/`); }
+			// F-73: an equal-length identity rewrite has no documented command-scope tie win over a planted rewrite, and the exact-URL '/' hack alone misses proper-prefix plants whose remote form is not the exact planted string -- for EVERY remote the plant can rewrite, counter with a strictly longer identity prefix (remote URL + '/') and point the remote at that exact form, so git's longest-match rule itself defeats the plant.
+			if (pfx) for (const r of remoteEntries) if (r.url.startsWith(pfx)) { pushArg(`url.${r.url}/.${suffix}=${r.url}/`); if (r.name) pushArg(`remote.${r.name}.url=${r.url}/`); }
 		}
 	}
 	return args;
@@ -2433,11 +2401,7 @@ function recordNewWindowPids(before: Map<number, string>): void {
 			fixerOwnedPids.set(pid, start);
 			continue;
 		}
-		if (fixerWindowCwd && pidCwdInside(pid, fixerWindowCwd)) {
-			fixerOwnedPids.set(pid, start);
-			continue;
-		}
-		// F-71: a new same-uid pid that is not our descendant and whose cwd is outside the checkout is NOT fixer evidence -- on a shared host it may belong to another session/runner; never record, persist, or kill it as unattributed fixer work.
+		// F-72: cwd-inside the checkout is NOT fixer ownership evidence -- an unrelated concurrent session may work in the same checkout; only positive origin (own descendant above) is recorded/killable.
 		continue;
 	}
 }
@@ -2582,8 +2546,8 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				// poll) is unattributed, not exempt -- flagged (never killed on
 				// this evidence) so patch collection fails closed.
 				if (supervisor === process.pid) continue;
-				// F-71: only cwd-inside-checkout new pids can be fixer-attributed evidence; unrelated same-uid processes spawned during the window by other sessions/helpers are spared and do not poison the sweep.
-				if (!fixerWindowCwd || !pidCwdInside(pid, fixerWindowCwd)) continue;
+				// F-72: cwd-inside the checkout alone is never unattributed fixer evidence -- a concurrent unrelated session in the same checkout must not poison the sweep; only descendants of recorded fixer-owned roots count.
+				if (!isDescendantOfOwned(pid)) continue;
 				try {
 					const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
 					if (euid !== undefined && m && Number(m[1]) !== euid) continue;

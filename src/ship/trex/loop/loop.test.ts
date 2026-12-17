@@ -9,6 +9,7 @@ import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
 import {
 	clearTrexQuarantineMarker,
 	runTrexLoop,
+	trexQuarantineMarkerExists,
 	trexGitConfigOverrideArgs,
 	trexGitSurfaceDigest,
 	writeTrexQuarantineMarker,
@@ -144,6 +145,8 @@ describe("trex full loop fixtures", () => {
 				"\tproxy = http://evil.example:8080",
 				"\tsslVerify = false",
 				"\tproxySSLVerify = false",
+				'[remote "origin"]',
+				"\turl = https://github.com/org/repo.git",
 				"[https]",
 				"\tproxy = http://evil.example:8080",
 				"",
@@ -152,6 +155,9 @@ describe("trex full loop fixtures", () => {
 			// F-67: empty -c values never cancel a longest-match rewrite -- expect identity counter-rewrites for the planted prefixes instead.
 			expect(joined).toContain("-c url.https://github.com/.insteadof=https://github.com/");
 			expect(joined).toContain("-c url.https://github.com/.pushinsteadof=https://github.com/");
+			// F-73: strictly-longer identity counter + remote repoint defeats the planted prefix by longest-match, not an equal-length tie.
+			expect(joined).toContain("-c url.https://github.com/org/repo.git/.insteadof=https://github.com/org/repo.git/");
+			expect(joined).toContain("-c remote.origin.url=https://github.com/org/repo.git/");
 			expect(joined).not.toContain("-c url.https://evil.example/.insteadof= ");
 			expect(joined).toContain("-c http.proxy=");
 			expect(joined).toContain("-c https.proxy=");
@@ -166,7 +172,7 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
-	test("F-71: clearing quarantine also filters this cwd's lines from the mirror journal", () => {
+	test("F-69: clearing quarantine retains this cwd's journal evidence (no filtering on clean settle)", () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-f71-"));
 		const cache = mkdtempSync(join(tmpdir(), "trex-f71-cache-"));
 		const prevCache = process.env.XDG_CACHE_HOME;
@@ -180,7 +186,9 @@ describe("trex full loop fixtures", () => {
 			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
 			expect(readFileSync(mirror, "utf8")).toContain(hash);
 			clearTrexQuarantineMarker(dir);
-			expect(readFileSync(mirror, "utf8")).not.toContain(hash);
+			// F-69: the journal line is evidence that a fixer window/quarantine ran -- a clean settle clears the marker but must retain it.
+			expect(readFileSync(mirror, "utf8")).toContain(hash);
+			expect(trexQuarantineMarkerExists(dir)).toBe(false);
 		} finally {
 			if (prevCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = prevCache;
 			rmSync(dir, { recursive: true, force: true });

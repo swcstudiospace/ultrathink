@@ -456,7 +456,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
 				rest.push(a);
 				if (valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; }
-				if (!a.startsWith("-")) { for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; } // subcommand reached: rest is argv verbatim
+				// F-74: never stop scanning at the subcommand -- a -c/--config/--config-env token in any form (-c<k>=<v> combined, after a value-global such as -C <dir>, or after the subcommand position) must still be stripped above; only "--" (handled at loop top) ends config stripping, since everything after it is a pathspec.
 			}
 			return botOrBase(["git", ...overrides, ...rest], opts);
 		}
@@ -1106,6 +1106,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const trexSafeToCollectPatch = async (
 		phase: "pre" | "post" = "pre",
 		expectedHeadSha?: string,
+		baseSha?: string,
 	): Promise<boolean> => {
 		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) return false;
 		try {
@@ -1132,6 +1133,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== expectedHeadSha) return false;
 				const status = run([...safeGit, "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
 				if (status.exitCode !== 0 || status.stdout.trim()) return false;
+				// F-68: never pin the fix commit's own digest as trusted without auditing the commit range itself -- a helper rename/commit of a forbidden file during fixMuseFindings would otherwise become the trusted reference. Verify base..expectedHeadSha touches no forbidden path (renames checked via --find-renames destinations) BEFORE any pinning.
+				if (!baseSha || !/^[0-9a-f]{40}$/.test(baseSha) || !/^[0-9a-f]{40}$/.test(expectedHeadSha)) return false;
+				const range = run([...safeGit, "diff", "--name-status", "--find-renames", `${baseSha}..${expectedHeadSha}`], { cwd: input.cwd, timeoutMs });
+				if (range.exitCode !== 0) return false;
+				for (const line of range.stdout.split("\n")) {
+					if (!line.trim()) continue;
+					const fields = line.split("\t").slice(1);
+					if (fields.some((p) => isForbiddenFixerFile(p.trim()))) return false;
+				}
 				const d = await trexTreeDigest(input.cwd);
 				if (!d) return false;
 				// F-57: pin the first post-fix digest; every later post call
@@ -1241,7 +1251,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-49: re-check after the long fix await -- a helper spawned
 			// during the fix window may have written after the pre-fix
 			// digest/survivor check; refuse to collect/push its writes.
-			if (!(await trexSafeToCollectPatch("post", fixed.headSha))) {
+			if (!(await trexSafeToCollectPatch("post", fixed.headSha, headSha))) {
 				ciSuitesBlocked = true;
 				return {
 					ok: false,
@@ -1255,7 +1265,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (
 					headNow.exitCode !== 0 ||
 					headNow.stdout.trim() !== fixed.headSha ||
-					!(await trexSafeToCollectPatch("post", fixed.headSha))
+					!(await trexSafeToCollectPatch("post", fixed.headSha, headSha))
 				) {
 					ciSuitesBlocked = true;
 					return {
@@ -1339,7 +1349,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
 				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
-				const beforeText = patchLines.filter((l) => l.startsWith("-") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
+				// F-67: before-text must be the BASE tree (headSha), never removed+context from the concatenated base..tip patch -- tip context replays ancestor fragments introduced inside the pushed range, which would suppress (tilesBefore) a leak this very push introduces. Reconstruct from the base commit's version of each changed path; paths absent at base contribute nothing.
+				const beforeText = (() => { const parts: string[] = []; if (/^[0-9a-f]{40}$/.test(headSha)) for (const p of changedPaths) { if (p === "/dev/null") continue; const atBase = run([...safeAuditGit, "show", `${headSha}:${p}`], { cwd: input.cwd, timeoutMs }); if (atBase.exitCode === 0) parts.push(atBase.stdout); } return parts.join("\n"); })();
 				const decodedFormsBefore = decodeForms(beforeText);
 				const decodedBefore = decodedFormsBefore.join("\n");
 				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.

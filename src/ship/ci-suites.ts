@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -453,12 +453,16 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						// F-71: 1-3 char fragments count from ANY part at every secret length -- a labelled<=28-char gate is bypassed by padding the fragment into long filler or appending filler after it. The >=2-fragment rule, distinct-parts snapshot and shared deadline bound false positives.
 						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- arbitrary 1-char substrings of honest strings must not tile a secret char-by-char.
 						// F-76: 1-char fragments count from ANY part (padding into long filler must not exempt them); >=2-fragment + distinct-parts + deadline rules above bound false positives.
+						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- honour dpLabelled as a gate, not just a latch, so scattered single characters in honest long strings cannot tile a short secret.
+						if (len === 1 && !(labelled || dpLabPrev[i])) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
 				}
 			}
 			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
+			// F-70: short-secret tilings must involve a labelled fragment, per dpLabelled above -- otherwise scattered substrings of ordinary strings fail honest artefacts closed.
+			if (s.length < 8 && !dpLabelled[s.length]) return false;
 			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.
 			// F-73: >=8-char secrets tiled by >=4-char (or small, per above) unlabelled fragments are leaks; no labelled-part requirement.
 			return true;
@@ -1713,9 +1717,11 @@ export async function createCiSuitesSession(
 						// writeFileSync through a planted symlink).
 						writeTrexQuarantineMarker(cwd);
 					}
+					// F-71: never re-baseline after writeArtifact -- that absorbs helper writes landing during the synchronous write into the baseline and defeats the late audit. Capture the driver's own artefact prior state instead; the late check below restores it around its digest (so only the driver's own write is excluded) and rewrites it afterwards.
+					const trexArtifactPath = join(cwd, ".muse-review-artifacts", `trex-loop-${input.round}.json`);
+					let priorTrexArtifact: Buffer | undefined;
+					try { priorTrexArtifact = readFileSync(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
-					// F-73: re-baseline after the driver's own artefact write -- the artefact just written in-checkout must not itself count as a late tree change; helper writes during the synchronous write are still caught by the survivor sweep below and the post-write digest becomes the late baseline.
-					try { const postWriteDigest = await trexTreeDigest(cwd); if (postWriteDigest) treeDigestBeforeRedact = postWriteDigest; } catch { /* keep pre-write baseline */ }
 					// F-49 (round 6): writes during writeArtifact/verdict return
 					// are audited too -- final kill sweep + digest vs baseline.
 					{
@@ -1728,7 +1734,13 @@ export async function createCiSuitesSession(
 						let lateChanged = treeDigestUnavailable;
 						if (treeDigestBeforeRedact !== undefined && !treeDigestUnavailable) {
 							try {
+								// F-71: digest against the ORIGINAL pre-write baseline with only the driver's own artefact restored to its prior state -- any helper write during writeArtifact (to any other path) still changes the digest and is caught.
+								try {
+									if (priorTrexArtifact !== undefined) writeFileSync(trexArtifactPath, priorTrexArtifact);
+									else rmSync(trexArtifactPath, { force: true });
+								} catch { /* restore best-effort; digest below still compares */ }
 								lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
+								writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 							} catch {
 								lateChanged = true;
 							}
