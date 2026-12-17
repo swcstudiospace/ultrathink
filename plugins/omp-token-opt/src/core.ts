@@ -405,7 +405,12 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
 	const splitMarkers = s.replace(/\n[\u2069\ud800-\udfff]*…[\u2069\ud800-\udfff]* o[\u2069\ud800-\udfff]*m[\u2069\ud800-\udfff]*i[\u2069\ud800-\udfff]*t[\u2069\ud800-\udfff]*t[\u2069\ud800-\udfff]*e[\u2069\ud800-\udfff]*d[\u2069\ud800-\udfff]* (?:\d[\u2069\ud800-\udfff]*)+c[\u2069\ud800-\udfff]*h[\u2069\ud800-\udfff]*a[\u2069\ud800-\udfff]*r[\u2069\ud800-\udfff]*s[\u2069\ud800-\udfff]* …[\u2069\ud800-\udfff]*\n/g, (m: string) => (/[\u2069\ud800-\udfff]/.test(m) ? m.replace(/[\u2069\ud800-\udfff]/, "x") : m));
-	return splitMarkers.replace(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`));
+	return splitMarkers.replace(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g, (m: string, pre: string, num: string, post: string) => {
+		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
+		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
+		const postOk = post.startsWith("\n");
+		return preOk && postOk ? m : `${pre}… omitted ${num} chars …x${post}`;
+	});
 }
 /** Re-locates a genuine marker in `after` (post-normalize) by its claim from `before`, nearest the pre-normalize index (F-2): CRLF folding, TAB expansion and Cf stripping shift indices by more than the index/index+1 tolerance, so reusing the stale index misses the genuine marker. */
 function remapMarkerIndexAfterNormalize(before: string, after: string, genuineMarkerIndex: number): number {
@@ -1708,11 +1713,13 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 				: priorOmitted;
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
-	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
+	const trailPdiRun = (s: string): number => { let n = 0; while (n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1; return n; };
+	const headRetOut = balanceInfo(head).retainedOut;
+	const headOrigCopied = copiedPrefixCoverage(head, Math.max(0, headRetOut.length - trailPdiRun(headRetOut)));
 	const tailRetOut = balanceInfo(tail).retainedOut;
 	const tailOrigCopied = Math.max(
 		0,
-		copiedPrefixCoverage(tail, tailRetOut.length) - (tailRetOut.match(/^[\u2066-\u2068]*/)?.[0].length ?? 0),
+		copiedPrefixCoverage(tail, Math.max(0, tailRetOut.length - trailPdiRun(tailRetOut))) - (tailRetOut.match(/^[\u2066-\u2068]*/)?.[0].length ?? 0),
 	);
 	let omitted = oldOmitted + headOrigCopied + tailOrigCopied;
 	for (let i = 0; i < 4; i += 1) {
@@ -2637,6 +2644,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker even when the stripped text then fits cap.
 		let adjustedOmitted: number | undefined;
 		let untrustedMarker = false;
+		let postMarkerIndex = -1;
 		{
 			const markerRe = /\n… omitted (\d+) chars …\n/g;
 			const genuine = (s: string): RegExpExecArray | null => {
@@ -2691,9 +2699,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					: -1;
 				// F-1: count units normalize actually drops in retained segments, not net length diff (which counts balance-appended PDIs/synthetic re-openers in preNorm and lets TAB expansion/isolate wraps cancel real stripping). Balance-appended PDIs are excluded via retainedOut; tail synthetic leading openers are excluded; expansions in normalized never subtract.
 				// F-3: judge escapes in seg coordinates via strippedByNormalize, never balanceInfo retainedOut (stray-PDI drops recombine ESC+PDI+CSI into a phantom escape and overcount kept payload as dropped).
+				const headSegF1 = preNorm.slice(0, preM.index);
+				const tailSegF1 = preNorm.slice(preM.index + preM[0].length);
+				const trailRunF1 = (s: string): number => { let n = 0; while (n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1; return n; };
+				const fromPreCapF1 = boundedInfo.omitted > 0;
+				// Trusted emission/shrink segments already carry balance-appended trailing PDIs and synthetic tail re-openers: syntheticTrailingPdi is 0 on an already-balanced head, so exclude the full trailing PDI run (and leading re-openers on the tail) before counting, or synthetic parts inflate the stripped/original claim. Pre-cap segments use their exact generation counts (tail is raw there).
 				const stripped =
-					strippedByNormalize(preNorm.slice(0, preM.index), false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm.slice(0, preM.index))) +
-					strippedByNormalize(preNorm.slice(preM.index + preM[0].length), true, 0, 0);
+					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : trustedMarker ? trailRunF1(headSegF1) : syntheticTrailingPdi(headSegF1)) +
+					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : trustedMarker ? trailRunF1(tailSegF1) : 0, fromPreCapF1 ? 0 : trustedMarker ? leadingOpenerCount(tailSegF1) : 0);
 				if (base >= 0 && trustedMarker && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					// F-1/F-6: neutralize every other marker-shaped line in retained head/tail so finalize cannot select/bump a forged closest marker and add adjustedOmitted again; only the genuine marker carries it.
@@ -2702,6 +2715,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						let prev = 0;
 						for (const om of normalized.matchAll(/\n… omitted (\d+) chars …\n/g)) {
 							rebuilt += normalized.slice(prev, om.index);
+							if (om.index === postM.index) postMarkerIndex = rebuilt.length;
 							rebuilt += om.index === postM.index ? `\n… omitted ${adjustedOmitted} chars …\n` : `\n… omitted ${om[1]} chars … \n`;
 							prev = om.index + om[0].length;
 						}
@@ -2731,15 +2745,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		if (normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized)) {
 			// Raw-derived text (F-5): any marker here is attacker content, never a trusted add-back; recompute from the true normalized length. An adjusted genuine marker instead supplies its true omission.
-			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, genuineMarkerIndex);
+			const recut = recutMarkedOmitted(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, postMarkerIndex);
 			if (!/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(recut)) return recut;
 		}
-		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, genuineMarkerIndex);
+		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, postMarkerIndex);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
 			// F-3/F-4: no closest-to-60/40 selection. Only a marker already written into `normalized` as the adjusted genuine marker (adjustedOmitted defined) may be edited/threaded into recut, and only at its threaded provenance index in finalized text.
 			const allFinalMarkers = [...finalized.matchAll(/\n… omitted (\d+) chars …\n/g)];
-			const fm = adjustedOmitted !== undefined && genuineMarkerIndex >= 0 ? (allFinalMarkers.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) ?? null) : null;
+			const fm = adjustedOmitted !== undefined && postMarkerIndex >= 0 ? (allFinalMarkers.find((m) => m.index === postMarkerIndex || m.index + 1 === postMarkerIndex) ?? null) : null;
 			if (fm !== null && Number.isSafeInteger(Number(fm[1]))) {
 				// F-6: one consistent rule — add back exactly what finalizeChecked could not have carried: the adjusted total when its marker was neutralized (untrusted) or absent from normalized (fallback total when adjustedOmitted was never written into a marker); when normalized's genuine marker already carries adjustedOmitted, only the exact second-pass stripped count is new.
 				// F-1/F-7: finalizeChecked already received adjusted/fallback as its prior (bumpMarkerByPrior delta is prior-claim, recut add-backs preserve it), so only the shortfall below the carried total is new. Never add strippedByNormalize(normalized): normalized already contains synthetic balanced isolates that countStrippedUnits counts as Cf drops, triple-counting omission.
@@ -3300,6 +3314,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					bookTelescoped(errBaseline, errBaseline, emitted);
 					return { text: emitted };
 				}
+				if (/\n… omitted \d+ chars …\n/.test(b.text)) {
+					const emitted = sanitizeFlagOff(b.text, capNow(), -1);
+					const errBaseline = Math.ceil(b.length / 4);
+					bookTelescoped(errBaseline, errBaseline, emitted);
+					return { text: emitted };
+				}
 				try {
 					// F-5: session-persistent dedupe for under-cap flag-off errors too: a repeat spends/books nothing instead of cumulatively tightening capNow() tiers.
 					const sessionId = activeSession();
@@ -3491,6 +3511,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
 					return emitted;
 				}
+				if (/\n… omitted \d+ chars …\n/.test(joined)) {
+					// Clean flag-off rtk results still neutralize forged LF markers (as rewrite does) instead of returning undefined and letting the host emit the raw marker.
+					const emitted = sanitizeFlagOff(joined, capNow(), -1);
+					bookTelescoped(baselineTokens, baselineTokens, emitted);
+					return { text: emitted };
+				}
 				// Not truncated: bounded.text is the full joined text the host will emit.
 				spendBudget(joined);
 				return undefined;
@@ -3589,7 +3615,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
 			const shrinkClaimMain = !alreadyMarked && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
 			const mainPrior = checked ? checked.priorOmitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : boundedEmission ? boundedEmission.omitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : flags.normalizeOutput ? 0 : shrinkClaimMain > 0 ? shrinkClaimMain : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
-			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : -1; // F-2: unshrunk raw text has no genuine marker; any marker-shaped line in it is forged content.
+			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : boundedEmission ? boundedEmission.markerIndex : -1; // F-2: unshrunk raw text has no genuine marker; any marker-shaped line in it is forged content. Flag-off keeps the bounded emission's own marker index instead of dropping it to -1.
 			const emitted = rewrite(out, true, mainPrior, mainIdx);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);

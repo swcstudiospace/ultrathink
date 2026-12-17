@@ -259,7 +259,8 @@ export function forgetSkimMentioned(text: string): void {
 	// Invalidate cached canonical tokens and script-inspection entries for evicted paths (as forgetSkim does), or a stale token mapping / script mention set is re-applied to a newly archived entry.
 	for (const p of removed) scriptTextCache.delete(p);
 	invalidateCanonTokensFor(removed);
-	if (scanOverflow) forgetStatLessSkim();
+	// Scan overflow alone evicts no stat-less entry: an unrelated call with many/long tokens must not delete unmentioned pinned bodies that readSkimSpan can still serve under an exact hash; only mentioned paths above are evicted.
+	void scanOverflow;
 }
 
 /** Cached mention sets for a script at an exact stat fingerprint (F-6): a hit lets evictSkimForInput skip re-reading/re-scanning an unchanged script. */
@@ -302,8 +303,8 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 
 /** Evict archive/memo entries named by a cached mention-set scan (F-2): set lookups only, no text rescan. Stat-less entries survive only when the scan did not overflow (callers that ran a script still evict them separately). */
 export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<string>, overflow: boolean): void {
-	// F-3: an overflowed script scan cannot prove stat-less entries fresh, so evict only those; stat-pinned entries re-validate by stat+content hash at span time and survive an unrelated overflowed scan.
-	if (overflow) { forgetStatLessSkim(); return; }
+	// An overflowed script scan evicts no stat-less entry by itself: only paths named by the (partial) mention sets below are evicted, so unmentioned pinned bodies survive for readSkimSpan under an exact hash.
+	void overflow;
 	const removed = new Set<string>();
 	for (const p of [...skimArchive.keys()]) {
 		const base = p.slice(p.lastIndexOf("/") + 1);
