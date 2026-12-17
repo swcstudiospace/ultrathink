@@ -389,6 +389,14 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	// Range (not exact) acceptance: genuine claims differ from any single exact recomputation when the tail cut lands inside an isolate or a segment ends with a real PDI (synthetic vs copied trailing/leading balance parts are indistinguishable in the segment alone); the range bounds both. A forged marker tuned to the old exact accounting is then never the sole match beside the genuine marker (non-unique fails closed below).
 	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
+	// F-1: a forged marker tuned into the range beside the genuine shrink marker must not discard provenance: fall back to the length-derived omission at the generated (60/40) split among range-matching markers, never to either in-text claim.
+	if (matching.length > 1) {
+		const best = matching.reduce((a, b) => {
+			const dev = (m: RegExpExecArray): number => { const h = m.index; const t = s.length - m.index - m[0].length; const tot = h + t; return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4); };
+			return dev(b) < dev(a) ? b : a;
+		});
+		return markedSplitOmitted(s, originalLength, best.index, best[0].length);
+	}
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
 	return Math.max(0, originalLength - segmentCopiedRetained(s, false));
@@ -399,7 +407,16 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
 	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
 	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
-	return matching.length === 1 ? (matching[0] as RegExpExecArray).index : -1;
+	if (matching.length === 1) return (matching[0] as RegExpExecArray).index;
+	// F-1: on a second range-matching (forged) marker, fall back to the generated 60/40 split index instead of discarding provenance.
+	if (matching.length > 1) {
+		const best = matching.reduce((a, b) => {
+			const dev = (m: RegExpExecArray): number => { const h = m.index; const t = s.length - m.index - m[0].length; const tot = h + t; return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4); };
+			return dev(b) < dev(a) ? b : a;
+		});
+		return best.index;
+	}
+	return -1;
 }
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
@@ -2353,8 +2370,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-4: for a caller-known emission marker use its exact generation-appended PDI counts; syntheticTrailingPdi(headSeg) is 0 on an already-balanced head and a hard-coded tail 0 left generation PDIs counted as stripped originals.
 				const callerKnown = !fromPreCap && knownMarkerIndex >= 0 && mIndex === knownMarkerIndex;
 				priorOmitted +=
-					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : callerKnown && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(headSeg)) +
-					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : 0, 0);
+					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : callerKnown && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : callerKnown ? (headSeg.match(/\u2069*$/)?.[0].length ?? 0) : syntheticTrailingPdi(headSeg)) +
+					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : callerKnown ? (tailSeg.match(/\u2069*$/)?.[0].length ?? 0) : 0, fromPreCap ? 0 : callerKnown ? leadingOpenerCount(tailSeg) : 0);
 			} else {
 				// F-2: raw fits pre-cap but normalize strips (and may TAB-expand past cap): stripped retained chars are true omission even with no marker, so a later recut/finalize cannot lose them.
 				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : knownPriorOmitted > 0 && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(bounded));
@@ -2588,6 +2605,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const shrunk = shrinkToolText(cur, cap, true).text;
 				if (shrunk.length < cur.length) {
 					priorInRecut = false;
+					// F-2: locate the shrink-generated marker by claim/index like the recut path, so repair/bump key on it instead of the stale pre-loop index.
+					const kms = [...shrunk.matchAll(/\n… omitted (\d+) chars …\n/g)];
+					if (kms.length > 0) {
+						const best = kms.reduce((a, b) => {
+							const dev = (m: RegExpExecArray): number => { const h = m.index; const t = shrunk.length - m.index - m[0].length; const tot = h + t; return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4); };
+							return dev(b) < dev(a) ? b : a;
+						});
+						recutApplied = true;
+						recutClaim = Number(best[1]);
+					}
 					cur = balanceDirectionalIsolates(shrunk, cap);
 				} else cur = balanceDirectionalIsolates(recutWithPrior(cur), cap);
 			}
@@ -2646,11 +2673,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		// F-1: when no over-cap recut ran, priorOmitted (stripped-by-normalize + pre-cap chars counted against the normalized length by shrink/preCapRaw) is not yet in the in-text marker claim — add it to the genuine marker (provenance index when threaded, else the closest genuine split) so the common cap-fitting case does not understate omission.
-		if (!priorInRecut && priorOmitted !== undefined && priorOmitted > 0) {
-			// F-3: apply the prior even when `done` carries no marker (bumpMarkerByPrior appends the disclosure) and recut the bumped text so the prior survives the over-cap path too.
-			const bumped = bumpMarkerByPrior(done, priorOmitted, genuineMarkerIndex);
+		if (!priorInRecut && ((priorOmitted !== undefined && priorOmitted > 0) || effectivePrior > 0)) {
+			// F-3/F-2: apply the prior even when `done` carries no marker (bumpMarkerByPrior appends the disclosure) and recut the bumped text so the prior survives the over-cap path too; key on the shrink/recut-generated marker (doneMarkerIdx/effectivePrior) when present.
+			const bumpPrior = Math.max(priorOmitted ?? 0, effectivePrior);
+			const bumpIdx = recutApplied && recutClaim >= 0 ? doneMarkerIdx : genuineMarkerIndex;
+			const bumped = bumpMarkerByPrior(done, bumpPrior, bumpIdx);
 			if (bumped.length <= cap) return bumped;
-			return balanceDirectionalIsolates(recutMarkedOmitted(bumped, cap, priorOmitted, genuineMarkerIndex), cap);
+			return balanceDirectionalIsolates(recutMarkedOmitted(bumped, cap, bumpPrior, bumpIdx), cap);
 		}
 		return done;
 	}
@@ -2742,8 +2771,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-5: unified balance-part counting with normalizeCheckedBounded — exclude only generation-appended PDIs (exact preCap count, else syntheticTrailingPdi depth-many closers) and count no tail leading openers as synthetic (emission tails carry none; preCap tails are raw). Excluding the full trailing-PDI/leading-opener runs classified real copied PDIs/openers as synthetic here while the bounded path counted them, misstating adjustedOmitted outside markedSplitOmittedRange.
 				void trailRunF1;
 				const stripped =
-					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(headSegF1)) +
-					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : 0, 0);
+					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : trustedMarker ? trailRunF1(headSegF1) : syntheticTrailingPdi(headSegF1)) +
+					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : trustedMarker ? trailRunF1(tailSegF1) : 0, fromPreCapF1 ? 0 : trustedMarker ? leadingOpenerCount(tailSegF1) : 0);
 				if (base >= 0 && trustedMarker && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					// F-1/F-6: neutralize every other marker-shaped line in retained head/tail so finalize cannot select/bump a forged closest marker and add adjustedOmitted again; only the genuine marker carries it.
