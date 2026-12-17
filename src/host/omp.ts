@@ -1476,10 +1476,7 @@ export function recordEditAttribution(
 			// prior seal does not verify, drop ship so the new seal covers
 			// only origins this writer observed (the edited repo); the ship
 			// flow re-establishes ship under GitHub verification.
-			if (
-				next.ship !== undefined &&
-				!verifyOriginSeal(record, stemOfPath(recordPath), dir)
-			) {
+			if (next.ship !== undefined && !verified && sealable) {
 				const { ship: _dropped, ...rest } = next;
 				next = rest;
 			}

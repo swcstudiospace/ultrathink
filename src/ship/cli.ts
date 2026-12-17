@@ -3104,29 +3104,26 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const mergeAttempts = attempts.filter(
 					(a) => a?.step === "merge" && a?.outcome === "passed",
 				);
-				const claimsMerge =
-					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
-				if (!claimsMerge && status?.state !== "MERGED") {
-					return e.mergedAt === undefined && mergeAttempts.length === 0;
+				// F-5 policy: legacy/archived entries may carry no mergedAt or
+				// merge attempts and GitHub may report OPEN for them; absence
+				// of merge provenance is not a failure (author continuity +
+				// verifyEntry above are the gate). Provenance that IS present
+				// must agree with GitHub when GitHub reports it: a mergedAt
+				// disagreeing with a MERGED report, or a passed merge attempt
+				// for another head / with a SHA disagreeing with GitHub's
+				// merge SHA, fails.
+				if (status?.state === "MERGED" && e.mergedAt !== undefined) {
+					const ghMs = status.mergedAt ? Date.parse(status.mergedAt) : NaN;
+					if (Number.isFinite(ghMs) && e.mergedAt !== ghMs) return false;
 				}
-				if (status?.state !== "MERGED") return false;
-				const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
-				if (
-					typeof e.mergedAt !== "number" ||
-					!Number.isFinite(e.mergedAt) ||
-					!Number.isFinite(ghMs) ||
-					e.mergedAt !== ghMs
-				)
-					return false;
-				if (mergeAttempts.length === 0) return false;
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
 					if (!headsCompatible(a.headSha, h.pr.head)) return false;
 					const tok =
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-					if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok)) {
-						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
+					if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok) && ghSha) {
+						if (!headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;

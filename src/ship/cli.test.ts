@@ -4256,6 +4256,10 @@ describe("session↔PR binding commands", () => {
 			};
 			delete rec.ship.pr.author;
 			writeFileSync(bindPath(), JSON.stringify(rec));
+			// F-6: stamp the author-less record so it is a genuinely sealed
+			// author-less record, not an edited sealed record (whose seal
+			// no longer verifies over ship).
+			stampFileForTest(bindPath());
 		}
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 			ok: false,

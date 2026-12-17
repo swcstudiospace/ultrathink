@@ -312,7 +312,7 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
-		// F-4: archived entries carry no unauthenticated review provenance (rounds reset, review attempts/waiver/pending/waiting stripped); F-5: merge provenance (mergedAt + passed merge attempts only) is preserved for stepFind's verifyHistory corroboration.
+		// F-4 policy: carried history is stripped of mergedAt/merge attempts on every stamp; only the freshly archived finished entry below keeps merge provenance.
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
@@ -322,8 +322,6 @@ describe("bindShip", () => {
 					phase: "merged",
 					rounds: [],
 					pr: PR7,
-					mergedAt: 3,
-					attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
 					updatedAt: 2,
 				},
 				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", mergedAt: 9, updatedAt: 5 },

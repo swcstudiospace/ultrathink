@@ -687,19 +687,21 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  * lacks them (cleanPriorShip copies them whenever present, so this only fires on a
  * type-corrupt stored entry).
  */
-function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
+function cleanPriorEntry(
+	entry: ShipHistoryEntry,
+	preserveMergeProvenance = false,
+): ShipHistoryEntry {
 	const kept = cleanPriorShip(entry);
-	// F-5/F-8: review provenance stays stripped, but merge provenance
-	// (mergedAt + passed merge attempts) is preserved so stepFind's
-	// verifyHistory can corroborate a merged history entry against GitHub
-	// instead of accepting ref fields alone.
+	// F-4 policy: carried-over history entries always have merge provenance
+	// stripped on a GitHub-verified stamp (priorForHead, head-change,
+	// corrective mark-merged). Only a freshly archived finished live ship
+	// (preserveMergeProvenance) keeps mergedAt + passed merge attempts, and
+	// only when recorded as merged; stepFind validates present provenance
+	// against GitHub and does not require it for legacy entries.
 	const mergeAttempts = Array.isArray(entry.attempts)
 		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
 		: [];
-	// F-7: merge provenance is preserved only for an entry recorded as
-	// merged; a phase-edited or blocked/in-flight entry must not carry
-	// mergedAt/merge attempts into verified history.
-	const keepMergeProvenance = entry.phase === "merged";
+	const keepMergeProvenance = preserveMergeProvenance && entry.phase === "merged";
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
@@ -879,7 +881,7 @@ export function bindShip(
 			if (priorPr) {
 				// F-4: archive via cleanPriorEntry (like carried history) so a genuinely
 				// merged PR keeps mergedAt + its passed merge attempt for stepFind.
-				const finished = cleanPriorEntry(prior as unknown as ShipHistoryEntry) as ShipState;
+				const finished = cleanPriorEntry(prior as unknown as ShipHistoryEntry, true) as ShipState;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
