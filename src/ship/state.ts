@@ -758,7 +758,7 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(
 	entry: ShipHistoryEntry,
-	preserveMergeProvenance = true,
+	preserveMergeProvenance = false,
 ): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
@@ -796,7 +796,7 @@ function cleanPriorEntry(
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept = cleanPriorShip(prior);
 	if (Array.isArray(prior.history))
-		kept.history = prior.history.map((entry) => cleanPriorEntry(entry, true));
+		kept.history = prior.history.map((entry) => cleanPriorEntry(entry, false));
 	return kept;
 }
 
@@ -935,7 +935,7 @@ export function bindShip(
 									// stamps, so a later gh that drops mergedAt/mergeSha
 									// does not erase it (stepFind excuses gh-omitted
 									// fields against present recorded values).
-									.map((entry) => cleanPriorEntry(entry, true)),
+									.map((entry) => cleanPriorEntry(entry, false)),
 							}
 						: {}),
 					updatedAt: now,
@@ -955,7 +955,7 @@ export function bindShip(
 			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
 			// would be laundered into verified history (stepFind checks refs alone).
 			const priorHistory = Array.isArray(prior.history)
-				? prior.history.map((entry) => cleanPriorEntry(entry, true))
+				? prior.history.map((entry) => cleanPriorEntry(entry, false))
 				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;

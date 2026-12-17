@@ -53,7 +53,7 @@ async function main(): Promise<void> {
 				: [];
 			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
 			matched = applied.matched;
-			const currentXml = existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
+			const currentXml = record.result?.xml ?? "";
 			const xml = injectClarificationsXml(currentXml, applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };

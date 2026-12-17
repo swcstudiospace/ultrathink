@@ -442,7 +442,13 @@ function authorOk(
 	recordedAuthor: string | undefined,
 	authUser: string | undefined | null,
 ): boolean {
-	if (!statusAuthor || !authUser) return false;
+	if (!statusAuthor) return false;
+	// Bot/installation tokens have no user endpoint (authUser undefined): a
+	// recorded author matching GitHub's author is the continuity proof.
+	// A present-but-invalid login (null) still fails closed.
+	if (authUser === undefined)
+		return recordedAuthor !== undefined && statusAuthor.toLowerCase() === recordedAuthor.toLowerCase();
+	if (!authUser) return false;
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
@@ -2361,7 +2367,7 @@ function sessionsDirResetProven(lexical: string): boolean {
 		// F-5/F-6: no trust root to prove a non-empty dir against. Only a
 		// dir with no session records at all may bootstrap first anchoring
 		// (key created fresh); any record present fails closed.
-		return records.length === 0;
+		return false;
 	}
 	// F-5: with an existing key an empty (or seal-less) replacement mirror
 	// proves nothing and must not re-anchor/rotate the key: require at
@@ -2531,7 +2537,10 @@ function sessionsPin(): SessionsPin | undefined {
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
 				const mayReplace =
-					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
+					deletionProven &&
+					sessionsAnchorReset() &&
+					sessionsDirResetProven(lexical) &&
+					ensureAnchorKey(lexical, true) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -3195,6 +3204,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
 						(liveGhMergedMs === undefined ||
+							status?.state !== "MERGED" ||
 							!Number.isFinite(liveGhMergedMs) ||
 							ship.mergedAt !== liveGhMergedMs))
 				)

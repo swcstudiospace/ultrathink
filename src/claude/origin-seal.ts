@@ -268,17 +268,21 @@ export function computeOriginSeal(
 	stem: string,
 	record: OriginFields | undefined,
 ): string {
+	const { originSeal: _droppedSeal, ...wholeRecord } = (record ?? {}) as Record<string, unknown>;
 	return createHmac("sha256", key)
 		.update(
-			originSealInput(
-				stem,
-				effectiveOrigins(record),
-				record?.ship,
-				record?.clarifications,
-				record?.plan,
-				record?.result,
-				record?.decisions,
-			),
+			JSON.stringify([
+				originSealInput(
+					stem,
+					effectiveOrigins(record),
+					record?.ship,
+					record?.clarifications,
+					record?.plan,
+					record?.result,
+					record?.decisions,
+				),
+				canonicalShip(wholeRecord),
+			]),
 		)
 		.digest("hex");
 }

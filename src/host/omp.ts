@@ -1443,7 +1443,7 @@ export function recordEditAttribution(
 			const stem = stemOfPath(recordPath);
 			const anchorKey = anchorKeyForStateDir(dir);
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			const sealable = sealForRecordWithKey(anchorKey, record, stem) !== undefined;
+			const sealable = record.originSeal !== undefined && !verified;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
