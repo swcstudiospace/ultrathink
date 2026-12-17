@@ -393,6 +393,8 @@ describe("tokenOpt", () => {
 			["sess-taint-pwsh-com-attached", "pwsh -Com=dummy dummy"], // F-2: prefix abbreviation of -Command (attached) likewise
 			["sess-taint-pwsh-enc-sep", "pwsh -Enc dummy"], // F-2: separated prefix abbreviation likewise
 			["sess-taint-fish-init-attached", "fish --init-command=dummy dummy"], // F-4: fish startup code via --init-command= executes host-side, so it latches like -c
+			["sess-taint-fish-initco-attached", "fish --init-co=./payload.fish"], // F-2: prefix abbreviation --init-co= like the exact form
+			["sess-taint-fish-initco-sep", "fish --init-co ./payload.fish"], // F-2: separated prefix abbreviation likewise
 			["sess-taint-fish-C-sep", "fish -C dummy"], // F-4: -C with no trailing main token likewise
 			["sess-taint-bash-rcf-attached", "bash --rcf=./payload.sh"], // F-2: GNU getopt_long abbreviation of --rcfile (attached) executes the startup file inside the dash token, so it latches like the exact form
 			["sess-taint-bash-initf-attached", "bash --init-f=./payload.sh"], // F-2: abbreviation of --init-file (attached) likewise
