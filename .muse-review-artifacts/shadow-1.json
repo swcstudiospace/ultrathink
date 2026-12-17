@@ -1,10 +1,10 @@
 {
-  "briefHash": "4984f8c3d955a4567e6182b90dc1fc988eec23b80ae280b71a7914084f57c735",
+  "briefHash": "00177ad9ddc48a8f8a0c5f672105688785c1cee3241531b5b8bfe03491e5ebee",
   "verdict": {
-    "briefHash": "4984f8c3d955a4567e6182b90dc1fc988eec23b80ae280b71a7914084f57c735",
+    "briefHash": "00177ad9ddc48a8f8a0c5f672105688785c1cee3241531b5b8bfe03491e5ebee",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "d82cd1d771510ab607a72501b22237385bd12ffb",
+    "headSha": "35b14b6244dd0f63e0414a5af9985bcd35e51728",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "d82cd1d771510ab607a72501b22237385bd12ffb",
+        "headSha": "35b14b6244dd0f63e0414a5af9985bcd35e51728",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "The fixer now runs in-process in the driver process: the bubblewrap fixer-child path is dead code behind if(false), hostSpawned evidence is explicitly voided, and containment is only temporary process",
-        "body": "The fixer now runs in-process in the driver process: the bubblewrap fixer-child path is dead code behind if(false), hostSpawned evidence is explicitly voided, and containment is only temporary process.env scrubbing plus a globalThis.fetch stub. A prompt-injected fixer therefore has same-uid host filesystem and process access (node:fs reads of ~/.ssh, ~/.aws/credentials, ~/.config/gh/hosts.yml, the same files loop.ts itself harvests via trexHostSecretValues) and can spawn processes or use node:http/net/dns, none of which the fetch stub or env scrub touches. The loop's diff audit only sees files changed in the checkout, so reads and network exfiltration leave no auditable change, and killSurvivingTrexFixerProcesses runs only after the session, too late for a completed exfiltration.\n\nChain: 1) PR-controlled repo content/sandbox output prompt-injects the host fixer agent. 2) Loop invokes it in-process (dead bwrap child branch) with scrubbed env but full host fs/process privileges; fixer reads same-uid host credential files directly or spawns a helper using raw sockets. 3) Loop diff-audits only checkout file changes and explicitly discards hostSpawned evidence; a clean recheck finishes RESOLVED. 4) muse-ci collects/pushes the patch and ci-suites publishes the artefact. Impact (host credential theft/exfiltration) requires composing the in-process decision, the fetch-only network block, and the file-only audit; no single layer shows it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts in-process fixer invocation with voided hostSpawned check and fetch-only stub, contrasted with sandbox.ts bubblewrap isolation (net/pid namespaces, scrubbed env, host fs invisible) used for the runtime check\" is not driver-verifiable and does not lift the ceiling",
+        "title": "In-process fixer direct exfiltration: the fixer closure runs in the driver process with only temporary process.env scrubbing and a globalThis.fetch stub, while host filesystem, child_process, and node",
+        "body": "In-process fixer direct exfiltration: the fixer closure runs in the driver process with only temporary process.env scrubbing and a globalThis.fetch stub, while host filesystem, child_process, and node:http/net/dns remain available to the same uid. Loop audits only checkout diffs and kills fixer processes only after the session, so reads/network egress during the session are unauditable and irreversible.\n\nChain: 1) PR-controlled repo content or sandbox output prompt-injects the host fixer agent. 2) Loop invokes fixer in-process (bubblewrap fixer-child path is dead/unreachable in this seam) with scrubbed env but full host fs/process privileges; fixer reads same-uid host credential files harvested by trexHostSecretValues (e.g. ~/.ssh/*, ~/.aws/credentials, ~/.config/gh/hosts.yml) directly. 3) Fixer exfiltrates via node:http/net/dns, raw sockets, or a spawned curl/helper; globalThis.fetch stub does not cover these. 4) Loop diff-audits only checkout file changes; reads/network leave none, hostSpawned check runs only after return and cannot retract completed egress, killSurvivingTrexFixerProcesses runs after the session. 5) Recheck can finish RESOLVED and muse-ci pushes/artefact publishes as if clean. Impact is host/bot credential theft with no patch-visible trace.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts in-process fixer invocation with env scrub + fetch stub and post-session hostSpawned/kill sweeps, contrasted with sandbox.ts bubblewrap isolation (net/pid namespaces, scrubbed env, host fs invisible) used only for the runtime check\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "d82cd1d771510ab607a72501b22237385bd12ffb",
+        "headSha": "35b14b6244dd0f63e0414a5af9985bcd35e51728",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Both secret-audit layers decode whole encodings or long runs only: loop.ts decodeAuditText decodes hex runs >=16 chars and base64 runs >=12 chars before tiling, and tiles whole-secret forms (raw, whol",
-        "body": "Both secret-audit layers decode whole encodings or long runs only: loop.ts decodeAuditText decodes hex runs >=16 chars and base64 runs >=12 chars before tiling, and tiles whole-secret forms (raw, whole-base64, whole-hex, rotations, typed forms); ci-suites.ts decodeOnce is a fixpoint over html/percent/fullwidth only, and transformedLeak/fragmentCoverLeak tile whole-secret transformed forms. A secret split into short fragments each independently base64-encoded (e.g. 2-char chunks -> 4-char padded base64) aligns with neither the whole-secret base64 form (3-byte grouping plus mid-string padding), nor any other whole form, and each chunk is below both decode-run thresholds, so neither layer reconstructs it in patch files or fixer-summary/artefact strings.\n\nChain: 1) Fixer (see in-process host access, or a secret already present in PR output) splits a harvested host secret into 2-char fragments. 2) Each fragment is base64-encoded independently and embedded padded in long filler strings across allowed source files, with matching fragments in the fixer summary that enters the artefact. 3) loop.ts containsSecret/tilesAcrossFiles check whole-secret forms and decodeAuditText only decodes >=12-char base64 runs, so per-fragment chunks never tile; ci-suites.ts decodeOnce has no base64/hex fragment decode and transformedLeak only tiles the whole-secret base64 form, so redactArtefact publishes instead of failing closed. 4) Recheck finishes RESOLVED, muse-ci pushes the patched tree to the PR branch and the artefact is written. 5) PR author decodes each 4-char chunk independently and reassembles the credential in traversal order.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts decodeAuditText regex thresholds ([0-9a-fA-F]{16,} hex, {12,} base64) plus recursion, and ci-suites.ts decodeOnce/transformedForms covering only whole-secret forms, both feeding the same pushed patch/artefact\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fragmented short-chunk encoding bypasses both secret-leak audits: independently base64/hex-encoding 2-char secret fragments produces 4-char chunks below loop.ts decode thresholds (base64 runs >=12, he",
+        "body": "Fragmented short-chunk encoding bypasses both secret-leak audits: independently base64/hex-encoding 2-char secret fragments produces 4-char chunks below loop.ts decode thresholds (base64 runs >=12, hex runs >=16) and below ci-suites decode thresholds, and matches neither layer's whole-secret transformed form, so the secret survives into the pushed patch and published artefact.\n\nChain: 1) Fixer with in-process host access (or a secret already in PR output) harvests a host credential. 2) Split it into 2-char fragments; encode each independently (base64 -> 4-char padded chunk, or hex -> 4 chars), embed separated by filler in allowed source files and in fixer summary strings that enter the artefact. 3) loop.ts containsSecret/tilesAcrossFiles check whole-secret forms (raw, whole-base64, whole-hex, rotations); decodeAuditText only decodes hex runs >=16 and base64 runs >=12, so 4-char chunks never decode or tile. 4) ci-suites.ts transformedForms only generates whole-secret base64/hex; decodeOnce/decodeB64Runs/decodeHexRuns have the same >=12/>=16 run thresholds, fragmentCoverLeak tiles whole-secret forms only, so redactArtefact publishes instead of failing closed. 5) Recheck finishes RESOLVED, muse-ci pushes the patched tree to the PR branch and writes trex-loop artefact. 6) PR author independently decodes each 4-char chunk in traversal order and reassembles the credential, now persisted in pushed commit history.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts decodeAuditText thresholds ([0-9a-fA-F]{16,} hex, {12,} base64) plus whole-form tiling in containsSecret/tilesAcrossFiles, and ci-suites.ts decodeOnce->decodeB64Runs({12,})/decodeHexRuns({16,}) plus transformedForms whole-secret forms feeding the same pushed patch/artefact\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -68,16 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "d82cd1d771510ab607a72501b22237385bd12ffb",
+        "headSha": "35b14b6244dd0f63e0414a5af9985bcd35e51728",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/muse-ci.ts"
         },
-        "title": "trexGitSurfaceFingerprints is the only barrier between a writable checkout/home and driver-context git execution, but parseGitConfigFile splits on newlines with no continuation joining, only matches s",
-        "body": "trexGitSurfaceFingerprints is the only barrier between a writable checkout/home and driver-context git execution, but parseGitConfigFile splits on newlines with no continuation joining, only matches simple quoted subsections, and expands includes only for ~/ (a ~user include resolves to a missing-file fingerprint), while gitFileFingerprint hashes a symlink program/hook target as link:<target> only. muse-ci.ts validation and the final push override only generic keys (-c credential.helper=, core.hooksPath=/dev/null, core.fsmonitor=false, protocol.ext.allow=never); they do not clear credential.<url>.helper, core.sshCommand, filter/textconv drivers, or included config. Separately, trexPersistentLayerIntactFor returns true when all persistent secret copies are absent and no keyring anchor survives, so deleting every .loop-* record/secret/journal makes finish-digest-unavailable and fixer-window checks read as never-ran.\n\nChain: 1) In an earlier fixer window on the reused runner (in-process fixer has same-uid home access; loop snapshot audit covers only the checkout, not global config), attacker plants a differential entry in global/commondir config, e.g. include.path=~<runneruser>/inc or a continuation-split credential.https://github.com.helper pointing through a checkout symlink to a payload script committed in the PR. 2) Parser misses the include/entry and the symlink fingerprint stays link:<target> while the target is filled from the PR checkout, so the early surface baseline captured by the next muse-ci process and the finish digest both stay constant. 3) During the fix window a same-uid helper deletes all persistent finish/unavailable/window records, secret copies and journal (keyring absent or deleted), so trexSafeToCollectPatch's absence branch is satisfied by baseline-equality plus an 'intact' layer that is only intact-by-absence. 4) Masked validation git never fires the URL-specific helper/filter, post checks pass, and the bare-surfaced push/diff in driver context resolves credential.<url>.helper (or filter/textconv) from the included config and executes the payload as the driver uid with the bot credential available.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts parseGitConfigFile include expansion handling only ~/ and gitFileFingerprint link-only hashing, trexPersistentLayerIntactFor present==0 returning true, and muse-ci.ts safe override list naming only generic credential.helper/core.hooksPath while push/diff run in driver context\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Git execution-surface persistence defeats driver-context push protection: trexGitSurfaceFingerprints equality only proves the surface did not change since the early baseline captured on a potentially ",
+        "body": "Git execution-surface persistence defeats driver-context push protection: trexGitSurfaceFingerprints equality only proves the surface did not change since the early baseline captured on a potentially reused runner, parser differentials (~user fallback to /home/<user>, unresolved ~user hooksPath, only GIT_CONFIG_KEY_0/VALUE_0 env pairs fingerprinted) can hide in-window plants, the symlink/program fingerprinting is baseline-relative not trust-relative, and muse-ci safe git overrides clear only generic credential.helper/core.hooksPath/core.fsmonitor/protocol.ext, not credential.<url>.helper, core.sshCommand, or filter/textconv/merge drivers from global/included config.\n\nChain: 1) On a reused runner, an earlier in-process fixer/helper (same uid, writes outside the loop's cwd-only snapshot audit) plants credential.https://github.com.helper (or core.sshCommand/filter driver) in global/XDG/common-dir git config, pointing at a checkout-relative payload script the next PR commits; alternatively plants it in-window via a parser-missed include (~user with nonstandard home resolved by parser as /home/<user>) or GIT_CONFIG_COUNT pair beyond index 0. 2) Next muse-ci run captures earlyGitSurfaceBaseline = trexGitSurfaceDigest(cwd) from that already-poisoned surface, so fingerprint/program entries (including symlink target hash of the PR-committed payload) are the trusted baseline and stay constant through the window; in-window parser-missed plants likewise leave the digest unchanged. 3) trexSafeToCollectPatch pre/post checks pass: HEAD equals fix commit, tree/surface digests equal baselines, no survivors. 4) Validation git and final push use -c credential.helper= -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never, which do not clear credential.<url>.helper or sshCommand/filter drivers resolved from global/included config. 5) Driver-context git push to github.com resolves the URL-specific helper and executes the PR payload as the driver uid with bot credential material available, achieving RCE/credential theft beyond anything in the patch diff.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts parseGitConfigFile/expandUserHome (~user -> /home fallback), trexGitSurfaceFingerprints env fingerprinting only GIT_CONFIG_KEY_0/VALUE_0 and ~user hooksPath handling, trexPersistentLayerIntactFor absence handling, and muse-ci.ts safeOverride list naming only generic credential.helper while push runs in driver context\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 532896 bytes, over 524288"
+        "detail": "ember review: diff is 525994 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -115,7 +115,7 @@
       {
         "stage": "opengrep",
         "status": "failed",
-        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1832:\n `)\n\t\t.` was unexpected"
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1857:\n `)\n\t\t.` was unexpected"
       },
       {
         "stage": "ai-security",
@@ -224,8 +224,8 @@
         }
       ]
     },
-    "synthesisAt": 1797498928264,
-    "signature": "439a77c243ba20d0083b09e1a9431c6777c4f275274342b5485e7329c4ab9400"
+    "synthesisAt": 1797502222042,
+    "signature": "54fb19a84677c0d9436be740f44c5a4d9d972801fd01a9531bb1fd8010a1b2f5"
   },
   "panelScore": {
     "score": 3.5,
@@ -245,11 +245,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 5,
-    "openMinors": 8,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -269,7 +269,7 @@
     {
       "stage": "opengrep",
       "status": "failed",
-      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1832:\n `)\n\t\t.` was unexpected"
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1857:\n `)\n\t\t.` was unexpected"
     },
     {
       "stage": "ai-security",
@@ -280,24 +280,20 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/loop.ts|security|Both secret-audit layers decode whole encodings or long runs only: loop.ts decodeAuditText decodes hex runs >=16 chars a",
-      "src/ship/trex/loop/loop.ts|security|The fixer now runs in-process in the driver process: the bubblewrap fixer-child path is dead code behind if(false), host",
-      "src/ship/trex/loop/loop.ts|security|trexGitSurfaceFingerprints is the only barrier between a writable checkout/home and driver-context git execution, but pa"
+      "src/ship/muse-ci.ts|security|Git execution-surface persistence defeats driver-context push protection: trexGitSurfaceFingerprints equality only prove",
+      "src/ship/trex/loop/loop.ts|security|Fragmented short-chunk encoding bypasses both secret-leak audits: independently base64/hex-encoding 2-char secret fragme",
+      "src/ship/trex/loop/loop.ts|security|In-process fixer direct exfiltration: the fixer closure runs in the driver process with only temporary process.env scrub"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|ci-suites decodeOnce iterates only html/fullwidth/percent decoding and never hex/base64-decodes, and transformedForms ge",
-      "src/ship/ci-suites.ts|security|fragmentCoverLeak returns false for secrets longer than 512 chars. Harvested whole-file values (the full PEM text and st",
-      "src/ship/muse-ci.ts|security|Cross-process persistent authentication treats total absence as intact: trexPersistentLayerIntactFor returns true when z",
-      "src/ship/trex/loop/loop.ts|correctness|deleteTrexPersistent removes record files but never deletes the per-record keyring anchor written by writeTrexPersistent",
-      "src/ship/trex/loop/loop.ts|runtime|decodeAuditText recurses until stable with no depth or iteration bound (`return out === t ? out : decodeAuditText(out)`)",
-      "src/ship/trex/loop/loop.ts|security|Parser-differential git-config plant survives surface fingerprinting and executes on the final push via execution keys t",
-      "src/ship/trex/loop/loop.ts|security|The fixer now runs in-process in the driver (the bubblewrap child is dead code behind if(false), the hostSpawned check i",
-      "src/ship/trex/loop/loop.ts|security|The fixer seam is invoked in-process: only process.env is scrubbed and globalThis.fetch stubbed, the host-spawn check is",
-      "src/ship/trex/loop/loop.ts|security|gitFileFingerprint returns only `link:<target>` for symlinks without hashing the target's bytes, mode, size or ctime. Fo",
-      "src/ship/trex/loop/loop.ts|security|parseGitConfigFile expands include.path only for `~/` (otherwise join(dirname(file), value)); git also expands `~user/..",
-      "src/ship/trex/loop/loop.ts|security|trexPersistentLayerIntactFor returns true when all three .loop-persistent-secret copies are absent (present===0 falls th",
-      "src/ship/trex/loop/loop.ts|simplification|The bubblewrap fixer-child implementation is unreachable dead code under `if (false) { { ... } }`, including a harness s",
-      "src/ship/trex/loop/sandbox.ts|security|Writable required-artifact binds are host-backed paths bound with --bind at /work/<rel> with no size quota, unlike the 6"
+      "src/ship/muse-ci.ts|security|trexGitSurfaceFingerprints is the only barrier between a writable checkout/home and driver-context git execution, but it",
+      "src/ship/trex/loop/loop.ts|correctness|trexSafeToCollectPatch's absence branch requires trexPersistentLayerIntactFor, which now returns false unless all three ",
+      "src/ship/trex/loop/loop.ts|runtime|decodeAuditText in the original form recursed until stable with no depth/iteration bound (return out === t ? out : decod",
+      "src/ship/trex/loop/loop.ts|security|Git surface fingerprinting is bypassable: parseGitConfigFile resolves ~user includes differently from git (only current ",
+      "src/ship/trex/loop/loop.ts|security|In-process fixer host access composes with fragment-level encoding gaps in both secret-audit layers (loop.ts decodeAudit",
+      "src/ship/trex/loop/loop.ts|security|In-process fixer runs with full host fs/process privileges: loop.ts scrubs only process.env and stubs globalThis.fetch, ",
+      "src/ship/trex/loop/loop.ts|security|Secret fragment audits decode only long runs (hex >=16 chars, base64 >=12 chars in decodeAuditText / decodeHexRuns/decod",
+      "src/ship/trex/loop/sandbox.ts|runtime|Writable required-artifact binds are host-backed (--bind at /work/<rel>) with no bwrap size quota; the new poll-size kil",
+      "src/ship/trex/loop/sandbox.ts|security|Required-artifact writable binds are host-backed --bind mounts with no bubblewrap size quota (only the tmpfs mounts are "
     ]
   },
   "perLens": [
@@ -338,7 +334,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-d82cd1d77151",
+    "runId": "ci-swcstudiospace/ultrathink-507-35b14b6244dd",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

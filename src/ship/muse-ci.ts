@@ -77,6 +77,8 @@ import {
 	trexFixerWindowSeenFor,
 	trexGitSurfaceDigest,
 	trexPersistentLayerIntactFor,
+	trexEnsurePersistentLayerFor,
+	trexGitConfigOverrideArgs,
 	trexTreeDigest,
 } from "./trex/loop/loop.ts";
 import {
@@ -1085,7 +1087,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			try {
 				if (!expectedHeadSha) return false;
 				// F-56: hash/compare the git surface BEFORE any driver git invocation, and run git with safe -c overrides so a planted core.fsmonitor/hooksPath/pager/helper in commondir or included config is never executed during validation.
-				const safeGit = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "protocol.ext.allow=never"];
+				const safeGit = ["git", ...trexGitConfigOverrideArgs(input.cwd)]; // F-70: generic + per-driver (credential.<url>.helper/core.sshCommand/filter/diff/merge) overrides from the resolved surface
 				const preDigest = gitSurfaceDigest(input.cwd);
 				if (!preDigest) return false;
 				if (gitSurfaceBaseline !== undefined && preDigest !== gitSurfaceBaseline) return false;
@@ -1139,7 +1141,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-60/F-63: baseline absence is safe only with the pre-window baseline captured and the persistent layer intact (no record deleted/invalid, secret copies corroborated); never adopt the current surface here.
 		if (gitSurfaceBaseline === undefined) return false;
 		if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; // F-69: never trust absence alone -- current surface must equal the pre-window baseline
-		if (!trexPersistentLayerIntactFor(input.cwd)) return false;
+		// F-68: on the genuinely never-ran path (window/digest-unavailable already excluded above) create the corroborated secret first, then verify intact -- absence alone must not refuse every normal fix collection.
+		if (!trexEnsurePersistentLayerFor(input.cwd)) return false;
 		return true;
 	};
 	// Human kill switch: a PR carrying the suspend label keeps its review and
@@ -1211,7 +1214,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// F-48: re-validate immediately before push -- HEAD must still be the commit fixMuseFindings produced (a helper committing in the post-check gap moves HEAD and would be pushed).
 			{
-				const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				const headNow = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs }); // F-70: no bare git on the validated surface
 				if (
 					headNow.exitCode !== 0 ||
 					headNow.stdout.trim() !== fixed.headSha ||
@@ -1226,7 +1229,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// F-58: push the exact validated commit, never the moving HEAD
 			// refspec (a concurrent commit between check and spawn must not ride along).
-			const push = run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "protocol.ext.allow=never", "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation, so a planted helper/hook cannot execute on push
+			const push = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation (incl. per-driver keys), so a planted helper/hook/sshCommand/filter cannot execute on push
 				cwd: input.cwd,
 				timeoutMs,
 			});

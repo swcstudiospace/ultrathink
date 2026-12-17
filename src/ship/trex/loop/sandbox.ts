@@ -44,6 +44,7 @@ import {
 	realpathSync,
 	rmSync,
 	statSync,
+	statfsSync,
 	writeFileSync,
 	type Dirent,
 } from "node:fs";
@@ -1535,7 +1536,9 @@ export function createSandboxRunner(
 							}
 						};
 						for (const spec of options.writablePaths) walkSize(join(options.cwd, normalizeWritablePath(spec).path));
-						if (total > 67_108_864) { outputExceeded = true; killGroup(); return; }
+						// F-71: host-backed binds have no bwrap quota -- kill on byte cap, entry/node cap, or a nearly-full runner filesystem, not bytes alone.
+						if (total > 67_108_864 || seenEntries > 10_000) { outputExceeded = true; killGroup(); return; }
+						try { const fsStat = statfsSync(options.cwd); if (fsStat.bavail * fsStat.bsize < 268_435_456) { outputExceeded = true; killGroup(); return; } } catch { /* statfs unavailable */ }
 					}
 					// Sum RSS over the whole descendant tree: a detached
 					// grandchild must not evade the memory budget.

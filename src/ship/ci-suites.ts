@@ -614,17 +614,21 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
 				ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
 			);
+		// F-69: decode short runs too (2-char secret fragments independently hex/base64-encoded to 4-char padded chunks); canonical re-encode + printable gates bound false positives, then fragment tiling reconstructs the secret.
 		const decodeHexRuns = (t: string): string =>
-			t.replace(/[0-9a-fA-F]{16,}/g, (m) => {
+			t.replace(/[0-9a-fA-F]{2,}/g, (m) => {
 				if (m.length % 2 !== 0) return m;
 				const dec = Buffer.from(m, "hex").toString("utf8");
-				return /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+				return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase() ? dec : m;
 			});
 		const decodeB64Runs = (t: string): string =>
-			t.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (m) => {
+			t.replace(/[A-Za-z0-9+/_-]{3,}={0,2}/g, (m) => {
 				try {
-					const dec = Buffer.from(m.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-					return dec.length >= 4 && /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+					const norm = m.replace(/-/g, "+").replace(/_/g, "/");
+					const dec = Buffer.from(norm, "base64").toString("utf8");
+					const canon = Buffer.from(dec, "utf8").toString("base64");
+					const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
+					return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && canon === padded ? dec : m;
 				} catch {
 					return m;
 				}

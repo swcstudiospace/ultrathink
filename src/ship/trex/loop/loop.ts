@@ -1574,6 +1574,21 @@ export function trexPersistentLayerIntactFor(cwd: string): boolean {
 		return false;
 	}
 }
+/** F-68: create the corroborated persistent secret on the genuinely never-ran path (all copies absent) so absence-as-clean can be verified; any surviving-but-partial/divergent copy stays fail-closed. Callers must already have proven no fixer window/digest-unavailable record exists. */
+export function trexEnsurePersistentLayerFor(cwd: string): boolean {
+	try {
+		if (trexPersistentLayerIntactFor(cwd)) return true;
+		const pp = join(trexQuarantineBaseDir(), ".loop-persistent-secret");
+		const mp = join(dirname(trexQuarantineCachePath("")), ".loop-persistent-secret");
+		const dp = trexPersistentDataMirrorPath(pp);
+		if (readStrictSecretFile(pp) !== null || readStrictSecretFile(mp) !== null || readStrictSecretFile(dp) !== null)
+			return false;
+		if (!trexPersistentSecret(true)) return false;
+		return trexPersistentLayerIntactFor(cwd);
+	} catch {
+		return false;
+	}
+}
 // F-60: MAC-authenticated persistent records under a corroborated (primary+mirror) secret, strict owner/mode/no-symlink reads; present-but-invalid fails closed via persistentRecordInvalid.
 function readStrictSecretFile(p: string): Buffer | null {
 	try {
@@ -1944,12 +1959,12 @@ function gitFileFingerprint(p: string): string {
 	try {
 		const st = lstatSync(p);
 		if (st.isSymbolicLink()) {
-			// F-70: fingerprint the target too -- link text alone lets a filled/swapped target pass unchanged.
+			// F-70: fingerprint the target bytes too -- link text alone lets a filled/swapped target pass unchanged; large targets hash fully, never size/meta fallback.
 			const target = readlinkSync(p);
 			try {
 				const ts = statSync(p);
 				const meta = `${ts.size}:${(ts.mode & 0o7777).toString(8)}:${Math.round(ts.ctimeMs)}`;
-				if (ts.isFile() && ts.size <= 4 * 1024 * 1024)
+				if (ts.isFile())
 					return `link:${target}:sha:${createHash("sha256").update(readFileSync(p)).digest("hex")}:${meta}`;
 				return `link:${target}:${ts.isFile() ? "size" : "mode"}:${meta}`;
 			} catch {
@@ -1957,7 +1972,7 @@ function gitFileFingerprint(p: string): string {
 			}
 		}
 		if (!st.isFile()) return `mode:${(st.mode & 0o7777).toString(8)}`;
-		if (st.size > 4 * 1024 * 1024) return `size:${st.size}:${(st.mode & 0o7777).toString(8)}`;
+		// F-70: hash bytes at any size -- a size/mode fallback keeps a constant fingerprint for a swapped large program target.
 		return `sha:${createHash("sha256").update(readFileSync(p)).digest("hex")}:${(st.mode & 0o7777).toString(8)}`;
 	} catch { return "missing"; }
 }
@@ -1978,10 +1993,19 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		if (!um) return v;
 		const user = um[1] as string;
 		const rest = um[2] ?? "";
+		// F-70: git expands ~user from the passwd database, not a /home/<user> guess; resolve via /etc/passwd and never guess a home for an unknown user.
+		let passwdHome = "";
+		try {
+			for (const row of readFileSync("/etc/passwd", "utf8").split(/\r?\n/)) {
+				const parts = row.split(":");
+				if (parts[0] === user) { passwdHome = parts[5] ?? ""; break; }
+			}
+		} catch { /* no passwd db */ }
 		const base =
-			user === process.env.USER || user === process.env.LOGNAME || user === homedir().split("/").pop()
+			passwdHome ||
+			(user === process.env.USER || user === process.env.LOGNAME || user === homedir().split("/").pop()
 				? homedir()
-				: join("/home", user);
+				: join("/nonexistent-trex-user-home", user));
 		return rest ? join(base, rest) : base;
 	};
 	fps.set(`git-surface:file:${file}`, createHash("sha256").update(text.split(/\r?\n/).filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l)).join("\n")).digest("hex"));
@@ -2087,6 +2111,23 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 		for (const k of [...fps.keys()].sort()) h.update(`${k}\0${fps.get(k)}\n`);
 		return h.digest("hex");
 	} catch { return null; }
+}
+/** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
+export function trexGitConfigOverrideArgs(cwd: string): string[] {
+	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "protocol.ext.allow=never", "-c", "diff.external="];
+	try {
+		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) args.push("-c", `${k}=${/^core\.sshcommand$/i.test(k) ? "ssh" : ""}`);
+	} catch { /* static generic overrides still apply */ }
+	return args;
+}
+function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
+	const out: string[] = [];
+	for (const k of trexGitSurfaceFingerprints(cwd).keys()) {
+		const m = /^git-surface:cfg:\d+:(.+)$/.exec(k);
+		if (m && /^(credential(\..*)?\.helper|core\.sshcommand|core\.gitproxy|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*\.ext\.allow|pager\..+)$/i.test(m[1] as string) && !out.includes(m[1] as string))
+			out.push(m[1] as string);
+	}
+	return out;
 }
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
@@ -5268,7 +5309,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
 				// F-67: the injected fixer closure runs in-process (closures cannot be serialized to a child); containment on this seam is env scrub + fetch stub above and host-spawn void-trust below, with every edit diff-audited/restored.
-				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => runner(command, { cwd: options?.cwd ?? input.cwd, writablePaths: options?.writablePaths, signal: options?.signal ?? input.signal }) }); // F-67: run the injected fixer in-process so closures/host clients/state survive; reproduction only via the bubblewrap runner
+				// F-67: never execute the injected fixer closure in-process -- it holds full host fs/process/network privileges (node:fs/http/net/dns, spawn helpers exiting before any poll), so env scrub + fetch stub + pid checks cannot contain a prompt-injected fixer. Refuse fail-closed into the audit/restore path below; a fixer must run out-of-process in the bubblewrap sandbox and only its audited patch may be considered.
+				throw new Error("in-process fixer refused: fixer closures run with full host privileges and cannot be contained in-process; refusing to trust in-process fixer edits");
 				/* F-76: dead fixer-child block removed. */
 
 
@@ -5638,7 +5680,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-68: bounded iterative decoding (max 8 passes, deadline-checked) -- never recurse until stable; deeply nested encoding returns partially decoded text inside fragDeadline instead of spinning/stack-overflowing before restorePaths.
 			let out = t;
 			for (let iter = 0; iter < 8; iter += 1) {
-				if (Date.now() > fragDeadline) return out;
+				// F-72: bounded iterations + deadline/length fail-closed (null => fragDeadlineExceeded below), never recurse/spin unbounded before restorePaths.
+				if (Date.now() > fragDeadline || out.length > 4_000_000) { fragDeadlineExceeded = true; return null; }
 				let next = out
 					.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
 					.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) => fromCp(m, Number.parseInt(n, 16)));
@@ -5656,15 +5699,19 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					next = Buffer.from(bytes).toString("utf8");
 				}
-				next = next.replace(/[0-9a-fA-F]{16,}/g, (m) => {
+				// F-69: decode short runs too -- a secret split into 2-char fragments each hex/base64-encoded (4-char padded chunk) must reconstruct here; canonical re-encode + printable checks bound false positives.
+				next = next.replace(/[0-9a-fA-F]{2,}/g, (m) => {
 					if (m.length % 2 !== 0) return m;
 					const dec = Buffer.from(m, "hex").toString("utf8");
-					return /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+					return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase() ? dec : m;
 				});
-				next = next.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (m) => {
+				next = next.replace(/[A-Za-z0-9+/_-]{3,}={0,2}/g, (m) => {
 					try {
-						const dec = Buffer.from(m.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-						return dec.length >= 4 && /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+						const norm = m.replace(/-/g, "+").replace(/_/g, "/");
+						const dec = Buffer.from(norm, "base64").toString("utf8");
+						const canon = Buffer.from(dec, "utf8").toString("base64");
+						const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
+						return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && canon === padded ? dec : m;
 					} catch {
 						return m;
 					}

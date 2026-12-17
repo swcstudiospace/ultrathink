@@ -114,6 +114,15 @@ describe("F-45/F-46 fixer audit", () => {
 });
 
 describe("trex full loop fixtures", () => {
+	test("F-67: in-process fixer closure is never invoked with host privileges", async () => {
+		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+		let fixerCalls = 0;
+		const fixer: TrexFixer = async () => { fixerCalls += 1; return { patched: true, summary: "x" }; };
+		const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner, fixer, now: clock() });
+		expect(fixerCalls).toBe(0);
+		expect(artefact.outcome).toBe("UNRESOLVED");
+	});
+
 	test("seeded-error PR: ERRORS_FOUND → TRACE → COMMENT → FIXER → RECHECK → RESOLVED", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
 		const fixerInputs: FixerSessionInput[] = [];
