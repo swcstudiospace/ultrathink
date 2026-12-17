@@ -696,10 +696,11 @@ export function savePlanRecord(
 			// workRepos/repoMismatch/late answers for no sealing benefit.
 			// A present-but-invalid seal, or any unverified prior in a
 			// key-present/corrupt-key dir, still prunes.
-			// F-10: a seal-absent legacy prior in a key-present dir MIGRATES
-			// (carry + stamp below) instead of being pruned forever: prune only
-			// a present-but-invalid seal, or any unverified prior under a
-			// corrupt/unreadable key (anchorKey undefined, fail closed).
+			// F-10 (uniform with omp/answers/state): a seal-absent prior in a
+			// key-present/corrupt-key dir (anchorKey !== null) prunes like a
+			// present-but-invalid seal - indistinguishable from a stripped
+			// seal, so carrying it would reseal planted provenance. Only a
+			// seal-absent prior with no key (null) carries honestly unsealed.
 			const priorUnverified =
 				prior !== undefined &&
 				!verifyOriginSealWithKey(anchorKey, prior, stem) &&

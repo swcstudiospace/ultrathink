@@ -2196,7 +2196,9 @@ function closeSessionsPins(): void {
 		lastPinAtBoundary.delete(lexical);
 	}
 	// F-6: also close pins dropped mid-invocation into lastSessionsPins (missing/inode-changed pathname) - they are no longer in sessionsPins, so without this their fds leak past the invocation boundary, one per distinct lexical path.
-	for (const pin of lastSessionsPins.values()) {
+	for (const [lexical, pin] of lastSessionsPins) {
+		if (pinWasDeleted(pin))
+			provenDeletedPins.set(lexical, { dev: pin.dev, ino: pin.ino, boundary: true });
 		try {
 			closeSync(pin.fd);
 		} catch {
@@ -2551,14 +2553,21 @@ function sessionsDirResetProven(
 		// candidate. Requiring it to name the candidate made sequential recovery
 		// unreachable (absent a crash split between the two writes). Accept the
 		// sidecar naming the anchored dir instead, tied to that deletion proof.
+		const anchoredId = anchored ?? external;
 		const sidecarNamesAnchored =
 			external !== null &&
-			anchored != null &&
-			external.dev === anchored.dev &&
-			external.ino === anchored.ino &&
-			external.real === anchored.real &&
-			external.pdev === anchored.pdev &&
-			external.pino === anchored.pino;
+			anchoredId != null &&
+			external.dev === anchoredId.dev &&
+			external.ino === anchoredId.ino &&
+			external.real === anchoredId.real &&
+			external.pdev === anchoredId.pdev &&
+			external.pino === anchoredId.pino;
+		// F-7 fresh-process: sidecar naming the OLD anchored dir + candidate at a NEW dev/ino (recreated) is cross-process proof; an inode-reused mirror (candidate == anchored) is not (F-8).
+		const freshRecreated =
+			sidecarNamesAnchored &&
+			candidate !== undefined &&
+			anchoredId != null &&
+			(candidate.dev !== anchoredId.dev || candidate.ino !== anchoredId.ino);
 		// F-6 (fresh process): boundary deletion proof is in-memory only and
 		// necessarily empty on the first pin of a fresh operator-reset
 		// invocation, so requiring it makes a legitimately
@@ -2571,7 +2580,7 @@ function sessionsDirResetProven(
 			sidecarNamesAnchored &&
 			recreatedDeletionProven &&
 			unsealed === 0;
-		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
+		if (external !== null && !sidecarNamesCandidate && !deletionReplace && !freshRecreated) return false;
 		// F-7/F-8: EVERY key-present return requires recreated deletion
 		// proof (or an in-process pin this process proved deleted for the
 		// sidecar/anchored identity) AND zero unsealed records. Seals bind
@@ -2586,6 +2595,7 @@ function sessionsDirResetProven(
 			anchoredIdentity !== null &&
 			anchoredIdentity !== undefined &&
 			((provenPin !== undefined &&
+				provenPin.boundary &&
 				provenPin.dev === anchoredIdentity.dev &&
 				provenPin.ino === anchoredIdentity.ino) ||
 				(lastPin !== undefined &&
@@ -2593,14 +2603,14 @@ function sessionsDirResetProven(
 					lastPin.dev === anchoredIdentity.dev &&
 					lastPin.ino === anchoredIdentity.ino &&
 					pinWasDeleted(lastPin)));
-		const deletionOk = recreatedDeletionProven || pinDeletionProven || sidecarNamesCandidate;
+		const deletionOk = recreatedDeletionProven || pinDeletionProven || freshRecreated;
 		if (!deletionOk || unsealed !== 0) return false;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
 		// replacement dir holding one copied genuine sealed record (with no
 		// contrary sidecar) must not re-anchor. Require the MACed sidecar
 		// to name THIS candidate, exactly as on the mismatched-anchor path.
-		if (allowSidecarShortcut) return sidecarNamesCandidate;
+		if (allowSidecarShortcut) return freshRecreated || (sidecarNamesCandidate && deletionOk);
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2712,7 +2722,10 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// cross-process instead of rotating the genuine key on every fresh
 	// invocation. A replacement swapped in afterwards mismatches the pin
 	// and fails closed within this process.
-	if (!pin) return undefined;
+	if (!pin) {
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+		return bound.key;
+	}
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -2773,6 +2786,18 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 		return false;
 	}
 }
+/** True when any record in lexical verifies its seal under the existing key (F-5 rotation guard). */
+function hasVerifyingSealedRecord(lexical: string): boolean {
+	try {
+		for (const name of readdirSync(lexical)) {
+			if (!name.endsWith(".json") || name === "last.json") continue;
+			const bound = readRecordNoFollowBound(join(lexical, name));
+			if (!bound || (bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
+			if (verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return true;
+		}
+	} catch { /* fail closed below via caller */ }
+	return false;
+}
 /** dev/ino of path, null when absent, undefined on any other lstat error. */
 function fileIdentity(path: string): { dev: number; ino: number } | null | undefined {
 	try {
@@ -2792,6 +2817,8 @@ function writeAnchorWithBootstrapKey(
 	// F-9: a corrupt/unreadable key fails closed here too — never rotate or
 	// adopt over it on this path (operator recovery removes it manually).
 	if (existing === undefined) return false;
+	// F-5: never rotate away a key with verifying genuine seals (marker missing/corrupt or key file copied) - fail closed instead of orphaning them.
+	if (rotatePreexisting && existing !== null && hasVerifyingSealedRecord(lexical)) return false;
 	// F-5: rotation is opt-in per caller. The reset paths pass false: their
 	// proof (sessionsDirResetProven) verified genuine seals under the
 	// existing key, so that key is the trust root and is REUSED — rotating

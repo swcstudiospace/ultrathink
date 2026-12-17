@@ -295,7 +295,7 @@ export function canonicalShip(ship: unknown): unknown {
 	const sort = (v: unknown): unknown => {
 		if (v === null || typeof v !== "object") return v;
 		if (Array.isArray(v)) return v.map(sort);
-		const out: Record<string, unknown> = {};
+		const out: Record<string, unknown> = Object.create(null);
 		for (const key of Object.keys(v as Record<string, unknown>).sort())
 			out[key] = sort((v as Record<string, unknown>)[key]);
 		return out;
