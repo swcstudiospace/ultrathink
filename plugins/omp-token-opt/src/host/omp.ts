@@ -86,7 +86,7 @@ export interface PiLike {
 	on(event: "session_compact", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
-	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
+	on(event: "tool_result", handler: (event: ToolResultLike, ctx?: unknown) => unknown): void;
 	on(event: "before_provider_request", handler: (event: { payload?: unknown }) => unknown): void;
 	on(event: "message_end", handler: (event: { message?: AssistantMessage }) => unknown): void;
 	on(event: "session_shutdown", handler: () => unknown): void;
@@ -199,20 +199,22 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("turn_start", () => handler());
 		},
 		toolCall(handler) {
-			pi.on("tool_call", (event) =>
-				handler({
+			pi.on("tool_call", (event, ctx) => {
+				const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
+				return handler({
 					toolName: event.toolName,
-					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
+					cwd: typeof event.cwd === "string" ? event.cwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
 					input: event.input,
-				}),
-			);
+				});
+			});
 		},
 		toolResult(handler) {
-			pi.on("tool_result", (event) => {
+			pi.on("tool_result", (event, ctx) => {
 				try {
+					const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
 					const translated: ToolResultEvent = {
 						toolName: event.toolName,
-						cwd: typeof event.cwd === "string" ? event.cwd : undefined,
+						cwd: typeof event.cwd === "string" ? event.cwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
 						isError: event.isError,
 						input: event.input,
 						// Error texts must reach the core too (F-8): dropping them left

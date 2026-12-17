@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { escapeSequenceEndAt } from "./normalize.ts";
 
@@ -90,6 +90,10 @@ export function canonicalSkimPath(path: string, baseDir?: string): string {
 
 function skimStat(path: string): { mtimeMs: number; size: number; dev: number; ino: number } | null {
 	try {
+		// F-3: a relative path with no threaded host root must not pin to a same-named
+		// decoy at the plugin process cwd; stay stat-less so that decoy can never
+		// validate the archived body at span time.
+		if (!isAbsolute(path) && skimBaseDir === undefined) return null;
 		const st = statSync(canonicalSkimPath(path));
 		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size, dev: st.dev, ino: st.ino } : null;
 	} catch {

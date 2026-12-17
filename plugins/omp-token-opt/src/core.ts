@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import {
@@ -618,9 +618,31 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			let prevTokEnd = -1;
 			// F-1/F-2: per-segment working directory (host root, moved by `cd` segments, restored at subshell close) that script tokens resolve against.
 			let segCwd = baseRoot;
-			const cwdStack: string[] = [];
+			const cwdStack: Array<{ cwd: string; unknown: boolean }> = [];
 			let pendingCd = false;
+			let cdDashDash = false;
+			let cdUnknown = false;
 			let expectModule = false;
+			const expandShellPath = (tok: string): string | null => {
+				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
+				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${out0(tok)}` : tok;
+				function out0(t: string): string { return t.slice(1); }
+				let missing = false;
+				out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m: string, a: string | undefined, b: string | undefined) => {
+					const v = process.env[(a ?? b) as string];
+					if (v === undefined) { missing = true; return ""; }
+					return v;
+				});
+				return missing || out.length === 0 ? null : out;
+			};
+			const resolveOnPath = (name: string, dir: string): string | null => {
+				for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+					const base = entry.length === 0 ? dir : resolve(dir, entry);
+					const cand = resolve(base, name);
+					if (existsSync(cand)) return cand;
+				}
+				return null;
+			};
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
@@ -631,7 +653,12 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				// interpreter (flags may intervene), a command prefix, or an env assignment.
 				// A read-only mention (grep foo.py, ls *.sh) must not evict anything.
 				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
-				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) { segPrev = null; segLastNonFlag = null; pendingCd = false; expectModule = false; if (gap.includes("(")) cwdStack.push(segCwd); if (gap.includes(")")) segCwd = cwdStack.pop() ?? baseRoot; }
+				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) {
+					if (pendingCd && prevTokEnd >= 0) { const home = expandShellPath("~"); if (home !== null) { segCwd = resolve(home); cdUnknown = false; } else cdUnknown = true; }
+					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false;
+					if (gap.includes("(")) cwdStack.push({ cwd: segCwd, unknown: cdUnknown });
+					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; }
+				}
 				const prevBase = segPrev !== null ? segPrev.slice(Math.max(segPrev.lastIndexOf("/"), segPrev.lastIndexOf("\\")) + 1) : "";
 				const ranScript =
 					segPrev === null ||
@@ -642,13 +669,18 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
 				const wasCmdPos = segPrev === null || cmdPrefix.has(prevBase) || (segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev));
 				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
-				const isCdTarget = pendingCd && !tok.startsWith("-");
+				const isCdTarget = pendingCd && (cdDashDash || tok === "-" || !tok.startsWith("-"));
 				const isModuleTarget = expectModule && !tok.startsWith("-");
 				let scriptTok = tok;
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && tok.startsWith("-m") && tok.length > 2 && !tok.startsWith("--") ? tok.slice(2) : null;
-				if (isCdTarget) { segCwd = resolve(segCwd, tok); pendingCd = false; }
+				if (isCdTarget) {
+					const target = tok === "-" ? (process.env.OLDPWD ?? null) : expandShellPath(tok);
+					if (target !== null && target.length > 0) { segCwd = resolve(segCwd, target); cdUnknown = false; } else cdUnknown = true;
+					pendingCd = false; cdDashDash = false;
+				}
 				else if (tok === "cd" && wasCmdPos) pendingCd = true;
+				else if (pendingCd && tok === "--") cdDashDash = true;
 				if (!isCdTarget && inInterpCtx && tok === "-m") expectModule = true;
 				if (isModuleTarget || inlineModule !== null) {
 					const mod = isModuleTarget ? tok : (inlineModule as string);
@@ -669,13 +701,21 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					const extOk = /\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(scriptTok);
 					const slashOk = scriptTok.includes("/") || scriptTok.includes("\\");
 					if (!extOk && !slashOk && !inInterpCtx && prevBase !== "." && prevBase !== "source") {
-						if (!wasCmdPos || !existsSync(resolve(segCwd, scriptTok))) continue;
+						if (!wasCmdPos) continue;
+						if (cdUnknown) { forgetStatLessSkim(); continue; }
+						if (existsSync(resolve(segCwd, scriptTok))) { /* segCwd-relative script */ }
+						else {
+							const pathHit = resolveOnPath(scriptTok, segCwd);
+							if (pathHit !== null) scriptTok = pathHit;
+							else continue;
+						}
 					}
 				}
 				// F-4: an over-long script token is judged only after canonicalization/existsSync below; a nonexistent long token must not wipe the archive.
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
+				if (cdUnknown) { forgetStatLessSkim(); continue; }
 				const canonTok = cachedCanonicalSkimPath(scriptTok, segCwd);
 				if (seenScriptToks.has(canonTok)) continue;
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
@@ -1971,6 +2011,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return limit === null ? null : { handle: createSessionBudget(limit), limit };
 	}
 	function beginSession(event: SessionStartEvent): void {
+		if (typeof event.cwd === "string" && event.cwd.length > 0) setSkimWorkspaceRoot(event.cwd);
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
@@ -3306,7 +3347,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (event.toolName !== "bash") return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
-				setSkimWorkspaceRoot(callCwd(event));
+				if (typeof event.cwd === "string" && event.cwd.length > 0) setSkimWorkspaceRoot(event.cwd);
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
 				return { input: { ...event.input, command: rewritten } };
@@ -3556,7 +3597,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			// Oversize repeats skip raw-hash dedupe (F-1/F-5): hashing every segment of a
 			// multi-megabyte result is unbounded work before any pre-cap.
-			if (joinedLength > DEDUPE_MIN_CHARS) {
+			if (joinedLength > DEDUPE_MIN_CHARS && joinedLength <= DEDUPE_HASH_MAX_CHARS) {
 				const sessionId = activeSession();
 				let seen = seenResults.get(sessionId);
 				if (!seen) {
