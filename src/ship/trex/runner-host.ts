@@ -468,8 +468,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// git (e.g. a planted bare `git` shim in /usr/local/bin would
 		// shadow /usr/bin/git for pinned-code spawns resolving via
 		// PATH). Mirror resolveTrustedGit's writable-dir skip.
-		const dirs = trustedGitDirs.filter((dir) => !nonOwnerWritableDir(dir));
-		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !nonOwnerWritableDir(interpreterDir))
+		const dirs = trustedGitDirs.filter((dir) => !sameUidWritableDir(dir));
+		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
 			dirs.push(interpreterDir);
 		return dirs.join(":");
 	};
@@ -525,7 +525,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// pre-replacement renamed into an owner-writable dir and chmodded
 	// read-only must never be first-pinned as trusted on fingerprint
 	// success alone, anchored or not.
-	const interpreterWritable = writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath));
+	const interpreterWritable = expectedHeadSha !== undefined ? (sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath))) : (writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath)));
 	if (interpreterWritable)
 		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
@@ -918,7 +918,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					for (const n of names) {
 						const full = join(d, n);
 						count += 1;
-						if (count > 512) { dirTruncated = true; break; }
+						if (count > 512) { overflow = true; break; }
 						files.add(full);
 						if (queueable(full)) queueScript(realpathOrResolve(full));
 						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
@@ -1454,6 +1454,28 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		if (fromDir === null) return null;
 		return JSON.stringify([fromSource, fromDir]);
 	}
+	/** Content fingerprint of common-dir git inputs outside config: shallow/alternates presence refuses (null); info/exclude, commit-graph, info/attributes content-hashed. Oversized/non-file fails closed. */
+	function commonInputsSnapshot(cwd: string): string | null {
+		const common = commonDirFor(cwd);
+		if (common === null) return null;
+		for (const rel of ["shallow", join("objects", "info", "alternates")]) {
+			try { lstatSync(join(common, rel)); return null; } catch { /* absent */ }
+		}
+		const parts: string[] = [];
+		for (const rel of [join("info", "exclude"), join("objects", "info", "commit-graph"), join("info", "attributes")]) {
+			const p = join(common, rel);
+			try {
+				const st = statSync(p);
+				if (!st.isFile() || st.size > 10 * 1024 * 1024) return null;
+				parts.push(`${rel}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`);
+			} catch (e) {
+				const code = (e as NodeJS.ErrnoException | undefined)?.code;
+				if (code === "ENOENT" || code === "ENOTDIR") parts.push(`${rel}:absent`);
+				else return null;
+			}
+		}
+		return parts.join("\n");
+	}
 
 	/**
 	 * Driver names defined in any config host git would read for `cwd`
@@ -1703,6 +1725,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			} catch {
 				return false;
 			}
+			try { for (const n of readdirSync(join(common, "info"))) { if (!n.startsWith(".trex-hidden-")) continue; try { const qp = join(common, "info", n); const qst = statSync(qp); if (!qst.isFile()) continue; const fd2 = openSync(qp, "r"); try { const lim2 = Math.min(qst.size, 1024 * 1024); const b2 = Buffer.alloc(lim2); let o2 = 0; while (o2 < lim2) { const nn = readSync(fd2, b2, o2, lim2 - o2, o2); if (nn <= 0) break; o2 += nn; } if (b2.subarray(0, o2).toString("utf8").split("\n").some((l) => { const t = l.trim(); return t.length > 0 && !t.startsWith("#") && t.split(/\s+/).slice(1).some((tok) => /^-?(filter|textconv|merge|diff)(=|$)/.test(tok)); })) return true; } finally { closeSync(fd2); } } catch { /* keep scanning */ } } } catch { /* no info dir */ }
 			for (const line of text.split("\n")) {
 				const trimmed = line.trim();
 				if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
@@ -4155,6 +4178,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// unchanged, so a mid-verification plant still fails.
 			const configBaseline = configSnapshot(dir, sourceRoot);
 			if (configBaseline === null) return false;
+			if (commonInputsSnapshot(sourceRoot) === null) return false;
+			if (infoAttrDriverBindingPresent(sourceRoot)) return false;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
 			// node_modules/bunfig.toml/package.json/tsconfig.json
@@ -5737,7 +5762,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
 									sourcePlantsViolated(record.source, trackedPaths);
 						}
-						void doFullPoll;
+						if (!pollTampered && doFullPoll) pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || commonInputsSnapshot(record.source) === null;
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}
