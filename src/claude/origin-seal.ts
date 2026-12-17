@@ -46,7 +46,7 @@ export function sessionsLexical(stateDir: string): string {
 
 /** HMAC key for the persistent anchor (F-5/F-4): stored owner-only OUTSIDE the writable state/sessions dirs (in the state dir's parent, named by a hash of the lexical path); a writer of the state dir alone can neither read nor replace a genuine key, so a self-consistent forged anchor+key pair placed in the state dir never validates. */
 export function anchorKeyPath(lexical: string): string {
-	const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
+	const tag = createHash("sha256").update(lexical).digest("hex");
 	return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
 }
 
@@ -95,14 +95,29 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 	const trusted = trustedAnchorKeys.get(lexical);
 	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash))
 		return undefined;
-	trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	// F-10: plain reads never pin trust - a key planted at the predictable
+	// path before first genuine anchoring must not become trusted merely by
+	// being read first by a writer/verify. Only ensureAnchorKey (creation or
+	// an existing-key return under that call) pins, below.
 	return bound.key;
 }
 
 /** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
-	if (existing && !replaceCorrupt) return existing;
+	if (existing && !replaceCorrupt) {
+		// F-10: bootstrap is the only plain-read path that pins trust (bound
+		// identity re-read so the pin matches the file, not just the bytes).
+		const bound = readAnchorKeyFileBound(lexical);
+		if (bound) {
+			trustedAnchorKeys.set(lexical, {
+				dev: bound.dev,
+				ino: bound.ino,
+				hash: createHash("sha256").update(bound.key).digest("hex"),
+			});
+		}
+		return existing;
+	}
 	if (existing === undefined && !replaceCorrupt) return undefined;
 	// F-10: never unlink the live key at its predictable hashed path before
 	// creating the replacement (a state-parent writer could win the gap and
@@ -221,11 +236,14 @@ export function canonicalShip(ship: unknown): unknown {
 	// round-trip) and non-finite numbers get distinct sentinel encodings, so
 	// they never collapse onto null / each other under JSON.stringify.
 	if (ship === undefined) return { $undefined: true };
-	if (typeof ship === "number" && !Number.isFinite(ship))
-		return { $nonFinite: String(ship) };
+	// F-9: non-finite numbers and undefined array elements become null under
+	// the JSON round-trip the on-disk record goes through, so canonicalise
+	// them to null here too - otherwise a stamp over an in-memory record
+	// never verifies against the re-read JSON form.
+	if (typeof ship === "number" && !Number.isFinite(ship)) return null;
 	if (ship === null || typeof ship !== "object") return ship;
 	if (Array.isArray(ship))
-		return ship.map((v) => (v === undefined ? { $undefined: true } : canonicalShip(v)));
+		return ship.map((v) => (v === undefined ? null : canonicalShip(v)));
 	const out: Record<string, unknown> = {};
 	for (const key of Object.keys(ship as Record<string, unknown>).sort()) {
 		const value = (ship as Record<string, unknown>)[key];

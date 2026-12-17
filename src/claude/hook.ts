@@ -696,28 +696,14 @@ export function savePlanRecord(
 				!verifyOriginSealWithKey(anchorKey, prior, stem);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
-				// F-9: also drop workRepos and prior-origin clarifications (the
-				// fresh plan's own label is observed this flight and stays).
-				const {
-					ship: _dropped,
-					repoMismatch: _mismatch,
-					workRepos: _workRepos,
-					clarifications: _allClarifications,
-					...rest
-				} = merged;
-				// F-7: filter by prior QUESTION (not question+answer, which let a
-				// caller-merged prior clarification with an edited answer survive),
-				// taking the list from the prior itself as well as merged.
-				const priorQuestions = new Set(
-					(prior?.clarifications ?? []).map((c) => normalizeQuestion(c.question)),
-				);
-				const keptClarifications = (_allClarifications ?? []).filter(
-					(c) => !priorQuestions.has(normalizeQuestion(c.question)),
-				);
-				merged = {
-					...rest,
-					...(keptClarifications.length > 0 ? { clarifications: keptClarifications } : {}),
-				};
+				// F-5: merged is the FRESH record, not the prior - keep its own
+				// observed workRepos, plan label and clarifications. Only fields
+				// a fresh plan record never legitimately carries from the prior
+				// (ship provenance, a prior-computed repoMismatch) are dropped;
+				// prior workRepos/plan/decisions/result are absent from merged
+				// already because no carry ran above.
+				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = merged;
+				merged = rest;
 			}
 			// F-4: never overlay an unverified prior's late answers onto the
 			// record that is about to be seal-stamped; they drop with the

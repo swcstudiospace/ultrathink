@@ -80,8 +80,10 @@ async function main(): Promise<void> {
 			// F-7: clarifications are MAC-covered, so re-stamp over the new
 			// answers only when the prior seal verifies; otherwise write unsealed.
 			const stem = stemOfPath(recordPath);
-			// F-7: one captured key for verify, seal-check and stamp.
-			const anchorKey = anchorKeyForStateDir(stateDir);
+			// F-7/F-8: reuse the single key captured for prunePrior above, so a
+			// key appearing between the prune check and the stamp cannot turn a
+			// seal-absent+key-present tampered prior into a legacy stamp.
+			const anchorKey = anchorKey0;
 			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
 				// F-4/F-7: only a present-but-invalid seal is tampered; a
 				// seal-absent legacy record carries and is stamped with the
@@ -101,6 +103,7 @@ async function main(): Promise<void> {
 					ship: _ship,
 					workRepos: _workRepos,
 					plan: _plan,
+					result: _result,
 					decisions: _decisions,
 					repoMismatch: _mismatch,
 					...rest

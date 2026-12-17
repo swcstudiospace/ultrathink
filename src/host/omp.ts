@@ -1475,6 +1475,7 @@ export function recordEditAttribution(
 						repoMismatch: _mismatch,
 						clarifications: _clarifications,
 						plan: _plan,
+						result: _result,
 						decisions: _decisions,
 						...kept
 					} = record;
@@ -1485,11 +1486,12 @@ export function recordEditAttribution(
 					return unsealed as unknown as typeof record;
 				}
 				if (!verified) {
-					// F-4: seal-absent legacy record: self-heal by stamping it.
-					const seal = sealForRecordWithKey(anchorKey, record, stem);
-					return seal !== undefined && seal !== record.originSeal
-						? { ...record, originSeal: seal }
-						: undefined;
+					// F-8: uniform rule - never legacy-stamp a carried unverified
+					// record (seal-absent + key present at capture is sealable
+					// above and pruned; with no key no stamp can land anyway).
+					// Self-heal writes nothing rather than sealing carried
+					// workRepos/plan/result/ship verbatim.
+					return undefined;
 				}
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal
@@ -1532,6 +1534,7 @@ export function recordEditAttribution(
 					repoMismatch: _mismatch,
 					clarifications: _clarifications,
 					plan: _plan,
+					result: _result,
 					decisions: _decisions,
 					originSeal: _staleSeal,
 					...rest

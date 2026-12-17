@@ -3348,9 +3348,11 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
 						status?.state !== "MERGED" ||
-						(liveGhMergedMs === undefined ||
-							!Number.isFinite(liveGhMergedMs) ||
-							ship.mergedAt !== liveGhMergedMs))
+						// F-7: gh omission of mergedAt excuses a present recorded
+						// value, exactly as verifyHistory does; only a present
+						// gh value that contradicts fails.
+						(liveGhMergedMs !== undefined &&
+							(!Number.isFinite(liveGhMergedMs) || ship.mergedAt !== liveGhMergedMs)))
 				)
 					liveOk = false;
 				if (liveOk)
@@ -3364,8 +3366,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						if (
 							tok !== undefined &&
 							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
-							liveGhSha === undefined ||
-							!headsCompatible(tok, liveGhSha))
+							// F-7: gh omission of the merge SHA excuses a present
+							// token (history parity); a present gh SHA must match.
+							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
 						) {
 							liveOk = false;
 							break;

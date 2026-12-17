@@ -56,7 +56,16 @@ function stampRecord(
 	// resealed (migration) over the caller's fresh/cleaned patch - writers
 	// that carry prior content prune it before stamping (F-5), and the
 	// GitHub-verified bind/mark paths pass only cleaned provenance.
-	if (priorVerified === false && record.originSeal !== undefined) {
+	// F-8: uniform strip-detection - seal-absent with a key present at stamp
+	// time is tampered, exactly as a present-but-invalid seal is: never
+	// legacy-stamp carried provenance (workRepos/plan/result/ship) under a
+	// fresh seal. Write honestly unsealed instead.
+	if (
+		priorVerified === false &&
+		anchorKey !== null &&
+		anchorKey !== undefined &&
+		(record.originSeal !== undefined || anchorKey !== null)
+	) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -781,6 +790,16 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	// carry them across a GitHub-verified reseal.
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
 	stripProvenance(kept);
+	// F-6: a genuinely merged-phase prior keeps its merge provenance on the
+	// live slot too (as cleanPriorEntry does for history), so a same-PR
+	// re-bind/head-change carry does not strip mergedAt/attempts and leave
+	// stepFind's live gate unsatisfiable from the writers' own output.
+	// Non-merged phases keep the full strip (stray mergedAt is not finished).
+	if (source.phase === "merged") {
+		if (typeof source.mergedAt === "number" && Number.isFinite(source.mergedAt))
+			kept.mergedAt = source.mergedAt;
+		if (Array.isArray(source.attempts)) kept.attempts = [...source.attempts];
+	}
 	return kept;
 }
 

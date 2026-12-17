@@ -3239,7 +3239,7 @@ describe("session↔PR binding commands", () => {
 	/** Mirrors production anchorKeyPath(): hashed key in dirname(dirname(sessions)). */
 	function anchorKeyPathForTest(): string {
 		const lexical = resolve(join(defaultStateDir(), "sessions"));
-		const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
+		const tag = createHash("sha256").update(lexical).digest("hex");
 		return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
 	}
 	function externalAnchorPathForTest(): string {
