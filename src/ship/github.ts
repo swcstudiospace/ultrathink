@@ -481,16 +481,20 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						.filter((n) => fields.includes(n!)),
 				);
 				if (named.size === 0) {
-					// Unnamed rejection: drop dispensable fields first (checks/mergeable, then merge proof), keeping author/base/fork fields as long as possible - dropping those first would let a later retry succeed yet fail downstream bind/mark-merged verification.
+					// Unnamed rejection: drop one field per retry, newest first
+					// (reverse of the fields-list order), so a gh rejecting only
+					// one newer field succeeds on the next retry without
+					// needlessly losing mergeCommit/mergedAt (whose loss makes
+					// stepMarkMerged stamp a local-now mergedAt, no merge SHA).
 					const dropPriority = [
-						"statusCheckRollup",
-						"mergeable",
-						"mergeCommit",
-						"mergedAt",
 						"headRepository",
 						"isCrossRepository",
-						"baseRefName",
+						"mergeCommit",
+						"mergedAt",
 						"author",
+						"statusCheckRollup",
+						"mergeable",
+						"baseRefName",
 					];
 					const drop = dropPriority.find((f) => fields.includes(f));
 					if (!drop) return undefined;

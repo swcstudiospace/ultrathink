@@ -2165,7 +2165,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed)";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2498,9 +2498,13 @@ function sessionsPin(): SessionsPin | undefined {
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
 			// F-7: reuse a well-formed existing key instead of rotating it, so
 			// seals stamped under it (incl. ship bindings) still verify after
-			// anchor recovery; an absent key is created fresh and a corrupt
-			// key fails closed via ensureAnchorKey(..., false).
-			!(ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false))
+			// anchor recovery; an absent key is created fresh. A corrupt/
+			// wrong-mode key fails closed under ensureAnchorKey(..., false),
+			// so on this operator-reset path only, rotate it
+			// (ensureAnchorKey(..., true)) instead of leaving ANCHOR_RECOVERY
+			// a dead end until the hashed key file is manually removed.
+			!(((ensureAnchorKey(lexical, false) ?? ensureAnchorKey(lexical, true)) !== undefined) &&
+				writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3093,14 +3097,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// when present - a forged mergedAt/merge attempt copying a genuine PR ref
 			// must not verify on ref fields (incl. public author) alone.
 			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
-				// F-4/F-8: history must carry bind-time author continuity and,
-				// for a merged entry, GitHub MERGED corroboration. An
-				// author-less (even short-head) entry verifies on public
-				// fields alone, so removing author must not downgrade a
-				// planted copy to an accepted legacy form; a phase-edited
-				// merged/blocked entry must not verify without it either.
-				if (!h.pr.author || !status?.author) return false;
-				if (status.author.toLowerCase() !== h.pr.author.toLowerCase()) return false;
+				// F-4: like the live slot, a genuine author-less legacy entry
+				// verifies on head/url + status.author === authenticated user
+				// (verifyEntry, plus the outer gate below), and a local-now
+				// mergedAt stamped when GitHub omitted mergedAt verifies too.
+				// The origin seal MAC-covers ship/history, so requiring the
+				// public author/mergedAt fields adds no protection against a
+				// planter who copies them.
 				if (!verifyEntry(h.pr)) return false;
 				const e = h.entry;
 				// F-4/F-7: phase is unauthenticated file content, so it never
@@ -3125,10 +3128,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// disagreeing with a MERGED report, or a passed merge attempt
 				// for another head / with a SHA disagreeing with GitHub's
 				// merge SHA, fails.
-				if (status?.state === "MERGED" && e.mergedAt !== undefined) {
-					const ghMs = status.mergedAt ? Date.parse(status.mergedAt) : NaN;
-					if (Number.isFinite(ghMs) && e.mergedAt !== ghMs) return false;
-				}
+				// F-4: no exact mergedAt equality - markShipMerged stamps
+				// local now when GitHub mergedAt was absent at mark time,
+				// and the seal MAC-covers history, so a copied public
+				// mergedAt gains a planter nothing.
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;

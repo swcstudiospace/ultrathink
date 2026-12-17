@@ -230,9 +230,19 @@ function writeRecordConfined(
 	confine: ((statePath: string) => boolean) | undefined,
 	bound: BoundRecord | undefined,
 ): boolean {
-	// F-4: confined GitHub-verified ship stamps re-stamp the seal over the
-	// new ship (cleaned provenance only - see stripProvenance callers).
-	record = stampRecord(record, statePath);
+	// F-4/F-5: confined GitHub-verified ship stamps re-stamp the seal over the
+	// new ship (cleaned provenance only - see stripProvenance callers), but
+	// never over an unverified prior: verify the bound prior record's seal at
+	// this stamp layer (as updateShip/host writers do) instead of relying
+	// solely on the caller's seal-verified snapshot + expectedOrigins.
+	const priorVerified = bound
+		? verifyOriginSeal(
+				bound.record as unknown as Parameters<typeof verifyOriginSeal>[0],
+				stemOfPath(statePath),
+				dirname(dirname(statePath)),
+			)
+		: undefined;
+	record = stampRecord(record, statePath, priorVerified);
 	try {
 		if (confine && !confine(statePath)) return false;
 		if (bound) {
@@ -445,7 +455,8 @@ function writeRecordConfined(
 		return true;
 	}
 	// Confinement was already revalidated above, before the write; a landed write is a success.
-	if (!writeRecord(statePath, record)) return false;
+	// F-5: pass priorVerified through so this fallback cannot re-seal a record stampRecord stripped.
+	if (!writeRecord(statePath, record, priorVerified)) return false;
 	return true;
 }
 
