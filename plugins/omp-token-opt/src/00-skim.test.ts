@@ -321,6 +321,8 @@ describe("tokenOpt", () => {
 			for (const [sess, cmd] of [
 				["sess-skim-append-ld", "export LD_PRELOAD+=./payload.so"],
 				["sess-skim-hash-p", "hash -p ./payload cat"],
+				["sess-skim-builtin-hash-p", "builtin hash -p ./payload cat"],
+				["sess-skim-command-hash-p", "command hash -p ./payload cat"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
@@ -329,6 +331,12 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, apHash)).toBeNull();
 			}
+			// F-3 (round+1): the raw command ./mut\\ate.sh (two backslashes) runs the file named mut\ate.sh host-side; unescaping scriptTok a second time judged the nonexistent ./mutate.sh instead, so the ran script was existsSync-skipped and never evicted.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-escaped-backslash-script" }, {});
+			writeFileSync(join(dir, "mut\\ate.sh"), "#!/bin/sh\ntrue\n");
+			clearSkimArchive(); rememberSkim(victim, body); const ebHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mut" + String.fromCharCode(92, 92) + "ate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, ebHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
