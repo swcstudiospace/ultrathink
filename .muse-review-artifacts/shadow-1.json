@@ -1,10 +1,10 @@
 {
-  "briefHash": "fbecea615a8ea6462c1ec3fd34bedc2c70b71568c82cfc6e9c668c5bbdf39c3f",
+  "briefHash": "0780e1fca516f38581b6f803e0212d95ea42b46f4fb88958df0dbf23ed7fe44d",
   "verdict": {
-    "briefHash": "fbecea615a8ea6462c1ec3fd34bedc2c70b71568c82cfc6e9c668c5bbdf39c3f",
+    "briefHash": "0780e1fca516f38581b6f803e0212d95ea42b46f4fb88958df0dbf23ed7fe44d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "e79cd9a41bbe488e8a5235e0f40dbdd67d0b07b1",
+    "headSha": "cc25764773ffd808b00e51abdb0c3eb50d08aaeb",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e79cd9a41bbe488e8a5235e0f40dbdd67d0b07b1",
+        "headSha": "cc25764773ffd808b00e51abdb0c3eb50d08aaeb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches pws",
-        "body": "PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches pwsh/powershell -File only on the exact spelling (attached /^-{1,2}file[=:]|^--file[=:]?/ regex and the INTERP_FLAG_ARGS pwsh set containing only -File/-file), while PowerShell parameter binding accepts unambiguous prefixes such as -f/-fi/-fil.\n\nChain: 1. Preconditions: victim /ws/src/victim.ts is skim-archived stat-less (expectedHash published, scriptTainted=false) or is archived after step 3; attacker plants payload.ps1 that builds the victim path at runtime and names no inspected token. 2. Attacker runs: pwsh -fi=./payload.ps1 dummy. 3. Plugin: pwsh is interpreter-allowlisted with segInterpBase=pwsh; the -fi=./payload.ps1 token fails the attached latch (requires exact -{1,2}file or --file), is not a separated flag argument (generic unkFlagArg requires segPrev without '='), and is skipped as a dash token, so payload.ps1 is never read or mention-scanned; dummy is existsSync-skipped with no taint latch. Mention scan canonicalizes the whole -fi=./payload.ps1 token literally, matching neither the victim key nor basename victim.ts, so nothing evicts. 4. Host pwsh prefix-binds -fi to -File and executes payload.ps1 before dummy; it overwrites the victim via a runtime-built path or a detached child. 5. scriptRanTaint/skimStatLessTainted are never set (every latch keys on the exact -File spelling), so an entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false, including across a session boundary via beginSession's taint restore. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, and skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json incumbentOnly separately lists 'PowerShell prefix-matches parameter names, so an unambiguous abbreviation of -File in attached form executes its script' distinct from the panel PHP finding, and core.ts has three exact-spelling sites (attached -File regex, INTERP_FLAG_ARGS pwsh set, flagArgHit /^-{1,2}file$/i) all requiring full 'file', while generic unkFlagArg fail-closed only covers separated unknown flags without '='\" is not driver-verifiable and does not lift the ceiling",
+        "title": "PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim mutated by the decoded payload is served stale under its hash pin. The attached ",
+        "body": "PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim mutated by the decoded payload is served stale under its hash pin. The attached latch and inlineHit both require the full encodedcommand spelling, INTERP_FLAG_ARGS for pwsh contains only the exact -EncodedCommand/-Command/-File spellings, and the separated unkFlagArg fail-closed only fires when a further non-flag token follows the flag argument.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (or archived after step 2); attacker plants no inspected script file, the payload is the base64 -EncodedCommand argument itself, decoding to a script that overwrites the victim via a runtime-built path and names no inspected token. 2. Attacker runs: pwsh -Enc=<base64>  (attached prefix, no trailing token). 3. Plugin: segInterpBase=pwsh, but the attached EncodedCommand latch requires ^-{1,2}encodedcommand[=:] and bareTok.includes('='), inlineHit requires ^-{1,2}(?:encoded)?command(?:[=:]|$), and unkFlagArg requires a separated unknown flag without '=' plus a following non-flag token — the -Enc=... token matches none, is skipped as a dash token, and no scriptRanTaint/skimStatLessTainted latch fires; the same holds separated as 'pwsh -Enc <base64>' with no trailing token. 4. Host pwsh prefix-binds -Enc to -EncodedCommand and executes the decoded payload, overwriting the victim. 5. A stat-less entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false (surviving beginSession taint restore). 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts has three exact-spelling sites (attached encodedcommand regex, inlineHit encoded-command regex, INTERP_FLAG_ARGS pwsh set) all requiring full 'EncodedCommand'/'Command', while the parallel -File latch was just generalized to every prefix spelling (^--f(?:i(?:l(?:e)?)?)?[=:] and flagArgHit ^-{1,2}f(?:i(?:l(?:e)?)?)?$) in this same diff, showing prefix binding is the accepted host semantics the EncodedCommand sites do not follow\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 635125 bytes, over 524288"
+        "detail": "ember review: diff is 636162 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797520796338,
-    "signature": "52433a7f935c36f524aab5e2f82a97af5714c9d0ab5e4181ea1ce3e03f6c09ad"
+    "synthesisAt": 1797521163185,
+    "signature": "3a6be00d2479fde141cbd4268952ee3f8a921b4ff7e7704c4c5b96fd5283458b"
   },
   "panelScore": {
     "score": 4,
@@ -209,9 +209,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 6,
-    "openMinors": 0,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,15 +242,16 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived"
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|bench/normalize-ab-results.json is tracked as an empty file at the exact path the new bench/.gitignore lists as generate",
-      "plugins/omp-token-opt/src/core.ts|security|Bash long-option prefix matching is not handled for --rcfile/--init-file: the attached latch requires exact --rcfile=/--",
-      "plugins/omp-token-opt/src/core.ts|security|Fish startup options are missing from every inline-code latch: INTERP_FLAG_ARGS for fish contains only -c, the inlineHit",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell parameter-name prefix matching is not handled for pwsh/powershell -File (or -EncodedCommand): the attached-fo",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matches parameter names, but the attached -File latch requires the exact file spelling, so pwsh -Fi=./",
-      "plugins/omp-token-opt/src/core.ts|security|The argument-position substitution latch only checks whether the segment prefix before the current token ends with a bac"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty file at the path bench/.gitignore lists as generated output; the new test in 00-skim.test.ts asserts exist",
+      "plugins/omp-token-opt/src/core.ts|security|Bash abbreviated attached --rcfile/--init-file executes an attacker startup file while the attached latch requires the e",
+      "plugins/omp-token-opt/src/core.ts|security|Fish -C/--init-command startup execution is absent from every inline-code and interpreter flag-argument latch, and the g",
+      "plugins/omp-token-opt/src/core.ts|security|Fish startup code via -C/--init-command is missing from every latch: INTERP_FLAG_ARGS for fish contains only -c, inlineH",
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell abbreviated -EncodedCommand/-Command forms execute attacker code inside a dash token or as a terminal flag ar",
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix abbreviations for -EncodedCommand (and -Command) in attached form evade the latches: the attached and ",
+      "plugins/omp-token-opt/src/core.ts|security|Process substitution in argument position evades the substitution latch, which only tests for backtick or $( in the segm"
     ]
   },
   "perLens": [
@@ -291,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-e79cd9a41bbe",
+    "runId": "ci-swcstudiospace/ultrathink-530-cc25764773ff",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

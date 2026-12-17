@@ -388,6 +388,14 @@ describe("tokenOpt", () => {
 			["sess-taint-subst-arg-dollar", "echo $(./mutate.sh)"], // F-5: $(...) argument-position form likewise // F-4: combined cluster ending in a takes the separated arg-file like -a, so the latch must key on the cluster spell­ing, not only segPrev === "-a"
 			["sess-taint-pwsh-fi-attached", "pwsh -Fi=./payload.ps1 dummy"], // F-1: PowerShell prefix-matches -File, so -Fi= carries the script in the dash token like exact -File=
 			["sess-taint-pwsh-fi-sep", "pwsh -Fi ./payload.ps1"], // F-1: separated prefix form likewise
+			["sess-taint-pwsh-enc-attached", "pwsh -Enc=dummy dummy"], // F-2: PowerShell prefix abbreviation of -EncodedCommand (attached '=') latches like exact form
+			["sess-taint-pwsh-enco-colon", "pwsh -Enco:dummy dummy"], // F-2: attached ':' prefix abbreviation likewise
+			["sess-taint-pwsh-com-attached", "pwsh -Com=dummy dummy"], // F-2: prefix abbreviation of -Command (attached) likewise
+			["sess-taint-pwsh-enc-sep", "pwsh -Enc dummy"], // F-2: separated prefix abbreviation likewise
+			["sess-taint-fish-init-attached", "fish --init-command=dummy dummy"], // F-4: fish startup code via --init-command= executes host-side, so it latches like -c
+			["sess-taint-fish-C-sep", "fish -C dummy"], // F-4: -C with no trailing main token likewise
+			["sess-taint-procsubst-in", "cat <(./mutate.sh)"], // F-3: process substitution in argument position executes host-side, so it latches like $(...)
+			["sess-taint-procsubst-out", "tee >(./mutate.sh)"], // F-3: output process substitution likewise
 			["sess-taint-subst-arg-dq", 'echo "$(./mutate.sh)"'], // F-2: double-quoted substitution in argument position executes host-side, so it latches taint like the unquoted form
 			] as const) {
 				writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n"); writeFileSync(join(dir, "commands.txt"), "./mutate.sh\n");
