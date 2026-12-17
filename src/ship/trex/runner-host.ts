@@ -522,6 +522,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// creation-time call above may); an unpinned candidate
 					// fails closed instead of being adopted as trusted.
 					if (prior === undefined && !allowFirstPin) { pinnedOk = false; break; }
+					// F-57: a first-pin of the git oracle additionally
+					// requires same-uid (owner-inclusive) non-writability
+					// of target and containing dirs in BOTH modes: the
+					// non-owner checks above would adopt a same-uid
+					// forged git (owner-writable dir/file) as the
+					// process-global oracle. System git (non-same-uid
+					// owner) still first-pins; already-pinned candidates
+					// are governed by stamp equality above.
+					if (prior === undefined && (sameUidWritableFile(real) || sameUidWritableDir(dirname(real)) || sameUidWritableDir(dir))) { pinnedOk = false; break; }
 				}
 				if (!pinnedOk) continue;
 				for (const fp of stamps) commandPins.set(resolve(fp.path), fp.stamp);
@@ -1089,6 +1098,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (/\beval\s*\(/.test(text) || /\bFunction\s*\(/.test(text) || /\bglobalThis\s*\.\s*(?:eval|Function)\s*\(/.test(text)) return true;
 			if (/\brunIn(?:This|New)?Context\s*\(/.test(text) || /\bcompileFunction\s*\(/.test(text) || /\bSourceTextModule\s*\(/.test(text) || /\bdlopen\s*\(/.test(text)) return true;
 			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\b(?:eval|Function|runIn|compileFunction)\b/.test(text)) return true;
+			// F-58: loader aliases through member assignments and
+			// Module._load / mainModule destructuring execute helpers
+			// no literal scan records; computed-name read+eval loads
+			// (importScripts) likewise. Benign obj.require() calls are
+			// not assignments and stay allowed (F-38).
+			if (/\bmodule\s*\.\s*require\b/.test(text) || /\bModule\s*\.\s*_load\b/.test(text)) return true;
+			if (/=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)+\s*(?:[.\n]|$)/.test(text) && /=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\.\s*(?:require|_load)\b/.test(text)) return true;
+			if (/\{\s*[^}]*\}\s*=\s*[^;\n]*\bmainModule\b/.test(text) || /\{\s*[^}]*\b_load\b[^}]*\}\s*=/.test(text)) return true;
+			if (/\bimportScripts\s*\(/.test(text)) return true;
+			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\bSourceTextModule\b/.test(text)) return true;
 			if (/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(text)) return true;
 			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) return true; }
 			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
@@ -1206,7 +1225,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return out.replace(/,(\s*[}\]])/g, "$1");
 		};
 		const readJsonLoose = (p: string): unknown => {
-			try { if (!statSync(p).isFile() || statSync(p).size > 10 * 1024 * 1024) return null; return JSON.parse(stripJsonComments(readFileSync(p, "utf8"))); }
+			// F-61: fd-bounded read (size from fstat on the open fd), never
+			// stat-then-readFileSync — a same-uid survivor growing the
+			// file between check and read cannot OOM the host.
+			try { const b = readBoundedBuffer(p, 10 * 1024 * 1024); if (b === null) return null; return JSON.parse(stripJsonComments(b.toString("utf8"))); }
 			catch { return null; }
 		};
 		const collectStrings = (v: unknown, acc: string[]): void => {
@@ -1276,9 +1298,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					for (const name of ["bunfig.toml", ".bunfig.toml"]) {
 						const p = join(d, name);
 						try {
-							if (!statSync(p).isFile() || statSync(p).size > 10 * 1024 * 1024) continue;
+							// F-61: fd-bounded read, no stat-then-read race.
+							const bb = readBoundedBuffer(p, 10 * 1024 * 1024); if (bb === null) continue;
 							addFile(p);
-							const txt = readFileSync(p, "utf8");
+							const txt = bb.toString("utf8");
 							for (const m of txt.matchAll(/preload\s*=\s*\[([^\]]*)\]/gs))
 								for (const q of (m[1] as string).matchAll(/['"]([^'"]+)['"]/g)) addFile(resolve(d, q[1] as string));
 						} catch { /* absent */ }
@@ -1310,8 +1333,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// unscanned >10MiB file must never be skipped.
 					if (!statSync(scriptReal).isFile()) continue;
 					// F-40: oversized queued files are already fingerprinted via `files`; skip scanning instead of refusing.
-					if (statSync(scriptReal).size > 10 * 1024 * 1024) continue;
-					text = readFileSync(scriptReal, "utf8");
+					// F-61: fd-bounded read — no stat-then-readFileSync race.
+					const sb = readBoundedBuffer(scriptReal, 10 * 1024 * 1024); if (sb === null) continue;
+					text = sb.toString("utf8");
 				} catch { continue; }
 				// Binary payloads (non-interpreter executables queued
 				// for scanning) are not scripts: never scan them.
@@ -2775,12 +2799,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	}
 	/** Reads a small text file (symlink target / attrs line source), refusing oversized files instead of buffering them whole. */
 	function readLimitedText(path: string, maxBytes = 4096): string | null {
-		try {
-			if (statSync(path).size > maxBytes) return null;
-			return readFileSync(path, "utf8");
-		} catch {
-			return null;
-		}
+		// F-61: fd-bounded read, no stat-then-readFileSync race.
+		const b = readBoundedBuffer(path, maxBytes);
+		return b === null ? null : b.toString("utf8");
 	}
 	/**
 	 * True when a pinned symlink at `relPath` with `target` resolves
@@ -3229,7 +3250,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const user = value.slice(1).split("/")[0] as string;
 					const rest = value.slice(1 + user.length);
 					let home = "";
-					try { for (const ln of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = ln.split(":"); if (f[0] === user) { home = f[5] ?? ""; break; } } } catch { /* unresolved */ }
+					// F-61: fd-bounded read, never unbounded readFileSync.
+					try { for (const ln of (readBoundedBuffer("/etc/passwd", 1024 * 1024)?.toString("utf8") ?? "").split("\n")) { const f = ln.split(":"); if (f[0] === user) { home = f[5] ?? ""; break; } } } catch { /* unresolved */ }
 					if (home.length === 0) continue;
 					target = rest.startsWith("/") ? join(home, rest.slice(1)) : home;
 				}
@@ -4952,7 +4974,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// oversized, non-file) is recorded unscanned and fails the
 			// end check below — never silently skipped/miscounted.
 			if (st.isSymbolicLink()) {
-				try { stripTarget = realpathSync(file); const tst = statSync(stripTarget); if (!tst.isFile() || tst.size > 64 * 1024 * 1024) { unscanned.push(file); continue; } } catch { unscanned.push(file); symlinkUnscanned.push(file); continue; }
+				// F-59: never strip through a symlinked include's real
+				// target and count it cleaned — record it unscanned so
+				// the final check fails closed unconditionally on
+				// symlinkUnscanned, even when reExcess is empty.
+				unscanned.push(file); symlinkUnscanned.push(file); continue;
 			}
 			else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
 			let text: string;
@@ -5003,7 +5029,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const attrPath = join(common, "info", "attributes");
 			const attrBase = record.infoAttrsBaseline ?? null;
 			let attrCur: string | null = null;
-			try { const ast = statSync(attrPath); if (ast.isFile() && ast.size <= 10 * 1024 * 1024) attrCur = readFileSync(attrPath).toString("base64"); } catch { attrCur = null; }
+			try { const ab = readBoundedBuffer(attrPath, 10 * 1024 * 1024); if (ab !== null) attrCur = ab.toString("base64"); } catch { attrCur = null; }
 			if (attrBase === INFO_ATTRS_UNBASELINABLE) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); try { lstatSync(attrPath); unscanned.push(attrPath); } catch { /* gone */ } } catch { /* absent */ } } else if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
 			else if (attrCur !== attrBase) { mkdirSync(dirname(attrPath), { recursive: true }); const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`); writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" }); renameSync(atmp, attrPath); }
 		} catch { unscanned.push(join(common, "info", "attributes")); }
@@ -5401,7 +5427,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					"runner worktree materialisation failed: git configuration is unreadable; refusing acquisition",
 				);
 			}
-			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return INFO_ATTRS_UNBASELINABLE; const p0 = join(c0, "info", "attributes"); const s0 = statSync(p0); if (!s0.isFile() || s0.size > 10 * 1024 * 1024) return INFO_ATTRS_UNBASELINABLE; return readFileSync(p0).toString("base64"); } catch (e) { const code0 = (e as NodeJS.ErrnoException | undefined)?.code; return code0 === "ENOENT" || code0 === "ENOTDIR" ? null : INFO_ATTRS_UNBASELINABLE; } })();
+			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return INFO_ATTRS_UNBASELINABLE; const p0 = join(c0, "info", "attributes"); const b0 = readBoundedBuffer(p0, 10 * 1024 * 1024); return b0 === null ? INFO_ATTRS_UNBASELINABLE : b0.toString("base64"); } catch (e) { const code0 = (e as NodeJS.ErrnoException | undefined)?.code; return code0 === "ENOENT" || code0 === "ENOTDIR" ? null : INFO_ATTRS_UNBASELINABLE; } })();
 			const handle: LiveHandle = {
 				slot: free,
 				token,
@@ -5528,7 +5554,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					for (const fp of commandFingerprints) {
 						const leafKey = resolve(fp.path);
 						const realKey = realpathOrResolve(fp.path);
-						const pin = commandPins.get(leafKey);
+						// F-57: a pin recorded under either leaf or realpath
+						// spelling governs both — an alias spelling must
+						// never re-enter as unpinned first-use.
+						const pin = commandPins.get(leafKey) ?? commandPins.get(realKey);
 						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
 						// F-1: writability recheck on every run for the interpreter,
 						// even when pinned at creation: a now group/world-writable
@@ -5551,7 +5580,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						const pinInWorkdir = realKey.startsWith(`${wdReal}/`) || leafKey.startsWith(`${wdReal}/`) || realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
 						if (pin !== undefined && realKey === execRealPath && (anchoredWritableFile(execRealPath) || anchoredWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
 						// F-42: pin-present recheck for external files uses the mode's writability test — same-uid (owner-inclusive) only in anchored mode; unanchored, a normal 0644 owner-writable script pinned on run 1 must pass run 2 (stamp governs, group/world writability still refuses).
-						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (expectedHeadSha !== undefined ? (anchoredWritableFile(fp.path) || anchoredWritableDir(dirname(realKey))) : (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey))))) { commandFingerprints = null; break; }
+						// F-60: pin-present recheck is stamp-governed in BOTH
+						// modes (group/world writability still refuses): the
+						// former anchored owner-inclusive recheck bricked a
+						// legitimately pinned 0644 driver that anchored
+						// first-use had accepted read-only, while adding no
+						// protection beyond the stamp equality above.
+						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5567,10 +5602,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							// directory argument is an addition, not a new
 							// trusted script — refuse it.
 							{
-								let anc = dirname(leafKey);
+								// F-57: walk ancestors of BOTH leaf and realpath
+								// spellings — a symlink alias inside a pinned
+								// dir must not bypass the pinned-dir check.
 								let insidePinnedDir = false;
-								for (;;) { if (pinnedDirs.has(anc)) { insidePinnedDir = true; break; } const par = dirname(anc); if (par === anc) break; anc = par; }
-								if (insidePinnedDir && !pinnedDirs.has(leafKey)) { commandFingerprints = null; break; }
+								for (const startKey of [leafKey, realKey]) {
+									let anc = dirname(startKey);
+									for (;;) { if (pinnedDirs.has(anc)) { insidePinnedDir = true; break; } const par = dirname(anc); if (par === anc) break; anc = par; }
+								}
+								if (insidePinnedDir && !pinnedDirs.has(leafKey) && !pinnedDirs.has(realKey)) { commandFingerprints = null; break; }
 							}
 							const trusted =
 								inWorkdir ||
@@ -5582,6 +5622,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 									: expectedHeadSha !== undefined ? (!anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey))) : (!writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey))));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
+							if (realKey !== leafKey) pendingCommandPins.set(realKey, fp.stamp);
 						}
 					}
 				}

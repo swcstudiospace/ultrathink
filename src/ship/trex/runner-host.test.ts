@@ -2096,6 +2096,31 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			await sandbox.whenIdle();
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
+	test("F-57/F-58/F-60: module.require alias refuses; anchored recheck accepts stamp-pinned 0644 driver", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-r7-"));
+		try {
+			writeFileSync(join(ext, "helper.js"), "exports.x = 42;\n");
+			writeFileSync(join(ext, "alias.ts"), "const r = module.require; console.log(r('./helper.js').x);\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(sandbox.run(handle, [BUN, join(ext, "alias.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			try { sandbox.yield(handle); } catch { /* burned handle */ }
+			await sandbox.whenIdle().catch(() => undefined);
+			const script = join(ext, "driver.ts");
+			writeFileSync(script, "console.log('v1');\n");
+			chmodSync(script, 0o644);
+			const h1 = sandbox.acquire(source, { now: 2 });
+			expect((await sandbox.run(h1, [BUN, script], { timeoutMs: 10_000, now: 3 })).exitCode).toBe(0);
+			sandbox.yield(h1);
+			await sandbox.whenIdle();
+			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
+			const anchored = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "r7", expectedHeadSha: headSha });
+			const h2 = anchored.acquire(source, { now: 4 });
+			expect((await anchored.run(h2, [BUN, script], { timeoutMs: 10_000, now: 5 })).exitCode).toBe(0);
+			anchored.yield(h2);
+			await anchored.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
 	test("F-40: unresolvable import does not refuse the run", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-missing-"));
 		try {
