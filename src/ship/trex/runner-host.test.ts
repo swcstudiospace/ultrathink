@@ -2,7 +2,15 @@
 // Copyright (C) 2026 SWC Studio
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
@@ -200,15 +208,18 @@ describe("lease expiry and cleanup", () => {
 		const handle = sandbox.acquire(source, { now: 0 });
 		const extended = sandbox.heartbeat(handle, { now: 900 });
 		expect(extended.expiresAt).toBeGreaterThan(handle.expiresAt);
-		expect(() => sandbox.heartbeat(extended, { now: 1_900 })).toThrow("expired");
-		expect(sandbox.liveHandles(1_900)).toBe(0);
+		expect(() => sandbox.heartbeat(extended, { now: 1_901 })).toThrow("expired");
+		expect(sandbox.liveHandles(1_901)).toBe(0);
 		await sandbox.whenIdle();
 		expect(existsSync(handle.workdir)).toBe(false);
-		const again = sandbox.acquire(source, { now: 2_000 });
-		await expect(sandbox.run(again, ["true"], { timeoutMs: 1_000, now: 3_001 })).rejects.toThrow(
+		// Isolated expiry-on-run: fresh host, no heartbeat/liveHandles
+		// sweep between acquire and the run past expiry.
+		const fresh = host({ slots: 1, leaseMs: 1_000 });
+		const again = fresh.acquire(source, { now: 2_000 });
+		await expect(fresh.run(again, ["true"], { timeoutMs: 1_000, now: 3_001 })).rejects.toThrow(
 			"expired",
 		);
-		await sandbox.whenIdle();
+		await fresh.whenIdle();
 	});
 
 	test("heartbeat preserves issuedAt and the stored lease duration", async () => {
@@ -310,7 +321,7 @@ describe("deferred removal races and failures", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("a failed removal is retained and re-reported by whenIdle", async () => {
+	test("a failed removal is reported once by whenIdle, then cleared", async () => {
 		const other = mkdtempSync(join(tmpdir(), "trex-runner-other-"));
 		git(other, ["init", "--quiet"]);
 		git(other, ["config", "user.email", "trex-runner@test.invalid"]);
@@ -327,8 +338,70 @@ describe("deferred removal races and failures", () => {
 		rmSync(other, { recursive: true, force: true });
 		sandbox.yield(handle);
 		await expect(sandbox.whenIdle()).rejects.toThrow("transport");
-		await expect(sandbox.whenIdle()).rejects.toThrow("transport");
+		await sandbox.whenIdle();
 		expect(existsSync(handle.workdir)).toBe(false);
+	});
+});
+
+describe("isolation regressions", () => {
+	test("tokens are unguessable random values, not a counter", async () => {
+		const sandbox = host({ slots: 2, leaseMs: 60_000 });
+		const first = sandbox.acquire(source, { now: 0 });
+		const second = sandbox.acquire(source, { now: 0 });
+		expect(first.token).not.toBe(second.token);
+		expect(first.token).not.toMatch(/^runner-\d+$/);
+		expect(first.workdir).not.toBe(second.workdir);
+		expect(() => sandbox.heartbeat({ ...first, token: "runner-1" }, { now: 1 })).toThrow(
+			"unknown-handle",
+		);
+		sandbox.yield(first);
+		sandbox.yield(second);
+		await sandbox.whenIdle();
+	});
+
+	test("output truncation is by UTF-8 bytes, not UTF-16 code units", async () => {
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "bytes",
+			spawn: async () => ({
+				code: 0,
+				signal: null,
+				stdout: "é".repeat(20),
+				stderr: "€".repeat(20),
+				stdoutTruncated: false,
+				stderrTruncated: false,
+				timedOut: false,
+				aborted: false,
+			}),
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1, maxBytes: 5 });
+		expect(Buffer.byteLength(result.stdout, "utf8")).toBe(4);
+		expect(result.stdout).toBe("éé");
+		expect(Buffer.byteLength(result.stderr, "utf8")).toBe(3);
+		expect(result.stderr).toBe("€");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("a hook planted in the source common dir does not run on host git", async () => {
+		const marker = join(tempRoot, "hook-ran.txt");
+		rmSync(marker, { force: true });
+		const hook = join(source, ".git", "hooks", "post-checkout");
+		writeFileSync(hook, `#!/bin/sh\ntouch ${marker}\n`);
+		chmodSync(hook, 0o755);
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(existsSync(marker)).toBe(false);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			rmSync(hook, { force: true });
+			rmSync(marker, { force: true });
+		}
 	});
 });
 

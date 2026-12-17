@@ -28,16 +28,29 @@
  * - `run` spawns the argv directly (no shell) in the handle workdir
  *   through the `src/resilience/child.ts` runner: the child leads its
  *   own process group, and the timeout race terminates the whole group
- *   (SIGTERM, then SIGKILL after a grace), so no grandchild survives a
- *   timed-out step. Output capture is bounded at the caller's
- *   `maxBytes`, exactly as `runRepro` expects; a non-zero exit is a
- *   result, not a throw (contract parity with the Realm adapter).
+ *   (SIGTERM, then SIGKILL after a grace), so no same-group grandchild
+ *   survives a timed-out step. A descendant that detaches into its own
+ *   session/process group (`detached: true`/`setsid`) escapes that
+ *   kill: the adapter cannot see or reap it (`pendingRuns`/`whenIdle`
+ *   track only direct children), so no "no survivor" guarantee is made
+ *   for detached descendants. They are confined by the single-use-job
+ *   VM model and by each acquisition's unique workdir path (a survivor
+ *   writing to a released handle's old path cannot contaminate the
+ *   next handle's checkout). Output capture is bounded at the caller's
+ *   `maxBytes` (UTF-8 bytes), exactly as `runRepro` expects; a non-zero
+ *   exit is a result, not a throw (contract parity with the Realm
+ *   adapter).
  * - `heartbeat` extends only the local lease (there is no daemon lease
  *   to extend). `yield`/`kill` release the handle; `kill` also aborts
  *   any in-flight run for the handle, terminating its process group.
  *   Releasing removes the worktree (`git worktree remove --force`,
- *   falling back to a directory removal plus `git worktree prune`) and
- *   leaves the source checkout untouched.
+ *   falling back to a directory removal plus
+ *   `git worktree prune --expire now`) and leaves the source checkout
+ *   untouched. Every host-side git command runs through a sanitised
+ *   helper (hooks pointed at an empty directory, fsmonitor/pager
+ *   neutralised, `GIT_*` location/config variables stripped), so code
+ *   run in a handle cannot make the next host-side git operation
+ *   execute hooks or config it planted in the shared common dir.
  * - Slots default to **1 per job**: parallelism across PRs is provided
  *   by Actions itself; the ladder's concurrency caps keep their meaning
  *   within the job.
@@ -52,7 +65,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
@@ -102,8 +115,9 @@ export interface RunnerSandboxHost extends SandboxHost {
 	 * Resolves once every tracked worktree removal has settled,
 	 * including removals scheduled while awaiting. Rejects with a
 	 * `transport` {@link SandboxError} aggregating every recorded
-	 * removal failure; failures are retained, so a later `whenIdle`
-	 * re-reports them rather than losing them after the first throw.
+	 * removal failure. Recorded failures are reported once and then
+	 * cleared, so a later `whenIdle` can succeed again instead of
+	 * re-throwing the same failure forever.
 	 */
 	whenIdle(): Promise<void>;
 }
@@ -133,6 +147,15 @@ function checkedLease(leaseMs: number | undefined, fallback: number): number {
 function sanitiseRunId(raw: string): string {
 	const cleaned = raw.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+/, "");
 	return cleaned.length > 0 ? cleaned : "local";
+}
+
+/** Truncates to at most `maxBytes` UTF-8 bytes, never splitting a character. */
+function truncateByBytes(text: string, maxBytes: number): string {
+	const buf = Buffer.from(text, "utf8");
+	if (buf.length <= maxBytes) return text;
+	let end = maxBytes;
+	while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
+	return buf.subarray(0, end).toString("utf8");
 }
 
 interface LiveHandle extends SandboxHandle {
@@ -179,12 +202,57 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				: `local-${randomUUID()}`),
 	);
 	const live = new Map<number, LiveHandle>();
-	let tokenCounter = 0;
 	const pendingRemovals = new Map<Promise<void>, LiveHandle>();
+	/** Slots whose deferred removal has not fully settled; never reusable. */
+	const pendingSlots = new Set<number>();
 	const removalFailures: unknown[] = [];
+	/** Empty dir host git is pointed at for hooks, so planted hooks never run. */
+	const hooksDir = join(tempRoot, `trex-${runId}-hooks`);
 
-	function handleDir(slot: number): string {
-		return join(tempRoot, `trex-${runId}`, String(slot));
+	/**
+	 * Host-side git only: sanitised env (no inherited GIT_* location or
+	 * config) and `-c` overrides that beat any config/hook the
+	 * PR-controlled worktree planted in the shared common dir.
+	 */
+	function hostGit(args: string[], cwd: string) {
+		mkdirSync(hooksDir, { recursive: true });
+		const gitEnv: Record<string, string> = {};
+		for (const [key, value] of Object.entries(process.env)) {
+			if (value === undefined) continue;
+			if (
+				key === "GIT_DIR" ||
+				key === "GIT_WORK_TREE" ||
+				key === "GIT_COMMON_DIR" ||
+				key === "GIT_INDEX_FILE" ||
+				key === "GIT_OBJECT_DIRECTORY" ||
+				key === "GIT_ALTERNATE_OBJECT_DIRECTORIES" ||
+				key === "GIT_CONFIG" ||
+				key === "GIT_CONFIG_PARAMETERS" ||
+				key === "GIT_CONFIG_COUNT" ||
+				key.startsWith("GIT_CONFIG_KEY_") ||
+				key.startsWith("GIT_CONFIG_VALUE_")
+			) {
+				continue;
+			}
+			gitEnv[key] = value;
+		}
+		gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+		gitEnv.GIT_TERMINAL_PROMPT = "0";
+		return spawnSync(
+			"git",
+			[
+				"-c",
+				`core.hooksPath=${hooksDir}`,
+				"-c",
+				"core.fsmonitor=false",
+				"-c",
+				"core.pager=cat",
+				"-C",
+				cwd,
+				...args,
+			],
+			{ encoding: "utf8", env: gitEnv },
+		);
 	}
 
 	/** Removes one handle's worktree; the source checkout is never touched. */
@@ -195,9 +263,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (current && current !== record && current.workdir === dir) return;
 		if (!existsSync(dir)) return;
 		const failures: string[] = [];
-		const removed = spawnSync("git", ["-C", record.source, "worktree", "remove", "--force", dir], {
-			encoding: "utf8",
-		});
+		const removed = hostGit(["worktree", "remove", "--force", dir], record.source);
 		if (removed.error) {
 			failures.push(removed.error.message);
 		} else if (removed.status !== 0) {
@@ -208,9 +274,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		if (existsSync(dir)) {
 			rmSync(dir, { recursive: true, force: true });
-			const prune = spawnSync("git", ["-C", record.source, "worktree", "prune"], {
-				encoding: "utf8",
-			});
+			const prune = hostGit(["worktree", "prune", "--expire", "now"], record.source);
 			if (prune.error) {
 				failures.push(prune.error.message);
 			} else if (prune.status !== 0) {
@@ -233,11 +297,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	/**
 	 * Removes the handle's worktree now when nothing is running in it,
 	 * else defers removal until the in-flight runs settle and tracks it
-	 * for `whenIdle`. The slot stays reserved while a deferred removal
-	 * is pending (see `acquire`), and `removeWorktree` re-checks record
-	 * identity, so a stale cleanup never deletes a re-acquired dir.
-	 * Failures are recorded in `removalFailures` (retained, aggregated
-	 * by `whenIdle`) instead of being thrown from a sync release path.
+	 * for `whenIdle`. The slot stays in `pendingSlots` until the
+	 * tracked removal (including failure recording) settles, and each
+	 * acquisition uses a unique workdir path, so a stale cleanup can
+	 * never delete a re-acquired dir. Failures are recorded in
+	 * `removalFailures` (reported once by `whenIdle`, then cleared)
+	 * instead of being thrown from a sync release path.
 	 */
 	function scheduleRemoval(record: LiveHandle): void {
 		if (record.inFlight.size === 0) {
@@ -248,18 +313,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			return;
 		}
+		pendingSlots.add(record.slot);
 		const pending: Promise<void> = (async () => {
 			await Promise.allSettled([...record.pendingRuns]);
 			removeWorktree(record);
 		})();
-		pendingRemovals.set(pending, record);
+		// The tracked promise includes failure recording and slot
+		// release, so `whenIdle` awaiting it cannot miss a failure or
+		// free the slot before removal fully completes.
+		const holder: { tracked?: Promise<void> } = {};
 		const settle = (): void => {
-			pendingRemovals.delete(pending);
+			if (holder.tracked) pendingRemovals.delete(holder.tracked);
+			pendingSlots.delete(record.slot);
 		};
-		pending.then(settle, (error: unknown) => {
-			removalFailures.push(error);
-			settle();
-		});
+		const tracked: Promise<void> = pending.then(
+			() => settle(),
+			(error: unknown) => {
+				removalFailures.push(error);
+				settle();
+			},
+		);
+		holder.tracked = tracked;
+		pendingRemovals.set(tracked, record);
 	}
 
 	function releaseRecord(record: LiveHandle, abortRuns: boolean): void {
@@ -308,10 +383,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const now = resolveCheckedNow(acquireOptions.now, "acquire");
 			sweep(now);
 			// A slot with a deferred removal still pending is not free:
-			// its cleanup owns the dir and must not race a new handle.
-			const pendingDirs = new Set([...pendingRemovals.values()].map((record) => record.workdir));
+			// its cleanup owns the slot until removal fully settles.
 			const free = Array.from({ length: limits.slots }, (_, slot) => slot).find(
-				(slot) => !live.has(slot) && !pendingDirs.has(handleDir(slot)),
+				(slot) => !live.has(slot) && !pendingSlots.has(slot),
 			);
 			if (free === undefined) {
 				const expiries = [...live.values()].map((record) => record.expiresAt);
@@ -324,44 +398,36 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const leaseMs = checkedLease(acquireOptions.leaseMs, limits.leaseMs);
 			// Resolve the worktree root first: rejects bare/non-repos and
 			// makes a subdirectory argument mean the repo root at HEAD.
-			const top = spawnSync("git", ["-C", workdir, "rev-parse", "--show-toplevel"], {
-				encoding: "utf8",
-			});
+			const topHost = hostGit(["rev-parse", "--show-toplevel"], workdir);
+			const top = topHost;
 			const sourceRoot = typeof top.stdout === "string" ? top.stdout.trim() : "";
 			if (top.error || top.status !== 0 || sourceRoot.length === 0) {
 				const detail =
 					top.error?.message ?? (String(top.stderr ?? "").trim() || "not a git worktree");
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			const dir = handleDir(free);
-			// A previous crashed host may have left this slot's dir behind;
-			// it is this host's own temp area, so clearing it is safe.
+			// Cryptographically random token, and a unique per-acquisition
+			// dir: stale cleanup or a detached survivor writing to an old
+			// path can never hit this handle's checkout.
+			const token = `runner-${randomUUID()}`;
+			const dir = join(tempRoot, `trex-${runId}`, `${free}-${token}`);
 			rmSync(dir, { recursive: true, force: true });
-			const pruned = spawnSync("git", ["-C", sourceRoot, "worktree", "prune"], {
-				encoding: "utf8",
-			});
+			const pruned = hostGit(["worktree", "prune", "--expire", "now"], sourceRoot);
 			if (pruned.error || pruned.status !== 0) {
 				const detail =
 					pruned.error?.message ??
 					(String(pruned.stderr ?? "").trim() || "git worktree prune failed");
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			const added = spawnSync(
-				"git",
-				["-C", sourceRoot, "worktree", "add", "--detach", dir, "HEAD"],
-				{
-					encoding: "utf8",
-				},
-			);
+			const added = hostGit(["worktree", "add", "--detach", dir, "HEAD"], sourceRoot);
 			if (added.error || added.status !== 0 || !existsSync(dir)) {
 				rmSync(dir, { recursive: true, force: true });
 				const detail = added.error?.message ?? (added.stderr || "git worktree add failed").trim();
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			tokenCounter += 1;
 			const handle: LiveHandle = {
 				slot: free,
-				token: `runner-${tokenCounter}`,
+				token,
 				workdir: dir,
 				issuedAt: now,
 				expiresAt: now + leaseMs,
@@ -493,8 +559,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// A run ended by kill has no exit code of its own, whatever
 				// the shell of the child reported while being terminated.
 				exitCode: controller.signal.aborted ? null : result.code,
-				stdout: maxBytes === undefined ? result.stdout : result.stdout.slice(0, maxBytes),
-				stderr: maxBytes === undefined ? result.stderr : result.stderr.slice(0, maxBytes),
+				stdout: maxBytes === undefined ? result.stdout : truncateByBytes(result.stdout, maxBytes),
+				stderr: maxBytes === undefined ? result.stderr : truncateByBytes(result.stderr, maxBytes),
 				timedOut: result.timedOut,
 			};
 		},
@@ -520,10 +586,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		async whenIdle(): Promise<void> {
 			// Loop: removals scheduled while awaiting must also drain.
 			while (pendingRemovals.size > 0) {
+				// Tracked promises include failure recording + slot release.
 				await Promise.allSettled([...pendingRemovals.keys()]);
 			}
 			if (removalFailures.length > 0) {
-				const detail = removalFailures
+				const failures = removalFailures.splice(0, removalFailures.length);
+				const detail = failures
 					.map((error) => (error instanceof Error ? error.message : "unknown error"))
 					.join("; ");
 				throw new SandboxError("transport", `runner worktree removal failed: ${detail}`);
