@@ -529,8 +529,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// throughout. Its per-round outcome is recorded on the verdict;
 	// it never gates, blocks, or throws into this driver.
 	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
-	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd);
-	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-69: mint corroborated layer pre-window so later deletion is detectable
+	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
+	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -1284,6 +1284,48 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					audited.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
 				].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
+				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
+				const beforeText = patchLines.filter((l) => l.startsWith("-") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
+				const decodedBefore = [
+					beforeText,
+					beforeText.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
+					rot13(beforeText),
+					b32dec(beforeText),
+					xorDec(beforeText),
+					beforeText.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
+					beforeText.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
+					beforeText.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
+				].join("\n");
+				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
+				const tilesMin4 = (hayNorm: string, sn: string): boolean => {
+					let pos = 0;
+					let i = 0;
+					while (i < sn.length) {
+						const remaining = sn.length - i;
+						const minLen = remaining >= 4 ? 4 : 1;
+						let found = false;
+						for (let len = Math.min(remaining, 16); len >= minLen; len -= 1) {
+							const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
+							if (at >= 0) { pos = at + len; i += len; found = true; break; }
+						}
+						if (!found) return false;
+					}
+					return true;
+				};
+				const tilesDistinctLines = (text: string, sn: string): boolean => {
+					let i2 = 0;
+					let usedLines = 0;
+					for (const line of text.split("\n")) {
+						const ln = normAlnum(line);
+						let adv = false;
+						for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
+							if (ln.includes(sn.slice(i2, i2 + len))) { i2 += len; adv = true; break; }
+						}
+						if (adv) usedLines += 1;
+						if (i2 >= sn.length) break;
+					}
+					return i2 >= sn.length && usedLines >= 2;
+				};
 				const fragLeak75 = hostSecrets.some((s) => {
 					const t = s.trim();
 					if (decodedAdded.includes(t) || normAlnum(decodedAdded).includes(normAlnum(t))) return true;
@@ -1291,31 +1333,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					if (sn.length < 2) return false;
 					// F-71: short secrets split into 1-2 char fragments across distinct audited lines must tile (single-line 1-char tiling would false-positive on any text containing the chars in order).
 					if (sn.length < 8) {
-						let i2 = 0;
-						let usedLines = 0;
-						for (const line of audited.split("\n")) {
-							const ln = normAlnum(line);
-							let adv = false;
-							for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
-								if (ln.includes(sn.slice(i2, i2 + len))) { i2 += len; adv = true; break; }
-							}
-							if (adv) usedLines += 1;
-							if (i2 >= sn.length) break;
-						}
-						return i2 >= sn.length && usedLines >= 2;
+						// F-70: distinct-line tiling only, and suppressed when the before-text already tiles it.
+						return tilesDistinctLines(audited, sn) && !tilesDistinctLines(beforeText, sn);
 					}
-					const dn = normAlnum(decodedAdded);
-					let pos = 0;
-					for (let i = 0; i < sn.length;) {
-						let advanced = false;
-						for (let len = 1; len <= 8 && i + len <= sn.length; len += 1) {
-							const f = sn.slice(i, i + len);
-							const at = dn.indexOf(f, pos);
-							if (at >= 0) { pos = at + f.length; i += len; advanced = true; break; }
-						}
-						if (!advanced) return false;
-					}
-					return pos > 0;
+					// F-70: >=4-char fragments over the decoded audited text, suppressed when the before-text already tiles the secret.
+					return tilesMin4(normAlnum(decodedAdded), sn) && !tilesMin4(normAlnum(decodedBefore), sn);
 				});
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
 					ciSuitesBlocked = true;

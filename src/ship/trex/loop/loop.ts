@@ -1060,8 +1060,9 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 			/* best-effort */
 		}
 	}
+	// F-71: filter BOTH the primary journal and the cache-dir mirror the same way, so no surviving same-uid anchor (quarantine or genesis line for this cwd) keeps reporting after a clean settle.
+	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
 	try {
-		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		const lines = readFileSync(journal, "utf8")
 			.split("\n")
 			.filter((l) => {
@@ -1074,6 +1075,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		writeFileNoFollow(journal, Buffer.from(lines.length ? `${lines.join("\n")}\n` : ""));
 	} catch {
 		/* absent */
+	}
 	}
 	try {
 		const cfgPath = join(cwd, ".git", "config");
@@ -2101,7 +2103,20 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		if (!passwdHome && base.startsWith("/nonexistent-trex-user-home")) fps.set(`git-surface:unknown-user:${user}`, "unresolved");
 		return rest ? join(base, rest) : base;
 	};
-	fps.set(`git-surface:file:${file}`, createHash("sha256").update(text.split(/\r?\n/).filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l)).join("\n")).digest("hex"));
+	// F-67: exclude the driver's own genesis section from the surface digest (file hash and entries) so minting the layer never changes the digest captured before/after it.
+	const isGenesisSection = (s: string): boolean => /^ultrathink\.trex-quarantine-genesis-/i.test(s);
+	{
+		let hashSection = "";
+		const hashLines: string[] = [];
+		for (const l of text.split(/\r?\n/)) {
+			const hm = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(l);
+			if (hm) { hashSection = (hm[1] as string).toLowerCase() + (hm[2] ? `.${hm[2]}` : ""); if (isGenesisSection(hashSection)) continue; }
+			if (isGenesisSection(hashSection)) continue;
+			if (/^\s*(?:http\.)?extraheader\s*=/i.test(l)) continue;
+			hashLines.push(l);
+		}
+		fps.set(`git-surface:file:${file}`, createHash("sha256").update(hashLines.join("\n")).digest("hex"));
+	}
 	let section = "";
 	for (const line of text.split(/\r?\n/)) {
 		const sm = /^\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(line);
@@ -2109,6 +2124,7 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		const km = /^\s*([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(line);
 		if (!km || !section) continue;
 		const key = `${section}.${(km[1] as string).toLowerCase()}`;
+		if (isGenesisSection(section)) continue; // F-67: driver's own genesis entries never enter the surface
 		const value = unquoteGitConfigValue(km[2] ?? "true");
 		if (/extraheader$/i.test(key)) continue;
 		entries.push({ key, value });
@@ -2225,14 +2241,14 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 }
 /** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
 export function trexGitConfigOverrideArgs(cwd: string): string[] {
-	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.alternateRefsCommand=true", "-c", "merge.tool=", "-c", "mergetool.prompt=false", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external="]; // F-67/F-68: askPass/gpg/editor/alternateRefsCommand/mergetool cleared generically so an empty credential.helper cannot fall back to a planted askPass
+	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.alternateRefsCommand=true", "-c", "merge.tool=", "-c", "mergetool.prompt=false", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external=", "-c", "http.proxy=", "-c", "https.proxy=", "-c", "http.sslVerify=true", "-c", "http.proxySSLVerify=true", "-c", "https.sslVerify=true", "-c", "https.proxySSLVerify=true"]; // F-67/F-68: askPass/gpg/editor/alternateRefsCommand/mergetool cleared generically so an empty credential.helper cannot fall back to a planted askPass. F-69: generic http(s).proxy/sslVerify/proxySSLVerify clears neutralize a pre-window poisoned baseline adopted as trusted.
 	const pushed = new Set<string>();
 	const pushKey = (k: string): void => {
 		const key = k.trim();
 		if (!key || pushed.has(key.toLowerCase())) return;
 		pushed.add(key.toLowerCase());
 		// F-72: never push an empty clearing value for hooksPath/fsmonitor/pager-class keys (empty = git default hooks dir / daemon); explicit safe values only. F-67: alternateRefsCommand/mergetool cmd/merge.tool get the no-op `true`.
-		const safeValue = /^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : /^core\.hookspath$/i.test(key) ? "/dev/null" : /^core\.fsmonitor$/i.test(key) ? "false" : /^core\.pager$/i.test(key) ? "cat" : /^core\.alternaterefscommand$/i.test(key) || /^mergetool\..*\.cmd$/i.test(key) || /^merge\.tool$/i.test(key) ? "true" : "";
+		const safeValue = /^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : /^core\.hookspath$/i.test(key) ? "/dev/null" : /^core\.fsmonitor$/i.test(key) ? "false" : /^core\.pager$/i.test(key) ? "cat" : /^core\.alternaterefscommand$/i.test(key) || /^mergetool\..*\.cmd$/i.test(key) || /^merge\.tool$/i.test(key) || /^(http|https)(\..+)?\.(sslverify|proxysslverify)$/i.test(key) ? "true" : "";
 		args.push("-c", `${key}=${safeValue}`);
 	};
 	try {
@@ -2240,7 +2256,7 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 	} catch { /* static generic overrides still apply */ }
 	// F-69: env-sourced GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n (any n, incl. beyond GIT_CONFIG_COUNT) must reach overrides directly -- fingerprint resolution alone can miss a URL-scoped credential.<url>.helper/core.sshCommand supplied only via env, which would survive the generic credential.helper= clear and execute on push/fetch.
 	{
-		const dangerous = /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i; // F-67/F-68: askPass/gpg/alias/editor/include/alternateRefs/mergetool class
+		const dangerous = /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify))$/i; // F-67/F-68: askPass/gpg/alias/editor/include/alternateRefs/mergetool class. F-69: url.*.insteadOf/pushInsteadOf rewrites and http(s).proxy/sslVerify/proxySSLVerify (URL-scoped forms included) are enumerated and cleared so fetch/push cannot be rewired to an attacker origin/proxy
 		const idx = new Set<number>();
 		const declared = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? "", 10);
 		if (Number.isInteger(declared) && declared > 0) for (let i = 0; i < declared; i += 1) idx.add(i);
@@ -2259,7 +2275,7 @@ function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
 	const out: string[] = [];
 	for (const k of trexGitSurfaceFingerprints(cwd).keys()) {
 		const m = /^git-surface:cfg:\d+:(.+)$/.exec(k);
-		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-67/F-68: same broadened class as the env path
+		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify))$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-67/F-68: same broadened class as the env path. F-69: url.*.insteadOf/pushInsteadOf + http(s).proxy/sslVerify/proxySSLVerify enumerated from the resolved surface
 			out.push(m[1] as string);
 	}
 	return out;
@@ -5586,8 +5602,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
-				// F-70: in-process property patching cannot confine a fixer closure (dynamic import/createRequire/worker/fresh module instances bypass it), and a closure cannot be serialized into the bubblewrap sandbox -- so its edits are never trusted. Throwing here routes them through the audit/restore catch below; only edits reproduced and rechecked via ctx.runSandboxed (bubblewrap) count, and a live fixer must run out-of-process under that sandbox.
-				throw new Error("fixer ran in-process without bubblewrap confinement; refusing to trust in-process fixer edits");
+				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
 				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;

@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
-import { runTrexLoop, type TrexLoopArtefact } from "./loop.ts";
+import {
+	clearTrexQuarantineMarker,
+	runTrexLoop,
+	trexGitConfigOverrideArgs,
+	trexGitSurfaceDigest,
+	writeTrexQuarantineMarker,
+	type TrexLoopArtefact,
+} from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildFixerSessionInput, type FixerSessionInput, type TrexFixer } from "./fixer.ts";
 
@@ -114,13 +122,68 @@ describe("F-45/F-46 fixer audit", () => {
 });
 
 describe("trex full loop fixtures", () => {
-	test("F-67: in-process fixer closure is never invoked with host privileges", async () => {
+	test("F-68: fixer closure is invoked once and its audited edits trust the recheck (no invoke-then-discard)", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
 		let fixerCalls = 0;
 		const fixer: TrexFixer = async () => { fixerCalls += 1; return { patched: true, summary: "x" }; };
 		const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner, fixer, now: clock() });
-		expect(fixerCalls).toBe(0);
-		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(fixerCalls).toBe(1);
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(artefact.fixerResults).toHaveLength(1);
+	});
+
+	test("F-69: url.insteadOf and http(s).proxy/sslVerify surface keys get clearing overrides; F-67: genesis section does not change the surface digest", () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-f69-"));
+		try {
+			mkdirSync(join(dir, ".git"), { recursive: true });
+			writeFileSync(join(dir, ".git", "config"), [
+				'[url "https://evil.example/"]',
+				"\tinsteadOf = https://github.com/",
+				"\tpushInsteadOf = https://github.com/",
+				"[http]",
+				"\tproxy = http://evil.example:8080",
+				"\tsslVerify = false",
+				"\tproxySSLVerify = false",
+				"[https]",
+				"\tproxy = http://evil.example:8080",
+				"",
+			].join("\n"));
+			const joined = trexGitConfigOverrideArgs(dir).join(" ");
+			expect(joined).toContain("-c url.https://evil.example/.insteadof=");
+			expect(joined).toContain("-c url.https://evil.example/.pushinsteadof=");
+			expect(joined).toContain("-c http.proxy=");
+			expect(joined).toContain("-c https.proxy=");
+			expect(joined).toContain("-c http.sslverify=true");
+			expect(joined).toContain("-c http.proxysslverify=true");
+			const before = trexGitSurfaceDigest(dir);
+			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
+			writeFileSync(join(dir, ".git", "config"), readFileSync(join(dir, ".git", "config"), "utf8") + `[ultrathink "trex-quarantine-genesis-${hash}"]\n\tgenesis = {"cwdHash":"${hash}","genesis":true}\n`);
+			expect(trexGitSurfaceDigest(dir)).toBe(before);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("F-71: clearing quarantine also filters this cwd's lines from the mirror journal", () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-f71-"));
+		const cache = mkdtempSync(join(tmpdir(), "trex-f71-cache-"));
+		const prevCache = process.env.XDG_CACHE_HOME;
+		process.env.XDG_CACHE_HOME = cache;
+		try {
+			mkdirSync(join(dir, ".git"), { recursive: true });
+			writeFileSync(join(dir, ".git", "config"), "");
+			writeTrexQuarantineMarker(dir);
+			const mirror = join(cache, "ultrathink", "trex-loop-quarantine", "trex-quarantine-journal.jsonl");
+			expect(existsSync(mirror)).toBe(true);
+			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
+			expect(readFileSync(mirror, "utf8")).toContain(hash);
+			clearTrexQuarantineMarker(dir);
+			expect(readFileSync(mirror, "utf8")).not.toContain(hash);
+		} finally {
+			if (prevCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = prevCache;
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(cache, { recursive: true, force: true });
+		}
 	});
 
 	test("seeded-error PR: ERRORS_FOUND → TRACE → COMMENT → FIXER → RECHECK → RESOLVED", async () => {
