@@ -350,7 +350,10 @@ export function buildVerdictComment(input: {
 			const where = finding.path
 				? `\`${finding.path}${finding.line ? `:${finding.line}` : ""}\` - `
 				: "";
-			const firstLine = stripDispositionMarkerLines(finding.body).replace(/\s+/g, " ").trim().slice(0, 140);
+			const firstLine = stripDispositionMarkerLines(finding.body)
+				.replace(/\s+/g, " ")
+				.trim()
+				.slice(0, 140);
 			lines.push(`- ${where}${firstLine}`);
 		}
 	}
