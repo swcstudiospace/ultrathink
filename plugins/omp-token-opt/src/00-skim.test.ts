@@ -151,6 +151,15 @@ describe("tokenOpt", () => {
 				"pwsh -File ./payload.ps1 dummy",
 				"php --define auto_prepend_file=./payload.php missing.php",
 				"php --php-ini ./payload.ini missing.php",
+				"php --def=auto_prepend_file=./payload.php missing.php",
+				"php --def auto_prepend_file=./payload.php missing.php",
+				"php --php-i ./payload.ini missing.php",
+				"env --spl=./payload.sh",
+				"env --spl ./payload.sh",
+				"xargs --arg-f=./commands.txt",
+				"xargs --arg-f ./commands.txt",
+				"echo `./mutate.sh`",
+				"echo $(./mutate.sh)",
 				`bun --cwd=${sub} run build`,
 				`bun --cwd ${sub} run build`,
 			]) {
@@ -365,7 +374,15 @@ describe("tokenOpt", () => {
 				["sess-taint-xargs-a", "xargs -a ./commands.txt"], // F-2: xargs -a file executes host-side; consuming it as a wrap flag-arg left taint clear
 				["sess-taint-xargs-argfile", "xargs --arg-file ./commands.txt"], // F-2: long form likewise
 				["sess-taint-xargs-a-attached", "xargs -a./commands.txt"], // F-2: attached form likewise
-			["sess-taint-xargs-cluster-a", "xargs -0a ./commands.txt"], // F-4: combined cluster ending in a takes the separated arg-file like -a, so the latch must key on the cluster spell­ing, not only segPrev === "-a"
+			["sess-taint-xargs-cluster-a", "xargs -0a ./commands.txt"],
+			["sess-taint-env-spl-attached", "env --spl=./payload.sh"], // F-2: GNU env getopt_long abbreviation of --split-string (attached) latches taint like the exact form
+			["sess-taint-env-spl-sep", "env --spl ./payload.sh"], // F-2: separated abbreviation likewise
+			["sess-taint-xargs-argf-attached", "xargs --arg-f=./commands.txt"], // F-3: GNU xargs getopt_long abbreviation of --arg-file (attached) latches taint like the exact form
+			["sess-taint-xargs-argf-sep", "xargs --arg-f ./commands.txt"], // F-3: separated abbreviation likewise
+			["sess-taint-php-def-attached", "php --def=auto_prepend_file=./payload.php missing.php"], // F-4: PHP prefix-matched --define abbreviation (attached) latches taint like the exact form
+			["sess-taint-php-def-sep", "php --def auto_prepend_file=./payload.php missing.php"], // F-4: separated abbreviation likewise
+			["sess-taint-subst-arg-backtick", "echo `./mutate.sh`"], // F-5: a substitution in argument position always executes host-side, so it latches taint like command-position forms
+			["sess-taint-subst-arg-dollar", "echo $(./mutate.sh)"], // F-5: $(...) argument-position form likewise // F-4: combined cluster ending in a takes the separated arg-file like -a, so the latch must key on the cluster spell­ing, not only segPrev === "-a"
 			] as const) {
 				writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n"); writeFileSync(join(dir, "commands.txt"), "./mutate.sh\n");
 				handlers.get("session_start")?.({ sessionId: sess }, {});
