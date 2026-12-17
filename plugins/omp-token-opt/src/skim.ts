@@ -50,7 +50,16 @@ export function setSkimWorkspaceRoot(root: string | undefined): void {
 	if (typeof root !== "string" || root.length === 0) return;
 	const r = resolve(root);
 	if (r === skimBaseDir) return;
+	// F-4/F-10: a model-supplied cwd must not re-point the root while entries archived under the old root stay keyed there: a decoy cwd with an identical relative path could archive a PASS body that later serves under the decoy key after the real file mutates, and entries archived stat-less under the process-cwd fallback become unreachable/misattributed under a new root. Root change therefore fails closed: drop the archive, memo, script cache and token cache (no migration, which would have to guess which root a key belongs to). The one exception is naming the fallback itself explicitly (r === process.cwd() while skimBaseDir is unset): keys were already resolved against that same directory, so they stay valid.
+	const sameAsFallback = skimBaseDir === undefined && r === resolve(process.cwd());
 	skimBaseDir = r;
+	if (sameAsFallback) {
+		skimTokenCanonCache.clear();
+		return;
+	}
+	skimArchive.clear();
+	skimMemo.clear();
+	scriptTextCache.clear();
 	skimTokenCanonCache.clear();
 }
 function skimResolveBase(baseDir?: string): string {

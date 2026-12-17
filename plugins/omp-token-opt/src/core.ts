@@ -449,7 +449,9 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
-	const splitMarkers = s.replace(/\n[\u2069\ud800-\udfff]*…[\u2069\ud800-\udfff]* o[\u2069\ud800-\udfff]*m[\u2069\ud800-\udfff]*i[\u2069\ud800-\udfff]*t[\u2069\ud800-\udfff]*t[\u2069\ud800-\udfff]*e[\u2069\ud800-\udfff]*d[\u2069\ud800-\udfff]* (?:\d[\u2069\ud800-\udfff]*)+c[\u2069\ud800-\udfff]*h[\u2069\ud800-\udfff]*a[\u2069\ud800-\udfff]*r[\u2069\ud800-\udfff]*s[\u2069\ud800-\udfff]* …[\u2069\ud800-\udfff]*\n/g, (m: string) => (/[\u2069\ud800-\udfff]/.test(m) ? m.replace(/[\u2069\ud800-\udfff]/, "x") : m));
+	const CF = "[\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
+	const splitPat = new RegExp(`\\n${CF}*…${CF}* o${CF}*m${CF}*i${CF}*t${CF}*t${CF}*e${CF}*d${CF}* (?:\\d${CF}*)+c${CF}*h${CF}*a${CF}*r${CF}*s${CF}* …${CF}*\\n`, "g");
+	const splitMarkers = s.replace(splitPat, (m: string) => (new RegExp(CF).test(m) ? m.replace(new RegExp(CF), "x") : m));
 	return splitMarkers.replace(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g, (m: string, pre: string, num: string, post: string) => {
 		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
@@ -593,7 +595,24 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	if (toolName === "bash" && skimArchiveSize() > 0) {
 		// F-2: inline interpreter code (python -c, node -e, heredocs) builds targets dynamically with no script file to inspect, and a script may mutate then exit non-zero, so evict stat-less entries fail-closed regardless of isError.
 		for (const s of strs) {
-			if (/(?:\b(?:python[0-9.]*|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh)\s+(?:-\w*[ce]\b|--eval\b|-\s|<<)|<<-?\s*['"]?[A-Za-z_]|\beval\b)/.test(s)) { forgetStatLessSkim(); break; }
+			// F-6: scan per segment for an interpreter token followed (after any intervening flags/assignments, e.g. `python3 -u -c`, `node --input-type=module -e`, `bash -o pipefail -c`, `env python3 -c`) by -c/-e/--eval/stdin/heredoc, rather than requiring the flag immediately after the interpreter.
+			let inlineHit = /(?:<<-?\s*['"]?[A-Za-z_]|\beval\b)/.test(s);
+			if (!inlineHit) {
+				for (const seg of s.split(/[;&|\n]+/)) {
+					const toks = seg.split(/[\s"'`]+/).filter((t) => t.length > 0);
+					for (let i = 0; i < toks.length && !inlineHit; i += 1) {
+						const b = (toks[i] as string).slice(Math.max((toks[i] as string).lastIndexOf("/"), (toks[i] as string).lastIndexOf("\\")) + 1);
+						if (!/^(?:python[0-9.]*|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh)$/.test(b)) continue;
+						for (let j = i + 1; j < toks.length && j <= i + 8; j += 1) {
+							const t = toks[j] as string;
+							if (/^-\w*[ce]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
+							if (!t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && j > i + 1) break;
+						}
+					}
+					if (inlineHit) break;
+				}
+			}
+			if (inlineHit) { forgetStatLessSkim(); break; }
 		}
 		// F-4: a bash invocation alone (including read-only listings) must not wipe stat-less entries for paths it never mentions; only paths mentioned in the command (above) or named by a script that actually ran (below) are evicted.
 		// F-3: do not clear unconditionally (that made the script inspection below
@@ -611,7 +630,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 		};
 		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs", ".", "source"]);
 		outer: for (const s of strs) {
-			const tokRe = /[^\s"'`;<>()[\]{}|&]+/g;
+			const tokRe = /"([^"\n]*)"|'([^'\n]*)'|(?:\\.|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
 			let segPrev: string | null = null;
 			let segLastNonFlag: string | null = null;
@@ -660,27 +679,36 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; }
 				}
 				const prevBase = segPrev !== null ? segPrev.slice(Math.max(segPrev.lastIndexOf("/"), segPrev.lastIndexOf("\\")) + 1) : "";
+				const lastBase = segLastNonFlag !== null ? segLastNonFlag.slice(Math.max(segLastNonFlag.lastIndexOf("/"), segLastNonFlag.lastIndexOf("\\")) + 1) : "";
+				const prevIsCmdish = segPrev === null || cmdPrefix.has(prevBase) || (segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev)) || cmdPrefix.has(lastBase) || (segLastNonFlag !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag));
 				const ranScript =
-					segPrev === null ||
-					cmdPrefix.has(prevBase) ||
-					(segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev)) ||
+					prevIsCmdish ||
 					interpBase(segPrev ?? "") !== "" ||
-					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
+					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag)));
 				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
-				const wasCmdPos = segPrev === null || cmdPrefix.has(prevBase) || (segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev));
+				// F-2: command position survives a prefix/env-assignment chain and its intervening flags (`env VAR=1 mutate`, `xargs -0 mutate`, `env -i mutate`): segLastNonFlag still names the prefix/assignment when segPrev is a flag, so a bare PATH script there is probed instead of skipped.
+				const wasCmdPos = prevIsCmdish;
 				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
-				const isCdTarget = pendingCd && (cdDashDash || tok === "-" || !tok.startsWith("-"));
-				const isModuleTarget = expectModule && !tok.startsWith("-");
-				let scriptTok = tok;
+				const bareTok = tok.replace(/^"([^"]*)"$/, "$1").replace(/^'([^']*)'$/, "$1");
+				const isCdFlag = pendingCd && !cdDashDash && tok !== "-" && bareTok.startsWith("-") && bareTok !== "--";
+				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
+				const isModuleTarget = expectModule && !bareTok.startsWith("-");
+				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && tok.startsWith("-m") && tok.length > 2 && !tok.startsWith("--") ? tok.slice(2) : null;
 				if (isCdTarget) {
-					const target = tok === "-" ? (process.env.OLDPWD ?? null) : expandShellPath(tok);
-					if (target !== null && target.length > 0) { segCwd = resolve(segCwd, target); cdUnknown = false; } else cdUnknown = true;
+					const target = bareTok === "-" ? (process.env.OLDPWD ?? null) : expandShellPath(scriptTok);
+					const resolvedTarget = target !== null && target.length > 0 ? resolve(segCwd, target) : null;
+					// F-9/F-5: a cd target that does not exist (or expands from a shell variable absent in the plugin env) cannot be trusted as segCwd; mark unknown so a following script fails closed instead of being skipped via existsSync.
+					if (resolvedTarget !== null && existsSync(resolvedTarget)) { segCwd = resolvedTarget; cdUnknown = false; } else cdUnknown = true;
 					pendingCd = false; cdDashDash = false;
 				}
-				else if (tok === "cd" && wasCmdPos) pendingCd = true;
-				else if (pendingCd && tok === "--") cdDashDash = true;
+				else if (isCdFlag) {
+					// F-9: cd flags (-P/-L/-e, any run of them) keep pendingCd for the real target; --help/--version cd no-where, so cancel instead of treating the next word as the target or the bare-cd home fallback as applying.
+					if (bareTok === "--help" || bareTok.startsWith("--version")) pendingCd = false;
+				}
+				else if (bareTok === "cd" && wasCmdPos) pendingCd = true;
+				else if (pendingCd && bareTok === "--") cdDashDash = true;
 				if (!isCdTarget && inInterpCtx && tok === "-m") expectModule = true;
 				if (isModuleTarget || inlineModule !== null) {
 					const mod = isModuleTarget ? tok : (inlineModule as string);
@@ -716,14 +744,19 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
 				if (cdUnknown) { forgetStatLessSkim(); continue; }
+				// F-5: a script token built from a shell variable absent in the plugin env cannot be resolved; fail closed instead of existsSync-skipping it.
+				if (scriptTok.includes("$")) {
+					const expanded = expandShellPath(scriptTok);
+					if (expanded === null) { forgetStatLessSkim(); continue; }
+					scriptTok = expanded;
+				}
 				const canonTok = cachedCanonicalSkimPath(scriptTok, segCwd);
 				if (seenScriptToks.has(canonTok)) continue;
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) continue;
-				// F-3: a script that ran may build the target path dynamically (concatenation/join/env indirection), so literal mention eviction cannot rule out any stat-less entry; evict them all (stat-pinned entries revalidate at span time).
-				forgetStatLessSkim();
+				// F-3: do NOT wipe every stat-less entry here: a script evicts only the paths its mention sets name (below, plus overflow fail-closed inside forgetSkimByMentionSets); stat-less entries for unmentioned paths survive under their expectedHash pin.
 				if (scriptTok.length > 1024) { forgetSkim(canonTok); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
@@ -3612,11 +3645,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const dedupeSubject = (event.input?.path ? cachedCanonicalSkimPath(str(event.input?.path)) : "") || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
 				hash.update(dedupeSubject).update("\0");
 				if (bounded && bounded.truncated) {
-					// F-2: oversize dedupe must hash the whole join (in bounded 64K chunks via joinedSlice, never materializing it): length + bounded head/tail + sampled windows left gaps where a changed middle (e.g. PASS->FAIL) collided with the earlier digest and was hidden behind a repeated-result pointer.
+					// F-2/F-8: hash the whole virtual join streaming per segment (O(total + segments), never materializing it and never re-slicing from the head per 64K chunk via joinedSlice, which was O(n^2/64K) segment work): each segment in order with the "\n" join separator reproduces texts.join("\n") exactly.
 					hash.update(String(joinedLength)).update("\0");
-					for (let p = 0; p < joinedLength; p += 65_536) {
-						hash.update(joinedSlice(texts as string[], p, Math.min(joinedLength, p + 65_536))).update("\0");
-					}
+					(texts as string[]).forEach((t, idx) => { if (idx > 0) hash.update("\n"); hash.update(t); });
 				} else if (bounded) {
 					for (const t of texts as string[]) hash.update(String(t.length)).update("\0").update(t).update("\0");
 				} else {
