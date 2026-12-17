@@ -346,6 +346,8 @@ describe("tokenOpt", () => {
 				["sess-taint-module", "python3 -m nonexistent_module_xyz"],
 				["sess-taint-cdunknown", "cd /nonexistent_xyz_dir; ./mutate.sh"],
 				["sess-taint-rubyopt", "RUBYOPT=-r./payload.rb ruby dummy"],
+				["sess-taint-env", "ENV=/abs/payload.sh sh -i"], // F-1: dash/sh executes $ENV at interactive startup like BASH_ENV, so an ENV assignment latches loader taint for victims archived afterwards
+				["sess-taint-env-persisted", "export ENV=/abs/payload.sh"], // F-1: persisted ENV restores shell-shadow taint at the next session start (hadShellShadow via isLoaderEnvName)
 				["sess-taint-nodeopt", "NODE_OPTIONS=--import=./payload.mjs node dummy"],
 				["sess-taint-envsplit-i", "env -i -S ./payload.sh"],
 				["sess-taint-envsplit-u", "env -u FOO -S ./payload.sh"],
@@ -427,7 +429,7 @@ describe("tokenOpt", () => {
 			// F-2: a pipe-fed bare interpreter under a recorded trusted PATH executes its stdin as code host-side (no -c/-e/-stdin token in its segment): a victim archived before is evicted and one archived after is stamped tainted, while a pipe-fed non-interpreter (cat) still survives.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
-			for (const command of ["echo code | python3", "cat payload | python3", "printf code | bash", "echo code | node", "echo code | python3 -u", "echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg"]) {
+			for (const command of ["echo code | python3", "cat payload | python3", "printf code | bash", "echo code | node", "echo code | python3 -u", "echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg", "echo code | env python3", "echo code | timeout 5 python3", "echo code | sudo python3", "echo code | xargs python3", "echo code | (python3)", "echo code | (env python3)", "echo code | env FOO=1 python3", "echo code | timeout python3"]) { // F-3: a wrapper prefix (or subshell opener) between the pipe and the interpreter must not lose pipe-fed stdin taint: the wrapped bare interpreter still executes the pipe payload host-side
 				clearSkimArchive(); rememberSkim(victim, body); const pfHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, pfHash), command).toBeNull();

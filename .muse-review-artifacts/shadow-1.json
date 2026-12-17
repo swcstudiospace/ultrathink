@@ -1,10 +1,10 @@
 {
-  "briefHash": "cf62094f4d7c44490dba14065668d685ab16fabd4a5f75fe340ddb5d0d04265a",
+  "briefHash": "e1a1f2d22d486cbd7bcb327de917588ee7d1a6b41a322a8f0b9c860bbaeae534",
   "verdict": {
-    "briefHash": "cf62094f4d7c44490dba14065668d685ab16fabd4a5f75fe340ddb5d0d04265a",
+    "briefHash": "e1a1f2d22d486cbd7bcb327de917588ee7d1a6b41a322a8f0b9c860bbaeae534",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "00f4ee4d4d71322d8dd09f9b5403333fa6600265",
+    "headSha": "9a990c2d62172a16fa51eb7f05ac9b3f7bfa8fdc",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,15 +28,15 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "00f4ee4d4d71322d8dd09f9b5403333fa6600265",
+        "headSha": "9a990c2d62172a16fa51eb7f05ac9b3f7bfa8fdc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "ENV startup-file execution escapes skim taint via the trusted-system-bin skip: dash/sh interactive shells execute the file named by $ENV at startup, but ENV is absent from LOADER_ENV_RE/isLoaderEnvNam",
-        "body": "ENV startup-file execution escapes skim taint via the trusted-system-bin skip: dash/sh interactive shells execute the file named by $ENV at startup, but ENV is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit (unlike BASH_ENV, ZDOTDIR and PYTHONSTARTUP), so beginSession does not treat a persisted ENV as shell shadow and evictSkimForInput never latches scriptRanTaint/skimStatLessTainted for it. A bare `sh -i` under a recorded trusted PATH therefore host-executes the ENV payload while taking the trustedSystemBin continue, leaving stat-less skim victims stamped clean for stale pinned service.\n\nChain: 1. In an earlier session the attacker runs `export ENV=/abs/path/payload.sh` in the persistent host shell (payload pre-planted in the workspace; no victim token). Plugin records the override but ENV is not a loader name, so beginSession computes hadShellShadow/hadScriptTaint=false, clears shellEnvOverrides anyway, and restores no untracked/taint state, while the host shell retains ENV. 2. In the next session skim-archive a stat-less victim (absolute or workspace-relative path unresolved plugin-side) servable only under its expectedHash pin; scriptRanTaint/skimStatLessTainted are clear. 3. Run `export PATH=/usr/bin:/bin`, recording a trusted PATH, then bare `sh -i` with no victim mention token. 4. evictSkimForInput inlineHit does not fire (-i is not -c/-e/--eval/heredoc/`-`), and for the sh token segHasScriptArg is false (only the -i flag follows), segHasInlineCode is false (no $/`/-cep token after sh and segPipeFed is false), and segHasRedir is false; shell resolution lands on trusted /usr/bin/sh, so the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch and no forgetStatLessSkim, and the ENV payload file is never read/scanned as a ran script. 5. Host-side dash in interactive mode executes $ENV payload.sh before reading stdin; the payload constructs the victim path dynamically (concatenation/variable) and overwrites the victim or spawns a detached mutator that does so after the call. Victims archived before are never evicted and victims archived after are stamped scriptTainted=false. 6. read_span(victim, expectedHash=skim pin): the handler scriptRanTaint check passes (false) and skim.ts's stat-less branch sees entry.hash == pin with skimStat null while unresolved and scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
+        "title": "ENV startup-file execution escapes skim taint via the trusted-system-bin skip. ENV is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit, unlike BASH_ENV, ZDOTDIR and PYTHONSTARTUP, so a ",
+        "body": "ENV startup-file execution escapes skim taint via the trusted-system-bin skip. ENV is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit, unlike BASH_ENV, ZDOTDIR and PYTHONSTARTUP, so a persisted ENV is neither a shell-shadow at session start nor a loader hit on a later interpreter token. A bare interactive sh under a trusted PATH therefore executes the file named by $ENV host-side while evictSkimForInput takes the trustedSystemBin continue without latching scriptRanTaint/skimStatLessTainted or reading the ENV payload, leaving stat-less skim victims stamped clean for service under their expectedHash pin.\n\nChain: 1. Earlier session: attacker runs `export ENV=/abs/path/payload.sh` in the persistent host shell (payload pre-planted in the workspace, no victim mention). recordPersistentShellEnv records ENV, but ENV is not a loader name, so it never triggers loaderEnvHit or the persisted-loader token scan. 2. Next session: beginSession computes hadShellShadow=false for ENV alone, clears shellEnvOverrides anyway, and restores no taint/untracked state, while the host shell still retains ENV. 3. Attacker skim-archives a stat-less victim servable only under its expectedHash pin; scriptRanTaint and skimStatLessTainted are clear, so the entry is stamped scriptTainted=false. 4. Attacker runs `export PATH=/usr/bin:/bin` then bare `sh -i` with no victim token. inlineHit does not fire (-i is not -c/-e/--eval/heredoc/`-`), segHasScriptArg is false (only the -i flag follows sh), segHasInlineCode is false (no $/backtick/-cep token after sh and segPipeFed is false), and segHasRedir is false; resolution lands on trusted /usr/bin/sh, so the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch, no forgetStatLessSkim, and the ENV payload is never read as a ran script. 5. Host dash in interactive mode executes $ENV payload.sh before reading stdin; the payload builds the victim path dynamically and overwrites it or spawns a detached mutator. Victims archived before are never evicted and victims archived after are stamped clean. 6. read_span(victim, expectedHash=skim pin): the handler scriptRanTaint check passes (false) and skim.ts's stat-less branch sees entry.hash == pin with skimStat null while still unresolved and scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: ENV is absent from both LOADER_ENV_RE/isLoaderEnvName (used by beginSession hadShellShadow and the persisted-loader per-token scan) and the loaderEnvHit inline-assignment list, while BASH_ENV/ZDOTDIR/PYTHONSTARTUP are present in both; the trustedSystemBin skip in evictSkimForInput continues without any noteSkimScriptRan/scriptRanTaint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 644427 bytes, over 524288"
+        "detail": "ember review: diff is 646293 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797523306162,
-    "signature": "4f15440b2cccc609ec3bcaf091bcdbd0ef307e3720bc78c4bffe9e16f29ca56b"
+    "synthesisAt": 1797523640479,
+    "signature": "10520630fa4f088e816b5c268b63ede53efd4039554f39fc2af34f6b079f1157"
   },
   "panelScore": {
     "score": 4,
@@ -205,16 +205,14 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 1,
-    "openMinors": 2,
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [
-      "1 open blocker(s): capped at 2/5"
-    ],
+    "minorDeduction": 0.5,
+    "caps": [],
     "missingStages": [
       "opengrep"
     ],
@@ -238,19 +236,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|ENV startup-file execution escapes skim taint via the trusted-system-bin skip: dash/sh interactive shells execute the fi"
+      "plugins/omp-token-opt/src/core.ts|security|ENV startup-file execution escapes skim taint via the trusted-system-bin skip. ENV is absent from LOADER_ENV_RE/isLoader"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Committed shadow review artifact records pr 530 headSha 00f4ee4d4d71322d8dd09f9b5403333fa6600265 and briefHash cf62094f4d7c44490dba14065668d685ab16fabd4a5f75fe340ddb5d0d04265a.",
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty generated-output file is tracked at bench/normalize-ab-results.json, the exact path bench/.gitignore lists as gene",
-      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed interpreter stdin taint can be evaded through a command wrapper, leaving stat-less skim victims clean for a det",
-      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed stdin execution still escapes eviction for victims archived before the run under plugin-only PATH resolution: s"
+      ".muse-review-artifacts/shadow-1.json|correctness|Committed shadow review artifact is stale for this PR head: .muse-review-artifacts/shadow-1.json records pr 530 headSha ",
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|bench/normalize-ab-results.json is tracked as an empty generated-output file at the exact path bench/.gitignore lists as",
+      "plugins/omp-token-opt/src/core.ts|security|ENV is absent from LOADER_ENV_RE/isLoaderEnvName and from the loaderEnvHit inline list in plugins/omp-token-opt/src/core",
+      "plugins/omp-token-opt/src/core.ts|security|ENV is missing from LOADER_ENV_RE/isLoaderEnvName and from the loaderEnvHit inline-assignment list, unlike BASH_ENV/ZDOT",
+      "plugins/omp-token-opt/src/core.ts|security|HOME and XDG_CONFIG_HOME are absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit in plugins/omp-token-opt/sr",
+      "plugins/omp-token-opt/src/core.ts|security|PS1 is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit in plugins/omp-token-opt/src/core.ts, unlike PROMPT_CO",
+      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed stdin taint is keyed on the bare interpreter token reaching segHasInlineCode in the trusted-bin/allowlist branc"
     ]
   },
   "perLens": [
@@ -291,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-00f4ee4d4d71",
+    "runId": "ci-swcstudiospace/ultrathink-530-9a990c2d6217",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
