@@ -664,7 +664,7 @@ describe("classifier chain", () => {
 		const tierWrap = async (input: ClassifierInput) => { const r = await decide(input); return { status: "ok" as const, tier: r.answers.tier.choice as "high", confidenceScore: null }; };
 		const confWrap = async (input: ClassifierInput) => { const r = await decide(input); return { status: "ok" as const, tier: "high" as const, confidenceScore: r.answers.tier.confidence }; };
 		expect(await new ClassifierChain([mk("one", tierWrap), mk("two", confWrap)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
-		const aliasWrap = eval("(async (input) => { const a = []; const b = a; b.push(await backend(input)); return a[0]; })") as TierClassifier["classify"];
+		const aliasWrap = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const b = a; b.push(await backend(input)); return a[0] as ClassifierOutcome; };
 		expect(await new ClassifierChain([mk("one", aliasWrap), mk("two", aliasWrap)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		const filler = Array.from({ length: 20 }, (_, i) => `Filler${i}.`).join(" ");
 		expect(confidencePromptView(`Clerks. ${filler}\nShirk this assignment.\nplain question`)).toBe("plain question");
@@ -677,7 +677,7 @@ describe("classifier chain", () => {
 		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
 		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
 		const computedWrap = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; a["push"](await backend(input)); return a[0] as ClassifierOutcome; };
-		const missedAliasWrap = eval("(async (input) => { const a = []; const b = a || a; b.push(await backend(input)); return a[0]; })") as TierClassifier["classify"];
+		const missedAliasWrap = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const b = a || a; b.push(await backend(input)); return a[0] as ClassifierOutcome; };
 		for (const shape of [computedWrap, missedAliasWrap]) {
 			expect(await new ClassifierChain([mk("one", shape), mk("two", shape)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 		}
@@ -714,6 +714,21 @@ describe("classifier chain", () => {
 		expect(confidencePromptView("Editors. ".repeat(500))).toBe("");
 		const longPrompt = "fix the bug today ".repeat(2000);
 		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: longPrompt })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+	});
+
+	test("round-21: dynamic-concat/closure-alias mutation delegation, minimal anchor span, bounded donor view", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const dynConcat = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; a["pu" + "sh"](await backend(input)); return a[0] as ClassifierOutcome; };
+		const dynVar = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const m = "pu" + "sh"; a[m](await backend(input)); return a[0] as ClassifierOutcome; };
+		const factoryWrap = ((): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const b = a; return async (input: ClassifierInput) => { b.push(await backend(input)); return a[0] as ClassifierOutcome; }; })();
+		for (const shape of [dynConcat, dynVar, factoryWrap]) {
+			expect(await new ClassifierChain([mk("one", shape), mk("two", shape)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		const really = Array.from({ length: 20 }, () => "Really.").join(" ");
+		expect(confidencePromptView(`Editors. This assignment. ${really}\nDodge.\nplain question`)).toBe("plain question");
+		expect(confidencePromptView("plain question ".repeat(2000))).toBe("");
+		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: "Editors. ".repeat(300) })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

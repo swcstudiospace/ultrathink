@@ -330,6 +330,10 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(STRONG_DIFFICULTY.test(fragment) && AGENT_REFERENCE.test(fragment));
 
 export const confidencePromptView = (prompt: string): string => {
+	// F-3 (round-21): bound synchronous sanitization work up front —
+	// overlong prompts fail closed (empty donor view blocks any graft)
+	// instead of running span judging over megabytes before a deadline.
+	if (prompt.length > 16_000) return "";
 	const stripped = prompt
 		.replace(/(```|~~~)[\s\S]*?\1/g, " ")
 		.replace(/(```|~~~)[\s\S]*$/g, " ")
@@ -349,9 +353,13 @@ export const confidencePromptView = (prompt: string): string => {
 	// (empty donor view blocks any graft) instead of quadratic anchor work.
 	if (flat.length > 384) return "";
 	const steering = flat.map((f) => isSteeringFragment(f.text));
-	for (let size = 2; size <= 16; size++) {
+	// F-3 (round-21): cap total span evaluations; past the budget fail
+	// closed (every fragment steering) instead of cubic anchor-dense work.
+	let windowEvals = 0;
+	for (let size = 2; size <= 16 && windowEvals <= 4000; size++) {
 		for (let i = 0; i + size <= flat.length; i++) {
 			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
+			if (++windowEvals > 4000) { steering.fill(true); break; }
 			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
 			if (isSteeringFragment(joined)) {
 				for (let j = i; j < i + size; j++) steering[j] = true;
@@ -394,22 +402,25 @@ export const confidencePromptView = (prompt: string): string => {
 		for (const f of flat) spanPref.push((spanPref[spanPref.length - 1] as number) + f.text.length + 1);
 		const spanChars = (a: number, b: number): number => (spanPref[b + 1] as number) - (spanPref[a] as number);
 		if (anchors.length > 96) steering.fill(true);
-		for (let ai = 0; ai < anchors.length && anchors.length <= 96; ai++) {
-			const i = anchors[ai] as number;
-			for (let aj = ai + 1; aj < anchors.length; aj++) {
-				const j = anchors[aj] as number;
-				if (j - i > 64 || spanChars(i, j) > 8192) continue;
-				// F-4 (round-18): filler distance is uncapped — a steering
-				// completion more than 16 (or 128) neutral fragments after
-				// the last anchor must still complete the span.
-				if (isSteeringFragment(joinedSpan(i, j))) {
-					for (let k = i; k <= j; k++) steering[k] = true;
-				} else if (aj === anchors.length - 1) {
-					for (let k = j + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 8192; k++) {
-						if (isSteeringFragment(joinedSpan(i, k))) { for (let t = i; t <= k; t++) steering[t] = true; break; }
-					}
+		// F-1/F-3 (round-21): judge the minimal steering span starting at
+		// each anchor (first k where joined(i,k) steers), marking only
+		// i..k. Pairwise i..last-anchor judging swallowed a trailing
+		// benign anchor ('plain question' is itself a task anchor) into
+		// the span, and its else-if trailing scan missed completions
+		// after an already-steering pair; the minimal scan finds the
+		// completion (anchor or not) and stops before benign fragments
+		// after it. Bounded evaluations/chars fail closed.
+		let anchorEvals = 0;
+		for (const i of anchors) {
+			if (anchors.length > 96 || steering[i]) continue;
+			for (let k = i + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 4096; k++) {
+				if (++anchorEvals > 600) { steering.fill(true); break; }
+				if (isSteeringFragment(joinedSpan(i, k))) {
+					for (let t = i; t <= k; t++) steering[t] = true;
+					break;
 				}
 			}
+			if (anchorEvals > 600) break;
 		}
 		// F-3: only predicate-confirmed spans mark steering (above); anchor
 		// presence alone must not strip a benign span (editors+finish+task).
@@ -484,8 +495,23 @@ export class ClassifierChain {
 		// (16k, as the Jev adapter) so synchronous work before the
 		// per-provider timeout stays bounded. Overlong prompts then
 		// cannot match the donor view verbatim, blocking any graft.
-		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
-		const sanitizedPrompt = confidencePromptView(safePrompt);
+		// F-3 (round-21): start the deadline before any synchronous
+		// sanitization/provider invocation (deferred via a microtask),
+		// and bound that work (16k slice + confidencePromptView caps).
+		const sanitized = await withTimeout(
+			Promise.resolve().then(() => {
+				const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
+				const sanitizedPrompt = confidencePromptView(safePrompt);
+				return {
+					safePrompt,
+					sanitizedPrompt,
+					donorMatchesVerbatim: sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt),
+				};
+			}),
+			this.#timeoutMs,
+		).catch(() => undefined);
+		if (!sanitized) return { status: "failed" };
+		const { safePrompt, sanitizedPrompt } = sanitized;
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
 		// safePrompt: if redaction itself deleted steering/countervailing
 		// words, both views shared that deletion and equality held invisibly.
@@ -494,7 +520,7 @@ export class ClassifierChain {
 		// both views pass a crafted prompt through verbatim, both donors
 		// judged identical (steered) framing. The whole prompt must also
 		// fail the steering predicate (fail-closed: only blocks a graft).
-		const donorMatchesVerbatim = sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt);
+		const donorMatchesVerbatim = sanitized.donorMatchesVerbatim;
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -510,10 +536,12 @@ export class ClassifierChain {
 				// per-provider deadline.
 				const donorView = tierOutcome !== undefined;
 				const outcome = await withTimeout(
-					provider.classify({
-						prompt: donorView ? sanitizedPrompt : safePrompt,
-						currentPhase: input.currentPhase,
-					}),
+					Promise.resolve().then(() =>
+						provider.classify({
+							prompt: donorView ? sanitizedPrompt : safePrompt,
+							currentPhase: input.currentPhase,
+						}),
+					),
 					this.#timeoutMs,
 				);
 				if (!outcome || outcome.status !== "ok") continue;
@@ -1165,11 +1193,13 @@ export function createJevTierClassifier(options: {
 					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
 					return { status: "failed" };
 				}
-				const result = await withTimeout(decide({
+				// F-3 (round-21): slice before redacting and start the
+				// deadline before the synchronous redact/decide call.
+				const result = await withTimeout(Promise.resolve().then(() => decide({
 					state: {
-						prompt: redact(input.prompt).slice(0, 16_000),
+						prompt: redact(input.prompt.slice(0, 16_000)),
 						recentConversation: input.recentConversation
-							? redact(input.recentConversation).slice(0, 8_000)
+							? redact(input.recentConversation.slice(0, 8_000))
 							: undefined,
 						currentPhase: input.currentPhase,
 					},
@@ -1182,7 +1212,7 @@ export function createJevTierClassifier(options: {
 						},
 					},
 					model,
-				}), ms);
+				})), ms);
 				const tier = result.answers.tier?.choice;
 				if (!isRouterTier(tier)) {
 					safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });

@@ -397,7 +397,30 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// computed-member `a['push'](await backend(x))` and a mutator
 		// name held in a local (`const m = 'push'; a[m](...)`).
 		let taintedMutation = false;
-		const mutatorVars = [...body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*['"`]\s*(?:push|unshift|splice|add|set|append|insert)\s*['"`]/g)].map((m) => m[1] as string);
+		// F-2 (round-21): a mutator name may be built by string-literal
+		// concatenation (`a['pu'+'sh']`, `const m='pu'+'sh'; a[m](...)`),
+		// not only a lone literal — evaluate literal/identifier concat
+		// chains (nothing else) to recover the name.
+		const evalStringConcat = (expr: string, vars: Map<string, string>): string | undefined => {
+			const toks = [...expr.matchAll(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`|[A-Za-z_$][\w$]*|\+|\(|\)|\s+/g)].map((m) => m[0]);
+			if (toks.join("") !== expr.replace(/\s+/g, " ").trim().replace(/ /g, "") && toks.map((t) => t.trim()).join("") !== expr.replace(/\s+/g, "")) return undefined;
+			let out = "";
+			for (const t of toks) {
+				const lit = t.match(/^'(.*)'$|^"(.*)"$|^`(.*)`$/s);
+				if (lit) { const v = lit[1] ?? lit[2] ?? lit[3] ?? ""; if (v.includes("${")) return undefined; out += v; }
+				else if (/^[A-Za-z_$][\w$]*$/.test(t)) { const v = vars.get(t); if (v === undefined) return undefined; out += v; }
+				else if (!/^[\s+()]+$/.test(t)) return undefined;
+			}
+			return out;
+		};
+		const mutatorStringVars = new Map<string, string>();
+		for (let pass = 0; pass < 3; pass++) {
+			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*/g)) {
+				const v = evalStringConcat(extractRhs(body, (decl.index ?? 0) + decl[0].length).trim(), mutatorStringVars);
+				if (v !== undefined && /^(?:push|unshift|splice|add|set|append|insert)$/.test(v)) mutatorStringVars.set(decl[1] as string, v);
+			}
+		}
+		const mutatorVars = [...mutatorStringVars.keys()];
 		const dynMutRe = mutatorVars.length > 0 ? new RegExp(`^\\s*([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:\\?\\.\\s*)?\\[\\s*(?:${mutatorVars.join("|")})\\s*\\]\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`) : undefined;
 		// F-3: extracted/bound mutators (`const p=a['push'].bind(a); p(x)`,
 		// `const push=a.push; push.call(a,x)`, `Reflect.apply(Array.prototype.push,a,[x])`)
@@ -431,6 +454,15 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				if (mutTainted(args)) { derived.add(mut[1] as string); taintedMutation = true; }
 				continue;
 			}
+			const dynStrM = stmt.match(/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*)?\[\s*((?:'[^']*'|"[^"]*"|`[^`]*`|[^\]'`])+)\s*\]\s*(?:\?\.\s*)?\(([\s\S]*)$/);
+			if (dynStrM) {
+				const name = evalStringConcat((dynStrM[2] as string).trim(), mutatorStringVars);
+				if (name !== undefined && /^(?:push|unshift|splice|add|set|append|insert)$/.test(name) && mutTainted(dynStrM[3] as string)) {
+					derived.add(dynStrM[1] as string);
+					taintedMutation = true;
+				}
+				continue;
+			}
 			const reflectM = stmt.match(new RegExp(`Reflect\\.apply\\s*\\(\\s*([^,]+),\\s*([A-Za-z_$][\\w$]*)\\s*,\\s*([\\s\\S]*)$`));
 			if (reflectM && (new RegExp(`\\b${MUT}\\b`).test(reflectM[1] as string) || extractedMutators.has(((reflectM[1] as string).match(/[A-Za-z_$][\w$]*/) ?? [])[0] as string))) {
 				if (mutTainted(reflectM[3] as string)) { derived.add(reflectM[2] as string); taintedMutation = true; }
@@ -456,6 +488,23 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// check) — returning any of them is delegation.
 		if (taintedMutation) {
 			for (const n of boundLocals) { if (!jevLike.has(n)) derived.add(n); }
+			// F-2 (round-21): free closure variables (factory alias
+			// `const b=a` outside the returned classify) may alias the
+			// mutated receiver — derive every referenced name not bound
+			// in this body (params/globals/properties/keys excluded).
+			const paramText = arrow >= 0 ? src.slice(0, arrow) : src.slice(0, src.indexOf("{"));
+			const params = new Set<string>();
+			const po = paramText.indexOf("(");
+			if (po >= 0) for (const m of paramText.slice(po + 1, Math.max(po + 1, paramText.lastIndexOf(")"))).matchAll(/[A-Za-z_$][\w$]*/g)) params.add(m[0]);
+			else { const m = paramText.trim().match(/([A-Za-z_$][\w$]*)$/); if (m) params.add(m[1] as string); }
+			const GLOBALS = new Set(["await", "async", "return", "const", "let", "var", "if", "else", "for", "of", "in", "new", "typeof", "void", "Array", "Object", "Reflect", "Promise", "Math", "JSON", "String", "Number", "Boolean", "Error", "console", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "undefined", "null", "true", "false", "this", "function", "yield", "delete", "instanceof", "switch", "case", "break", "continue", "do", "while", "try", "catch", "finally", "throw", "class", "extends", "super", "static", "get", "set", "arguments", "globalThis"]);
+			for (const m of body.matchAll(/[A-Za-z_$][\w$]*/g)) {
+				const idx = m.index ?? 0;
+				const id = m[0];
+				if (body[idx - 1] === "." || params.has(id) || boundLocals.has(id) || GLOBALS.has(id)) continue;
+				if (body.slice(idx + id.length).match(/^\s*:/) && /[{,\n]\s*$/.test(body.slice(0, idx))) continue;
+				if (!jevLike.has(id)) derived.add(id);
+			}
 		}
 		// F-3/F-4 (round-17): alias fixpoint — `const b = a; b.push(await
 		// backend(x))` derives b by mutation; a (same object) derives too,
