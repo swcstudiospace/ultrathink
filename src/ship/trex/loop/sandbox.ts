@@ -382,7 +382,7 @@ function guessedWritableKind(path: string): "file" | "directory" {
 
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string; writablePaths?: readonly WritablePathSpec[]; signal?: AbortSignal },
+	options: { cwd: string; writablePaths?: readonly WritablePathSpec[]; signal?: AbortSignal; onSpawn?: (pid: number) => void },
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -1416,6 +1416,7 @@ export function createSandboxRunner(
 						stdio: ["ignore", "pipe", "pipe"],
 						detached: true,
 					});
+					if (child.pid !== undefined) { try { options.onSpawn?.(child.pid); } catch { /* spawn-pid registration is best-effort provenance */ } } // F-67 (overlap): report the exact sanctioned launcher pid synchronously at spawn so the fixer mediation can exempt only the real runner tree (root + its descendants), never any pid first seen while a run is merely in flight
 				} catch (error) {
 					cleanupPrecreated();
 					const code = (error as NodeJS.ErrnoException).code;
