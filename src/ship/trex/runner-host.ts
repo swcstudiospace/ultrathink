@@ -73,23 +73,30 @@
  * what its verdict does.
  */
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	chmodSync,
+	closeSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
+	readSync,
 	readdirSync,
 	readFileSync,
 	readlinkSync,
 	realpathSync,
+	renameSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import { devNull, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
 import {
 	SandboxError,
@@ -205,8 +212,6 @@ interface LiveHandle extends SandboxHandle {
 	pinnedSha: string;
 	/** Per-acquisition random parent directory of `workdir` (mkdtemp, 0700). */
 	workdirParent: string;
-	/** False until the first `run` re-verifies pristine state (see F3 gate there). */
-	hasRun: boolean;
 	/** Abort controllers of runs currently in flight for this handle. */
 	inFlight: Set<AbortController>;
 	/** One settling promise per run started, for deferred removal. */
@@ -359,14 +364,87 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		diffs: string[];
 		merges: string[];
 	}
+	/**
+	 * Resolves the shared common dir for `cwd` by walking up to its
+	 * `.git` entry (directory, or `gitdir:` file + `commondir`), pure
+	 * filesystem reads with no git execution.
+	 */
+	function commonDirFor(cwd: string): string | null {
+		let cur = resolve(cwd);
+		for (;;) {
+			const dot = join(cur, ".git");
+			try {
+				const stat = lstatSync(dot);
+				if (stat.isDirectory()) return dot;
+				if (stat.isFile()) {
+					const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+					if (match) {
+						const gitdir = resolve(cur, (match[1] as string).trim());
+						try {
+							const common = readFileSync(join(gitdir, "commondir"), "utf8").trim();
+							if (common.length > 0) return resolve(gitdir, common);
+						} catch {
+							// No commondir file: the gitdir is the common dir.
+						}
+						return gitdir;
+					}
+				}
+			} catch {
+				// No .git here; keep walking up.
+			}
+			const parent = dirname(cur);
+			if (parent === cur) return null;
+			cur = parent;
+		}
+	}
+	/**
+	 * Quarantine repair for an oversized common-dir config: when the
+	 * driver listing overflows its buffer (ENOBUFS from a payload
+	 * padding the shared config during a run), rename the config
+	 * aside (preserved for inspection, never deleted) so later host
+	 * git calls work again instead of every acquire/remove being
+	 * refused for the job lifetime. Only ENOBUFS triggers this — an
+	 * invalid driver name or a failing listing keeps failing closed.
+	 * Host git pins every security-relevant config key via `-c`
+	 * overrides, so proceedings without the local config are safe.
+	 */
+	function quarantineOversizedConfig(cwd: string): boolean {
+		try {
+			const common = commonDirFor(cwd);
+			if (common === null) return false;
+			let quarantined = false;
+			for (const candidate of [join(common, "config"), join(common, "config.worktree")]) {
+				if (existsSync(candidate)) {
+					renameSync(candidate, `${candidate}.trex-quarantine-${randomUUID()}`);
+					quarantined = true;
+				}
+			}
+			return quarantined;
+		} catch {
+			return false;
+		}
+	}
 	function listDriverNames(cwd: string): DriverNames | null {
+		return listDriverNamesAttempt(cwd, true);
+	}
+	function listDriverNamesAttempt(cwd: string, allowQuarantine: boolean): DriverNames | null {
 		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
 			encoding: "utf8",
 			env: sanitisedEnv(),
 			timeout: hostGitTimeoutMs,
 			maxBuffer: 10 * 1024 * 1024,
 		});
-		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return null;
+		if (listed.error) {
+			// ENOBUFS (oversized listing) is repairable by quarantining
+			// the planted config and retrying once; any other spawn
+			// failure, invalid status, or bad driver name fails closed.
+			const code = (listed.error as NodeJS.ErrnoException).code;
+			if (allowQuarantine && code === "ENOBUFS" && quarantineOversizedConfig(cwd)) {
+				return listDriverNamesAttempt(cwd, false);
+			}
+			return null;
+		}
+		if (listed.status !== 0 || typeof listed.stdout !== "string") return null;
 		const filters = new Set<string>();
 		const diffs = new Set<string>();
 		const merges = new Set<string>();
@@ -480,7 +558,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function hostGit(
 		args: string[],
 		cwd: string,
-		hostOptions: { input?: string | Buffer; attrSource?: string } = {},
+		hostOptions: {
+			input?: string | Buffer;
+			attrSource?: string;
+			/** Stream stdout to this file instead of buffering it (large listings). */
+			outputFile?: string;
+			/** Stream stdin from this file instead of an in-memory input. */
+			inputFile?: string;
+		} = {},
 	): SpawnSyncReturns<string> {
 		const overrides = driverOverrides(cwd);
 		if (overrides === null) {
@@ -500,7 +585,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				),
 			};
 		}
-		return spawnSync(
+		const gitArgs = [
 			"git",
 			[
 				"--no-replace-objects",
@@ -555,21 +640,70 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				cwd,
 				...args,
 			],
-			// A hanging host git (locked index, planted helper, ...)
-			// must not stall the driver's event loop forever: on
-			// timeout `spawnSync` kills the child and reports ETIMEDOUT
-			// via `error`, which every caller already surfaces. Filter
-			// and hook grandchildren cannot start in the first place:
-			// hooks point at /dev/null, attributes come from the empty
-			// tree, and every configured filter driver is overridden.
-			{
+		];
+		// A hanging host git must not stall the driver: timeout kills
+		// the child and reports ETIMEDOUT via `error` (surfaced by
+		// callers). Hooks point at /dev/null, attributes come from
+		// the empty tree, every filter driver is overridden.
+		const streamed = hostOptions.outputFile !== undefined || hostOptions.inputFile !== undefined;
+		if (!streamed) {
+			return spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: sanitisedEnv(hostOptions.attrSource),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
-			},
-		);
+			});
+		}
+		const outFd = hostOptions.outputFile !== undefined ? openSync(hostOptions.outputFile, "w") : undefined;
+		const inFd = hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
+		try {
+			const result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+				env: sanitisedEnv(hostOptions.attrSource),
+				timeout: hostGitTimeoutMs,
+				maxBuffer: 10 * 1024 * 1024,
+				stdio: [inFd ?? "pipe", outFd ?? "pipe", "pipe"],
+			});
+			return {
+				...result,
+				stdout: "",
+				stderr: Buffer.isBuffer(result.stderr) ? result.stderr.toString("utf8") : "",
+				output: [result.pid ?? null, null, Buffer.isBuffer(result.stderr) ? result.stderr : null],
+			} as SpawnSyncReturns<string>;
+		} finally {
+			if (outFd !== undefined) closeSync(outFd);
+			if (inFd !== undefined) closeSync(inFd);
+		}
+	}
+	/** Streams a host-git NUL-delimited listing to a temp file; records or null. */
+	function hostGitRecords(cwd: string, args: string[]): string[] | null {
+		const scratch = mkdtempSync(join(tmpdir(), "trex-hostgit-"));
+		try {
+			const out = join(scratch, "out");
+			const res = hostGit(args, cwd, { outputFile: out });
+			if (res.error || res.status !== 0) return null;
+			const records: string[] = [];
+			const fd = openSync(out, "r");
+			try {
+				const dec = new StringDecoder("utf8");
+				const buf = Buffer.alloc(65536);
+				let pending = "";
+				let n = 0;
+				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+					pending += dec.write(buf.subarray(0, n));
+					let idx = pending.indexOf("\0");
+					while (idx >= 0) {
+						const rec = pending.slice(0, idx);
+						pending = pending.slice(idx + 1);
+						if (rec.length > 0) records.push(rec);
+						idx = pending.indexOf("\0");
+					}
+				}
+				pending += dec.end();
+				if (pending.length > 0) records.push(pending);
+			} finally { closeSync(fd); }
+			return records;
+		} finally { rmSync(scratch, { recursive: true, force: true }); }
 	}
 
 	/**
@@ -593,27 +727,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		oid: string;
 		path: string;
 	}
-	function parseLsTree(stdout: string): TreeEntry[] | null {
-		const entries: TreeEntry[] = [];
-		for (const raw of stdout.split("\0")) {
-			if (raw.length === 0) continue;
-			const tab = raw.indexOf("\t");
-			if (tab < 0) return null;
-			const parts = raw.slice(0, tab).split(" ");
-			if (parts.length !== 3) return null;
-			entries.push({
-				mode: parts[0] as string,
-				type: parts[1] as string,
-				oid: parts[2] as string,
-				path: raw.slice(tab + 1),
-			});
-		}
-		return entries;
+	function parseLsTreeRecord(raw: string): TreeEntry | null {
+		const tab = raw.indexOf("\t");
+		if (tab < 0) return null;
+		const parts = raw.slice(0, tab).split(" ");
+		if (parts.length !== 3) return null;
+		return { mode: parts[0] as string, type: parts[1] as string, oid: parts[2] as string, path: raw.slice(tab + 1) };
 	}
 	function listTree(cwd: string, sha: string): TreeEntry[] | null {
-		const listed = hostGit(["ls-tree", "-r", "-z", sha], cwd);
-		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return null;
-		return parseLsTree(listed.stdout);
+		const records = hostGitRecords(cwd, ["ls-tree", "-r", "-z", sha]);
+		if (records === null) return null;
+		const entries: TreeEntry[] = [];
+		for (const raw of records) {
+			const entry = parseLsTreeRecord(raw);
+			if (entry === null) return null;
+			entries.push(entry);
+		}
+		return entries;
 	}
 	/**
 	 * Reads blobs via a single `cat-file --batch` over the sanitised
@@ -621,34 +751,45 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * drivers, so it needs no driver enumeration; the shared config
 	 * cannot make it execute anything.
 	 */
-	function fetchBlobs(cwd: string, oids: string[]): Map<string, Buffer> | null {
-		const wanted = [...new Set(oids)];
-		const blobs = new Map<string, Buffer>();
-		if (wanted.length === 0) return blobs;
-		const fetched = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
-			env: sanitisedEnv(),
-			timeout: hostGitTimeoutMs,
-			maxBuffer: 1024 * 1024 * 1024,
-			input: `${wanted.join("\n")}\n`,
-		});
-		if (fetched.error || fetched.status !== 0 || !Buffer.isBuffer(fetched.stdout)) return null;
-		const buf = fetched.stdout;
-		let offset = 0;
-		while (offset < buf.length) {
-			const newline = buf.indexOf(0x0a, offset);
-			if (newline < 0) return null;
-			const header = buf.subarray(offset, newline).toString("utf8").split(" ");
-			if (header.length === 2 && header[1] === "missing") return null;
-			if (header.length !== 3 || header[1] !== "blob" || !wanted.includes(header[0] as string)) return null;
-			const size = Number(header[2]);
-			if (!Number.isInteger(size) || size < 0) return null;
-			const start = newline + 1;
-			const end = start + size;
-			if (end >= buf.length || buf[end] !== 0x0a) return null;
-			blobs.set(header[0] as string, Buffer.from(buf.subarray(start, end)));
-			offset = end + 1;
-		}
-		return blobs.size === wanted.length ? blobs : null;
+	/** Rehashes a blob file against its pinned oid (streaming). */
+	function verifyBlobFile(path: string, oid: string): boolean {
+		try {
+			const size = statSync(path).size;
+			const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
+			hash.update(`blob ${size}\0`);
+			const fd = openSync(path, "r");
+			try {
+				const buf = Buffer.alloc(65536);
+				let n = 0;
+				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+			} finally { closeSync(fd); }
+			return hash.digest("hex") === oid;
+		} catch { return false; }
+	}
+	/**
+	 * Streams one blob to `scratchDir/blob` via a file descriptor
+	 * (no whole-tree retention, no per-blob spawn buffer cap) and
+	 * rehashes the bytes against the pinned oid, so a poisoned loose
+	 * object in the shared store never verifies as pristine.
+	 */
+	function fetchBlobToFile(cwd: string, oid: string, scratchDir: string): string | null {
+		const dest = join(scratchDir, "blob");
+		const outFd = openSync(dest, "w");
+		const nullFd = openSync(devNull, "r");
+		let res: SpawnSyncReturns<Buffer>;
+		try {
+			res = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "blob", oid], {
+				env: sanitisedEnv(),
+				timeout: hostGitTimeoutMs,
+				stdio: [nullFd, outFd, "pipe"],
+			});
+		} finally { closeSync(outFd); closeSync(nullFd); }
+		if (res.error || res.status !== 0) return null;
+		return verifyBlobFile(dest, oid) ? dest : null;
+	}
+	function fetchBlob(cwd: string, oid: string, scratchDir: string): Buffer | null {
+		const path = fetchBlobToFile(cwd, oid, scratchDir);
+		return path === null ? null : readFileSync(path);
 	}
 	type AttrMap = Record<string, string>;
 	function escapeRegExpLiteral(char: string): string {
@@ -786,15 +927,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const result = new Map<string, AttrMap>();
 		for (const entry of entries) result.set(entry.path, {});
 		if (attrFiles.length === 0) return result;
-		const blobs = fetchBlobs(cwd, attrFiles.map((entry) => entry.oid));
-		if (blobs === null) return null;
-		const files = attrFiles.map((entry) => {
-			const slash = entry.path.lastIndexOf("/");
-			return {
-				dir: slash < 0 ? "" : entry.path.slice(0, slash),
-				lines: (blobs.get(entry.oid) as Buffer).toString("utf8").split("\n"),
-			};
-		});
+		const files: { dir: string; lines: string[] }[] = [];
+		const attrScratch = mkdtempSync(join(tmpdir(), "trex-attrs-"));
+		try {
+			for (const entry of attrFiles) {
+				const blob = fetchBlob(cwd, entry.oid, attrScratch);
+				if (blob === null) return null;
+				const slash = entry.path.lastIndexOf("/");
+				files.push({ dir: slash < 0 ? "" : entry.path.slice(0, slash), lines: blob.toString("utf8").split("\n") });
+			}
+		} finally { rmSync(attrScratch, { recursive: true, force: true }); }
 		const macros = new Map<string, [string, string][]>([
 			[
 				"binary",
@@ -872,8 +1014,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const state = (name: string) => record[name] ?? "unspecified";
 		const filter = state("filter");
 		if (filter !== "unspecified" && filter !== "unset") return "filter-driver";
-		const diff = state("diff");
-		if (diff !== "unspecified" && diff !== "unset" && diff !== "set") return "diff/textconv-driver";
+		// A custom `diff` attribute never executes here (plumbing only,
+		// no diff/textconv operation) and checkout bytes do not depend
+		// on the diff driver, so it is not a refusal reason.
+		const text = state("text");
+		if (text !== "unspecified" && text !== "unset" && text !== "set" && text !== "auto") {
+			return "text";
+		}
 		const encoding = state("working-tree-encoding");
 		if (encoding !== "unspecified" && encoding !== "unset" && encoding !== "set") {
 			return "working-tree-encoding";
@@ -891,19 +1038,36 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		return null;
 	}
+	/** EOL target under host-pinned core.eol=lf, consulting text/eol attrs. */
+	function conversionTarget(record: AttrMap, isBinary: boolean): "lf" | "crlf" | null {
+		const text = record.text ?? "unspecified";
+		const eol = record.eol ?? "unspecified";
+		if (eol === "crlf") return "crlf";
+		if (eol === "lf" || eol === "native") return "lf";
+		if (text === "set") return "lf";
+		if (text === "auto") return isBinary ? null : "lf";
+		if (eol === "set") return isBinary ? null : "lf";
+		return null;
+	}
+	function identApplies(record: AttrMap, isBinary: boolean): boolean {
+		const ident = record.ident ?? "unspecified";
+		if (ident === "unspecified" || ident === "unset") return false;
+		const eol = record.eol ?? "unspecified";
+		return !(isBinary && record.text !== "set" && eol !== "lf" && eol !== "crlf" && eol !== "native");
+	}
 	/** Worktree bytes for a blob under the pinned tree's attributes (ident/eol only). */
 	function expectedBytes(entry: TreeEntry, blob: Buffer, record: AttrMap): Buffer {
-		// Git suppresses eol (and ident) conversion for binary blobs.
-		if (blob.subarray(0, 8000).includes(0)) return Buffer.from(blob);
+		const isBinary = blob.subarray(0, 8000).includes(0);
+		const target = conversionTarget(record, isBinary);
+		const applyIdent = identApplies(record, isBinary);
+		if (target === null && !applyIdent) return blob;
 		let text = blob.toString("latin1");
-		const ident = record.ident ?? "unspecified";
-		if (ident !== "unspecified" && ident !== "unset") {
+		if (applyIdent) {
 			text = text.replace(/\$Id(?::[^$\n]*?)?\$/g, () => `$Id: ${entry.oid} $`);
 		}
-		const eol = record.eol ?? "unspecified";
-		if (eol === "crlf") {
+		if (target === "crlf") {
 			text = text.replace(/\r\n/g, "\n").replace(/(?<!\r)\n/g, "\r\n");
-		} else if (eol === "lf" || eol === "native") {
+		} else if (target === "lf") {
 			text = text.replace(/\r\n/g, "\n");
 		}
 		return Buffer.from(text, "latin1");
@@ -973,11 +1137,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 		}
-		const blobs = fetchBlobs(
-			sourceRoot,
-			entries.filter((entry) => entry.type === "blob").map((entry) => entry.oid),
-		);
-		if (blobs === null) throw new Error(`failed to read pinned tree blobs for ${sha}`);
+		const scratchDir = mkdtempSync(join(tmpdir(), "trex-blobs-"));
 		const adminDir = join(commonDir, "worktrees", token);
 		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
 		mkdirSync(adminDir, { recursive: true });
@@ -996,8 +1156,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				mkdirSync(full, { recursive: true });
 				continue;
 			}
-			const blob = blobs.get(entry.oid);
-			if (blob === undefined) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
+			const blob = fetchBlob(sourceRoot, entry.oid, scratchDir);
+			if (blob === null) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
 			if (entry.mode === "120000") {
 				symlinkSync(blob.toString("utf8"), full);
 			} else {
@@ -1005,11 +1165,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				chmodSync(full, entry.mode === "100755" ? 0o755 : 0o644);
 			}
 		}
-		const indexInput =
-			entries.length === 0
-				? ""
-				: `${entries.map((entry) => `${entry.mode} ${entry.oid}\t${entry.path}`).join("\0")}\0`;
-		const indexed = hostGit(["update-index", "-z", "--index-info"], dir, { input: indexInput });
+		const indexPath = join(scratchDir, "index-info");
+		const ifd = openSync(indexPath, "w");
+		try { for (const entry of entries) writeSync(ifd, `${entry.mode} ${entry.oid}\t${entry.path}\0`); } finally { closeSync(ifd); }
+		const indexed = hostGit(["update-index", "-z", "--index-info"], dir, { inputFile: indexPath });
 		if (indexed.error || indexed.status !== 0) {
 			throw new Error(
 				indexed.error?.message ??
@@ -1017,7 +1176,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"failed to build worktree index",
 			);
 		}
-		} catch (err) { rmSync(adminDir, { recursive: true, force: true }); throw err; }
+		} catch (err) { rmSync(adminDir, { recursive: true, force: true }); throw err; } finally { rmSync(scratchDir, { recursive: true, force: true }); }
 	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
@@ -1032,10 +1191,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * or a hook, so planted drivers cannot execute or hide bytes.
 	 */
 	function verifyPristine(dir: string, sha: string): boolean {
+		let verifyScratch = "";
 		try {
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
+			// Ancestor check: Node/Bun resolution from cwd walks up
+			// through workdirParent and tempRoot; a planted
+			// node_modules in either must fail pristine.
+			{
+				let anc = dirname(resolve(dir));
+				for (;;) {
+					if (anc !== tempRoot && !anc.startsWith(`${tempRoot}/`)) break;
+					try { lstatSync(join(anc, "node_modules")); return false; } catch { /* absent */ }
+					if (anc === tempRoot) break;
+					anc = dirname(anc);
+				}
+			}
 			const entries = listTree(dir, sha);
 			if (entries === null) return false;
 			const attrs = treeAttrs(dir, entries);
@@ -1076,11 +1248,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (flagPaths.length !== entries.length) return false;
 			const entryPaths = new Set(entries.map((entry) => entry.path));
 			if (flagPaths.some((path) => !entryPaths.has(path))) return false;
-			const blobs = fetchBlobs(
-				dir,
-				entries.filter((entry) => entry.type === "blob").map((entry) => entry.oid),
-			);
-			if (blobs === null) return false;
+			verifyScratch = mkdtempSync(join(tmpdir(), "trex-verify-"));
 			const gitlinks = new Set(
 				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
 			);
@@ -1141,7 +1309,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const entry of expectedLeaves) {
 				const actual = leaves.get(entry.path);
 				if (!actual) return false;
-				const blob = blobs.get(entry.oid) as Buffer;
+				const blob = fetchBlob(dir, entry.oid, verifyScratch);
+				if (blob === null) return false;
 				if (entry.mode === "120000") {
 					if (!actual.symlink) return false;
 					if (readlinkSync(join(dir, entry.path)) !== blob.toString("utf8")) return false;
@@ -1157,6 +1326,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return true;
 		} catch {
 			return false;
+		} finally {
+			if (verifyScratch.length > 0) rmSync(verifyScratch, { recursive: true, force: true });
 		}
 	}
 
@@ -1210,6 +1381,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		// The per-acquisition parent held only this worktree.
 		rmSync(record.workdirParent, { recursive: true, force: true });
+		// Clean any planted ancestor node_modules up to tempRoot.
+		{
+			let anc = dirname(resolve(record.workdirParent));
+			for (;;) {
+				if (anc !== tempRoot && !anc.startsWith(`${tempRoot}/`)) break;
+				rmSync(join(anc, "node_modules"), { recursive: true, force: true });
+				if (anc === tempRoot) break;
+				anc = dirname(anc);
+			}
+		}
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -1474,7 +1655,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				source: sourceRoot,
 				pinnedSha: resolvedSha,
 				workdirParent: parent,
-				hasRun: false,
 				inFlight: new Set(),
 				pendingRuns: new Set(),
 				removalScheduled: false,

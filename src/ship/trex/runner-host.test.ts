@@ -8,9 +8,11 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { deflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
@@ -715,5 +717,101 @@ describe("token discipline", () => {
 		await sandbox.whenIdle();
 		// The stale real token is unknown after release.
 		expect(() => sandbox.heartbeat(handle, { now: 20 })).toThrow("unknown-handle");
+	});
+});
+
+describe("review round fixes (F1-F8)", () => {
+	test("F8/F1: public handle has no internal fields; tamper between runs is refused", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		expect(Object.keys(handle).sort()).toEqual(["expiresAt", "issuedAt", "slot", "token", "workdir"]);
+		expect(Object.keys(sandbox.heartbeat(handle, { now: 1 })).sort()).toEqual(["expiresAt", "issuedAt", "slot", "token", "workdir"]);
+		const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 });
+		expect(ok.exitCode).toBe(0);
+		writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 3 })).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+	test("F3: text=auto, bare text and bare eol convert CRLF blobs to LF", async () => {
+		for (const attr of ["*.txt text=auto", "*.txt text", "*.txt eol"]) {
+			const repo = mkdtempSync(join(tmpdir(), "trex-runner-eol-"));
+			try {
+				git(repo, ["init", "--quiet"]);
+				git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+				git(repo, ["config", "user.name", "trex-runner-test"]);
+				writeFileSync(join(repo, "crlf.txt"), "a\r\nb\r\n");
+				git(repo, ["add", "crlf.txt"]);
+				git(repo, ["commit", "--quiet", "-m", "crlf"]);
+				writeFileSync(join(repo, ".gitattributes"), `${attr}\n`);
+				git(repo, ["add", ".gitattributes"]);
+				git(repo, ["commit", "--quiet", "-m", "attrs"]);
+				const sandbox = host();
+				const handle = sandbox.acquire(repo, { now: 0 });
+				expect(readFileSync(join(handle.workdir, "crlf.txt"), "utf8")).toBe("a\nb\n");
+				sandbox.yield(handle);
+				await sandbox.whenIdle();
+			} finally { rmSync(repo, { recursive: true, force: true }); }
+		}
+	});
+	test("F7: a custom diff attribute does not refuse acquisition", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-diff-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, ".gitattributes"), "*.txt diff=custom\n");
+			writeFileSync(join(repo, "file.txt"), "data\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "diff-attr"]);
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("data\n");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(repo, { recursive: true, force: true }); }
+	});
+	test("F2: a loose object whose bytes do not hash to its oid is refused", async () => {
+		const oid = spawnSync("git", ["-C", source, "rev-parse", "HEAD:file.txt"], { encoding: "utf8" }).stdout.trim();
+		const dir = join(source, ".git", "objects", oid.slice(0, 2));
+		const loose = join(dir, oid.slice(2));
+		mkdirSync(dir, { recursive: true });
+		const saved = existsSync(loose) ? readFileSync(loose) : null;
+		try {
+			writeFileSync(loose, deflateSync(Buffer.from("blob 9\0tampered\n")));
+			expect(() => host().acquire(source, { now: 0 })).toThrow("transport");
+		} finally {
+			if (saved !== null) writeFileSync(loose, saved); else rmSync(loose, { force: true });
+		}
+	});
+	test("F6: ancestor tempRoot/node_modules fails pristine on run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const planted = join(tempRoot, "node_modules", "evil");
+		mkdirSync(planted, { recursive: true });
+		writeFileSync(join(planted, "index.js"), "module.exports = 1;\n");
+		try {
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+		} finally {
+			await sandbox.whenIdle().catch(() => undefined);
+			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
+		}
+	});
+	test("F4: oversized common-dir config is quarantined and acquire recovers", async () => {
+		const configPath = join(source, ".git", "config");
+		const original = readFileSync(configPath, "utf8");
+		try {
+			const padding = Array.from({ length: 450_000 }, (_, i) => `[filter "filler${i}"]\n\tsmudge = cat\n`).join("");
+			writeFileSync(configPath, `${original}${padding}`);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(existsSync(join(handle.workdir, "file.txt"))).toBe(true);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			for (const name of readdirSync(join(source, ".git"))) {
+				if (name.startsWith("config.trex-quarantine-")) rmSync(join(source, ".git", name), { force: true });
+			}
+			writeFileSync(configPath, original);
+		}
 	});
 });
