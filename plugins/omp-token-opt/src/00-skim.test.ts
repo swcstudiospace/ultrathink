@@ -577,6 +577,30 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r13oHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r13oHash)).toBeNull();
+			// F-2 (round+2): persisted PROMPT_COMMAND runs after every later command, so a later trusted-PATH /usr/bin/cat must fail closed for a victim archived afterwards instead of taking the trusted-bin skip.
+			handlers.get("session_start")?.({ sessionId: "sess-r14-prompt-command" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PROMPT_COMMAND=./hook.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const pcHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, pcHash)).toBeNull();
+			// F-3 (round+2): an indirect cd in the same call ($x / alias d) must latch the token loop's cwd unknown before the following relative script is judged, so it fails closed instead of existsSync-skipping at the seeded cwd.
+			for (const [sess, cmd] of [
+				["sess-r14-var-cd-same-call", "x=cd; $x sub; ./subonly.sh"],
+				["sess-r14-alias-cd-same-call", "alias d='cd sub'; d; ./subonly.sh"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const icHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, icHash)).toBeNull();
+			}
+			// F-4 (round+2): a detached child of a ran script may mutate a victim archived stat-less after the spawning call, so its pinned span must not serve the pre-mutation body.
+			handlers.get("session_start")?.({ sessionId: "sess-r14-detached" }, {});
+			writeFileSync(join(dir, "spawner.sh"), "#!/bin/sh\ntrue\n");
+			clearSkimArchive();
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const detHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, detHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

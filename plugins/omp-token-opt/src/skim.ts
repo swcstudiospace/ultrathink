@@ -31,8 +31,17 @@ interface SkimEntry {
 	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
 	/** Available retained line count, computed once at archive time (F-3): span requests must not repay a full-body newline scan per call. */
 	availLines: number;
+	/** True when archived stat-less while a ran script's detached child may still mutate it (F-4): pinned spans must not serve it. */
+	scriptTainted?: boolean;
 }
 const skimArchive = new Map<string, SkimEntry>();
+/** Latched when a readable script's post-run eviction fires (F-4): a detached child may outlive that eviction and mutate a later-archived stat-less victim, which has no on-disk pin to revalidate, so such entries are stamped at archive time and refused at span time. Reset with the archive (session start clears both). */
+let skimStatLessTainted = false;
+export function noteSkimScriptRan(): void { skimStatLessTainted = true; }
+/** True when the archived entry for `path` carries no on-disk stat pin (F-4). */
+export function skimEntryIsStatLess(path: string): boolean {
+	return skimArchive.get(canonicalSkimPath(path))?.stat === null;
+}
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
 const skimMemo = new Map<string, { hash: string; result: string }>();
 /** Token -> canonical path cache for mention scans (F-3), bounded by evicting the oldest entry when full (never a clear-all that re-pays realpath for every token). */
@@ -142,6 +151,7 @@ export function forgetStatLessSkim(): void {
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
 	skimBaseDir = undefined;
+	skimStatLessTainted = false;
 	skimArchive.clear();
 	skimMemo.clear();
 	scriptTextCache.clear();
@@ -231,6 +241,7 @@ export function rememberSkim(
 		contentHash: skimHash(body),
 		stat,
 		availLines,
+		scriptTainted: stat === null && skimStatLessTainted,
 	});
 	while (skimArchive.size > SKIM_ARCHIVE_CAP) {
 		const oldest = skimArchive.keys().next().value;
@@ -511,6 +522,8 @@ export function readSkimSpan(
 		// F-6: a relative path with no threaded host root can never be statted (skimStat always null), so a host-side mutation is invisible and the hash pin would serve stale content as fresh; fail closed instead of serving the archived body.
 		if (!isAbsolute(path) && skimBaseDir === undefined) return null;
 		if (skimStat(path) !== null) return null;
+		// F-4: a stat-less entry archived after a script ran may have been mutated by that script's detached child with no on-disk revalidation possible, so its pin must not serve the pre-mutation body.
+		if (entry.scriptTainted) return null;
 	}
 	const body = entry.body;
 	// Truncated archive (F-7): spans reaching past the retained prefix fail closed
