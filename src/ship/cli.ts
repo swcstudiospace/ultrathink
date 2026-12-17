@@ -32,6 +32,7 @@ import {
 	effectiveOrigins,
 	ensureAnchorKey,
 	readTrustedAnchorKey,
+	sealForRecord,
 	stemOfPath,
 	verifyOriginSeal,
 	withOriginSeal,
@@ -293,12 +294,23 @@ function writeReviewRound(
 					: current.map((entry, i) => (i === index ? result : entry));
 			const ship: ShipState = { phase: "not-done", ...prior, ...patch, rounds, updatedAt: now };
 			try {
-				// F-4: re-stamp over the new ship (seal MAC-covers ship).
-				const stamped = withOriginSeal(
-					{ ...record, ship } as ShipRecord & { originSeal?: string },
-					stemOfPath(statePath),
-					dirname(dirname(resolve(statePath))),
-				);
+				// F-4/F-8: re-stamp over the new ship only when the prior seal
+				// verifies; an unverified prior (tampered ship, or stripped seal in
+				// a key-present dir) is written honestly unsealed, never re-sealed.
+				const dir = dirname(dirname(resolve(statePath)));
+				const stem = stemOfPath(statePath);
+				const mergedRecord = { ...record, ship } as ShipRecord & { originSeal?: string };
+				const priorVerified = verifyOriginSeal(record, stem, dir);
+				const stamped =
+					priorVerified ||
+					(record.originSeal === undefined &&
+						!mergedRecord.originSeal &&
+						sealForRecord(mergedRecord, stem, dir) === undefined)
+						? withOriginSeal(mergedRecord, stem, dir)
+						: (() => {
+								const { originSeal: _dropped, ...rest } = mergedRecord;
+								return rest;
+							})();
 				writeFileAtomic(statePath, `${JSON.stringify(stamped, null, 2)}\n`);
 				return true;
 			} catch {
@@ -2470,23 +2482,12 @@ function sessionsPin(): SessionsPin | undefined {
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
-			// F-5: the missing-anchor reset pins only an EMPTY sessions dir.
-			// A non-empty unanchored dir may be a pre-planted mirror; pinning
-			// it would anchor forged records that host writers then launder
-			// under the fresh key. Legit fresh installs start empty.
-			(() => {
-				try {
-					return readdirSync(lexical).length > 0;
-				} catch {
-					return true;
-				}
-			})() ||
-			// F-6: never ROTATE an existing anchor key on the missing-anchor
-			// reset path - rotation would pin whatever sits at the pathname
-			// (including a swapped mirror with cloned proofs) under a fresh
-			// key. Creating a key only when none exists (fresh install)
-			// preserves the operator-reset recovery for legit dirs.
-			!(ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false))
+			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
+			// deleted/corrupt after records were written, or host writers wrote
+			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
+			// F-6: the reset ROTATES any existing anchor key, so seals stamped
+			// under the old key stop verifying until a host writer re-stamps.
+			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;

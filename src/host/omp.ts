@@ -1431,27 +1431,32 @@ export function recordEditAttribution(
 		sessionId,
 		(record, recordPath) => {
 			const previous = record.workRepos ?? [];
+			const verified = verifyOriginSeal(record, stemOfPath(recordPath), dir);
+			const sealable = sealForRecord(record, stemOfPath(recordPath), dir) !== undefined;
 			if (previous.includes(edited)) {
-				// F-5: self-heal must not launder an unverified ship section.
-				// A missing/invalid seal over a ship-bearing record means the
-				// on-disk ship (possibly planted in a mirror) was never
-				// authenticated - re-stamping would seal forged provenance
-				// under the anchor key without the planter knowing it.
-				if (
-					record.ship !== undefined &&
-					!verifyOriginSeal(record, stemOfPath(recordPath), dir)
-				)
-					return undefined;
-				// F-1 (V2-6): workRepos unchanged, but a missing/invalid seal still
-				// re-stamps, so pre-seal records self-heal on any later edit in a
-				// repo they already proved. No key (or a seal already valid):
-				// no write.
+				// F-7: self-heal must not seal the on-disk record as-is when its
+				// seal does not verify: carried workRepos/plan repo/ship may be
+				// planted. Prune to only the repo this edit observed (dropping
+				// ship and the unverified plan label) before stamping.
+				if (!verified && sealable) {
+					const { ship: _ship, ...kept } = record;
+					let pruned = { ...kept, workRepos: [edited] };
+					if (pruned.plan?.task?.repo !== undefined) {
+						const { repo: _repo, ...task } = pruned.plan.task;
+						pruned = { ...pruned, plan: { ...pruned.plan, task } };
+					}
+					const seal = sealForRecord(pruned, stemOfPath(recordPath), dir);
+					return seal !== undefined ? { ...pruned, originSeal: seal } : pruned;
+				}
+				if (!verified) return undefined;
 				const seal = sealForRecord(record, stemOfPath(recordPath), dir);
 				return seal !== undefined && seal !== record.originSeal
 					? { ...record, originSeal: seal }
 					: undefined;
 			}
-			const workRepos = [...previous, edited].sort();
+			// F-7: when the prior seal does not verify (and a stamp will land),
+			// carried workRepos are not observed origins - start from edited only.
+			const workRepos = [...(verified || !sealable ? previous : []), edited].sort();
 			let next: SessionRecord;
 			if (!record.plan) {
 				next = { ...record, workRepos };
@@ -1477,6 +1482,13 @@ export function recordEditAttribution(
 			) {
 				const { ship: _dropped, ...rest } = next;
 				next = rest;
+			}
+			// F-7: an unverified prior's plan label is likewise not observed
+			// origin proof - strip it from the sealed record (the mismatch
+			// warning above still names the original label).
+			if (!verified && sealable && next.plan?.task?.repo !== undefined) {
+				const { repo: _repo, ...task } = next.plan.task;
+				next = { ...next, plan: { ...next.plan, task } };
 			}
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).

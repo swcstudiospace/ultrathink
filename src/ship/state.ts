@@ -23,7 +23,9 @@ import { HOOK_LOCK } from "../claude/state.ts";
 import {
 	canonicalOrigins,
 	effectiveOrigins,
+	sealForRecord,
 	stemOfPath,
+	verifyOriginSeal,
 	withOriginSeal,
 } from "../claude/origin-seal.ts";
 
@@ -31,11 +33,25 @@ import {
 function stampRecord(
 	record: Record<string, unknown>,
 	statePath: string,
+	priorVerified?: boolean,
 ): Record<string, unknown> {
+	const stem = stemOfPath(statePath);
+	const dir = dirname(dirname(statePath));
+	// F-8: never re-stamp over an unverified prior (present-but-invalid seal, or a
+	// stripped seal in a key-present dir): write honestly unsealed instead of
+	// sealing forged ship provenance.
+	if (
+		priorVerified === false &&
+		(record.originSeal !== undefined ||
+			sealForRecord(record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } }, stem, dir) !== undefined)
+	) {
+		const { originSeal: _dropped, ...rest } = record;
+		return rest;
+	}
 	return withOriginSeal(
 		record as unknown as Record<string, unknown> & { originSeal?: string },
-		stemOfPath(statePath),
-		dirname(dirname(statePath)),
+		stem,
+		dir,
 	) as Record<string, unknown>;
 }
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
@@ -95,8 +111,12 @@ export function readShip(statePath: string): ShipState | undefined {
 }
 
 /** Atomically replaces the state file's record (owner-only); false when the write fails. */
-function writeRecord(statePath: string, record: Record<string, unknown>): boolean {
-	record = stampRecord(record, statePath);
+function writeRecord(
+	statePath: string,
+	record: Record<string, unknown>,
+	priorVerified?: boolean,
+): boolean {
+	record = stampRecord(record, statePath, priorVerified);
 	try {
 		writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
 		return true;
@@ -398,7 +418,12 @@ function updateShip(
 			const record = readRecord(statePath);
 			if (!record) return undefined;
 			const ship = build(record);
-			return writeRecord(statePath, { ...record, ship }) ? ship : undefined;
+			const priorVerified = verifyOriginSeal(
+				record as unknown as Parameters<typeof verifyOriginSeal>[0],
+				stemOfPath(statePath),
+				dirname(dirname(statePath)),
+			);
+			return writeRecord(statePath, { ...record, ship }, priorVerified) ? ship : undefined;
 		},
 		{ log: logUnlockedWrite, ...lock },
 	);
@@ -852,8 +877,9 @@ export function bindShip(
 			let history = priorHistory;
 			let displaced: PrRef | undefined;
 			if (priorPr) {
-				const finished = { ...priorForHead(prior, priorPr.head, priorPr), rounds: [] } as ShipState;
-				delete finished.history;
+				// F-4: archive via cleanPriorEntry (like carried history) so a genuinely
+				// merged PR keeps mergedAt + its passed merge attempt for stepFind.
+				const finished = cleanPriorEntry(prior as unknown as ShipHistoryEntry) as ShipState;
 				history = [...priorHistory, finished].slice(-MAX_SHIP_HISTORY);
 				if (!isFinished(prior)) displaced = priorPr;
 			}
