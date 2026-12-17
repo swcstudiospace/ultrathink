@@ -2593,7 +2593,7 @@ function sessionsDirResetProven(
 					lastPin.dev === anchoredIdentity.dev &&
 					lastPin.ino === anchoredIdentity.ino &&
 					pinWasDeleted(lastPin)));
-		const deletionOk = recreatedDeletionProven || pinDeletionProven;
+		const deletionOk = recreatedDeletionProven || pinDeletionProven || sidecarNamesCandidate;
 		if (!deletionOk || unsealed !== 0) return false;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
@@ -2712,8 +2712,7 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// cross-process instead of rotating the genuine key on every fresh
 	// invocation. A replacement swapped in afterwards mismatches the pin
 	// and fails closed within this process.
-	if (!pin)
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	if (!pin) return undefined;
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {

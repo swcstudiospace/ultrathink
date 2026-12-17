@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 			// migrates to a fresh seal below instead of being destroyed.
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				(record.originSeal !== undefined || anchorKey0 !== null);
+				record.originSeal !== undefined;
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)

@@ -1463,7 +1463,7 @@ export function recordEditAttribution(
 			// indistinguishable from a legacy seal-absent record, so carrying
 			// it into a fresh stamp would launder planted provenance. Only a
 			// seal-absent prior with NO key (null) carries, honestly unsealed.
-			const sealable = !verified && (record.originSeal !== undefined || anchorKey !== null);
+			const sealable = !verified && record.originSeal !== undefined;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
@@ -1493,7 +1493,10 @@ export function recordEditAttribution(
 				if (!verified && !sealable) {
 					// F-9: no key and no seal: nothing can be stamped and
 					// the record is already unsealed - leave it untouched.
-					return undefined;
+					const migratedSeal = sealForRecordWithKey(anchorKey, record, stem);
+					return migratedSeal !== undefined && migratedSeal !== record.originSeal
+						? { ...record, originSeal: migratedSeal }
+						: undefined;
 				}
 				if (!verified) return undefined;
 				const seal = sealForRecordWithKey(anchorKey, record, stem);

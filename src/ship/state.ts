@@ -66,7 +66,7 @@ function stampRecord(
 	// else is written honestly unsealed, never sealed over carried
 	// ship/workRepos/plan/result. (No-key writers strip below via the
 	// undefined seal, so legacy migration never launders provenance.)
-	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
+	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true && record.originSeal !== undefined) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -660,6 +660,7 @@ const ARCHIVE_FIELDS: (keyof ShipState)[] = [
 	"updatedAt",
 ];
 function archiveEntry(source: Partial<ShipState>): ShipHistoryEntry {
+	if (!source || typeof source !== "object") return {} as ShipHistoryEntry;
 	const out: Partial<ShipState> = {};
 	for (const field of ARCHIVE_FIELDS) {
 		const value = (source as Record<string, unknown>)[field];
