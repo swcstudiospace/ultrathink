@@ -199,22 +199,22 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("turn_start", () => handler());
 		},
 		toolCall(handler) {
-			pi.on("tool_call", (event, ctx) => {
-				const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
+			pi.on("tool_call", (event, _ctx) => {
+				// F-19: never synthesize per-call event.cwd from ctx.cwd (session/workspace root): core's omitted-cwd fail-closed guards key on cwd absence, so an omitted per-call cwd while the true cwd is another workspace would be treated as proven session cwd and could serve that workspace's archived body for the other. Omit cwd instead.
 				return handler({
 					toolName: event.toolName,
-					cwd: typeof event.cwd === "string" ? event.cwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
+					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
 				});
 			});
 		},
 		toolResult(handler) {
-			pi.on("tool_result", (event, ctx) => {
+			pi.on("tool_result", (event, _ctx) => {
 				try {
-					const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
+					// F-19: as toolCall above — a host-omitted per-call cwd stays omitted, never ctx.cwd.
 					const translated: ToolResultEvent = {
 						toolName: event.toolName,
-						cwd: typeof event.cwd === "string" ? event.cwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
+						cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 						isError: event.isError,
 						input: event.input,
 						// Error texts must reach the core too (F-8): dropping them left

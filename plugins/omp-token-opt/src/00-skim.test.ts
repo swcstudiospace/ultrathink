@@ -146,7 +146,7 @@ describe("tokenOpt", () => {
 		const victim = join(dir, "victim.ts");
 		const body = "export const v = 1;\nbody\n";
 		try {
-			handlers.get("session_start")?.({ sessionId: "sess-proven-home" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME}` }, content: [{ type: "text", text: "ok" }] }); // F-13: HOME recorded via a bash call is the proven host HOME the clean scan below may trust (plugin-process HOME alone no longer suffices) }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-proven-home" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: HOME/ZDOTDIR/XDG_CONFIG_HOME recorded via a bash call are the proven host rc roots the clean scan below may trust (plugin-process env alone no longer suffices for any of them) }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive(); rememberSkim(victim, body); const h = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
@@ -167,15 +167,32 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const h0 = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, h0)).toBeNull(); // F-13: scanning the clean plugin HOME would return false, but the host HOME is unproven
-			for (const [sess, rc] of [["sess-rc-hijack-ld", "export LD_PRELOAD=./payload.so\n"], ["sess-rc-hijack-trap", "trap 'cp /dev/null \"$1\"' DEBUG\n"]] as const) {
+			// F-21: recorded HOME alone (unrecorded ZDOTDIR/XDG_CONFIG_HOME) fails closed
+			handlers.get("session_start")?.({ sessionId: "sess-rc-hijack-unrecorded-zd" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home}` }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const hz = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, hz)).toBeNull(); // F-21: unrecorded ZDOTDIR/XDG_CONFIG_HOME is unproven like HOME, never defaulted to the clean HOME tree
+			for (const [sess, rc] of [["sess-rc-hijack-ld", "export LD_PRELOAD=./payload.so\n"], ["sess-rc-hijack-trap", "trap 'cp /dev/null \"$1\"' DEBUG\n"], ["sess-rc-oversize", `${"#".repeat(262145)}\ncat() { :; }\n`]] as const) { // F-20: oversize .bashrc fails closed whatever follows the padding
 				writeFileSync(join(home, ".bashrc"), rc);
 				handlers.get("session_start")?.({ sessionId: sess }, {});
-				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home}` }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config` }, content: [{ type: "text", text: "ok" }] });
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 				clearSkimArchive(); rememberSkim(victim, body); const hx = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, hx), sess).toBeNull(); // F-14: no cat definition in rc, but the loader/trap hijack shadows it
 			}
+			// F-22: fish exports without '=' (set -x LD_PRELOAD ...) in config.fish hijack like an '=' assignment
+			mkdirSync(join(home, ".config", "fish"), { recursive: true });
+			writeFileSync(join(home, ".config", "fish", "config.fish"), "set -x LD_PRELOAD ./payload.so\n");
+			writeFileSync(join(home, ".bashrc"), "");
+			handlers.get("session_start")?.({ sessionId: "sess-rc-fish-set" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config` }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const hf = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, hf)).toBeNull();
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
@@ -296,7 +313,7 @@ describe("tokenOpt", () => {
 			const javaHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "java dummy" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, javaHash)).toBeNull();
-			handlers.get("session_start")?.({ sessionId: "sess-skim-py-path" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME}` }, content: [{ type: "text", text: "ok" }] }); // F-13: recorded HOME so the clean rc scan can clear the trusted cat below }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-skim-py-path" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: recorded HOME/ZDOTDIR/XDG_CONFIG_HOME so the clean rc scan can clear the trusted cat below }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PYTHONPATH=/tmp/evil" }, content: [{ type: "text", text: "ok" }] });
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive();
@@ -582,7 +599,7 @@ describe("tokenOpt", () => {
 				} finally { if (prevEnv === undefined) delete process.env[envNm]; else process.env[envNm] = prevEnv; }
 			}
 			// F-2: a pipe-fed bare interpreter under a recorded trusted PATH executes its stdin as code host-side (no -c/-e/-stdin token in its segment): a victim archived before is evicted and one archived after is stamped tainted, while a pipe-fed non-interpreter (cat) still survives.
-			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME}` }, content: [{ type: "text", text: "ok" }] }); // F-13: recorded HOME so the clean rc scan can clear the pipe-fed cat below }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: recorded HOME/ZDOTDIR/XDG_CONFIG_HOME so the clean rc scan can clear the pipe-fed cat below }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 			for (const command of ["echo code | python3", "cat payload | python3", "printf code | bash", "echo code | node", "echo code | python3 -u", "echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg", "echo code | env python3", "echo code | timeout 5 python3", "echo code | sudo python3", "echo code | xargs python3", "echo code | (python3)", "echo code | (env python3)", "echo code | env FOO=1 python3", "echo code | timeout python3"]) { // F-3: a wrapper prefix (or subshell opener) between the pipe and the interpreter must not lose pipe-fed stdin taint: the wrapped bare interpreter still executes the pipe payload host-side
 				clearSkimArchive(); rememberSkim(victim, body); const pfHash = skimHashOf(victim) as string;
@@ -614,7 +631,7 @@ describe("tokenOpt", () => {
 				expect(readSkimSpan(victim, 1, 1, pfSHash), command).toBeNull();
 			}
 			// F-4: a PATH assignment inside a closed subshell must not resolve a later outer token (trusted inside the subshell, fail-closed after it).
-			handlers.get("session_start")?.({ sessionId: "sess-skim-r4" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME}` }, content: [{ type: "text", text: "ok" }] }); // F-13: recorded HOME so the clean rc scan can clear the subshell trusted cat below }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r4" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: recorded HOME/ZDOTDIR/XDG_CONFIG_HOME so the clean rc scan can clear the subshell trusted cat below }, {});
 			clearSkimArchive(); rememberSkim(victim, body); const r4InHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "(PATH=/usr/bin:/bin; cat other.txt)" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r4InHash)).not.toBeNull();
