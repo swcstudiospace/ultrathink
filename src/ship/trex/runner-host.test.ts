@@ -1410,11 +1410,13 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-ext-script-"));
 		const script = join(ext, "driver.ts");
 		writeFileSync(script, "console.log('v1');\n");
+		chmodSync(script, 0o444); chmodSync(ext, 0o555);
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const ok = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 });
 			expect(ok.stdout).toContain("v1");
+			chmodSync(ext, 0o755); chmodSync(script, 0o644);
 			writeFileSync(script, "console.log('forged');\n");
 			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
 			await sandbox.whenIdle();
@@ -1430,6 +1432,7 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		writeFileSync(target, "console.log('v1');\n");
 		symlinkSync(target, link);
 		symlinkSync(BUN, bunLink);
+		chmodSync(target, 0o444); chmodSync(ext, 0o555);
 		try {
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
@@ -1439,6 +1442,7 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			// --flag=<script> form is fingerprinted/pinned on first use too.
 			const flagged = await sandbox.run(handle, [BUN, `-e`, "console.log('ok')", `--input=${link}`], { timeoutMs: 10_000, now: 2 });
 			expect(flagged.exitCode).toBe(0);
+			chmodSync(ext, 0o755); chmodSync(target, 0o644);
 			writeFileSync(target, "console.log('forged-v2');\n");
 			await expect(sandbox.run(handle, [bunLink, link], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
@@ -1531,10 +1535,12 @@ describe("CI uplift round-2 fixes (F-1..F-5)", () => {
 		try {
 			writeFileSync(join(ext, "helper.ts"), "export const v = 'v1';\n");
 			writeFileSync(join(ext, "driver.ts"), "import { v } from './helper.ts'; console.log(v);\n");
+			chmodSync(join(ext, "helper.ts"), 0o444); chmodSync(join(ext, "driver.ts"), 0o444); chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const ok = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
 			expect(ok.stdout).toContain("v1");
+			chmodSync(ext, 0o755); chmodSync(join(ext, "helper.ts"), 0o644);
 			writeFileSync(join(ext, "helper.ts"), "export const v = 'forged';\n");
 			await expect(sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
