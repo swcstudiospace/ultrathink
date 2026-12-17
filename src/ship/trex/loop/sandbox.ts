@@ -201,6 +201,35 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 		/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)
 	)
 		return false;
+	// F-73: name-aware benign config shapes survive by name class, not only exact-name exemptions: APP_MODE=production, REGION=us-east-1, BUILD_ID=abcd1234, NODE_OPTIONS-style flag lists. Innocuous names (APP_X) get no exemption and still fail closed below.
+	if (name !== undefined) {
+		const uname = name.toUpperCase();
+		if (
+			/(^|_)(OPTIONS|FLAGS|ARGS)$/.test(uname) &&
+			/^--[A-Za-z][A-Za-z0-9-]*(=\S+)?(\s+--[A-Za-z][A-Za-z0-9-]*(=\S+)?)*$/.test(trimmed) &&
+			!/(token|secret|password|passwd|credential|api[_-]?key|auth)/i.test(trimmed)
+		)
+			return false;
+		if (
+			/(^|_)(MODE|ENV|ENVIRONMENT|STAGE|PROFILE|TIER|STRATEGY|CHANNEL|FORMAT|ENGINE|DRIVER|PROTOCOL|RUNTIME)$/.test(
+				uname,
+			) &&
+			/^[A-Za-z][A-Za-z0-9_-]*$/.test(trimmed)
+		)
+			return false;
+		if (
+			/(^|_)(REGION|ZONE|LOCATION|LOCALITY)$/.test(uname) &&
+			/^[A-Za-z]{2,}[A-Za-z0-9-]*$/.test(trimmed)
+		)
+			return false;
+		if (
+			/(^|_)(BUILD_ID|BUILD_NUMBER|BUILD_VERSION|VERSION|RELEASE|RELEASE_ID|COMMIT|COMMIT_SHA|IMAGE_TAG)$/.test(
+				uname,
+			) &&
+			/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)
+		)
+			return false;
+	}
 	if (/\s/.test(trimmed)) {
 		const spacedPathName =
 			name !== undefined &&

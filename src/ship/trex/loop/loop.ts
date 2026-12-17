@@ -72,6 +72,8 @@ import * as nodeHttps from "node:https";
 import * as nodeNet from "node:net";
 import * as nodeDns from "node:dns";
 import * as nodeCp from "node:child_process";
+import * as nodeModule from "node:module";
+import * as nodeWorker from "node:worker_threads";
 import { dirname, join } from "node:path";
 import {
 	isCredentialEnvName,
@@ -1598,31 +1600,39 @@ function trexLayerGenesisDesc(cwd: string): string {
 	return `ultrathink-trextend-genesis-${trexQuarantineCwdHash(cwd)}`;
 }
 function trexLayerGenesisSeen(cwd: string): boolean {
+	// F-68: genesis is corroborated across keyring + both journals + .git/config section + parent-of-checkout file; a surviving anchor after secret deletion proves the layer existed (deletion fails closed in trexEnsurePersistentLayerFor, never re-mints as never-ran).
 	try {
 		const p = keyctlRun(["print", "user", trexLayerGenesisDesc(cwd)]);
 		if (p && p.trim().length > 0) return true;
 	} catch { /* absent */ }
+	const h = trexQuarantineCwdHash(cwd);
+	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
 	try {
-		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		const st = lstatSync(journal);
 		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 		if (!st.isSymbolicLink() && st.isFile() && st.size <= 4 * 1024 * 1024 && (euid === undefined || st.uid === euid) && (st.mode & 0o777) === 0o600) {
-			const h = trexQuarantineCwdHash(cwd);
-			return readFileSync(journal, "utf8").split("\n").some((l) => {
+			if (readFileSync(journal, "utf8").split("\n").some((l) => {
 				try { const e = JSON.parse(l) as { cwdHash?: unknown; genesis?: unknown }; return e.cwdHash === h && e.genesis === true; } catch { return false; }
-			});
+			})) return true;
 		}
 	} catch { /* absent */ }
+	}
+	try { if (readFileSync(join(cwd, ".git", "config"), "utf8").includes(`trex-quarantine-genesis-${h}`)) return true; } catch { /* absent */ }
+	try { const st = lstatSync(join(dirname(cwd), `.ultrathink-trextend-genesis-${h}.json`)); if (st.isFile()) return true; } catch { /* absent */ }
 	return false;
 }
 function writeTrexLayerGenesis(cwd: string): void {
 	try { keyctlRun(["add", "user", trexLayerGenesisDesc(cwd), "1", "@u"]); } catch { /* best-effort */ }
+	const line = `${JSON.stringify({ cwdHash: trexQuarantineCwdHash(cwd), genesis: true, at: new Date().toISOString() })}\n`;
+	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
 	try {
-		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		mkdirSync(dirname(journal), { recursive: true, mode: 0o700 });
 		const fd = openSync(journal, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
-		try { writeSync(fd, `${JSON.stringify({ cwdHash: trexQuarantineCwdHash(cwd), genesis: true, at: new Date().toISOString() })}\n`); } finally { closeSync(fd); }
+		try { writeSync(fd, line); } finally { closeSync(fd); }
 	} catch { /* best-effort */ }
+	}
+	try { if (lstatSync(join(cwd, ".git")).isDirectory()) { const fd = openSync(join(cwd, ".git", "config"), fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600); try { writeSync(fd, `[ultrathink "trex-quarantine-genesis-${trexQuarantineCwdHash(cwd)}"]\n\tgenesis = ${line.trim()}\n`); } finally { closeSync(fd); } } } catch { /* best-effort */ }
+	try { mkdirSync(dirname(cwd), { recursive: true, mode: 0o700 }); writeFileNoFollow(join(dirname(cwd), `.ultrathink-trextend-genesis-${trexQuarantineCwdHash(cwd)}.json`), Buffer.from(line)); } catch { /* best-effort */ }
 }
 /** F-68: create the corroborated persistent secret on the genuinely never-ran path (all copies absent) so absence-as-clean can be verified; any surviving-but-partial/divergent copy stays fail-closed. Callers must already have proven no fixer window/digest-unavailable record exists. */
 export function trexEnsurePersistentLayerFor(cwd: string): boolean {
@@ -1945,6 +1955,24 @@ function harvestTrexHostSecretValues(): string[] {
 	} catch {
 		/* absent */
 	}
+	// F-71: generic harvest by class, not enumerated filenames -- credential-named files anywhere under config/home dirs (bounded walk) plus every file under .ssh/.gnupg/.aws, so an unlisted ~/.config/<tool>/ token store is audited too.
+	{
+		const walkCred = (dir: string, depth: number): void => {
+			if (depth < 0 || files.length > 600) return;
+			let ents: ReturnType<typeof readdirSync> extends infer T ? T : never;
+			try { ents = readdirSync(dir, { withFileTypes: true }) as typeof ents; } catch { return; }
+			for (const e of ents as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>) {
+				const p = join(dir, e.name);
+				if (e.isDirectory()) walkCred(p, depth - 1);
+				else if (e.isFile() && !files.includes(p)) {
+					try { if (statSync(p).size > 262144) continue; } catch { continue; }
+					if (/\.ssh\/|\.gnupg\/|\.aws\//.test(`${p}/`) || /(token|secret|cred|auth|passwd|password|private|netrc|npmrc|pypirc|hosts|credentials|\.pem$|\.key$)/i.test(e.name)) files.push(p);
+				}
+			}
+		};
+		for (const d of [join(homedir(), ".config"), join(homedir(), ".local", "share"), join(homedir(), ".ssh"), join(homedir(), ".gnupg"), join(homedir(), ".aws"), ...(savedXdgDirs())]) walkCred(d, 3);
+		function savedXdgDirs(): string[] { return [process.env.XDG_CONFIG_HOME, process.env.XDG_DATA_HOME].filter((v): v is string => typeof v === "string" && v.length > 0); }
+	}
 	for (const hf of files) {
 		let text = "";
 		try {
@@ -2162,7 +2190,7 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	}
 	hashHookDir("git-surface:hooks:common", join(commonDir, "hooks"));
 	if (commonDir !== gitDir) hashHookDir("git-surface:hooks:worktree", join(gitDir, "hooks"));
-	const progRe = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|alternaterefscommand)|gpg(\..*)?\.program|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|pager\..+)$/i; // F-67: core.askPass/gpg.program targets are program surfaces too -- fingerprint their target bytes
+	const progRe = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|alternaterefscommand)|gpg(\..*)?\.program|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|pager\..+)$/i; // F-67: core.askPass/gpg.program/alternateRefsCommand/mergetool targets are program surfaces too -- fingerprint their target bytes
 	const seenProg = new Set<string>();
 	for (const e of entries) {
 		if (!progRe.test(e.key)) continue;
@@ -2197,20 +2225,22 @@ export function trexGitSurfaceDigest(cwd: string): string | null {
 }
 /** F-70: safe `-c` overrides for driver git invocations: generic dangerous keys plus per-driver keys actually present in the resolved config surface (credential.<url>.helper, core.sshCommand, filter/diff/merge drivers, protocol.ext), so a planted included-config driver never executes on validation/push. */
 export function trexGitConfigOverrideArgs(cwd: string): string[] {
-	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external="]; // F-68: askPass/gpg/editor cleared generically so an empty credential.helper cannot fall back to a planted askPass
+	const args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.sshCommand=ssh", "-c", "core.gitProxy=", "-c", "core.alternateRefsCommand=true", "-c", "merge.tool=", "-c", "mergetool.prompt=false", "-c", "core.editor=true", "-c", "sequence.editor=true", "-c", "gpg.program=gpg", "-c", "gpg.ssh.program=ssh-keygen", "-c", "protocol.ext.allow=never", "-c", "diff.external="]; // F-67/F-68: askPass/gpg/editor/alternateRefsCommand/mergetool cleared generically so an empty credential.helper cannot fall back to a planted askPass
 	const pushed = new Set<string>();
 	const pushKey = (k: string): void => {
 		const key = k.trim();
 		if (!key || pushed.has(key.toLowerCase())) return;
 		pushed.add(key.toLowerCase());
-		args.push("-c", `${key}=${/^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : ""}`); // F-68: known-safe values for program keys, empty (clearing) for helpers/drivers/aliases
+		// F-72: never push an empty clearing value for hooksPath/fsmonitor/pager-class keys (empty = git default hooks dir / daemon); explicit safe values only. F-67: alternateRefsCommand/mergetool cmd/merge.tool get the no-op `true`.
+		const safeValue = /^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : /^core\.hookspath$/i.test(key) ? "/dev/null" : /^core\.fsmonitor$/i.test(key) ? "false" : /^core\.pager$/i.test(key) ? "cat" : /^core\.alternaterefscommand$/i.test(key) || /^mergetool\..*\.cmd$/i.test(key) || /^merge\.tool$/i.test(key) ? "true" : "";
+		args.push("-c", `${key}=${safeValue}`);
 	};
 	try {
 		for (const k of trexGitSurfaceFingerprintsResolveKeys(cwd)) pushKey(k);
 	} catch { /* static generic overrides still apply */ }
 	// F-69: env-sourced GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n (any n, incl. beyond GIT_CONFIG_COUNT) must reach overrides directly -- fingerprint resolution alone can miss a URL-scoped credential.<url>.helper/core.sshCommand supplied only via env, which would survive the generic credential.helper= clear and execute on push/fetch.
 	{
-		const dangerous = /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i; // F-68: askPass/gpg/alias/editor/include class
+		const dangerous = /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i; // F-67/F-68: askPass/gpg/alias/editor/include/alternateRefs/mergetool class
 		const idx = new Set<number>();
 		const declared = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? "", 10);
 		if (Number.isInteger(declared) && declared > 0) for (let i = 0; i < declared; i += 1) idx.add(i);
@@ -2229,7 +2259,7 @@ function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
 	const out: string[] = [];
 	for (const k of trexGitSurfaceFingerprints(cwd).keys()) {
 		const m = /^git-surface:cfg:\d+:(.+)$/.exec(k);
-		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-68: same broadened class as the env path
+		if (m && /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path)$/i.test(m[1] as string) && !out.includes(m[1] as string)) // F-67/F-68: same broadened class as the env path
 			out.push(m[1] as string);
 	}
 	return out;
@@ -5439,7 +5469,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				let s = String(p).replace(/^file:\/\//, "");
 				try { s = decodeURIComponent(s); } catch { /* raw */ }
 				const home = homedir().replace(/\\/g, "/");
-				const abs = (s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.startsWith("/") ? s : `${fixerCwdEarly}/${s}`).replace(/\\/g, "/");
+				// F-71: normalize ./.. lexically (join) and resolve symlinks via nearest existing ancestor realpath -- a lexical cwd prefix no longer admits `../../etc` or in-cwd symlinks pointing outside.
+				let abs = (s.startsWith("~/") ? join(home, s.slice(2)) : s.startsWith("/") ? join("/", s) : join(fixerCwdEarly, s)).replace(/\\/g, "/");
+				try {
+					let cur = abs; const rest: string[] = [];
+					for (;;) { try { const r = realpathSync(cur).replace(/\\/g, "/"); abs = rest.length ? join(r, ...rest.reverse()).replace(/\\/g, "/") : r; break; } catch { const par = dirname(cur); if (par === cur) break; rest.push(cur.slice(par.length + 1)); cur = par; } }
+				} catch { /* lexical abs already normalized */ }
 				if (abs === fixerCwdEarly || abs.startsWith(`${fixerCwdEarly}/`)) return false;
 				if (abs === "/dev/null" || abs.startsWith("/dev/std") || abs.startsWith("/usr/") || abs.startsWith(`${dirname(process.execPath).replace(/\\/g, "/")}/`)) return false;
 				return abs.startsWith("/");
@@ -5463,6 +5498,31 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const [mod, names] of [[nodeHttp, ["request", "get"]], [nodeHttps, ["request", "get"]], [nodeNet, ["connect", "createConnection"]], [nodeDns, ["lookup", "resolve", "resolve4", "resolve6", "resolveTxt", "reverse"]], [nodeCp, ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]]] as const)
 				for (const n of names) patchMod(mod as unknown as Record<string, unknown>, n, guardNet(n));
 			patchMod((nodeNet as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, "connect", guardNet("socket.connect"));
+			// F-70: fresh module instances via createRequire / workers are unpatched egress surfaces -- refuse Worker spawning and re-guard any builtin module a createRequire call returns; process.dlopen (native-code load) is refused outright. Dynamic import() of a builtin shares the patched builtin instance above in the supported runtimes; any other in-process surface remains a known residual of the closure seam (live fixers run as separate sessions, only ctx.runSandboxed executes code).
+			patchMod(nodeWorker as unknown as Record<string, unknown>, "Worker", guardNet("worker_threads.Worker"));
+			patchMod(process as unknown as Record<string, unknown>, "dlopen", guardNet("process.dlopen"));
+			{
+				const mm = nodeModule as unknown as Record<string, unknown>;
+				if (typeof mm.createRequire === "function") {
+					const origCreateRequire = mm.createRequire as AnyFn;
+					const wrappedCreateRequire = function (this: unknown, ...cargs: unknown[]): unknown {
+						const req = (origCreateRequire as (...a: unknown[]) => unknown).apply(this, cargs) as ((id: string) => unknown) & Record<string, unknown>;
+						const guardedReq = ((id: unknown): unknown => {
+							const mod = req(String(id)) as Record<string, unknown> | undefined;
+							const spec = String(id);
+							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process)$/.test(spec) || spec === "fs/promises")) {
+								const target = spec.endsWith("/promises") ? ((mod as { default?: Record<string, unknown> }).default ?? mod) : mod;
+								for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) if (typeof target[k] === "function") patchMod(target, k, guardFs(target[k] as AnyFn));
+								for (const k of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "request", "get", "connect", "createConnection", "lookup", "resolve"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(k));
+							}
+							return mod;
+						}) as unknown as Record<string, unknown>;
+						Object.assign(guardedReq, req);
+						return guardedReq;
+					} as AnyFn;
+					patchMod(mm, "createRequire", wrappedCreateRequire);
+				}
+			}
 			// F-70/F-72: guard WRITE methods too -- writes to home-dir gitconfig/driver files outside the checkout are outside the tree diff, so refuse them; /tmp and in-cwd writes stay allowed.
 			const fixerCwdReal = (() => { try { return realpathSync(input.cwd); } catch { return input.cwd; } })();
 			const homeOutsideCwd = (p: unknown): boolean => {
@@ -5526,6 +5586,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
+				// F-70: in-process property patching cannot confine a fixer closure (dynamic import/createRequire/worker/fresh module instances bypass it), and a closure cannot be serialized into the bubblewrap sandbox -- so its edits are never trusted. Throwing here routes them through the audit/restore catch below; only edits reproduced and rechecked via ctx.runSandboxed (bubblewrap) count, and a live fixer must run out-of-process under that sandbox.
+				throw new Error("fixer ran in-process without bubblewrap confinement; refusing to trust in-process fixer edits");
 			} finally {
 				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;

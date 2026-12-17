@@ -434,9 +434,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
 	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
 	const run: Run = (argv, opts) => {
-		// F-72: inject safe overrides on EVERY git call, idempotently (never keyed on absence of any -c token, which an unrelated -c like core.quotePath=false used to bypass). Already-injected calls (marker pair from trexGitConfigOverrideArgs) pass through unchanged.
-		if (argv[0] === "git" && !argv.some((a, i) => a === "-c" && argv[i + 1] === "core.askPass="))
-			return botOrBase(["git", ...trexGitConfigOverrideArgs(input.cwd), ...argv.slice(1)], opts);
+		// F-69: injection is unconditional and per-key idempotent -- never keyed on absence of a single marker pair (a caller-supplied -c core.askPass= used to skip every other safe override). Existing -c pairs for overridden keys are dropped so the full safe set wins (last-wins), then the complete set is inserted once.
+		if (argv[0] === "git") {
+			const overrides = trexGitConfigOverrideArgs(input.cwd);
+			const overrideKeys = new Set<string>();
+			for (let i = 0; i + 1 < overrides.length; i += 2) {
+				const kv = overrides[i + 1] ?? "";
+				overrideKeys.add(kv.split("=")[0]?.toLowerCase() ?? "");
+			}
+			const rest: string[] = [];
+			for (let i = 1; i < argv.length; i += 1) {
+				if ((argv[i] === "-c" || argv[i] === "-c") && argv[i + 1] !== undefined && overrideKeys.has((argv[i + 1] as string).split("=")[0]?.toLowerCase() ?? "")) {
+					i += 1;
+					continue;
+				}
+				rest.push(argv[i] as string);
+			}
+			return botOrBase(["git", ...overrides, ...rest], opts);
+		}
 		return botOrBase(argv, opts);
 	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
