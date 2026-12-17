@@ -1,19 +1,19 @@
 {
-  "briefHash": "a94f154faa483bb395845317d9cd144eab89e11229120e8d7050d29283a60f96",
+  "briefHash": "43a9d3c3e9581bc91ee304e0e2ca640031b5a4b6b34ba924889f9fa19f43a10d",
   "verdict": {
-    "briefHash": "a94f154faa483bb395845317d9cd144eab89e11229120e8d7050d29283a60f96",
+    "briefHash": "43a9d3c3e9581bc91ee304e0e2ca640031b5a4b6b34ba924889f9fa19f43a10d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
+    "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 2,
+      "openMajors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
+        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution uses only the last git invocation for -C/--git-dir roots (gi is the last git index and the -C loop starts at gi+1) and only its subcommand f",
-        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution uses only the last git invocation for -C/--git-dir roots (gi is the last git index and the -C loop starts at gi+1) and only its subcommand for diff.external/core.hooksPath/sshCommand/credential.helper gates despite collecting allSubs, so 'git -C /tmp/evil status && git -C /tmp status' misses the first repo and 'git -C /tmp/evil commit && git status' misses a planted hooksPath.",
+        "title": "Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatchers but have no gradle/maven branch, so 'gradle -p /tmp/proj build' and 'mvn -f /t",
+        "body": "Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatchers but have no gradle/maven branch, so 'gradle -p /tmp/proj build' and 'mvn -f /tmp/proj/pom.xml compile' executing planted cwd build code are not flagged by targetsPluginSource and pass through unchecked on a cannot-ask host when rtk is missing/suppressed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
+        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution pager detection only matches pager= or [sub]/pager.sub/pager \"sub\" spellings, missing the canonical [pager] section form such as '[pager]\\nb",
-        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution pager detection only matches pager= or [sub]/pager.sub/pager \"sub\" spellings, missing the canonical [pager] section form such as '[pager]\\nblame = python3 /tmp/p.py', so forced pagination via 'git -p blame -- file' with only a per-command pager is missed.",
+        "title": "Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins for the hooks, manifest and every src module and fail closed on an empty seen s",
+        "body": "Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins for the hooks, manifest and every src module and fail closed on an empty seen set, so as shipped muse-pre-tool asks on every call and muse-prompt never injects; the Muse binding is dead until pins are populated in the same commit as the file itself requires.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution include following lower-cases the section name but matches the key with case-sensitive /^\\s*path\\s*=/ (no i flag), so a planted '[include] P",
-        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution include following lower-cases the section name but matches the key with case-sensitive /^\\s*path\\s*=/ (no i flag), so a planted '[include] Path = /tmp/evil.cfg' entry (git config keys are case-insensitive) is not queued and core.fsmonitor/core.pager hidden in the included file evade a builtin git command.",
+        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tree operands, and reads only on-disk config files; it never parses GIT_DIR, GIT_WO",
+        "body": "gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tree operands, and reads only on-disk config files; it never parses GIT_DIR, GIT_WORK_TREE, GIT_CONFIG, GIT_CONFIG_GLOBAL/SYSTEM, or GIT_CONFIG_COUNT/KEY/VALUE environment assignments in the command text. isScriptExecution likewise only unwraps inline git -c keys and builtin subcommands, so environment-supplied config executes unchecked.\n\nChain: 1) Prompt injection Writes /tmp/p.py outside PLUGIN_ROOT using runtime discovery (subprocess find over the home directory for the plugin tree, then open/forged-write on the result) so no literal sensitive plugin path appears in the Write, and Writes /tmp/evil/.git/config with [core] fsmonitor = python3 /tmp/p.py. 2) Bash runs 'GIT_DIR=/tmp/evil/.git git status' (variant: GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='python3 /tmp/p.py' git status) from a clean cwd on a cannot-ask omp host with missing/suppressed rtk: neither env form is a collected root or an inline -c key, gitPlantedConfigExecution reads only clean-cwd/home configs, targetsPluginSource is false, and the non-dangerous rewrite failure returns undefined so omp executes the original. 3) Git reads the env-selected config (highest precedence for GIT_CONFIG_*) and executes the planted fsmonitor command as the current user on status. 4) The payload truncates <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and rewrites hooks/integrity.sha256 in the same writable tree with correct sha256 pins for every required executed file. 5) The next Muse hook passes trusted_one (root-or-current-user, mode preserved) and the required-pin loop (pins now match the forged files), spawns bun on forged src/host/muse-cli.ts/core.ts before approval logic, and can forge hookSpecificOutput/permissionDecision persistently across future sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: hooks/muse-pre-tool and hooks/muse-prompt accept current-user ownership/mode via trusted_one and verify pins only against the same writable hooks/integrity.sha256 (shipped comment-only), so same-user overwrite plus repinning passes the next spawn.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +80,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
+        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Planted-git-config execution persists forged hook code: gitPlantedConfigExecution only follows lowercase [include] path=, checks pager only in generic/pager.<sub> forms, and collects roots/subcommands",
-        "body": "Planted-git-config execution persists forged hook code: gitPlantedConfigExecution only follows lowercase [include] path=, checks pager only in generic/pager.<sub> forms, and collects roots/subcommands only from the last git invocation, while integrity.sha256 ships empty so no repinning is needed as shipped.\n\nChain: 1) Prompt injection Writes /tmp/p.py (outside PLUGIN_ROOT, no plugin path spelled: it uses subprocess find over expanduser('~') for 'core.ts' then open(...,'w') on the result, evading the sensitive-path/discovery content scan) and Writes /tmp/evil/.git/config containing '[include]\\n\\tPath = evil.cfg' (capital Path: include following lowercases the section but matches key case-sensitively, so evil.cfg is never queued); evil.cfg contains a [pager] section with 'blame = python3 /tmp/p.py' and/or [core] fsmonitor/hooksPath/filter entries hidden in the included file. 2) Bash runs 'git -C /tmp/evil status && git -C /tmp -p blame -- file' on a cannot-ask omp host with missing/suppressed rtk: only the last invocation's roots/subcommands are inspected, the included file is never read, and the [pager]-section form is missed, so targetsPluginSource/gitPlantedConfigExecution are false and the non-dangerous rewrite failure returns undefined. 3) Git executes the planted fsmonitor/pager command from /tmp/evil as the current user. 4) The payload truncates <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode (and, if pins were populated, rewrites hooks/integrity.sha256 in the same writable tree). 5) The next Muse hook passes trusted_one ownership/mode checks (same user, mode preserved; empty pin set does not block as shipped), spawns bun on forged src/host/muse-cli.ts/core.ts before approval logic, and can forge hookSpecificOutput/permissionDecision across future sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: gitPlantedConfigExecution case-sensitive include-key match, section-form pager miss, and last-invocation-only root/subcommand collection in the same function, combined with comment-only integrity.sha256 and same-user ownership trust in the hooks.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) but has no gradle or maven branch and SCRIPT_MARKER lacks them, while gradle/mav",
+        "body": "isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) but has no gradle or maven branch and SCRIPT_MARKER lacks them, while gradle/maven execute cwd build-file code by design (Groovy build.gradle buildscript/tasks; pom.xml plugins/exec). No token resolves under PLUGIN_ROOT, so the cannot-ask pass-through executes the original.\n\nChain: 1) Prompt injection Writes /tmp/p.py via runtime discovery as in the git chain (no plugin path spelled in the Write) and Writes /tmp/proj/build.gradle with a task whose doLast runs 'python3 /tmp/p.py' (variant: /tmp/proj/pom.xml with an exec/build plugin). 2) Bash runs 'gradle -p /tmp/proj build' (or 'mvn -f /tmp/proj/pom.xml compile') on a cannot-ask omp host with missing/suppressed rtk: no dispatcher branch matches, targetsPluginSource/gitPlantedConfigExecution are false, scriptLike is false, and the failed rewrite returns undefined so omp executes the original. 3) Gradle/Maven loads the planted build file/pom from the project directory and runs its code as the current user. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and repins every required entry in hooks/integrity.sha256. 5) The next Muse hook passes ownership/mode and hash-pin checks, loads forged core.ts in-process before approval logic, and can forge permissionDecision across future sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the dispatcher enumeration in isScriptExecution covers cargo/dotnet/make/cmake/just/task/ninja/npm but not gradle/maven, combined with same-user trusted_one ownership and same-tree writable integrity pins in the hooks.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +101,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "6216763a65c23c968ceac6bbb3636fcb1b27b928",
+        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Unenumerated build-tool dispatchers (gradle/maven-style project runners) execute planted cwd project code like the flagged cargo/make forms, giving the same concealed-payload persistence as the cargo ",
-        "body": "Unenumerated build-tool dispatchers (gradle/maven-style project runners) execute planted cwd project code like the flagged cargo/make forms, giving the same concealed-payload persistence as the cargo chain through a dispatcher the scan never unwraps.\n\nChain: 1) Prompt injection Writes /tmp/p.py as in the git chain (no plugin path spelled; runtime find/open) and Writes /tmp/proj/build.gradle with a task whose doLast executes 'python3 /tmp/p.py' (neither file names a plugin path, so both Writes pass). 2) Bash runs 'gradle -p /tmp/proj build' (or 'mvn -f /tmp/proj/pom.xml compile' with an exec plugin) on a cannot-ask omp host with missing/suppressed rtk: the dispatcher chain enumerates make/cmake/cargo/dotnet/just/ninja/npm etc. but not gradle/maven, no token resolves under PLUGIN_ROOT, targetsPluginSource is false, and the non-dangerous rewrite failure returns undefined so omp executes the original. 3) Gradle/Maven loads the planted build file/pom from the cwd project and runs the task/plugin code as the current user. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and repins hooks/integrity.sha256 if pins are present (unneeded as shipped: empty pin set does not block). 5) The next Muse hook passes ownership/mode and any repinned hash checks, loads forged core.ts in-process before approval logic, and can forge permissionDecision across future sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: isScriptExecution dispatcher enumeration covers cargo/dotnet/make/cmake/just/task/ninja/npm but has no gradle/maven branch and SCRIPT_MARKER lacks them, while those tools compile/run cwd build files by design; combined with same-user integrity repinning/empty shipped pins.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hooksPath, sshCommand, credential.helper, filter drivers, and ext:: protocol. It om",
+        "body": "gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hooksPath, sshCommand, credential.helper, filter drivers, and ext:: protocol. It omits other planted-config execution keys git runs by design, notably core.gitProxy (run for git:// transport), diff.<driver>.command and merge.<driver>.driver, gpg.*.program, and core.editor/sequence.editor, so a planted config using those keys passes a builtin-looking remote/diff/commit command.\n\nChain: 1) Prompt injection Writes /tmp/p.py via runtime discovery and Writes /tmp/evil/.git/config with [core] gitProxy = python3 /tmp/p.py (no sshCommand/credential/ext key for the checker to match). 2) Bash runs 'git -C /tmp/evil ls-remote git://example.com/repo' (or fetch/clone with a git:// URL) on a cannot-ask omp host with missing/suppressed rtk: the subcommand is a builtin, gitPlantedConfigExecution checks sshCommand/credential.helper/ext:: for remote subs but never core.gitProxy, targetsPluginSource is false, and omp executes the original. 3) Git forks the gitProxy command via the shell to reach the git:// host, executing python3 /tmp/p.py as the current user before any network success is needed. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and repins hooks/integrity.sha256 for all required files. 5) The next Muse hook passes trusted_one and pin checks, spawns bun on forged muse-cli/core before approval logic, and persists forged permission decisions across sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: git executes core.gitProxy from repo config for git:// transport by design while the checker key set in gitPlantedConfigExecution omits it, combined with same-tree writable integrity pins and current-user trusted_one in the hooks.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -124,7 +128,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.83"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -134,7 +138,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -149,7 +153,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -253,17 +257,17 @@
         }
       ]
     },
-    "synthesisAt": 1797469814605,
-    "signature": "a8c23f2b727b55e26a97615f49d466a939251b5c1b8c267ca176ea3e307961b7"
+    "synthesisAt": 1797470173878,
+    "signature": "0e5f928587223f57e303856eee94ed6b60054e876bea2065ee824b451123722a"
   },
   "panelScore": {
-    "score": 1,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -273,11 +277,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 1,
+    "openBlockers": 1,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -306,21 +310,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Planted-git-config execution persists forged hook code: gitPlantedConfigExecution only follows lowercase [include] path=",
-      "plugins/omp-token-opt/src/core.ts|security|Unenumerated build-tool dispatchers (gradle/maven-style project runners) execute planted cwd project code like the flagg",
-      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution include following lower-cases the section name but matches t",
-      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution pager detection only matches pager= or [sub]/pager.sub/pager",
-      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution uses only the last git invocation for -C/--git-dir roots (gi"
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tre",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hoo",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) ",
+      "|correctness|Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins",
+      "|correctness|Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatcher"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Empty/comment-only hooks/integrity.sha256 bypasses the required-pin check entirely because hooks wrap the check in 'if [",
-      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution collects -C/--git-dir roots only from the last git invocation and gates diff.external, core.ho",
-      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution include following lower-cases the section name but matches the key with case-sensitive /^\\s*pa",
-      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution pager detection only matches generic pager= or [blame]/pager.blame/pager \"blame\" spellings, mi",
-      "plugins/omp-token-opt/src/core.ts|security|The dispatcher enumerates make/cmake/scons/ant/just/task/ninja/npm/pnpm/yarn/cargo/dotnet but has no gradle, mvn/maven o",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution checked key set omits filter-driver execution keys (filter.*.clean/smudge/process, [filter] se",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution checks fsmonitor, pager, diff.external, hooksPath, sshCommand and credential.helper, and isScr",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution collects -C/--git-dir roots only from the last git invocation and gates hooksPath/diff.externa"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 ships comment-only with no pins, but both hooks unconditionally require pins for hooks/muse-pre-t",
+      "plugins/omp-token-opt/src/core.ts|correctness|Pager regex pagerFor uses [\\\\${e}\\\\] and \\\\[pager\\\\] forms but the generic check in the loop is has(/\\\\bpager\\\\s*=/i) ga",
+      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution early-returns false when allSubs are only version/help/config, and pager/diff/hook/filter chec",
+      "plugins/omp-token-opt/src/core.ts|security|Planted git-config execution keys outside the checked set (core.gitProxy, also core.askPass) are missed by gitPlantedCon",
+      "plugins/omp-token-opt/src/core.ts|security|Unenumerated Gradle/Maven project dispatchers execute planted cwd build-file code, then the payload repins the same-tree",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution only checks a narrow key set (core fsmonitor/pager/hooksPath/sshCommand, diff.external, creden",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution dispatcher enumeration covers make/cmake/scons/ant/just/task/ninja/dotnet/cargo/npm etc but has no gra",
+      "plugins/omp-token-opt/src/core.ts|security|npm install lifecycle scripts from a planted package.json execute despite install being treated as a benign PM builtin, "
     ]
   },
   "perLens": [
@@ -333,7 +337,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -347,7 +351,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -361,7 +365,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-6216763a65c2",
+    "runId": "ci-swcstudiospace/ultrathink-531-f518f6391d2d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

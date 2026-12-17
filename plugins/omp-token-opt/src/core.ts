@@ -1322,7 +1322,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -2280,6 +2280,55 @@ export function targetsPluginSource(
 							l === "-h" || l === "-version" || l.startsWith("-version="),
 					) &&
 					!hasPositional;
+				if (!probe) return true;
+			} else if (
+				dispBase === "gradle" ||
+				dispBase === "gradlew" ||
+				dispBase === "mvn" ||
+				dispBase === "maven"
+			) {
+				// gradle/maven load planted build.gradle/pom.xml (and settings/init scripts) on every non-probe invocation, like bare make/cmake.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const gradleValueFlags = new Set([
+					"-p", "--project-dir", "-f", "--file", "-g", "--gradle-user-home",
+					"-I", "--init-script", "-c", "--settings-file", "-D", "-P", "--project", "-pl", "--projects", "-s",
+				]);
+				let hasLocator = false;
+				for (const l of restLow) {
+					if (
+						l === "-p" || l === "--project-dir" || l.startsWith("--project-dir=") ||
+						(l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) ||
+						l === "-f" || l === "--file" || l.startsWith("--file=") ||
+						(l.startsWith("-f") && l.length > 2 && !l.startsWith("--"))
+					) {
+						hasLocator = true;
+						break;
+					}
+				}
+				if (hasLocator) return true;
+				let hasPositional = false;
+				for (let j = 0; j < rest.length; j++) {
+					const t = rest[j] ?? "";
+					const l = restLow[j] ?? "";
+					if (l === "--") {
+						if (j + 1 < rest.length) hasPositional = true;
+						break;
+					}
+					if (t.length > 1 && t.startsWith("-")) {
+						if (!l.includes("=") && gradleValueFlags.has(l)) j++;
+						continue;
+					}
+					if (t.length > 0) hasPositional = true;
+				}
+				const probe =
+					restLow.some(
+						(l) =>
+							l === "--version" || l.startsWith("--version=") || l === "-v" || l === "-V" ||
+							l === "--help" || l.startsWith("--help=") || l === "-h" || l === "-version" || l.startsWith("-version="),
+					) &&
+					!hasPositional &&
+					!hasLocator;
 				if (!probe) return true;
 			}
 		}
@@ -3470,13 +3519,46 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const gitIdxs: number[] = [];
 		for (let i2 = 0; i2 < toks.length; i2++) if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
 		if (gitIdxs.length === 0) return false;
+		// Env roots (F-10): GIT_DIR/GIT_WORK_TREE point git at another repo, GIT_CONFIG* name alternate config files, and GIT_CONFIG_COUNT/KEY_/VALUE_ inject config directly -- all execute regardless of the extracted subcommand, so scan before the version/help/config early return below.
+		const extraRoots: string[] = [];
+		const envFiles: string[] = [];
+		{
+			const envVal = (name: string): string[] => {
+				const vals: string[] = [];
+				const re = new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`, "g");
+				for (const m of text.matchAll(re)) {
+					const v = (m[1] ?? m[2] ?? m[3] ?? "").replace(/^['"]|['"]$/g, "").trim();
+					if (v.length > 0) vals.push(v);
+				}
+				return vals;
+			};
+			for (const v of [...envVal("GIT_DIR"), ...envVal("GIT_WORK_TREE")]) extraRoots.push(resolve(cwd, v));
+			for (const v of [...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")]) envFiles.push(resolve(cwd, v));
+			const countM = /\bGIT_CONFIG_COUNT=(\d+)/.exec(text);
+			if (countM) {
+				const isEnvExecKey = (k: string, v: string): boolean =>
+					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.alternaterefscommand" || k === "diff.external" || k === "credential.helper" ||
+					/^diff\..+\.(?:command|textconv)$/.test(k) || /^merge\..+\.driver$/.test(k) || /^credential\..+\.helper$/.test(k) || /^filter\..+\.(?:clean|smudge|process)$/.test(k) ||
+					k.startsWith("pager.") || (k.startsWith("alias.") && v.trimStart().startsWith("!"));
+				const n = Number.parseInt(countM[1] ?? "0", 10);
+				for (let ei = 0; ei < n; ei++) {
+					const km = new RegExp(`\\bGIT_CONFIG_KEY_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
+					if (!km) continue;
+					const vm = new RegExp(`\\bGIT_CONFIG_VALUE_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
+					const ekey = (km[1] ?? km[2] ?? km[3] ?? "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
+					const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
+					if (isEnvExecKey(ekey, eval2)) return true;
+				}
+			}
+		}
 		// Subcommands of every git invocation in the command, and whether any invocation forces pagination (-p/--paginate before its subcommand, e.g. `git -p blame`): core.pager must be checked for those too, not only the fixed paging set on the last invocation.
 		const allSubs = new Set<string>();
 		let forcePaginate = false;
 		for (const gx of gitIdxs) {
 			for (let j = gx + 1; j < toks.length; j++) {
 				const t = (toks[j] ?? "").toLowerCase();
-				if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree") { j++; continue; }
+				// Separate-value git options consume the next token (never the subcommand); attached -C<path>/-c<cfg> consume no separate token.
+				if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { j++; continue; }
 				if (t === "--paginate" || t.startsWith("--paginate=")) forcePaginate = true;
 				else if (!t.startsWith("--") && /^-[a-z]*p[a-z]*$/.test(t)) forcePaginate = true;
 				if (t.startsWith("-")) continue;
@@ -3485,7 +3567,6 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			}
 		}
 		// Candidate repo roots: the event cwd, the directory reached by applying every `cd`/`pushd` before the (last) git invocation sequentially from cwd, and any `git -C <repo>` / `--git-dir=<repo>` operand below -- a planted config in that repo must not be missed by searching only cwd ancestors, nor by stopping the cd scan at an earlier unrelated `git` word.
-		const extraRoots: string[] = [];
 		{
 			// Sequential scan (F-7): track cd/pushd through the whole command and collect -C/--git-dir/--work-tree roots from EVERY git invocation, resolved against curDir at that invocation, so `git -C /tmp/evil status && git -C /tmp status` cannot hide the first repo behind the last.
 			let curDir = cwd;
@@ -3503,7 +3584,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				for (let k = j + 1; k < toks.length; k++) {
 					const raw = toks[k] ?? "";
 					const t = raw.toLowerCase();
-					if (t === "-c") { k++; continue; }
+					if (t === "-c" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { k++; continue; }
 					if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
 						const v = toks[k + 1] ?? "";
 						if (v.length > 0) extraRoots.push(resolve(curDir, v));
@@ -3519,10 +3600,10 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			}
 		}
 		if (allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help" || s === "config")) return false;
-		const files: string[] = [];
+		const files: string[] = [...envFiles];
 		for (const rootDir of [cwd, ...extraRoots]) {
 			let dir = rootDir;
-			for (let d = 0; d < 24; d++) {
+			for (let d = 0; d < 256; d++) {
 				const dot = join(dir, ".git");
 				try {
 					if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
@@ -3539,9 +3620,11 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); const xdgCfg = join(homedir(), ".config", "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
 		const filtery = new Set(["add", "checkout", "switch", "restore", "diff", "status", "stash", "grep", "merge", "cherry-pick", "rebase", "am", "pull"]);
-		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index"]);
+		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index", "grep", "blame"]);
+		const mergey = new Set(["merge", "checkout", "switch", "cherry-pick", "revert", "rebase", "pull", "stash"]);
 		const hooky = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "checkout", "switch", "pull", "push"]);
 		const remote = new Set(["clone", "fetch", "pull", "push", "ls-remote", "submodule"]);
+		const altRefy = new Set([...diffy, ...filtery, ...remote, "for-each-ref", "show-ref", "rev-list"]);
 		const seenFiles = new Set<string>();
 		const queue = [...files];
 		while (queue.length > 0) {
@@ -3566,22 +3649,50 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					if (inc.length > 0) queue.push(inc);
 				}
 			}
-			const has = (re: RegExp): boolean => re.test(content);
 			const anySub = (set: ReadonlySet<string>): boolean => [...allSubs].some((s) => set.has(s));
-			const pagerFor = (s: string): boolean => {
-				if (!s) return false;
-				const e = s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-				return has(new RegExp(`\\bpager\\s*\\.\\s*${e}\\s*=|\\bpager\\s+"${e}"|\\[${e}\\](?:(?!\\n\\s*\\[)[\\s\\S])*?\\bpager\\s*=|\\[pager\\](?:(?!\\n\\s*\\[)[\\s\\S])*?^\\s*${e}\\s*=`, "im"));
-			};
-			if (has(/\bfsmonitor\s*=/i) && /\[core\]/i.test(content)) return true;
-			if ((anySub(paging) || forcePaginate) && has(/\bpager\s*=/i)) return true;
-			if ([...allSubs].some((s) => pagerFor(s))) return true;
-			if (anySub(diffy) && has(/\[diff\]/i) && has(/\bexternal\s*=/i)) return true;
-			if (anySub(hooky) && has(/\bhookspath\s*=/i)) return true;
-			if (anySub(remote) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;
-			if (anySub(remote) && has(/\bsshcommand\s*=/i)) return true;
-			if (anySub(remote) && has(/\[credential[^\]]*\][\s\S]*?\bhelper\s*=/i)) return true;
-			if (anySub(filtery) && (has(/\bfilter\s*\.[^=\n]*\.\s*(?:clean|smudge|process)\s*=/i) || has(/\[filter[^\]]*\](?:(?!\n\s*\[)[\s\S])*?\b(?:clean|smudge|process)\s*=/i))) return true;
+			// Section-aware line parse (F-11): regexes over the whole file miss an indented next-section header (`\n\t[pager "log"]\n\tpager = ...`), so walk lines, tracking the current section (quoted subsection, or legacy dotted `section.sub`), and record each key/value under it.
+			const entries: { base: string; sub: string; key: string; value: string }[] = [];
+			{
+				let curBase = "";
+				let curSub = "";
+				for (const line of content.split("\n")) {
+					const hm = /^\s*\[\s*([A-Za-z0-9._-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/.exec(line);
+					if (hm) {
+						const rawBase = (hm[1] ?? "").toLowerCase();
+						const quoted = hm[2];
+						if (quoted !== undefined) { curBase = rawBase; curSub = quoted.toLowerCase(); }
+						else {
+							const dot = rawBase.indexOf(".");
+							if (dot >= 0) { curBase = rawBase.slice(0, dot); curSub = rawBase.slice(dot + 1); }
+							else { curBase = rawBase; curSub = ""; }
+						}
+						continue;
+					}
+					const trimmed = line.trim();
+					if (trimmed.length === 0 || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
+					const km = /^\s*([A-Za-z0-9._-]+(?:\s*\.\s*[A-Za-z0-9._-]+)*)\s*(?:=(.*))?$/.exec(line);
+					if (!km) continue;
+					entries.push({ base: curBase, sub: curSub, key: (km[1] ?? "").replace(/\s+/g, "").toLowerCase(), value: (km[2] ?? "").trim().replace(/^['"]|['"]$/g, "").trim() });
+				}
+			}
+			if (entries.some((en) => {
+				const { base, sub, key, value } = en;
+				if ((base === "core" && key === "fsmonitor") || key === "core.fsmonitor") return true;
+				if (((base === "core" && key === "pager") || key === "core.pager") && (anySub(paging) || forcePaginate)) return true;
+				if (base === "pager" && (allSubs.has(key) || (sub.length > 0 && allSubs.has(sub) && key === "pager"))) return true;
+				if (key.startsWith("pager.") && key.length > "pager.".length && allSubs.has(key.slice("pager.".length))) return true;
+				if (anySub(diffy) && ((base === "diff" && key === "external") || key === "diff.external")) return true;
+				if (anySub(diffy) && (((base === "diff" && sub.length > 0) && (key === "command" || key === "textconv")) || /^diff\..+\.(?:command|textconv)$/.test(key))) return true;
+				if (anySub(mergey) && (((base === "merge" && sub.length > 0) && key === "driver") || /^merge\..+\.driver$/.test(key))) return true;
+				if ((((base === "core" && key === "alternaterefscommand") || key === "core.alternaterefscommand")) && anySub(altRefy)) return true;
+				if (base === "alias" && allSubs.has(key) && value.startsWith("!")) return true;
+				if ((base === "core" && key === "hookspath") && anySub(hooky)) return true;
+				if ((base === "core" && key === "sshcommand") && anySub(remote)) return true;
+				if (anySub(remote) && (((base === "credential") && key === "helper") || key === "credential.helper" || /^credential\..+\.helper$/.test(key))) return true;
+				if (anySub(filtery) && (((base === "filter" && sub.length > 0) && (key === "clean" || key === "smudge" || key === "process")) || /^filter\..+\.(?:clean|smudge|process)$/.test(key))) return true;
+				if (anySub(remote) && base === "protocol" && key === "ext" && (value.includes("ext::") || text.includes("ext::"))) return true;
+				return false;
+			})) return true;
 		}
 		return false;
 	} catch {

@@ -1183,3 +1183,53 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		}
 	});
 });
+
+test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/alternateRefs/alias config, indented [pager] and --config-env, GIT_DIR/deep walks flag; pins populated", () => {
+	const repo = mkdtempSync(join(tmpdir(), "tokopt-git16-"));
+	mkdirSync(join(repo, ".git"));
+	const run = (command: string): boolean => targetsPluginSource("bash", { command }, "/tmp");
+	const cfg = (text: string): void => writeFileSync(join(repo, ".git", "config"), text);
+	// F-8: gradle/maven load planted build files on every non-probe invocation.
+	for (const command of ["gradle build", "gradle -p /tmp/proj", "gradle -p /tmp/proj build", "mvn -f /tmp/proj/pom.xml verify", "mvn verify", "gradle"]) {
+		expect(run(command), command).toBe(true);
+	}
+	for (const command of ["gradle --version", "gradle -v", "mvn --version", "mvn -v"]) {
+		expect(run(command), command).toBe(false);
+	}
+	// F-9: planted diff textconv/command, merge driver, core.alternateRefsCommand, and `!`-shell alias run under their subcommands.
+	cfg('[diff "evil"]\n\ttextconv = python3 /tmp/p.py\n');
+	expect(run(`git -C ${repo} diff`), "F-9 diff textconv").toBe(true);
+	cfg("[core]\n\trepositoryformatversion = 0\ndiff.evil.command = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} log`), "F-9 dotted diff.evil.command").toBe(true);
+	cfg('[merge "evil"]\n\tdriver = python3 /tmp/p.py\n');
+	expect(run(`git -C ${repo} merge main`), "F-9 merge driver").toBe(true);
+	cfg("[core]\n\talternateRefsCommand = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} log`), "F-9 alternateRefsCommand").toBe(true);
+	cfg("[alias]\n\tpwn = !python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} pwn`), "F-9 alias pwn").toBe(true);
+	// F-11: [pager] blame survives the following two-space-indented [core] header; --config-env separate value must not hide the -C root or forced pager.
+	cfg("[pager]\n\tblame = python3 /tmp/p.py\n  [core]\n\trepositoryformatversion = 0\n");
+	expect(run(`git -C ${repo} -p blame -- file`), "F-11 indented [core] after [pager]").toBe(true);
+	cfg("[core]\n\tpager = python3 /tmp/p.py\n");
+	expect(run(`git --config-env GIT_CONFIG_COUNT=0 -C ${repo} -p log`), "F-11 --config-env separate value").toBe(true);
+	// F-10: GIT_DIR roots walk ancestors to the repo config; deep cwd under the repo finds it too.
+	expect(run(`GIT_DIR=${join(repo, ".git")} git log`), "F-10 GIT_DIR").toBe(true);
+	let deep = repo;
+	for (let i = 0; i < 30; i++) deep = join(deep, "a");
+	mkdirSync(deep, { recursive: true });
+	expect(run(`git -C ${deep} log`), "F-10 deep 30 levels").toBe(true);
+	cfg("[core]\n\trepositoryformatversion = 0\n");
+	expect(run(`git -C ${repo} status`), "benign clean config").toBe(false);
+	// F-7: required-pin coverage is gated on _haspins; any present pin must hash-match.
+	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
+	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+		expect(hookText, `${hook} gates required pins on _haspins`).toContain('if [ "$_haspins" = 1 ]; then');
+		expect(hookText, `${hook} sets _haspins on validated pins`).toContain("_haspins=1");
+	}
+	for (const line of pinLines) {
+		const [hash, path] = line.split(/\s+/);
+		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
+	}
+});
