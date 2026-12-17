@@ -29,6 +29,52 @@ function result(over: Partial<ReviewResult>): ReviewResult {
 	};
 }
 
+describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
+	test("renders the reconciliation line when cp02 info is provided", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 3,
+				missingTokens: 3,
+				runningAttempts: 0,
+				usdPerAcceptedTask: null,
+				billingComplete: false,
+			},
+		});
+		expect(body).toContain(
+			"**CP02 reconciliation (descriptive, not a gate):** 4 attempt(s) reconciled",
+		);
+		expect(body).toContain("USD per accepted task not computable");
+	});
+
+	test("renders the per-accepted figure when billing is complete; absent cp02 renders no section", () => {
+		const withFigure = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: "0.055000",
+				billingComplete: true,
+			},
+		});
+		expect(withFigure).toContain("$0.055000 per accepted task");
+		const without = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(without).not.toContain("CP02 reconciliation");
+	});
+});
+
 describe("buildVerdictComment", () => {
 	test("a clean pass: score, rounds, no outstanding findings, armed outcome", () => {
 		const body = buildVerdictComment({

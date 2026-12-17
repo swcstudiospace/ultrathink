@@ -21,6 +21,7 @@ import {
 	type StageRun,
 } from "./findings.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
+import type { Cp02VerdictInfo } from "./cp02/export.ts";
 import { defaultRun } from "./run.ts";
 import type { CiSuitesVerdictInfo } from "./ci-suites.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
@@ -128,6 +129,24 @@ function kbToken(value: string): string {
 		.replace(/\s+/g, " ")
 		.trim()
 		.replace(/[,;`_*[\]#|~\\<>:]/g, "_");
+}
+
+/**
+ * CP02 reconciliation line (VEYRA Wave 2): descriptive accounting only -
+ * it is not a gate input, never feeds the driver score, and a missing
+ * per-accepted figure renders as "not computable", never as $0.
+ */
+function cp02Line(cp02: Cp02VerdictInfo): string {
+	const perAccepted =
+		cp02.usdPerAcceptedTask !== null
+			? `$${cp02.usdPerAcceptedTask} per accepted task`
+			: "USD per accepted task not computable (billing incomplete for the declared scope)";
+	return (
+		`**CP02 reconciliation (descriptive, not a gate):** ${cp02.attemptCount} attempt(s) reconciled; ` +
+		`${cp02.acceptedTasks} accepted, ${cp02.contestedTasks} contested; ` +
+		`missing billing on ${cp02.missingBilling} attempt(s), missing tokens on ${cp02.missingTokens} attempt(s), ` +
+		`${cp02.runningAttempts} running; ${perAccepted}.`
+	);
 }
 
 function kbContextLine(kb: KbVerdictInfo): string {
@@ -313,6 +332,13 @@ export function buildVerdictComment(input: {
 	 * the verdict then carries no five-suite section at all.
 	 */
 	ciSuites?: CiSuitesVerdictInfo;
+	/**
+	 * CP02 reconciliation summary for this PR (VEYRA Wave 2): descriptive
+	 * accounting over all attempts/reviews/cost, attached at verdict
+	 * finalisation. Absent when no CP02 sources were provided for the run:
+	 * the verdict then carries no CP02 section at all. Never a gate input.
+	 */
+	cp02?: Cp02VerdictInfo;
 	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
@@ -352,6 +378,7 @@ export function buildVerdictComment(input: {
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
+	if (input.cp02) lines.push("", cp02Line(input.cp02));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
 	if (input.readjudicated && input.readjudicated.length > 0) {
 		lines.push("", "Re-adjudicated this run:");

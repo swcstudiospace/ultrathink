@@ -94,6 +94,7 @@ import {
 	readVerdictCommentBody,
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
+import type { Cp02VerdictInfo } from "./cp02/export.ts";
 import { defaultRun } from "./run.ts";
 import { applyScaWaivers } from "./sca.ts";
 import { runSecurityStages } from "./security.ts";
@@ -161,6 +162,15 @@ export interface MuseCiInput {
 	 * only: no seam here can gate or alter the merge decision.
 	 */
 	ciSuites?: CiSuitesSeams;
+	/**
+	 * CP02 reconciliation summary for the verdict comment (VEYRA Wave 2).
+	 * Descriptive accounting only: the returned summary is rendered on the
+	 * verdict, never fed to the driver score or the merge gate, and a
+	 * throwing/absent seam simply omits the section. No default provider
+	 * yet - the live source assembly (Actions-run enumeration + per-head
+	 * diff digests) is the exporter's injected-source path in cp02/export.ts.
+	 */
+	cp02Summary?: () => Cp02VerdictInfo | undefined;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
 	armAutoMerge?: (input: {
 		prNumber: number;
@@ -1292,6 +1302,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				);
 			}
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
+			// CP02 reconciliation summary (VEYRA Wave 2): descriptive
+			// accounting attached at verdict finalisation. Fail-open by
+			// construction - a throwing seam is logged and the section is
+			// omitted; it can never change the outcome, the score, or the
+			// gate.
+			let cp02: Cp02VerdictInfo | undefined;
+			try {
+				cp02 = input.cp02Summary?.();
+			} catch (err) {
+				console.error(`muse-ci: CP02 summary failed (section omitted): ${String(err)}`);
+			}
 			const verdict = postVerdict({
 				run,
 				cwd: input.cwd,
@@ -1308,6 +1329,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
 					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
+					...(cp02 ? { cp02 } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
