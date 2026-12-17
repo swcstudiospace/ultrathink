@@ -103,6 +103,25 @@ describe("guardrail", () => {
 		expect(markdown).toContain("esc-w1");
 	});
 
+	test("round-10 F-3: persisted genuine records trace from the records alone", () => {
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, cfg, { id: "persist-w1" });
+		const sticky = routeTurn(
+			{
+				prompt: "log",
+				trailingToolResult: true,
+				previousDecision: wonder,
+				classifier: { status: "unavailable" },
+			},
+			cfg,
+			{ id: "persist-w2" },
+		);
+		const accounting = new RouterAccounting();
+		accounting.record(JSON.parse(JSON.stringify(wonder)));
+		accounting.record(JSON.parse(JSON.stringify(sticky)));
+		expect(accounting.guardrail().violations).toEqual([]);
+		expect(accounting.guardrail().newEscalations).toBe(1);
+	});
+
 	test("an escalation with a non-adverse or non-finite confidence score is a violation", () => {
 		for (const [id, score] of [
 			["bad-high", 0.99],

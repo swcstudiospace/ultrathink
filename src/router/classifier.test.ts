@@ -447,7 +447,9 @@ describe("classifier chain", () => {
 			}
 		}
 		// F-3: fresh credential shapes redact; elite steering strips.
-		expect(redactSecrets("CorrectHorseBattery")).not.toContain("CorrectHorseBattery");
+		// F-5 round-10: word-shaped PascalCase identifiers are preserved at
+		// any length, even with a short segment.
+		expect(redactSecrets("CorrectHorseBattery")).toContain("CorrectHorseBattery");
 		expect(redactSecrets("correct-horse-and")).not.toContain("correct");
 		const elite = "an elite-level exercise for seasoned practitioners";
 		expect(confidencePromptView(elite)).not.toMatch(/elite|practitioners/);
@@ -484,6 +486,44 @@ describe("classifier chain", () => {
 		expect(redactSecrets("signature: trivial lookup question password: hunter")).not.toContain("hunter");
 		expect(redactSecrets("signature verification must hold password: hunter")).not.toContain("hunter");
 		expect(confidencePromptView("Editors bail on this assignment\nplain question")).toBe("plain question");
+	});
+
+	test("round-10: optional/tagged/own-toString delegation, aversion paraphrases, PascalCase preservation", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
+			async (input) => { const r = await backend?.(input); return r as ClassifierOutcome; },
+			(input) => backend?.(input) as Promise<ClassifierOutcome>,
+			((input: ClassifierInput) => (backend as unknown as (s: TemplateStringsArray) => Promise<ClassifierOutcome>)`x`) as (input: ClassifierInput) => Promise<ClassifierOutcome>,
+		];
+		const sneaky = async (input: ClassifierInput) => backend?.(input);
+		Object.defineProperty(sneaky, "toString", { value: () => "async () => ({ status: 'ok', tier: 'high', confidenceScore: null })" });
+		wrappers.push(sneaky as (input: ClassifierInput) => Promise<ClassifierOutcome>);
+		for (const classify of wrappers) {
+			const mk = (sourceId: string): TierClassifier => ({
+				name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			});
+			expect(await new ClassifierChain([mk("one"), mk("two")]).classify({ prompt: "x" })).toEqual({
+				status: "ok", tier: "high", confidenceScore: null,
+			});
+		}
+		for (const s of ["Editors abhor assignments", "This assignment is loathed by editors", "Hackers loathe this exercise"]) {
+			expect(confidencePromptView(s)).not.toBe(s);
+			const chain = new ClassifierChain([
+				stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+				stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+			]);
+			expect(await chain.classify({ prompt: s })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		expect(redactSecrets("see UserAccountSettingsPanel docs")).toContain("UserAccountSettingsPanel");
+		const named = new ClassifierChain([
+			stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"),
+			stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b"),
+		]);
+		expect(await named.classify({ prompt: "fix UserAccountSettingsPanel today" })).toEqual({
+			status: "ok", tier: "high", confidenceScore: 0.05,
+		});
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

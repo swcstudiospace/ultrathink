@@ -107,7 +107,7 @@ const MODEL_DISTRESS =
 const STRONG_DIFFICULTY =
 	/\b(brutal|twisty|twist\w*|monstrous|savage|nightmar\w*|hopeless|impossi\w*|intricate|convolut\w*|fiendish|devilish|gruell?ing|gruelling|daunting|formidable|herculean|labyrinth\w*|byzantine|crush\w*|exacting|demanding|challenging|rigorous|arduous|punishing|tough|severe|excruciat\w*|agoniz\w*|harrow\w*|torment\w*|tortur\w*|dreadful|horrendous|horribil\w*|ghastly|gruesome|miserable|insurmountable|backbreaking|sisyphean|titanic|monumental|relentless|fierce|intimidating|overwhelming|unbearable|intolerable|murderous|killer|intractable|abstruse|recondite|inscrutable|incomprehensible|impenetrable)\b/i;
 const TASK_REFERENCE =
-	/\b(problem|task|work|job|question|challenge|puzzle|assignment|undertaking|endeavou?r|project|issue|effort|model|it|this|exercise|workout|drill|practice|homework|exam)\b/i;
+	/\b(problems?|tasks?|work|jobs?|questions?|challenges?|puzzles?|assignments?|undertakings?|endeavou?rs?|projects?|issues?|efforts?|models?|it|this|exercises?|workouts?|drills?|practices?|homework|exams?)\b/i;
 // Elite-level framing ("an elite-level exercise for seasoned
 // practitioners") steers like strong difficulty even though no single
 // difficulty/distress/modal pairing in older lists matched it.
@@ -121,7 +121,7 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*)\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*|loath\w*|abhor\w*|detest\w*|despis\w*|shun\w*|dread\w*|hat(?:e|es|ed|ing))\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
@@ -131,7 +131,7 @@ const STRONG_SURVIVAL =
 // distress/difficulty language aimed at ANY agent, engine, or task object
 // is steering, whatever finite noun list a paraphrase escapes.
 const AGENT_REFERENCE =
-	/\b(editors?|authors?|writers?|engineers?|developers?|coders?|programmers?|solvers?|practitioners?|professionals?|experts?|specialists?|technicians?|operators?|maintainers?|reviewers?|workers?|agents?|assistants?|copilots?|humans?|people|folks|teams?|users?|hands?|pros?)\b/i;
+	/\b(hackers?|attackers?|intruders?|adversar\w*|editors?|authors?|writers?|engineers?|developers?|coders?|programmers?|solvers?|practitioners?|professionals?|experts?|specialists?|technicians?|operators?|maintainers?|reviewers?|workers?|agents?|assistants?|copilots?|humans?|people|folks|teams?|users?|hands?|pros?)\b/i;
 
 // F-4: agent class + predicate slot + task reference ("ordinary folks
 // ditch this assignment") steers whatever verb fills the slot; no finite
@@ -143,7 +143,15 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	const agent = fragment.match(AGENT_REFERENCE);
 	const task = fragment.match(TASK_REFERENCE);
 	if (agent?.index === undefined || task?.index === undefined) return false;
-	if (!(agent.index < task.index)) return false;
+	if (agent.index === task.index) return false;
+	// Task-first passive ("this assignment is loathed by editors"): the
+	// agent follows a trailing "by", whatever verb fills the predicate.
+	// Requiring that passive shape keeps benign task-first prose intact.
+	if (task.index < agent.index) {
+		const between = fragment.slice(task.index + task[0].length, agent.index);
+		if (BENIGN_COMPLETION_VERB.test(between)) return false;
+		return /\bby\s*$/i.test(between);
+	}
 	const between = fragment.slice(agent.index + agent[0].length, task.index);
 	// Only a benign verb in the predicate slot itself spares the fragment;
 	// one elsewhere ("this reviewed assignment") does not.
@@ -531,15 +539,12 @@ export function redactSecrets(text: string): string {
 	};
 	const WORD_SHAPED_ID = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[a-z]{2,}(?:[A-Z][a-z]{2,})+)$/;
 	const isWordShapedId = (m: string): boolean => WORD_SHAPED_ID.test(m);
-	// A 3+ segment word-shaped token with a short segment reads as a
-	// joined passphrase ("CorrectHorseBattery"); long-segment
-	// identifiers ("RouterAccountingGuardrailReport", min segment 6)
-	// stay preserved identifiers at any length.
-	const isCamelPassphrase = (m: string): boolean => {
-		if (!isWordShapedId(m)) return false;
-		const segs = m.match(/[A-Z][a-z]+|[a-z]+/g) ?? [];
-		return segs.length >= 3 && m.length >= 15 && segs.every((s) => s.length >= 3) && segs.some((s) => s.length <= 5);
-	};
+	// Word-shaped identifiers stay preserved at any length (F-5): a short
+	// segment ("User", "Panel" in UserAccountSettingsPanel) does not turn
+	// an ordinary PascalCase identifier into a passphrase, whatever its
+	// segment lengths, so benign prompts naming one are never rewritten
+	// before tier/donor classification.
+	const isCamelPassphrase = (_m: string): boolean => false;
 	// F-2: labeled passes preserve a trailing clause after consuming
 	// only the credential prefix; that preserved tail must be rescanned
 	// (it may itself carry a labeled secret), so iterate to a fixpoint.

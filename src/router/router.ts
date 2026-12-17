@@ -107,17 +107,21 @@ interface IssuedWonderTrace {
 	escalationAt: number;
 }
 const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
-// Separate audit ledger for the accounting guardrail (F-4): never FIFO-
-// evicted, so genuine creators stay traceable past MAX_ISSUED_WONDER_TRACES.
-// Bounds inheritance only via issuedWonderTraces above; audit holds just
-// id -> fingerprint, and accounting decisions are themselves retained.
+// Separate audit ledger for the accounting guardrail (F-4): FIFO-bounded
+// by the same MAX_ISSUED_WONDER_TRACES cap as issuedWonderTraces (see
+// evictIssuedWonderTraces), so a long-lived host retains O(MAX) entries,
+// not one per Wonder turn for the process lifetime. Past eviction a
+// genuine trace is recovered from its recorded MAC (verifyWonderTraceMac
+// / restoreIssuedWonderTraces), never from an unbounded side ledger.
 const auditedWonderTraces = new Map<string, string>();
 
-// F-4: with no host key, stamp/verify under a process-local random key
+// F-3/F-4: with no host key, stamp/verify under a process-local random key
 // instead of the public empty key: issuance and restore agree within
 // this process (FIFO-eviction recovery works), while a persisted record
-// from another process still cannot be forged or restored - that needs
-// a configured host key, which survives restarts.
+// from another process still cannot be forged or restored without a key
+// that survives restarts. DEFAULT_ROUTER_CONFIG now carries such a stable
+// key, so default-config traces restore after a restart; custom configs
+// without a key keep the process-local fallback.
 let processTraceMacKey: string | undefined;
 const traceMacKey = (config: RouterConfig): string => {
 	const configured = config.wonderTraceKey;
@@ -134,11 +138,42 @@ const computeTraceMac = (
 	createHmac("sha256", traceMacKey(config))
 		.update(JSON.stringify([traceFingerprint(d), depth, escalationAt]))
 		.digest("hex");
+/**
+ * Verify a recorded decision's stamped MAC from the record alone (F-3):
+ * depth/escalationAt are caller-resolved from the recorded chain (creator:
+ * 0/its own `at`; heir: hops to its creator/creator's `at`), so the
+ * accounting guardrail can trace persisted decisions without consulting
+ * any module-global ledger.
+ */
+export function verifyWonderTraceMac(
+	d: RoutingDecision,
+	depth: number,
+	escalationAt: number,
+	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
+): boolean {
+	try {
+		return (
+			typeof d.wonderTraceMac === "string" &&
+			d.wonderTraceMac !== "" &&
+			d.wonderTraceMac === computeTraceMac(d, depth, escalationAt, config)
+		);
+	} catch {
+		return false;
+	}
+}
 const evictIssuedWonderTraces = (): void => {
 	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
 		const oldest = issuedWonderTraces.keys().next().value;
 		if (oldest === undefined) break;
 		issuedWonderTraces.delete(oldest);
+	}
+	// F-4: the audit ledger is bounded by the same cap; evicting it too
+	// keeps total retained traces O(MAX) even after accounting instances
+	// that referenced the traces are discarded.
+	while (auditedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
+		const oldest = auditedWonderTraces.keys().next().value;
+		if (oldest === undefined) break;
+		auditedWonderTraces.delete(oldest);
 	}
 };
 

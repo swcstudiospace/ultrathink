@@ -25,7 +25,10 @@
  */
 const isPureDelegatingFunction = (fn: Function): boolean => {
 	try {
-		const src = fn.toString().trim();
+		// Own `toString` is attacker-controlled: read the real source via
+		// Function.prototype.toString so a benign-looking literal returned
+		// by an own toString cannot disguise a delegating wrapper (F-1).
+		const src = Function.prototype.toString.call(fn).trim();
 		if (src.includes("[native code]")) return true;
 		const arrow = src.indexOf("=>");
 		let body = "";
@@ -42,7 +45,11 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			if (open < 0) return true;
 			body = src.slice(open + 1, src.lastIndexOf("}"));
 		}
-		const callRe = /[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/;
+		// Optional calls (`backend?.()`, `backend.foo?.()`, `backend?.foo()`)
+		// and tagged templates (`backend\`...\``) delegate exactly like a
+		// plain call, so the call shape must cover `?.` segments/calls and
+		// a backtick callee terminator (F-1).
+		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/;
 		const derived = new Set<string>();
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
@@ -77,7 +84,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			// call-anywhere checks below must run first, so a wrapper that
 			// picks fields off a backend result is still delegation.
 			const callTarget = expr.replace(/[\s}]+$/, "");
-			if (/^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(callTarget) && callTarget.endsWith(")")) return true;
+			if (/^[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/.test(callTarget) && (callTarget.endsWith(")") || callTarget.endsWith("`"))) return true;
 			const refsDerived = (expr.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
 			if (refsDerived) return true;
 			// F-1: a call anywhere in the returned expression delegates,

@@ -359,6 +359,21 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
 	});
 
+	test("round-10 F-3/F-4: audited ledger is bounded; default-key persisted trace restores by MAC", async () => {
+		const { hasAuditedWonderTrace, restoreIssuedWonderTraces } = await import("./router.ts");
+		const first = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "bounded-audit-first");
+		for (let i = 0; i < MAX_ISSUED_WONDER_TRACES + 100; i++) {
+			turn({ prompt: "hard", classifier: ok("high", 0.2) }, `bounded-audit-${i}`);
+		}
+		// F-4: both ledgers evict FIFO past the cap.
+		expect(hasAuditedWonderTrace(first)).toBe(false);
+		expect(hasIssuedWonderTrace(first)).toBe(false);
+		// F-3: the stable default key verifies the persisted MAC after eviction.
+		const persisted = JSON.parse(JSON.stringify(first)) as typeof first;
+		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
+		expect(hasAuditedWonderTrace(first)).toBe(true);
+	});
+
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {
 		let prev = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "hop-creator");
 		let sawDowngrade = false;

@@ -11,7 +11,12 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import { hasAuditedWonderTrace, hasIssuedWonderTrace } from "./router.ts";
+import {
+	hasAuditedWonderTrace,
+	hasIssuedWonderTrace,
+	MAX_WONDER_INHERITANCE_HOPS,
+	verifyWonderTraceMac,
+} from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -98,6 +103,7 @@ export class RouterAccounting {
 	readonly #divergentIds: string[] = [];
 	readonly adverseConfidenceAt: number;
 	readonly #wonderTierModel?: TierModelConfig;
+	readonly #config?: RouterConfig;
 
 	constructor(
 		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
@@ -106,6 +112,7 @@ export class RouterAccounting {
 			this.#wonderTierModel = options.tiers.high;
 		} else if (typeof options !== "number" && options && "config" in options && options.config) {
 			this.#wonderTierModel = options.config.tiers.high;
+			this.#config = options.config;
 		}
 		const threshold = typeof options === "number" ? options : options?.adverseConfidenceAt;
 		this.adverseConfidenceAt =
@@ -195,15 +202,54 @@ export class RouterAccounting {
 		// config, and a forged creator must not redefine it.
 		const wonderModel =
 			config?.tiers.high ?? this.#wonderTierModel ?? DEFAULT_ROUTER_CONFIG.tiers.high;
-		// F-4: accept the unbounded audit ledger too, so genuine traces
-		// FIFO-evicted from the bounded inheritance ledger still trace.
+		// F-3/F-4: traceable means issued/audited in this process OR the
+		// recorded MAC verifies from the recorded decisions alone (depth
+		// and escalation time resolved along the recorded inheritance
+		// chain, key from the effective config). Persisted genuine records
+		// therefore trace after a restart / past ledger eviction with no
+		// module-global ledger entry required.
+		const effectiveConfig = config ?? this.#config ?? DEFAULT_ROUTER_CONFIG;
+		const byId = new Map(this.#decisions.map((d) => [d.id, d]));
+		const macOk = (d: RoutingDecision): boolean => {
+			try {
+				if (typeof d.wonderTraceMac !== "string" || d.wonderTraceMac === "") return false;
+				let depth = 0;
+				let escalationAt: number;
+				if (d.escalation) {
+					if (typeof d.escalation.at !== "number" || !Number.isFinite(d.escalation.at)) return false;
+					escalationAt = d.escalation.at;
+				} else {
+					let curId: string | undefined = d.inheritedFromId;
+					const seen = new Set<string>([d.id]);
+					let found = false;
+					escalationAt = 0;
+					while (curId && !seen.has(curId) && depth <= MAX_WONDER_INHERITANCE_HOPS) {
+						seen.add(curId);
+						const cur = byId.get(curId);
+						if (!cur) break;
+						depth += 1;
+						if (cur.escalation) {
+							if (typeof cur.escalation.at === "number" && Number.isFinite(cur.escalation.at)) {
+								escalationAt = cur.escalation.at;
+								found = true;
+							}
+							break;
+						}
+						curId = cur.inheritedFromId;
+					}
+					if (!found) return false;
+				}
+				return verifyWonderTraceMac(d, depth, escalationAt, effectiveConfig);
+			} catch {
+				return false;
+			}
+		};
 		const traceOk = (d: RoutingDecision): boolean =>
-			hasIssuedWonderTrace(d) || hasAuditedWonderTrace(d);
+			hasIssuedWonderTrace(d) || hasAuditedWonderTrace(d) || macOk(d);
 		const escalations = new Map<
 			string,
 			{ classifierTier: string; confidenceScore: number; decisionId: string }
 		>();
-		const byId = new Map(this.#decisions.map((d) => [d.id, d]));
 		for (const decision of this.#decisions) {
 			const esc = decision.escalation;
 			// Only a genuine creator record registers as traceable (F-1/F-4):
