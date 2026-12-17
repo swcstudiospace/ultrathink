@@ -1454,7 +1454,7 @@ export function recordEditAttribution(
 				// keeps its plan/result/decisions: the first post-anchoring edit
 				// must not destroy a pre-seal session's plan (hook.ts substitutes
 				// a fresh record instead of pruning the only copy).
-				if (!verified && sealable && record.originSeal !== undefined) {
+				if (!verified && sealable) {
 					// F-6: drop unverified prior clarifications too, or planted answers seal.
 					// F-7: keep plan/result/decisions (consumers require record.result);
 					// only the unverified plan label is stripped below.
@@ -1504,7 +1504,7 @@ export function recordEditAttribution(
 			// stale edited set, or a `labelled` naming the unverified plan
 			// label stripped below; unauthenticated prior content must not
 			// drive mismatch warnings in the newly sealed record.
-			if (!verified && sealable && record.originSeal !== undefined) {
+			if (!verified && sealable) {
 				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
 				// F-7: keep plan/result/decisions; strip only the unverified plan label below.
 				const {

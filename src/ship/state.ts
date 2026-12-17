@@ -792,7 +792,7 @@ function cleanPriorEntry(
 function priorForHead(prior: Partial<ShipState>, _head: string, _ref?: PrRef): Partial<ShipState> {
 	const kept = cleanPriorShip(prior);
 	if (Array.isArray(prior.history))
-		kept.history = prior.history.map((entry) => cleanPriorEntry(entry));
+		kept.history = prior.history.map((entry) => cleanPriorEntry(entry, true));
 	return kept;
 }
 
@@ -1086,24 +1086,31 @@ export function markShipMerged(
 							: undefined;
 					const recordedSha =
 						recordedToken !== undefined && isValidHead(recordedToken) ? recordedToken : undefined;
+					// F-6: an undefined opts value means gh dropped the field, not
+					// a mismatch: only a present value that differs needs repair,
+					// and a repair never erases priorMergedAt/recordedSha.
 					const shaMismatch =
-						(recordedSha?.toLowerCase() ?? undefined) !==
-						(opts.mergeSha?.toLowerCase() ?? undefined);
-					const needsRepair = opts.mergedAt !== priorMergedAt || shaMismatch;
+						opts.mergeSha !== undefined &&
+						(recordedSha?.toLowerCase() ?? undefined) !== opts.mergeSha.toLowerCase();
+					const needsRepair =
+						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) ||
+						shaMismatch;
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
 						return { outcome: "already-merged", mergedAt: priorMergedAt };
 					}
-					// F-5: persist only GitHub-named values: never fall back to the
-					// prior unverified mergedAt when GitHub omitted it.
-					const mergedAt = opts.mergedAt;
+					// F-5/F-6: persist the GitHub-named value when present; when gh
+					// omitted it (opts undefined), keep the prior recorded mergedAt
+					// instead of erasing genuine provenance with a tokenless stamp.
+					const mergedAt = opts.mergedAt ?? priorMergedAt;
 					// F-7: a corrective stamp records only the fresh single merge attempt,
 					// exactly like the non-corrective path: preserving prior attempts would
 					// carry attacker-invented passed review/merge attempts (and, via
 					// priorForHead, history) under the GitHub-verified merged stamp.
-					// F-5: persist only the GitHub-named SHA, never the prior recorded one.
-					const effectiveSha = opts.mergeSha;
+					// F-5/F-6: persist the GitHub-named SHA when present; when gh
+					// omitted it, keep the prior recorded SHA rather than erasing it.
+					const effectiveSha = opts.mergeSha ?? recordedSha;
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,

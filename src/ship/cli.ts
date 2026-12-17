@@ -2332,6 +2332,31 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 		}
 	}
 }
+/**
+ * F-7: in-code legitimacy proof for a reset re-anchor of a missing-anchor dir.
+ * The env var alone is caller-set and the one-shot guard is per-process, so a
+ * swapped mirror dir with the anchor deleted must not re-anchor on env alone:
+ * when a genuine anchor key exists (in the state parent, outside the writable
+ * sessions dir), every session record in the dir must verify its origin seal
+ * under that key (a planter confined to the sessions dir cannot forge one).
+ * With no usable key there is no trust root to prove against (first anchoring):
+ * the rotation path creates a fresh key, so the proof is vacuous.
+ */
+function sessionsDirResetProven(lexical: string): boolean {
+	const key = readTrustedAnchorKey(lexical);
+	if (key === null || key === undefined) return true;
+	try {
+		for (const name of readdirSync(lexical)) {
+			if (!name.endsWith(".json")) continue;
+			const bound = readRecordNoFollowBound(join(lexical, name));
+			if (!bound) return false;
+			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
 /** Portable deleted-dir proof (F-4): an unlinked dir's open fd has nlink 0 on Linux and macOS alike (no /proc needed). */
 function pinWasDeleted(pin: SessionsPin): boolean {
 	try {
@@ -2490,18 +2515,11 @@ function sessionsPin(): SessionsPin | undefined {
 				}
 				anchorResetConsumed = true;
 			} else if (sessionsAnchorReset()) {
-				// F-6: a matching anchor under an armed reset must still ROTATE
-				// the key (a pre-planted well-formed key+anchor pair must not
-				// survive the reset) and re-MAC the anchor under the fresh key.
-				if (
-					ensureAnchorKey(lexical, true) === undefined ||
-					!writeAnchor(lexical, candidate, true)
-				) {
-					sessionsPinFailure = ANCHOR_RECOVERY;
-					closeSync(fd);
-					fd = undefined;
-					return undefined;
-				}
+				// F-7: a matching anchor already proves this dir under the current
+				// key; the env var alone must not rotate the key here (that would
+				// invalidate every live origin seal on a caller-set flag). The
+				// reset is consumed; rotation happens only on the proven-missing/
+				// mismatched paths above/below, gated by deletion/seal proof.
 				anchorResetConsumed = true;
 			}
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
@@ -2509,6 +2527,10 @@ function sessionsPin(): SessionsPin | undefined {
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
+			// F-7: env alone never re-anchors a swapped mirror: the dir must
+			// prove itself against the existing anchor key (see
+			// sessionsDirResetProven) before a fresh anchor is written.
+			!sessionsDirResetProven(lexical) ||
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
@@ -2713,7 +2735,11 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		status.state !== "OPEN" ||
 		forkUnproven(status, pr.repo) ||
 		!status.author ||
-		// F-10: a bot token with no user endpoint may bind, recording GitHub's author; an authenticated user, when available, must still match.
+		// F-5: a first bind requires an authenticated user: with no user endpoint
+		// (authUser undefined) any GitHub author would be accepted and recorded,
+		// self-certifying for later bound/mark-merged continuity checks. Refuse
+		// (as cli.test expects) instead of recording GitHub's author unchecked.
+		authUser === undefined ||
 		authUser === null ||
 		(authUser !== undefined && status.author.toLowerCase() !== authUser.toLowerCase()) ||
 		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
@@ -3126,9 +3152,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					ship.mergedAt !== undefined &&
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
-						liveGhMergedMs === undefined ||
-						!Number.isFinite(liveGhMergedMs) ||
-						ship.mergedAt !== liveGhMergedMs)
+						(liveGhMergedMs !== undefined &&
+							(!Number.isFinite(liveGhMergedMs) || ship.mergedAt !== liveGhMergedMs)))
 				)
 					liveOk = false;
 				if (liveOk)
@@ -3141,7 +3166,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 						if (
 							tok !== undefined &&
-							(!/^[0-9a-f]{7,64}$/i.test(tok) || !liveGhSha || !headsCompatible(tok, liveGhSha))
+							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
+							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
 						) {
 							liveOk = false;
 							break;
@@ -3201,9 +3227,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						status?.state !== "MERGED" ||
 						typeof e.mergedAt !== "number" ||
 						!Number.isFinite(e.mergedAt) ||
-						ghMergedMs === undefined ||
-						!Number.isFinite(ghMergedMs) ||
-						e.mergedAt !== ghMergedMs
+						// F-6: gh dropping mergedAt cannot corroborate or refute a
+						// recorded mergedAt (recorded under a gh that supplied it).
+						(ghMergedMs !== undefined &&
+							(!Number.isFinite(ghMergedMs) || e.mergedAt !== ghMergedMs))
 					)
 						return false;
 				}
@@ -3215,7 +3242,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
-						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
+						// F-6: a gh that drops mergeCommit neither corroborates nor
+						// refutes a recorded token; only a present ghSha must match.
+						if (ghSha && !headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;
