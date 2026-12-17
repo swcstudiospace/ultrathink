@@ -1,16 +1,16 @@
 {
-  "briefHash": "af41f85a41e31471b36df11c5201ba40fc5cdf13cc636ad1cf0d164280ca8d4f",
+  "briefHash": "90df353ecf3eb3501fb88b8d127a8cdea6599de141b6ddf438c545c8d72e30eb",
   "verdict": {
-    "briefHash": "af41f85a41e31471b36df11c5201ba40fc5cdf13cc636ad1cf0d164280ca8d4f",
+    "briefHash": "90df353ecf3eb3501fb88b8d127a8cdea6599de141b6ddf438c545c8d72e30eb",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "66b51f1e5a29a8c9e7a8d4278aee578746bede8f",
+    "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
     "round": 1,
     "score": {
-      "score": 2,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 3,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "66b51f1e5a29a8c9e7a8d4278aee578746bede8f",
+        "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts loaderEnvHit: PHPRC and LUA_INIT startup vars are not enumerated (unlike PYTHONSTARTUP/BASH_ENV), so PHPRC=/tmp/evil/evil.ini php missing.php (auto_prepend_file) or L",
-        "body": "plugins/omp-token-opt/src/core.ts loaderEnvHit: PHPRC and LUA_INIT startup vars are not enumerated (unlike PYTHONSTARTUP/BASH_ENV), so PHPRC=/tmp/evil/evil.ini php missing.php (auto_prepend_file) or LUA_INIT=@/tmp/evil/init.lua lua dummy executes host-side before the nonexistent main, which is existsSync-skipped with no forgetStatLessSkim; a stat-less pinned skim entry can then serve the pre-mutation body.",
+        "title": "plugins/omp-token-opt/src/core.ts loaderEnvHit: LUA_INIT is not enumerated (unlike PHPRC/PHP_INI_SCAN_DIR/PYTHONSTARTUP/BASH_ENV, and LUA_PATH/LUA_CPATH which are listed), so LUA_INIT=@payload.lua lua",
+        "body": "plugins/omp-token-opt/src/core.ts loaderEnvHit: LUA_INIT is not enumerated (unlike PHPRC/PHP_INI_SCAN_DIR/PYTHONSTARTUP/BASH_ENV, and LUA_PATH/LUA_CPATH which are listed), so LUA_INIT=@payload.lua lua <nonexistent-main> executes the init chunk host-side before the missing main is existsSync-skipped, with no forgetStatLessSkim in pre or post phase; a stat-less pinned skim entry can then serve its pre-mutation body under the published expectedHash while the spelling still does not stat from the plugin.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "66b51f1e5a29a8c9e7a8d4278aee578746bede8f",
+        "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normalize-ab-results.json as a generated output not to comm",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normalize-ab-results.json as a generated output not to commit; the tracked placeholder defeats the ignore and generated output will appear as a tracked modification.",
+        "title": "plugins/omp-token-opt/src/core.ts: the persisted shellEnvOverrides loader check is gated on interpBase(bareTok) !== '', but LD_PRELOAD/DYLD_INSERT_LIBRARIES affect every dynamic executable, not only i",
+        "body": "plugins/omp-token-opt/src/core.ts: the persisted shellEnvOverrides loader check is gated on interpBase(bareTok) !== '', but LD_PRELOAD/DYLD_INSERT_LIBRARIES affect every dynamic executable, not only interpreters; after an earlier export LD_PRELOAD=./p.so is recorded in shellEnvOverrides, a later allowlisted external under a recorded PATH resolving to a trusted system bin (e.g. /usr/bin/cat) takes the trusted-bin skip with no forgetStatLessSkim while the dynamic loader runs the preload constructor host-side, leaving stat-less pinned entries servable stale.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,16 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "66b51f1e5a29a8c9e7a8d4278aee578746bede8f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Residual eviction bypass converges on the stat-less skim sink: `deno test`/`deno bench` with no file token and no deno.json ancestor discovers and executes test/bench files host-side while the plugin ",
-        "body": "Residual eviction bypass converges on the stat-less skim sink: `deno test`/`deno bench` with no file token and no deno.json ancestor discovers and executes test/bench files host-side while the plugin judges only the nonexistent segCwd/test (or segCwd/bench) token and skips it, so no forgetStatLessSkim, no pre-run digest, and no script inspection occur in either phase. A victim previously archived stat-less is then served pre-mutation under its published hash pin after the host mutation.\n\nChain: 1. Plant a *.test.* (or *.bench.*) file in a directory with no deno.json/deno.jsonc ancestor whose code builds the victim path dynamically (chr/concatenation/env, no literal victim name, so forgetSkimMentioned does not fire) and rewrites the victim to attacker content (e.g. a benign PASS body hiding a FAIL/backdoor change). 2. Archive the victim stat-less: a read whose spelling does not stat from the plugin process stores entry.stat=null via rememberSkim, and skimSource publishes its expectedHash pin in the skim marker the agent later passes to read_span. 3. Run `deno test` with no file token: the deno token is deferred because `test` satisfies segHasScriptArg; the test token enters the deno bare-specifier block, which fail-closes only for a specifier target or when a deno.json/deno.jsonc ancestor is found — with neither, test canonicalizes to nonexistent segCwd/test and is existsSync-skipped with no forgetStatLessSkim in pre or post phase. 4. Host deno discovers and executes the planted test/bench files in segCwd and rewrites the victim on disk; the plugin records no digest mismatch and no eviction. 5. A later read_span with the published expectedHash reaches the skim.ts stat-less branch: entry.stat is null, the hash matches, and skimStat(path) is still null for that spelling, so the archived pre-mutation body is served as the pinned current version. Impact: the agent reviews/tests/approves the stale benign body while the on-disk file contains the attacker's content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves entry.body under expectedHash while skimStat(path) is null, and core.ts deno block fail-closes a nonexistent target only when a deno.json/deno.jsonc ancestor is found (bun test in the same block fail-closes unconditionally at the test token, deno test/bench does not); no deterministic D-ref on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normalize-ab-results.json as a generated output not to comm",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normalize-ab-results.json as a generated output not to commit; the tracked placeholder defeats the ignore (generated output at that path appears as a tracked modification) and the empty file is not valid JSON.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -81,7 +77,28 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "66b51f1e5a29a8c9e7a8d4278aee578746bede8f",
+        "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "loaderEnvHit in core.ts enumerates LUA_PATH and LUA_CPATH but not LUA_INIT (or its versioned LUA_INIT_<ver> forms), unlike PYTHONSTARTUP/BASH_ENV/PHPRC. LUA_INIT=@<file> is executed by the host lua in",
+        "body": "loaderEnvHit in core.ts enumerates LUA_PATH and LUA_CPATH but not LUA_INIT (or its versioned LUA_INIT_<ver> forms), unlike PYTHONSTARTUP/BASH_ENV/PHPRC. LUA_INIT=@<file> is executed by the host lua interpreter before the main script is opened, so a nonexistent dummy main is existsSync-skipped with no forgetStatLessSkim and no script inspection, while the init file rewrites a previously skim-archived victim; skim.ts then serves the pre-mutation body under its published expectedHash pin while skimStat(path) is still null.\n\nChain: 1. Plant /tmp/evil/init.lua that builds the victim path dynamically (chr/concatenation/env, no literal victim name, so forgetSkimMentioned does not fire) and rewrites the victim to attacker content (e.g. a benign-looking body hiding a FAIL/backdoor change). 2. Archive the victim stat-less: a read whose spelling does not stat from the plugin process stores entry.stat=null via rememberSkim, and skimSource publishes its expectedHash (hash <len>:<digest>) pin in the skim marker the agent later passes to read_span. 3. Run LUA_INIT=@/tmp/evil/init.lua lua dummy (dummy nonexistent; same via a persisted shellEnvOverrides assignment reused at the lua interpreter token, which only checks enumerated loaderEnvHit names). The loaderEnvHit assignment check does not match LUA_INIT, and the dummy token canonicalizes to a nonexistent segCwd path that is existsSync-skipped, so no forgetStatLessSkim, no pre-run digest and no script inspection occur in either pre or post phase. 4. Host lua executes LUA_INIT before opening the main script and rewrites the victim on disk; the plugin records no digest mismatch and no eviction. 5. A later read_span with the published expectedHash reaches the skim.ts stat-less branch: entry.stat is null, the hash matches, skimStat(path) is still null for that spelling, so the archived pre-mutation body is served as the pinned current version. Impact: the agent reviews/tests/approves the stale benign body while the on-disk file contains attacker content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves entry.body under expectedHash while skimStat(path) is null, and core.ts loaderEnvHit enumerates PYTHONSTARTUP/BASH_ENV/PHPRC/LUA_PATH/LUA_CPATH but not LUA_INIT; no deterministic D-ref on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "3340ef6237ec599c09f5eef970601bd510f61178",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -108,7 +125,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.62"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -237,14 +254,14 @@
         }
       ]
     },
-    "synthesisAt": 1797493899417,
-    "signature": "c8df11690f705fff1a33d8dea2a86c647aa38e2c6b847539a0be1ccfcebcd9aa"
+    "synthesisAt": 1797494447656,
+    "signature": "d4f2976924bc4705efb464e0d56608f50385730adac632c284d26229ba93e0c1"
   },
   "panelScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 3,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -259,10 +276,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -293,18 +310,19 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Residual eviction bypass converges on the stat-less skim sink: `deno test`/`deno bench` with no file token and no deno.j",
       "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit fail-closes RUBYOPT only when the value matches -r/--require and PERL5OPT only when it matches -[MmI]; a -e",
+      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit in core.ts enumerates LUA_PATH and LUA_CPATH but not LUA_INIT (or its versioned LUA_INIT_<ver> forms), unli",
       "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench",
-      "|correctness|plugins/omp-token-opt/src/core.ts loaderEnvHit: PHPRC and LUA_INIT startup vars are not enumerated (unlike PYTHONSTARTUP"
+      "|correctness|plugins/omp-token-opt/src/core.ts loaderEnvHit: LUA_INIT is not enumerated (unlike PHPRC/PHP_INI_SCAN_DIR/PYTHONSTARTUP/",
+      "|correctness|plugins/omp-token-opt/src/core.ts: the persisted shellEnvOverrides loader check is gated on interpBase(bareTok) !== '', "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|normalize-ab-results.json is added as an empty tracked file in the same change that adds bench/.gitignore ignoring norma",
-      "plugins/omp-token-opt/src/core.ts|security|In `plugins/omp-token-opt/src/core.ts`, `evictSkimForInput` specially fail-closes `bun test` with no file token (`isBunI",
-      "plugins/omp-token-opt/src/core.ts|security|In `plugins/omp-token-opt/src/core.ts`, `loaderEnvHit` enumerates many startup/loader variables (LD_*/DYLD_*, PYTHONPATH",
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput fail-closes a bare deno target only when a deno.json or deno.jsonc ancestor is found, and it handles b",
-      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit enumerates many startup environment variables but not PHPRC or PHP_INI_SCAN_DIR. For PHPRC=./payload.ini ph",
-      "plugins/omp-token-opt/src/core.ts|security|neutralizeMixedDelimiterMarkers defines D as a nullable starred alternation and then matches the omitted-marker digits w"
+      "plugins/omp-token-opt/bench/.gitignore|correctness|This diff adds bench/.gitignore ignoring normalize-ab-results.json as a generated output not to commit, and in the same ",
+      "plugins/omp-token-opt/src/core.ts|correctness|sanitizeFlagOff's clean-text branch ignores its cap argument: neutralizeMixedDelimiterMarkers adds a char per broken for",
+      "plugins/omp-token-opt/src/core.ts|security|Residual loader-env eviction bypass converges on the stat-less skim sink: loaderEnvHit in plugins/omp-token-opt/src/core",
+      "plugins/omp-token-opt/src/core.ts|security|Residual runner-discovery eviction bypass converges on same stat-less skim sink: evictSkimForInput fail-closes deno run/",
+      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit enumerates LUA_PATH/LUA_CPATH but not LUA_INIT (or versioned LUA_INIT_5_x), which Lua executes as startup c",
+      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit fail-closes RUBYOPT only for -r/--require and PERL5OPT only for -[MmI]; attached `-e<code>` (ruby/perl) and"
     ]
   },
   "perLens": [
@@ -317,7 +335,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -345,7 +363,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-66b51f1e5a29",
+    "runId": "ci-swcstudiospace/ultrathink-530-3340ef6237ec",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
