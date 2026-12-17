@@ -327,15 +327,20 @@ function closestMarkerIndex(s: string): number {
 	return best;
 }
 /** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
-function segmentCopiedRetained(seg: string, isTail: boolean): number {
-	const info = balanceInfo(seg);
+/** Upper bound on generation-appended trailing PDIs in a segment: cannot exceed the open-isolate depth of the core preceding those PDIs (F-1). Counting every trailing PDI as synthetic undercounts balanced segments whose closers were copied. */
+function syntheticTrailingBound(info: { retainedOut: string }): number {
 	let trailing = 0;
 	while (trailing < info.retainedOut.length && info.retainedOut.charCodeAt(info.retainedOut.length - 1 - trailing) === 0x2069) trailing += 1;
-	// F-1: every trailing PDI may be a generation-appended closer (a balanced segment's trailing PDIs all close core openers, so trailing-minus-depth is always 0 and counted appended PDIs as copied). The point estimate counts all trailing PDIs as synthetic; the range in segmentRetainedRange keeps the genuine-trailing end.
-	const syntheticTrailing = trailing;
-	// F-4: leading openers are not subtracted here: on an already-balanced segment they are real retained isolates, and seg alone cannot prove they are synthetic re-openers. Only the provable trailing excess above is synthetic in this point estimate; the range below keeps the leading-opener ambiguity.
+	if (trailing === 0) return 0;
+	const core = info.retainedOut.slice(0, info.retainedOut.length - trailing);
+	const coreInfo = balanceInfo(core);
+	const openDepth = Math.max(0, coreInfo.text.length - coreInfo.retainedOut.length);
+	return Math.min(trailing, openDepth);
+}
+function segmentCopiedRetained(seg: string, isTail: boolean): number {
+	const info = balanceInfo(seg);
 	void isTail;
-	return Math.max(0, info.retainedInput - syntheticTrailing);
+	return Math.max(0, info.retainedInput - syntheticTrailingBound(info));
 }
 /** Retained copied chars of marked text `s` split at marker `idx`/`len`, and the omission that split implies against `originalLength` (F-5). */
 function markedSplitOmitted(s: string, originalLength: number, idx: number, len: number): number {
@@ -353,7 +358,8 @@ function segmentRetainedRange(seg: string, isTail: boolean): { min: number; max:
 	}
 	// F-1/F-2: retained ranges from counting no trailing PDI/leading opener as synthetic (max) to counting every trailing PDI and leading opener as synthetic (min).
 	const maxR = Math.max(0, info.retainedInput);
-	const min = Math.max(0, maxR - lead - trailing);
+	const min = Math.max(0, maxR - lead - syntheticTrailingBound(info));
+	void trailing;
 	return { min, max: maxR };
 }
 function markedSplitOmittedRange(s: string, originalLength: number, idx: number, len: number): { min: number; max: number } {
@@ -363,6 +369,8 @@ function markedSplitOmittedRange(s: string, originalLength: number, idx: number,
 	return { min: Math.max(0, originalLength - (h.max + t.max)), max: Math.max(0, originalLength - (h.min + t.min)) };
 }
 function markedSplitRangeAccepts(s: string, originalLength: number, idx: number, len: number, claim: number): boolean {
+	// F-1: a genuine omission claim is at least the marker itself; claim 0 (range min for complete plain-ASCII text) would trust a marker merely inserted into retained text.
+	if (!Number.isSafeInteger(claim) || claim < len) return false;
 	const r = markedSplitOmittedRange(s, originalLength, idx, len);
 	return claim >= r.min && claim <= r.max;
 }
@@ -409,21 +417,17 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
-	// F-1: no closest-to-60/40 fallback without provenance - a forged split-tuned marker wins that contest. Without provenance only a sole marker may be bumped (handled below); with several, return unchanged.
-	const target0 = gm ?? (ms.length === 1 ? ms[0] : undefined);
-	// F-4: never suppress the known prior merely because some in-text claim >= prior: without provenance that claim may be forged, and with provenance (gm found) delta below already avoids double-counting a total prior.
-	// Stale provenance (index shifted by TAB/CRLF/isolate transforms): never append a second marker alongside the existing one(s) and never bump a forged closest marker. A sole marker in this text can only be the shifted genuine one, so fall through and bump it by provenance; with several markers the genuine one cannot be located, so return unchanged rather than forging a competing disclosure.
-	// F-3: never drop/distort a known prior: stale provenance or several unprovenanced markers append the prior disclosure instead of returning unchanged (sole-marker edits below stay provenance-gated by the claim guard).
-	if (!gm && genuineMarkerIndex >= 0) return `${s}\n… omitted ${prior} chars …\n`;
-	if (!gm && ms.length > 1) return `${s}\n… omitted ${prior} chars …\n`;
-	const target = target0;
-	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
-	// F-4: without provenance a claim larger than the total prior cannot be the marker carrying that prior (forged or measured on a basis excluding it); append the prior disclosure rather than dropping it or editing the forged marker.
-	if (!gm && genuineMarkerIndex < 0 && Number(target[1]) > prior) return `${s}\n… omitted ${prior} chars …\n`;
-	// F-3: `prior` is a total that already includes the omission represented in the target marker's claim (preCap/bounded emission); add only the portion not yet in the claim so the overlap is not double-counted.
-	const delta = Math.max(0, prior - Number(target[1]));
-	if (delta === 0) return s;
-	return s.slice(0, target.index) + `\n… omitted ${Number(target[1]) + delta} chars …\n` + s.slice(target.index + target[0].length);
+	const editTo = (target: RegExpExecArray, total: number): string =>
+		s.slice(0, target.index) + `\n… omitted ${total} chars …\n` + s.slice(target.index + target[0].length);
+	// One consistent rule (F-2): edit only a provenance hit, or (when no provenance was supplied) a sole marker whose claim does not exceed the prior total. Never edit a sole marker on stale provenance, never pick among several by closeness, and never drop the prior: every other case appends the known-prior disclosure unless that exact disclosure is already present (pre-bump then finalize must not duplicate it).
+	if (gm) {
+		const delta = Math.max(0, prior - Number(gm[1]));
+		return delta === 0 ? s : editTo(gm, Number(gm[1]) + delta);
+	}
+	if (ms.some((m) => Number(m[1]) === prior)) return s;
+	if (genuineMarkerIndex < 0 && ms.length === 1 && Number((ms[0] as RegExpExecArray)[1]) <= prior)
+		return editTo(ms[0] as RegExpExecArray, prior);
+	return `${s}\n… omitted ${prior} chars …\n`;
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
 function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text: string; drops: number[] } {
@@ -451,13 +455,14 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 	segs.push(text.slice(prevEnd));
 	const headDropped = segs.map(() => 0);
 	const tailDropped = segs.map(() => 0);
+	// F-4: strip only the ends cut-adjacent to the provenance-trusted marker; ends at untrusted marker-shaped lines are content and must not be dropped (or charged) as if a genuine cut were there.
 	const newSegs = segs.map((s, i) => {
 		let out = s;
-		if (i > 0) {
+		if (i === trustedIdx + 1) {
 			out = stripUnsafeHead(out);
 			headDropped[i] = s.length - out.length;
 		}
-		if (i < markers.length) {
+		if (i === trustedIdx) {
 			const before = out;
 			out = stripUnsafeTail(out);
 			tailDropped[i] = (before.length - out.length) as number;
@@ -1801,8 +1806,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	let turnStartedAt: number | null = null;
 	let lastMessageEndAt: number | null = null;
 	let budget: BudgetState | null = null;
-	// F-8: last capped span per path/start/end/body-content-hash; a repeat span returns the same emission without re-booking spend (which only tightened capNow tiers in a loop). Keyed by deterministic contentHash, not the random skim pin.
-	const spanDedupe = new Map<string, string>();
+	// F-6: no span-dedupe cache (see read_span): repeats always recompute and book.
 	let rtkBaseline: number | null = null;
 	let rtkEpoch = 0;
 	let rtkBaselineRead: Promise<void> = Promise.resolve();
@@ -1817,7 +1821,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		spanDedupe.clear();
 		clearSkimArchive();
 		budget = openBudget();
 		try {
@@ -2402,7 +2405,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 * reaches 0 (empty, checked) in the pathological oscillation case.
 	 */
 	function finalizeChecked(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
-		let cur = text;
+		// F-2: neutralize marker shapes delimited by CR/U+2028/etc. before the first normalize folds them to LF, where they would become well-formed forged markers invisible to the LF-only provenance search. Genuine markers are LF-delimited by construction and unaffected.
+		let cur = text.replace(/([\r\u2028\u2029\u0085\u000b\u000c])… omitted (\d+) chars …([\r\u2028\u2029\u0085\u000b\u000c])/g, "$1… omitted $2 chars … $3");
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
@@ -2673,27 +2677,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const finalized = finalizeChecked(normalized, cap, adjustedOmitted ?? fallbackOmitted ?? priorOmitted ?? -1, genuineMarkerIndex);
 		// F-2: finalizeChecked re-normalizes/recuts from the stripped text, so chars it strips (or drops before any marker existed) must still be counted in the claim: bump the final marker by the uncounted retained delta (finalize's own recut drops are already in its claim, hence the subtraction), or by the pre-sanitize stripped+prior+pre-cap total when no adjusted marker was carried in.
 		{
-			const findM = (s: string): RegExpExecArray | null => {
-				const re = /\n… omitted (\d+) chars …\n/g;
-				let best: RegExpExecArray | null = null;
-				let bestDev = Infinity;
-				let m: RegExpExecArray | null;
-				while ((m = re.exec(s)) !== null) {
-					const h = m.index;
-					const t = s.length - m.index - m[0].length;
-					const dev = Math.abs(h - (h + t) * 0.6) + Math.abs(t - (h + t) * 0.4);
-					if (dev < bestDev) { bestDev = dev; best = m; }
-				}
-				return best;
-			};
-			// F-4: only a provenance-verified marker may be edited/threaded into recut; never the closest-to-60/40 marker in finalized text.
+			// F-3/F-4: no closest-to-60/40 selection. Only a marker already written into `normalized` as the adjusted genuine marker (adjustedOmitted defined) may be edited/threaded into recut, and only at its threaded provenance index in finalized text.
 			const allFinalMarkers = [...finalized.matchAll(/\n… omitted (\d+) chars …\n/g)];
-			const fm = genuineMarkerIndex >= 0 ? (allFinalMarkers.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) ?? null) : null;
+			const fm = adjustedOmitted !== undefined && genuineMarkerIndex >= 0 ? (allFinalMarkers.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) ?? null) : null;
 			if (fm !== null && Number.isSafeInteger(Number(fm[1]))) {
-				const nm = findM(normalized);
 				// F-6: one consistent rule — add back exactly what finalizeChecked could not have carried: the adjusted total when its marker was neutralized (untrusted) or absent from normalized (fallback total when adjustedOmitted was never written into a marker); when normalized's genuine marker already carries adjustedOmitted, only the exact second-pass stripped count is new.
 				// F-1/F-7: finalizeChecked already received adjusted/fallback as its prior (bumpMarkerByPrior delta is prior-claim, recut add-backs preserve it), so only the shortfall below the carried total is new. Never add strippedByNormalize(normalized): normalized already contains synthetic balanced isolates that countStrippedUnits counts as Cf drops, triple-counting omission.
-				void nm;
 				void untrustedMarker;
 				const carried = adjustedOmitted ?? fallbackOmitted ?? (priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : 0);
 				let add = Math.max(0, carried - Number(fm[1]));
@@ -2934,14 +2923,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					spanPrior,
 					spanMarkerIndex,
 				);
-				// F-8: an identical repeat span (same path/range/body) returns the already-booked emission without spending again; a tightened tier (cached text over the current cap) misses and re-cuts.
-				const spanKey = `${canonicalSkimPath(path)}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
-				void spanDedupe.get(spanKey);
-				// F-7: LRU refresh on hit + a 64-entry bound (was 8, FIFO): rotating a handful of distinct spans no longer evicts a repeatedly-verified span back into a full re-spend each cycle.
-				// F-5: a cached span carrying several marker-shaped lines was never re-validated as genuine framing; never replay it as trusted without the normal booking path.
-				// F-7: no unbooked replay — an exact repeat falls through to bookTelescoped/trySpendBudget below so every emission spends and capNow tiers tighten; the cache only avoids re-deriving `capped`.
-				spanDedupe.set(spanKey, capped);
-				while (spanDedupe.size > 64) spanDedupe.delete(spanDedupe.keys().next().value as string);
+				// F-6: no span cache. Every repeat span recomputes `capped` at the current cap and books spend below, so a tightened tier re-cuts instead of replaying an untightened emission and no stale key can serve a changed body.
 				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
 				// telescoping contract as tool results, so capNow() tiers actually tighten.
 				try {

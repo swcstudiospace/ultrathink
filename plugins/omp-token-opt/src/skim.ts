@@ -136,7 +136,12 @@ export function rememberSkim(
 		Number.isSafeInteger(maxBody) && maxBody > 0
 			? Math.min(maxBody, SKIM_ARCHIVE_MAX_BODY)
 			: SKIM_ARCHIVE_MAX_BODY;
-	const body = original.length > bound ? original.slice(0, bound) : original;
+	let body = original.length > bound ? original.slice(0, bound) : original;
+	// F-5: a code-unit slice can split a surrogate pair; the dangling high surrogate can never match the on-disk decoded prefix (byte-length pin), so drop the incomplete code point.
+	if (original.length > bound && body.length > 0) {
+		const lastUnit = body.charCodeAt(body.length - 1);
+		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) body = body.slice(0, -1);
+	}
 	// Stat-less (virtual/resolver-blind) bodies are archived with a null stat; readSkimSpan serves them only under an exact expectedHash pin while the path stays unresolved.
 	const stat = skimStat(path);
 	const key = canonicalSkimPath(path);
@@ -377,7 +382,8 @@ export function readSkimSpan(
 						filled += n;
 					}
 					const content = buf.subarray(0, filled).toString("utf8");
-					const ok = filled === toRead && (entry.truncated ? content.startsWith(entry.body) : skimHash(content) === entry.contentHash);
+					// F-5: judge the pin on the first entry.body.length code units decoded, not startsWith over an over-read buffer (byteLength of a U+FFFD-bearing body exceeds its on-disk prefix bytes).
+					const ok = filled === toRead && (entry.truncated ? content.slice(0, entry.body.length) === entry.body : skimHash(content) === entry.contentHash);
 					// F-2: deliberately not cached — a fingerprint-keyed success would serve a stale body after a same-size/mtime-restored edit.
 					if (!ok) {
 						return null;

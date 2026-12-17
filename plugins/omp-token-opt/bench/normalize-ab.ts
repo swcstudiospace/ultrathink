@@ -35,8 +35,10 @@ function median(text: string, on: boolean): number {
 }
 
 const rows = [];
+// F-8: pin the gate to the established tool-results fixture set. The generated test-run-ansi copy (whose golden lives under fixtures/flags-off for the parity bench) must not silently enter this gate by directory scan; regenerate results to stdout/--out outside the repo instead of committing them.
+const GATE_FIXTURES = new Set(["bash-long-log.json", "bash-long-log-b.json", "empty-grep.json", "read-src-index.json", "repeat-first.json", "repeat-second.json"]);
 for (const file of readdirSync(DIR)
-	.filter((f) => f.endsWith(".json"))
+	.filter((f) => f.endsWith(".json") && GATE_FIXTURES.has(f))
 	.sort()) {
 	const raw = JSON.parse(readFileSync(join(DIR, file), "utf8")) as { content: { text?: string }[] };
 	const text = raw.content.map((b) => b.text ?? "").join("\n");

@@ -1,14 +1,1 @@
-{
-  "method": "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times only the differing step (normalizeOutput vs identity), median of 200 after 30 warm-up",
-  "rows": [
-    {
-      "fixture": "test-run-ansi",
-      "offTokens": 1506,
-      "onTokens": 1061,
-      "cutPct": 29.5,
-      "offP50Ms": 0.031,
-      "onP50Ms": 0.037,
-      "pass": true
-    }
-  ]
-}
+{}
