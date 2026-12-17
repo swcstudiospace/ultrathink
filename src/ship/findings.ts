@@ -363,7 +363,11 @@ export function reconcileRound(
 			// re-raise at any prior path, or the round allocates a duplicate
 			// id and leaves the retargeted copy open at the new path.
 			for (const priorPath of finding.priorPaths ?? []) {
-				const aliasKey = findingMatchKey({ path: priorPath, kind: finding.kind, body: finding.body });
+				const aliasKey = findingMatchKey({
+					path: priorPath,
+					kind: finding.kind,
+					body: finding.body,
+				});
 				if (!aliasByKey.has(aliasKey)) aliasByKey.set(aliasKey, finding);
 			}
 		}

@@ -841,7 +841,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// The evidence is necessary, not sufficient: a clear also needs the review to
 	// drop the finding on the new head. (muse-review.yml checks out full history.)
 	const changedCache = new Map<string, ChangedRanges | undefined>();
-	const changedSince = (rawRaisedHead: string, rawReviewedHead: string): ChangedRanges | undefined => {
+	const changedSince = (
+		rawRaisedHead: string,
+		rawReviewedHead: string,
+	): ChangedRanges | undefined => {
 		const raisedHead = canonicalSha(rawRaisedHead);
 		const reviewedHead = canonicalSha(rawReviewedHead);
 		if (raisedHead === reviewedHead) return new Map();
