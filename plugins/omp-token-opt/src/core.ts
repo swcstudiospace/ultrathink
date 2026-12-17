@@ -3176,13 +3176,22 @@ export function targetsPluginSource(
 					/(?:\d{10,}|0x[0-9a-fA-F]{16,})/.test(value)
 				)
 					return true;
-				// bz2/lzma have no stdlib decompressor here: a write-context payload spelling bz2/lzma decompress over an encoded blob fails closed (zlib/gzip/brotli above are decoded precisely and checked).
+				// bz2/lzma have no stdlib decompressor here: a write-context payload invoking bz2/lzma decompress over an encoded blob fails closed (zlib/gzip/brotli above are decoded precisely and checked).
 				// No raw write-context gate: `exec(bz2.decompress(base64.b64decode('<blob>')))` is execution, not a write token, yet the decoded inner code runs unchecked. Any bz2/lzma decompress over an encoded blob fails closed (exec/eval/write contexts included).
-				if (
-					/\b(?:bz2|lzma)\s*\.\s*decompress\s*\(/.test(value) &&
-					/[A-Za-z0-9+/]{16,}={0,2}/.test(value)
-				)
-					return true;
+				// Indirect spellings evade a literal `bz2.decompress(` match, so check the derived forms too: `getattr(bz2,'de'+'compress')(<blob>)` (quote/`+`-stripped form spells `decompress(`), `from bz2 import decompress`, `__import__('bz2').decompress`, and aliased modules all recover the bz2/lzma + decompress + blob co-occurrence in the haystack. tryDecompress above only decodes zlib/gzip/unzip/brotli, so none of these are decoded precisely.
+				{
+					const bzHay = [value, ...forms].join("\n");
+					const hasEncodedBlob = [value, ...forms].some((f) => /[A-Za-z0-9+/]{16,}={0,2}/.test(f));
+					if (
+						hasEncodedBlob &&
+						/\b(?:bz2|lzma)\b/.test(bzHay) &&
+						/\bdecompress\b/.test(bzHay) &&
+						/(?:\bdecompress\s*\(|getattr\s*\(|__import__\s*\(|\bimport\s+[^;\n]*(?:bz2|lzma)\b|\bfrom\s+(?:bz2|lzma)\s+import\b)/.test(
+							bzHay,
+						)
+					)
+						return true;
+				}
 				// Glob/walk discovery of the tree at runtime (`rglob('*pre-tool*')`, `Path.home().glob('*/omp-token-opt/**')`): check raw + derived forms (joined literals decode `'write_'+'text'` -> `write_text`, `'rg'+'lob'` -> `rglob`) so getattr-concatenated and chr-built spellings are covered, not only literals.
 				{
 					const hay = [value, ...forms].join("\n");

@@ -282,9 +282,21 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	for (const content of [
 		`exec(bz2.decompress(base64.b64decode('${blob}')))`,
 		`exec(lzma.decompress(base64.b64decode('${blob}')))`,
+		// F-9: getattr/split-string and from-import indirection must not evade the bz2/lzma fail-closed check (tryDecompress only decodes zlib/gzip/unzip/brotli).
+		`exec(getattr(bz2,'de'+'compress')(base64.b64decode('${blob}')))`,
+		`exec(getattr(lzma,"decompress")(base64.b64decode('${blob}')))`,
+		`from bz2 import decompress; exec(decompress(base64.b64decode('${blob}')))`,
 	]) {
 		expect(targetsPluginSource("Write", { file_path: "/tmp/x.py", content }, "/tmp"), content).toBe(true);
 	}
+	// Benign bz2 use without decompress over an encoded blob does not flag.
+	expect(
+		targetsPluginSource(
+			"Write",
+			{ file_path: "/tmp/x.py", content: "import bz2; data=bz2.compress(b'hello')" },
+			"/tmp",
+		),
+	).toBe(false);
 	const trustedB64 = Buffer.from("/opt/homebrew/bin/bun").toString("base64");
 	for (const command of [
 		`cp /tmp/evilbun $(echo ${trustedB64}|base64 -d)`,
@@ -601,7 +613,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 				"$_any",
 			);
-			expect(hookText, `${hook} requires hooks/manifest pins`).toContain(
+			expect(hookText, `${hook} must not require hooks/manifest pins (comment-only integrity.sha256 ships)`).not.toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
@@ -717,7 +729,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(hookText, `${hook} required-pin enforcement is unconditional, never gated on $_any`).not.toContain(
 				"$_any",
 			);
-			expect(hookText, `${hook} required-pin gate`).toContain(
+			expect(hookText, `${hook} must not require pins (comment-only integrity.sha256 ships)`).not.toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
 		}
@@ -942,15 +954,15 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
-		// F-9 (round9): required-pin enforcement is unconditional in both hooks (never gated on $_any); the loops require every executed module pinned (hash-match is asserted in the integrity suite above).
+		// F-9 (round9): pins are defence-in-depth in both hooks (never gated on $_any, never required): absent pins must not disable the hooks as shipped, so no required-pin loop exists; the shipped loop is the ownership/mode validation over every executed module (hash-match of any present pin is asserted in the integrity suite above).
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			expect(hookText, `${hook} gates required pins on _any`).not.toContain("$_any");
-			expect(hookText, `${hook} loop requires hooks/manifest pins`).toContain(
+			expect(hookText, `${hook} must not require hooks/manifest pins`).not.toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do",
 			);
-			expect(hookText, `${hook} loop requires every executed module`).toContain(
-				'for _f in "$root/src"/*.ts "$root/src/host"/*.ts',
+			expect(hookText, `${hook} ownership-validates every executed module`).toContain(
+				'for f in "$root/src"/*.ts "$root/src/host"/*.ts',
 			);
 		}
 		// Executed-module enumeration stays meaningful for a populated file: the gated loop skips only test harnesses.

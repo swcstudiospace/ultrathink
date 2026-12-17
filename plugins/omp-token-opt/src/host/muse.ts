@@ -8,6 +8,15 @@
  * Muse rejects any PostToolUse replacement of a tool result, so `rewriteToolResult` is false and the result shrinkers do not run.
  */
 import { createTokenOpt, isKnownNonShellTool, isLikelyShellCall, type CoreDeps } from "../core.ts";
+import type {
+	Host,
+	HostCapabilities,
+	HostCommand,
+	HostEventMap,
+	HostTool,
+	SystemPromptRewrite,
+	ToolInputRewrite,
+} from "./types.ts";
 
 /** Fail-closed shell detection shared with the CLI fallback: likely shell calls, and any tool not known to be non-shell, ask on the original input. */
 function shouldAskOnOriginal(payload: MuseHookPayload, input: Record<string, unknown>): boolean {
@@ -26,16 +35,6 @@ function askOutput(input?: Record<string, unknown>): MuseHookOutput {
 		},
 	};
 }
-import type {
-	Host,
-	HostCapabilities,
-	HostCommand,
-	HostEventMap,
-	HostTool,
-	SystemPromptRewrite,
-	ToolInputRewrite,
-} from "./types.ts";
-
 export const MUSE_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteToolResult: false,
 	rewriteToolInput: true,
