@@ -1529,7 +1529,7 @@ export function targetsPluginSource(
 						const tgt = segToks[tj] ?? "";
 						if (tgt.length > 0 && tgt !== "-") segCwd = resolve(segCwd.length > 0 ? segCwd : process.cwd(), tgt);
 					}
-					if (PLANT_RE.test(seg) && /(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|open\s*\()/i.test(seg)) plantedEarlier = true;
+					if ((PLANT_RE.test(seg) && /(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|open\s*\()/i.test(seg)) || /\bgit\s+config\b[^;|&]*\b(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alternaterefscommand|alias\.|filter\.|credential\.helper|diff\.external|include\.path|protocol\.ext)/i.test(seg) || /\bgit\s+[^;|&]*-c\s*\S*(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alias\.|filter\.|credential\.helper|diff\.external)\s*=/i.test(seg) || /\b(?:curl|wget)\b[^;|&]*(?:-o|--output|-O)\b[^;|&]*(?:makefile|gmakefile|cmakelists\.txt|build\.gradle|pom\.xml|package\.json|sconstruct|build\.xml)/i.test(seg)) plantedEarlier = true;
 				}
 				budget.cwd = effCwd;
 				return false;
@@ -1555,6 +1555,7 @@ export function targetsPluginSource(
 			startIdx++;
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
+	{ const _di = stripWrappers(toks); for (let _ai = 0; _ai < _di; _ai++) { const _at = toks[_ai] ?? ""; if (!isAssignment(_at)) continue; const _eq = _at.indexOf("="); const _an = _at.slice(0, _eq).replace(/\+$/, ""); const _av = _at.slice(_eq + 1); if (_av.length === 0) continue; if (["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_FRAMEWORK_PATH"].includes(_an)) return true; if (_an === "PATH") { for (const _ent of _av.split(":")) { const _e = _ent.trim(); if (_e === "$PATH" || _e === "${PATH}") continue; if (_e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(_e.replace(/\/+$/, ""))) return true; } } } }
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
 		// Only the FIRST do/then suffix is recursed on: that call itself checks its own first do/then suffix and then its own first command, so the chain ORs every suffix in O(n^2) worst case instead of the exponential 2^m branching of recursing on every suffix.
 		if (toksRaw.length > 512) {
@@ -2085,11 +2086,11 @@ export function targetsPluginSource(
 					const rawF = toks[k] ?? "";
 					const lowF = rawF.toLowerCase();
 					let cfg = "";
-					if (lowF === "-f" || lowF === "--config") cfg = toks[k + 1] ?? "";
+					if (rawF === "-F" || lowF === "--config") cfg = toks[k + 1] ?? "";
 					else if (/^--config=/.test(lowF)) cfg = rawF.slice("--config=".length);
-					else if (/^-[a-z]*f.+/.test(lowF) && !lowF.startsWith("--") && !lowF.startsWith("-o")) {
+					else if (/^-[A-Za-z]*F.+/.test(rawF) && !rawF.startsWith("--") && !rawF.startsWith("-o")) {
 						// The config value follows the flag f itself (at the end of the /^-[a-z]*f/ match), not the last f in the token -- a path like /tmp/sshconf contains its own f, which lastIndexOf would wrongly slice on, emptying cfg.
-						const fMatch = /^-[a-z]*f/.exec(lowF);
+						const fMatch = /^-[A-Za-z]*F/.exec(rawF);
 						cfg = rawF.slice((fMatch?.[0] ?? "-f").length).replace(/^=/, "");
 					}
 					if (cfg.length > 0 && cfg.toLowerCase() !== "none") return true;
@@ -2119,7 +2120,7 @@ export function targetsPluginSource(
 				const sshConfigHasExecCommand = (): boolean => {
 					try {
 						const rawHomes = [...(budget.homes ?? []), ...capturedEnvValues(text, "HOME").map((hv) => expandShellValue(hv, effCwd.length > 0 ? effCwd : process.cwd()))];
-						const homes = rawHomes.length > 0 ? resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()]) : [homedir()];
+						const homes = [...new Set([homedir(), ...resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()])])];
 						let destHost = "";
 						{ const aFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]); for (let k = dispIdx + 1; k < toks.length; k++) { const t = toks[k] ?? ""; if (t === "--") { destHost = toks[k + 1] ?? ""; break; } if (t.length > 1 && t.startsWith("-")) { const eq = t.indexOf("="); if (eq < 0 && aFlags.has(t)) k++; else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++; continue; } destHost = t; break; } destHost = (destHost.split("@").pop() ?? "").replace(/^\[([^\]]+)\].*$/, "$1").split(":")[0]?.toLowerCase() ?? ""; }
 						const queue: string[] = [...homes.map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"];
@@ -2155,8 +2156,8 @@ export function targetsPluginSource(
 						const cfgArgFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s", "-w"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
-							if ((l === "-f" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
-							else if (l === "--config=none" || /^-[a-z]*fnone$/.test(l) || /^-[a-z]*f=none$/.test(l)) cfgNone = true;
+							if (((sshRest[k] ?? "") === "-F" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
+							else if (l === "--config=none" || /^-[A-Za-z]*Fnone$/.test(sshRest[k] ?? "") || /^-[A-Za-z]*F=none$/.test(sshRest[k] ?? "")) cfgNone = true;
 							if (l === "--") break;
 							if ((sshRest[k] ?? "").length > 1 && (sshRest[k] ?? "").startsWith("-")) {
 								if (l.indexOf("=") < 0 && cfgArgFlags.has(l)) k++;
@@ -3667,7 +3668,7 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	const base1 = first.split(/[\\/]/).pop()?.toLowerCase() ?? "";
 	const has = (set: string[]): boolean => set.includes(base1);
 	// A path-like first token is trusted only under a trusted bin dir: /tmp/evil/less (any basename) must not classify benign for pager/editor/helper/diff/gpg/ssh values.
-	if ((first.includes("/") || first.includes("\\")) && !TRUSTED_BIN_DIRS.includes(dirname(resolve(first)).toLowerCase() as typeof TRUSTED_BIN_DIRS[number])) return false;
+	if ((first.includes("/") || first.includes("\\")) && (!isAbsolute(first) || !TRUSTED_BIN_DIRS.includes(dirname(resolve(first)).toLowerCase() as typeof TRUSTED_BIN_DIRS[number]))) return false;
 	// F-8: a bare basename is resolved by the shell/git via PATH at exec time, so it is benign only when neither the command text nor the inherited PATH can divert it to a planted binary: a PATH assignment in the command with any non-trusted/relative/empty entry, or a non-trusted PATH dir ahead of the trusted hit holding this basename, makes it dangerous.
 	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
 		if (context) for (const pm of context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const pv = pm[1] ?? pm[2] ?? pm[3] ?? ""; for (const ent of pv.split(":")) { const e = ent.trim(); if (e === "$PATH" || e === "${PATH}") continue; if (e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""))) return false; } }
@@ -3684,7 +3685,7 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		if (!has(["ssh", "plink", "tortoiseplink"])) return false;
 		if (/(?:proxycommand|localcommand|permitlocalcommand)/i.test(v)) return false;
 		// F-12: ssh short flags are case-sensitive. Arg-taking (case-sensitive): b B c D E e F I i J l L m o p Q R S w W. No-arg: 4 6 a A f g K k N n q T t V v x y Y. -F (uppercase) takes the config; lowercase -f is background (no arg). Walk bundled letters so -vFnone / -J bastion / -D 1080 consume correctly and -T consumes nothing.
-		const sshArgChars = new Set("bBcDeEFijLlmopQRSsWw".split(""));
+		const sshArgChars = new Set("bBcDeEFIiJLlmopQRSsWw".split(""));
 		for (let i = 1; i < toks.length; i++) {
 			const t = toks[i] ?? "";
 			if (t === "--") return false;
@@ -3759,7 +3760,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 			}
 		}
 		const files: string[] = [];
-		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) for (const part of v.split(":")) if (part.length > 0) files.push(resolve(cwd, part)); }
+		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) for (const part of v.split(":")) if (part.length > 0) for (const _r of resolveCapturedValues([part], [cwd, ...roots])) files.push(_r); }
 		for (const rootDir of roots) {
 			let dir = rootDir;
 			for (let d = 0; d < 256; d++) {
@@ -3770,7 +3771,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 				dir = parent;
 			}
 		}
-		try { const bases = [cwd, ...roots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = cmdHomes.length > 0 ? cmdHomes : [homedir()]; for (const h of homes) { const h1 = join(h, ".hgrc"); if (existsSync(h1)) files.push(h1); } const xdgs = cmdXdgs.length > 0 ? cmdXdgs : homes.map((h) => join(h, ".config")); for (const xd of xdgs) { const h2 = join(xd, "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } } catch { /* no home */ }
+		try { const bases = [cwd, ...roots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = [...new Set([homedir(), ...cmdHomes])]; for (const h of homes) { const h1 = join(h, ".hgrc"); if (existsSync(h1)) files.push(h1); } const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])]; for (const xd of xdgs) { const h2 = join(xd, "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } } catch { /* no home */ }
 		const builtins = new Set(["color", "convert", "evolve", "extdiff", "fetch", "graphlog", "histedit", "hgk", "lfs", "mq", "patchbomb", "progress", "prune", "purge", "rebase", "record", "relink", "strip", "transplant", "undo", "unshelve", "amend", "destined", "uncommit", "view"]);
 		const seen = new Set<string>();
 		for (const file of files) {
@@ -3841,9 +3842,11 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				}
 				return vals;
 			};
-			for (const v of envVal("GIT_DIR")) { const r = resolve(cwd, v); extraRoots.push(r); gitDirs.push(r); }
-			for (const v of envVal("GIT_WORK_TREE")) extraRoots.push(resolve(cwd, v));
-			for (const v of [...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")]) envFiles.push(resolve(cwd, v));
+			const _cdBases = [cwd];
+			{ let _cd = cwd; for (let _j = 0; _j < toks.length; _j++) { const _tl = (toks[_j] ?? "").toLowerCase(); if (_tl !== "cd" && _tl !== "pushd") continue; let _k = _j + 1; while (_k < toks.length && (toks[_k] ?? "").startsWith("-") && (toks[_k] ?? "") !== "--" && (toks[_k] ?? "") !== "-") _k++; if ((toks[_k] ?? "") === "--") _k++; const _tgt = toks[_k] ?? ""; if (_tgt.length > 0 && _tgt !== "-") { _cd = resolve(_cd, _tgt); _cdBases.push(_cd); } } }
+			for (const r of resolveCapturedValues(envVal("GIT_DIR"), _cdBases)) { extraRoots.push(r); gitDirs.push(r); }
+			for (const r of resolveCapturedValues(envVal("GIT_WORK_TREE"), _cdBases)) extraRoots.push(r);
+			for (const r of resolveCapturedValues([...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")], _cdBases)) envFiles.push(r);
 			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
 			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v, text)) return true; } }
 			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
@@ -3943,7 +3946,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				dir = parent;
 			}
 		}
-		try { const bases = [cwd, ...extraRoots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = cmdHomes.length > 0 ? cmdHomes : [homedir()]; for (const h of homes) { const homeCfg = join(h, ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } const xdgs = cmdXdgs.length > 0 ? cmdXdgs : homes.map((h) => join(h, ".config")); for (const xd of xdgs) { const xdgCfg = join(xd, "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } } catch { /* no home */ }
+		try { const bases = [cwd, ...extraRoots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = [...new Set([homedir(), ...cmdHomes])]; for (const h of homes) { const homeCfg = join(h, ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])]; for (const xd of xdgs) { const xdgCfg = join(xd, "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
 		const filtery = new Set(["add", "checkout", "switch", "restore", "diff", "status", "stash", "grep", "merge", "cherry-pick", "rebase", "am", "pull"]);
 		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index", "grep", "blame"]);
@@ -3971,7 +3974,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					let inc = (pm[1] ?? "").replace(/^['"]|['"]$/g, "").split(/[;#]/)[0]?.trim() ?? "";
 					if (inc.startsWith("~/") || inc === "~") {
 						// Expand ~ under the HOME assigned in the command text (git resolves it there), not only the checker process homedir; queue every candidate home so a spoofed HOME include is not missed.
-						const hs = resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...extraRoots]);
+						const hs = [homedir(), ...resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...extraRoots])];
 						for (const h of hs.length > 0 ? hs : [homedir()]) queue.push(inc === "~" ? h : join(h, inc.slice(2)));
 						continue;
 					}
