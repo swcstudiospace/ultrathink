@@ -141,7 +141,7 @@ describe("edit attribution", () => {
 		expect(record?.repoMismatch).toEqual({ labelled: "acme/widgets", edited: ["acme/other"] });
 	});
 
-	test("F-4/F-5: an unverified sealable legacy record keeps its result and warns nothing about its discarded label", () => {
+	test("F-4: a seal-absent legacy record keeps plan/result, accumulates workRepos and reseals on edit", () => {
 		const root = tempRoot();
 		const dir = join(root, "ultrathink");
 		repoAt(root, "acme/widgets");
@@ -155,8 +155,12 @@ describe("edit attribution", () => {
 		expect(warning).toBeUndefined();
 		const record = readSession(dir, "s1");
 		expect(record?.result).toEqual({ xml: "<SPEC/>", original: "add a widget", root: "SPEC", source: "llm" });
-		expect(record?.plan).toBeUndefined();
+		expect(record?.plan?.task.repo).toBe("acme/widgets");
 		expect(record?.workRepos).toEqual(["acme/other"]);
+		expect(typeof record?.originSeal).toBe("string");
+		// A second edit in the labelled repo accumulates instead of resetting.
+		recordEditAttribution(dir, "s1", join(root, "acme-widgets", "src", "widget.ts"));
+		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/other", "acme/widgets"]);
 	});
 
 	test("a held session lock falls back to the unlocked write without a line on stderr (Omp TUI)", () => {

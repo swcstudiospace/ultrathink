@@ -11,7 +11,12 @@ import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { isChildInvocation } from "../src/claude/complete.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
 import { defaultStateDir, HOOK_LOCK, updateSession } from "../src/claude/state.ts";
-import { sealForRecord, stemOfPath, verifyOriginSeal, withOriginSeal } from "../src/claude/origin-seal.ts";
+import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "../src/claude/origin-seal.ts";
 import { parseEnvelope } from "../src/host/envelope.ts";
 import {
 	applyAnswers,
@@ -62,16 +67,20 @@ async function main(): Promise<void> {
 			// F-7: clarifications are MAC-covered, so re-stamp over the new
 			// answers only when the prior seal verifies; otherwise write unsealed.
 			const stem = stemOfPath(recordPath);
-			if (!verifyOriginSeal(record, stem, stateDir)) {
-				// F-6: a sealable unverified prior (present seal, or stampable
-				// under the current key) is tampered provenance: prune
-				// ship/workRepos/plan/decisions like the other writers, so it
-				// is not laundered into a seal-absent legacy record.
-				const sealable =
-					record.originSeal !== undefined || sealForRecord(record, stem, stateDir) !== undefined;
-				if (!sealable) {
-					const { originSeal: _seal, ...rest } = next;
-					return rest;
+			// F-7: one captured key for verify, seal-check and stamp.
+			const anchorKey = anchorKeyForStateDir(stateDir);
+			if (!verifyOriginSealWithKey(anchorKey, record, stem)) {
+				// F-4/F-7: only a present-but-invalid seal is tampered; a
+				// seal-absent legacy record carries and is stamped with the
+				// captured key (honestly unsealed when no key exists).
+				const tampered = record.originSeal !== undefined;
+				if (!tampered) {
+					const seal = sealForRecordWithKey(anchorKey, next, stem);
+					if (seal === undefined) {
+						const { originSeal: _seal, ...rest } = next;
+						return rest;
+					}
+					return { ...next, originSeal: seal };
 				}
 				const {
 					originSeal: _seal,
@@ -84,7 +93,12 @@ async function main(): Promise<void> {
 				} = next;
 				return rest as unknown as typeof next;
 			}
-			return withOriginSeal(next, stem, stateDir);
+			const seal = sealForRecordWithKey(anchorKey, next, stem);
+			if (seal === undefined) {
+				const { originSeal: _seal, ...rest } = next;
+				return rest;
+			}
+			return { ...next, originSeal: seal };
 		},
 		HOOK_LOCK,
 	); // a hook entrypoint in its own process: wait up to 15 s, then the logged unlocked fallback

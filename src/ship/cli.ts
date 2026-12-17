@@ -29,13 +29,16 @@ import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { defaultStateDir, HOOK_LOCK, readControl } from "../claude/state.ts";
 import {
+	anchorKeyForStateDir,
 	anchorKeyPath,
 	effectiveOrigins,
 	ensureAnchorKey,
 	readTrustedAnchorKey,
 	sealForRecord,
+	sealForRecordWithKey,
 	stemOfPath,
 	verifyOriginSeal,
+	verifyOriginSealWithKey,
 	withOriginSeal,
 } from "../claude/origin-seal.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
@@ -283,7 +286,9 @@ function writeReviewRound(
 			// in a key-present dir) contributes only the fresh round/patch.
 			const dir = dirname(dirname(resolve(statePath)));
 			const stem = stemOfPath(statePath);
-			const priorVerified = verifyOriginSeal(record, stem, dir);
+			// F-7: one captured key for verify, seal-check and stamp.
+			const anchorKey = anchorKeyForStateDir(dir);
+			const priorVerified = verifyOriginSealWithKey(anchorKey, record, stem);
 			// F-6: an ordinary legacy/key-less record (no seal stamped because
 			// no key existed) is not tampering: carry it like the other
 			// writers do (seal-absent plus no seal stampable under the
@@ -293,7 +298,7 @@ function writeReviewRound(
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					sealForRecord(record, stem, dir) === undefined);
+					sealForRecordWithKey(anchorKey, record, stem) === undefined);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -320,7 +325,14 @@ function writeReviewRound(
 				// only have returned the record unchanged anyway.
 				const mergedRecord = { ...record, ship } as ShipRecord & { originSeal?: string };
 				const stamped = priorVerified
-					? withOriginSeal(mergedRecord, stem, dir)
+					? (() => {
+							const seal = sealForRecordWithKey(anchorKey, mergedRecord, stem);
+							if (seal === undefined) {
+								const { originSeal: _dropped, ...rest } = mergedRecord;
+								return rest;
+							}
+							return { ...mergedRecord, originSeal: seal };
+						})()
 					: (() => {
 							const { originSeal: _dropped, ...rest } = mergedRecord;
 							return rest;
@@ -2198,8 +2210,7 @@ const lastPinAtBoundary = new Set<string>();
 /** Last anchor-failure reason from sessionsPin, surfaced to operators with the recovery hint (F-6). */
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
-	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; do not delete the .sessions-anchor-<hash>.key or .sessions-anchor-<hash>.dir.json files in the state directory's parent for a sessions directory that was deleted and recreated or replaced - that trust root is the proof against a replacement directory, and deleting it so a fresh key anchors the replacement would invalidate genuine sealed records; first anchoring with no anchor key additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag)";
+	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by verifying the sessions directory is the legitimate one, removing .sessions-anchor.json if it is corrupt or mismatched, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is wrong-mode or unreadable, repair it to mode 0600 or restore it from backup - do NOT delete the key file while sealed records or the .dir.json sidecar exist (deleting it destroys the trust root, bootstrap is then refused, and genuine seals under the old key are lost); for a deleted-and-recreated sessions directory keep the key, and after operator verification remove the stale .sessions-anchor-<hash>.dir.json sidecar in the state parent (keeping a sidecar that exactly names the current directory also works) so the reset re-anchors under the existing key instead of requiring a fresh key; first anchoring with no key, no sidecar and no sealed records additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2374,9 +2385,29 @@ function sessionsAnchorBootstrap(): boolean {
 	return process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP === "1";
 }
 /** F-4: with an existing key, the seal proof alone does not prove dir identity (the seal binds stem+content, not dev/ino), so a missing-anchor re-anchor additionally requires the MACed state-parent sidecar to name exactly this candidate dir. No key (null) is the fresh-bootstrap case, gated by {@link sessionsAnchorBootstrap}; a corrupt key or absent/corrupt/mismatched sidecar fails closed (operator recovery removes the key+sidecar for a fresh bootstrap). */
+/** F-5: a prior trust root exists when a sidecar file is present or any record carries a seal. Null-key bootstrap is refused then: deleting the key must not vacously anchor whatever sits at the pathname under a fresh key. */
+function hasPriorTrustRoot(lexical: string): boolean {
+	try {
+		lstatSync(externalAnchorPath(lexical));
+		return true;
+	} catch {
+		/* no sidecar file */
+	}
+	try {
+		for (const name of readdirSync(lexical)) {
+			if (!name.endsWith(".json") || name === "last.json") continue;
+			const bound = readRecordNoFollowBound(join(lexical, name));
+			if (!bound) return true;
+			if ((bound.record as { originSeal?: unknown }).originSeal !== undefined) return true;
+		}
+	} catch {
+		return true;
+	}
+	return false;
+}
 function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): boolean {
 	const key = readTrustedAnchorKey(lexical);
-	if (key === null) return sessionsAnchorBootstrap();
+	if (key === null) return sessionsAnchorBootstrap() && !hasPriorTrustRoot(lexical);
 	if (key === undefined) return false;
 	const external = readExternalAnchor(lexical);
 	if (!external) return false;
@@ -2398,7 +2429,11 @@ function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): 
  * With no usable key there is no trust root to prove against (first anchoring):
  * the rotation path creates a fresh key, so the proof is vacuous.
  */
-function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): boolean {
+function sessionsDirResetProven(
+	lexical: string,
+	candidate?: SessionsAnchor,
+	recreatedDeletionProven = false,
+): boolean {
 	const key = readTrustedAnchorKey(lexical);
 	// F-5: last.json is the never-stamped mirror (stem "last"), so it can
 	// neither prove nor disprove the directory; every other .json is a
@@ -2411,11 +2446,11 @@ function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): bo
 	}
 	const records = names.filter((name) => name.endsWith(".json") && name !== "last.json");
 	if (key === null) {
-		// F-7: no key file at all (fresh install, or a corrupt key removed
-		// per ANCHOR_RECOVERY): no trust root exists to prove against, so
-		// first anchoring is gated on the operator bootstrap flag, not
-		// the caller-controlled reset flag alone.
-		return sessionsAnchorBootstrap();
+		// F-5: no key file at all is fresh bootstrap ONLY when no prior
+		// trust root exists (no sidecar, no sealed records). A deleted key
+		// over sealed records/a sidecar must not vacously anchor the
+		// current directory under a fresh key.
+		return sessionsAnchorBootstrap() && !hasPriorTrustRoot(lexical);
 	}
 	if (key === undefined) {
 		// A corrupt/unreadable key fails closed: sessionsDirIdentityProven
@@ -2429,6 +2464,10 @@ function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): bo
 	// least one sealed record verifying under the key, require every
 	// sealed record to verify, and ignore unsealed legacy records (they
 	// carry no proof either way) plus the never-stamped last.json.
+	// F-6: sidecar identity shortcut BEFORE the record loop, so a
+	// sidecar-proven genuine directory with one corrupt/stray file can
+	// still re-anchor (the loop previously returned false first).
+	if (candidate !== undefined && sessionsDirIdentityProven(lexical, candidate)) return true;
 	try {
 		let proven = 0;
 		let unsealed = 0;
@@ -2442,13 +2481,16 @@ function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): bo
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
 			proven++;
 		}
-		// F-5: sidecar identity (MACed state-parent dir dev/ino/real) is
-		// sufficient proof even when every record is legitimately unsealed
-		// (written before first anchoring). Without it, an unsealed record
-		// must not ride along behind one copied genuine sealed record:
-		// require proven>0 and zero unsealed records.
-		if (candidate !== undefined && sessionsDirIdentityProven(lexical, candidate)) return true;
-		return proven > 0 && unsealed === 0;
+		const external = readExternalAnchor(lexical);
+		if (external === undefined) return false;
+		// F-6: authentic sidecar naming a DIFFERENT (deleted/recreated)
+		// inode passes only with boundary deletion proof plus seal proof;
+		// a replacement dir holding a copied record (sidecar present,
+		// mismatched, no deletion proof) still fails.
+		if (external !== null) return recreatedDeletionProven && proven > 0 && unsealed === 0;
+		// No sidecar: operator removed it after verification (or legacy
+		// pre-sidecar anchoring). Seal proof required, or an empty dir.
+		return records.length === 0 ? true : proven > 0 && unsealed === 0;
 	} catch {
 		return false;
 	}
@@ -2622,10 +2664,7 @@ function sessionsPin(): SessionsPin | undefined {
 						pinWasDeleted(last));
 				// F-5: never rotate the key here. The existing key is the trust root that verified both the anchor MAC and the seal proof; rotating before (or after) the anchor write would invalidate every genuine seal the proof just relied on. writeAnchor MACs under the existing key. F-4: boundary deletion proof does not substitute for sidecar identity here: the candidate dir must also be the dir the MACed state-parent sidecar names, as on the missing-anchor path.
 				const mayReplace =
-					deletionProven &&
-					sessionsAnchorReset() &&
-					sessionsDirResetProven(lexical, candidate) &&
-					sessionsDirIdentityProven(lexical, candidate);
+					sessionsAnchorReset() && sessionsDirResetProven(lexical, candidate, deletionProven);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2650,8 +2689,6 @@ function sessionsPin(): SessionsPin | undefined {
 			// prove itself against the existing anchor key (see
 			// sessionsDirResetProven) before a fresh anchor is written.
 			!sessionsDirResetProven(lexical, candidate) ||
-			// F-4: seal proof alone cannot distinguish the genuine dir from a replacement holding one copied genuine record (the seal binds stem+content, not dev/ino); require the state-parent sidecar to name this candidate dir.
-			!sessionsDirIdentityProven(lexical, candidate) ||
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
@@ -3276,14 +3313,32 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// and is excused when gh omits that field.
 				const liveNeedsCorroboration = liveClaimsMerged || status?.state === "MERGED";
 				if (liveNeedsCorroboration && status?.state !== "MERGED") liveOk = false;
+				// F-8: a merged claim needs corroborated provenance, not ref fields alone.
+				if (liveOk && liveClaimsMerged) {
+					const mergedOk =
+						ship.mergedAt !== undefined &&
+						liveGhMergedMs !== undefined &&
+						Number.isFinite(liveGhMergedMs) &&
+						ship.mergedAt === liveGhMergedMs;
+					const tokenOk = liveMergeAttempts.some((a) => {
+						const tok =
+							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						return (
+							tok !== undefined &&
+							liveGhSha !== undefined &&
+							headsCompatible(tok, liveGhSha)
+						);
+					});
+					if (!mergedOk && !tokenOk) liveOk = false;
+				}
 				if (
 					liveOk &&
 					ship.mergedAt !== undefined &&
 					(typeof ship.mergedAt !== "number" ||
 						!Number.isFinite(ship.mergedAt) ||
 						status?.state !== "MERGED" ||
-						(liveGhMergedMs !== undefined &&
-							Number.isFinite(liveGhMergedMs) &&
+						(liveGhMergedMs === undefined ||
+							!Number.isFinite(liveGhMergedMs) ||
 							ship.mergedAt !== liveGhMergedMs))
 				)
 					liveOk = false;
@@ -3298,7 +3353,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						if (
 							tok !== undefined &&
 							(!/^[0-9a-f]{7,64}$/i.test(tok) ||
-							(liveGhSha !== undefined && !headsCompatible(tok, liveGhSha)))
+							liveGhSha === undefined ||
+							!headsCompatible(tok, liveGhSha))
 						) {
 							liveOk = false;
 							break;
@@ -3356,10 +3412,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						status?.state !== "MERGED" ||
 						typeof e.mergedAt !== "number" ||
 						!Number.isFinite(e.mergedAt) ||
-						// F-4: a present mergedAt must match GitHub's when gh
-						// names one; a gh that omits mergedAt excuses it.
-						(ghMergedMs !== undefined &&
-							Number.isFinite(ghMergedMs) &&
+						// F-8: a present mergedAt must match GitHub's; a gh
+						// that omits mergedAt does not excuse it.
+						(ghMergedMs === undefined ||
+							!Number.isFinite(ghMergedMs) ||
 							e.mergedAt !== ghMergedMs)
 					)
 						return false;
@@ -3372,10 +3428,25 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
-						// F-4: a present token must match GitHub's merge SHA
-						// when gh names one; a gh that omits it excuses it.
-						if (ghSha && !headsCompatible(tok, ghSha)) return false;
+						// F-8: a present token must match GitHub's merge SHA;
+						// a gh that omits it does not excuse it.
+						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
 					}
+				}
+				// F-8: a merged claim needs corroborated provenance (matching
+				// mergedAt or matching merge-SHA token), not ref fields alone.
+				if (claimsMerged) {
+					const mergedOk =
+						e.mergedAt !== undefined &&
+						ghMergedMs !== undefined &&
+						Number.isFinite(ghMergedMs) &&
+						e.mergedAt === ghMergedMs;
+					const tokenOk = mergeAttempts.some((a) => {
+						const tok =
+							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						return tok !== undefined && ghSha !== undefined && headsCompatible(tok, ghSha);
+					});
+					if (!mergedOk && !tokenOk) return false;
 				}
 				return true;
 			};

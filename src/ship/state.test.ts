@@ -312,7 +312,8 @@ describe("bindShip", () => {
 		expect(result.outcome).toBe("bound");
 		expect(result.archivedPr).toEqual(PR7);
 		expect(result.displaced).toBeUndefined();
-		// F-5 policy: carried history keeps genuine merge provenance (mergedAt + passed merge attempts) on every stamp, like the freshly archived entry below; review provenance is still stripped.
+		// F-8 policy: carried/archived history merge provenance is stripped on
+		// every stamp; only a fresh GitHub-verified mark-merged records it.
 		expect(result.ship).toEqual({
 			phase: "pr-open",
 			rounds: [],
@@ -322,11 +323,9 @@ describe("bindShip", () => {
 					phase: "merged",
 					rounds: [],
 					pr: PR7,
-					mergedAt: 3,
-					attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
 					updatedAt: 2,
 				},
-				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", mergedAt: 9, updatedAt: 5 },
+				{ phase: "merged", rounds: [], pr: PR7, blockedReason: "stale", updatedAt: 5 },
 			],
 			updatedAt: 100,
 		});

@@ -28,6 +28,7 @@ import {
 	sealForRecordWithKey,
 	stemOfPath,
 	verifyOriginSeal,
+	verifyOriginSealWithKey,
 } from "../claude/origin-seal.ts";
 
 /** F-4: ship writers re-stamp after writing ship, since the seal now MAC-covers ship; derived stateDir is the sessions dir's parent. No key -> honestly unsealed (writers never create/rotate the key). */
@@ -35,13 +36,13 @@ function stampRecord(
 	record: Record<string, unknown>,
 	statePath: string,
 	priorVerified?: boolean,
+	capturedKey?: Buffer | null,
 ): Record<string, unknown> {
 	const stem = stemOfPath(statePath);
 	const dir = dirname(dirname(statePath));
-	// Capture the anchor key once: the sealable check and the stamp below
-	// must use the same read, so a key created between them cannot seal a
-	// record the check classified as legacy/unsealed.
-	const anchorKey = anchorKeyForStateDir(dir);
+	// F-7: capture the anchor key once for the whole check-then-stamp
+	// sequence (caller may pass its single capture used for verification).
+	const anchorKey = capturedKey !== undefined ? capturedKey : anchorKeyForStateDir(dir);
 	const sealable = sealForRecordWithKey(
 		anchorKey,
 		record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
@@ -127,8 +128,9 @@ function writeRecord(
 	statePath: string,
 	record: Record<string, unknown>,
 	priorVerified?: boolean,
+	capturedKey?: Buffer | null,
 ): boolean {
-	record = stampRecord(record, statePath, priorVerified);
+	record = stampRecord(record, statePath, priorVerified, capturedKey);
 	try {
 		writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
 		return true;
@@ -246,14 +248,15 @@ function writeRecordConfined(
 	// never over an unverified prior: verify the bound prior record's seal at
 	// this stamp layer (as updateShip/host writers do) instead of relying
 	// solely on the caller's seal-verified snapshot + expectedOrigins.
+	const capturedKey = anchorKeyForStateDir(dirname(dirname(statePath)));
 	const priorVerified = bound
-		? verifyOriginSeal(
-				bound.record as unknown as Parameters<typeof verifyOriginSeal>[0],
+		? verifyOriginSealWithKey(
+				capturedKey,
+				bound.record as unknown as Parameters<typeof verifyOriginSealWithKey>[1],
 				stemOfPath(statePath),
-				dirname(dirname(statePath)),
 			)
 		: undefined;
-	record = stampRecord(record, statePath, priorVerified);
+	record = stampRecord(record, statePath, priorVerified, capturedKey);
 	try {
 		if (confine && !confine(statePath)) return false;
 		if (bound) {
@@ -466,7 +469,7 @@ function writeRecordConfined(
 	}
 	// Confinement was already revalidated above, before the write; a landed write is a success.
 	// F-5: pass priorVerified through so this fallback cannot re-seal a record stampRecord stripped.
-	if (!writeRecord(statePath, record, priorVerified)) return false;
+	if (!writeRecord(statePath, record, priorVerified, capturedKey)) return false;
 	return true;
 }
 
@@ -497,12 +500,15 @@ function updateShip(
 			const record = readRecord(statePath);
 			if (!record) return undefined;
 			const ship = build(record);
-			const priorVerified = verifyOriginSeal(
-				record as unknown as Parameters<typeof verifyOriginSeal>[0],
+			const capturedKey = anchorKeyForStateDir(dirname(dirname(statePath)));
+			const priorVerified = verifyOriginSealWithKey(
+				capturedKey,
+				record as unknown as Parameters<typeof verifyOriginSealWithKey>[1],
 				stemOfPath(statePath),
-				dirname(dirname(statePath)),
 			);
-			return writeRecord(statePath, { ...record, ship }, priorVerified) ? ship : undefined;
+			return writeRecord(statePath, { ...record, ship }, priorVerified, capturedKey)
+				? ship
+				: undefined;
 		},
 		{ log: logUnlockedWrite, ...lock },
 	);
@@ -771,33 +777,18 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
-	// F-4: a merged-phase entry's merge provenance (mergedAt + passed merge
-	// attempts) survives every later GitHub-verified stamp, freshly archived
-	// or merely carried over: stripping it on each bind/mark stamp left
-	// genuine merged entries with a merged claim stepFind could no longer
-	// corroborate. Present provenance is validated against GitHub by
-	// stepFind, so preserving it does not launder a forged stamp (a forged
-	// mergedAt/token fails that check); absent provenance (a producer whose
-	// GitHub call omitted mergedAt/mergeSha) is likewise not fatal there.
-	const mergeAttempts = Array.isArray(entry.attempts)
-		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
-		: [];
-	// F-8: preserve genuine merge provenance on every carried-history path
-	// regardless of the stored phase (a partial/corrupt phase must not erase
-	// mergedAt + passed attempts stepFind corroborates), never only on the
-	// paths that remembered to pass preserve=true.
-	const keepMergeProvenance = true;
+	// F-8: never preserve mergedAt/passed merge attempts from carried or
+	// freshly archived entries across a stamp. They are unauthenticated file
+	// content copied from public PR data; stepFind excused them when gh
+	// omitted the field, so preserving them laundered forged provenance into
+	// a resealed verified history match. Strip them (cleanPriorShip already
+	// strips via stripProvenance); only a fresh GitHub-verified mark-merged
+	// stamp on the live ship records provenance again.
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
-		...(keepMergeProvenance &&
-		typeof entry.mergedAt === "number" &&
-		Number.isFinite(entry.mergedAt)
-			? { mergedAt: entry.mergedAt }
-			: {}),
-		...(keepMergeProvenance && mergeAttempts.length > 0 ? { attempts: mergeAttempts } : {}),
 	};
 }
 

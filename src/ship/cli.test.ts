@@ -16,7 +16,11 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
-import { computeOriginSeal } from "../claude/origin-seal.ts";
+import {
+	anchorKeyPath,
+	computeOriginSeal,
+	sessionsLexical,
+} from "../claude/origin-seal.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -4540,6 +4544,15 @@ describe("session↔PR binding commands", () => {
 				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP;
 			}
 		} finally {
+			// F-9: key+sidecar live in homedir() (parent of fresh), outside it.
+			try {
+				rmSync(anchorKeyPath(sessionsLexical(fresh)), { force: true });
+				rmSync(anchorKeyPath(sessionsLexical(fresh)).replace(/\.key$/, ".dir.json"), {
+					force: true,
+				});
+			} catch {
+				/* already gone */
+			}
 			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
 			rmSync(fresh, { recursive: true, force: true });
 		}

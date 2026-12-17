@@ -7,7 +7,7 @@
  * field to the MAC input, or a new writer of `plan.task.repo` / `workRepos`,
  * re-opens this audit: extend the whitelist below deliberately, never silently.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -26,8 +26,22 @@ import {
 
 const KEY_HEX = "ab".repeat(32);
 
+const tempDirs: string[] = [];
+afterEach(() => {
+	// F-9: the anchor key lives in the shared tmpdir parent, outside dir.
+	for (const d of tempDirs.splice(0)) {
+		try {
+			rmSync(anchorKeyPath(sessionsLexical(d)), { force: true });
+			rmSync(anchorKeyPath(sessionsLexical(d)).replace(/\.key$/, ".dir.json"), { force: true });
+		} catch {
+			/* already gone */
+		}
+		rmSync(d, { recursive: true, force: true });
+	}
+});
 function tempStateDir(withKey = true): string {
 	const dir = mkdtempSync(join(tmpdir(), "ut-origin-seal-"));
+	tempDirs.push(dir);
 	if (withKey) writeFileSync(anchorKeyPath(sessionsLexical(dir)), `${KEY_HEX}\n`, { mode: 0o600 });
 	return dir;
 }

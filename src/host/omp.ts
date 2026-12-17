@@ -1449,10 +1449,11 @@ export function recordEditAttribution(
 			// present-but-invalid seal. There is no legacy seal-as-is path:
 			// an unsealed record in a key-present dir is unverified and
 			// pruned, never sealed as-is.
-			const sealable =
-				!verified &&
-				(record.originSeal !== undefined ||
-					sealForRecordWithKey(anchorKey, record, stem) !== undefined);
+			// F-4: only a present-but-invalid seal is tampered. A seal-absent
+			// pre-seal legacy record is indistinguishable from a stripped seal,
+			// but treating it as tampered permanently pruned it and never
+			// resealed it; legacy records carry and are stamped below.
+			const sealable = !verified && record.originSeal !== undefined;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
@@ -1480,10 +1481,11 @@ export function recordEditAttribution(
 					return unsealed as unknown as typeof record;
 				}
 				if (!verified) {
-					// F-10: sealable is false here, so no key is present and no
-					// seal can be stamped; leave the record unchanged rather
-					// than sealing unverified content as-is.
-					return undefined;
+					// F-4: seal-absent legacy record: self-heal by stamping it.
+					const seal = sealForRecordWithKey(anchorKey, record, stem);
+					return seal !== undefined && seal !== record.originSeal
+						? { ...record, originSeal: seal }
+						: undefined;
 				}
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal
