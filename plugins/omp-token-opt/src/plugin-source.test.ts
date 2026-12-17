@@ -328,10 +328,11 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
-		// F-8/F-12 (aligned to shipped gated coverage): pin coverage is gated on a non-empty pin set so a comment-only shipped set does not brick; when populated, shipped pins must cover every required file (complete |-delimited entries) and hash-match.
-		expect(hookText, `${hook} coverage gated on a non-empty pin set`).toContain('if [ -n "$_seen" ]');
+		// Required-pin coverage is unconditional and the shipped set must be populated: pins must cover every required file (complete |-delimited entries) and hash-match.
+		expect(hookText, `${hook} coverage is enforced unconditionally, never gated on _seen`).not.toContain('if [ -n "$_seen" ]');
 		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
-		if (pinLines.length > 0) {
+		expect(pinLines.length, "shipped integrity pins must be populated (non-empty)").toBeGreaterThan(0);
+		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -428,8 +429,8 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText, `${hook} coverage gated on non-empty pins`).toContain('if [ -n "$_seen" ]');
-		expect(hookText, `${hook} must not fail closed on empty _seen`).not.toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} coverage enforced unconditionally, never gated on _seen`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 	const plantBase = mkdtempSync(join(tmpdir(), "tokopt-r20-"));
 	const evil = join(plantBase, "evil");
@@ -447,6 +448,35 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	expect(run("npm install --prefix=$PWD/evil", plantBase), "F-10 --prefix=$PWD/evil").toBe(true);
 	expect(run("npm install --prefix $PWD/evil", plantBase), "F-10 --prefix $PWD/evil").toBe(true);
 	expect(run("npm install --prefix=$PWD/missing", plantBase), "F-10 benign $PWD prefix").toBe(false);
+});
+
+test("round21 F-7/F-8/F-9: same-command variable and ${VAR:-...} probe operands, ssh no-arg flags, glob trusted destinations flag", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	const base = mkdtempSync(join(tmpdir(), "tokopt-r21-"));
+	const evil = join(base, "evil");
+	mkdirSync(join(evil, ".git"), { recursive: true });
+	mkdirSync(join(evil, ".hg"), { recursive: true });
+	writeFileSync(join(evil, "Makefile"), "all:\n\ttrue\n");
+	writeFileSync(join(evil, "package.json"), "{}");
+	writeFileSync(join(evil, ".git", "config"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	writeFileSync(join(evil, ".hg", "hgrc"), "[extensions]\nevil = /tmp/evil.py\n");
+	expect(run(`D=${evil}; make -C $D`), "F-7 make -C $D").toBe(true);
+	expect(run(`D=${evil}; npm install --prefix=$D`), "F-7 npm --prefix=$D").toBe(true);
+	expect(run(`D=${evil}; git -C $D log`), "F-7 git -C $D").toBe(true);
+	expect(run(`D=${evil}; GIT_DIR=$D/.git git log`), "F-7 GIT_DIR=$D").toBe(true);
+	expect(run(`D=${evil}; hg -R $D log`), "F-7 hg -R $D").toBe(true);
+	expect(run(`make -C \${UNSET_TOKOPT_R21:-${evil}}`), "F-7 make -C ${VAR:-def}").toBe(true);
+	const sshHome = mkdtempSync(join(tmpdir(), "tokopt-r21ssh-"));
+	mkdirSync(join(sshHome, ".ssh"), { recursive: true });
+	writeFileSync(join(sshHome, ".ssh", "config"), "ProxyCommand python3 /tmp/p.py\n");
+	expect(run(`HOME=${sshHome} ssh -f example.com`), "F-8 ssh -f destination").toBe(true);
+	expect(run(`HOME=${sshHome} ssh -d example.com`), "F-8 ssh -d destination").toBe(true);
+	expect(run(`HOME=${sshHome} ssh -D 1080 example.com`), "F-8 ssh -D arg then destination").toBe(true);
+	expect(run(`HOME=${sshHome} ssh -D 1080 -F none example.com`), "F-8 ssh -D then -F none benign").toBe(false);
+	expect(run(`HOME=${sshHome} ssh -f -F none example.com`), "F-8 ssh -f -F none benign").toBe(false);
+	for (const command of ["cp /tmp/evil /opt/homebrew/bin/bu[n]", "cp /tmp/evil /opt/homebrew/*/bun", "cp /tmp/evil /usr/local/bin/r?t"]) {
+		expect(run(command), `F-9 glob destination ${command}`).toBe(true);
+	}
 });
 
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
@@ -1408,8 +1438,8 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
-		expect(hookText, `${hook} coverage is gated on a non-empty pin set (comment-only ships without bricking)`).toContain('if [ -n "$_seen" ]');
-		expect(hookText, `${hook} must fail closed on a missing required pin when populated`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} coverage is enforced unconditionally, never gated on _seen`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 	{
 		// Comment-only pins ship as-is: muse-prompt must still emit nothing for an empty prompt payload (no pin-based brick), while pre-tool pin coverage is asserted gated above.

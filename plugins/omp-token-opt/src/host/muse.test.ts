@@ -413,8 +413,9 @@ describe("muse binding", () => {
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
 	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// F-12 (aligned to shipped gated coverage): a comment-only shipped pin set does not brick the hooks; only a populated set must cover/hash-match.
-	if (pinLines.length > 0) {
+	// Required-pin coverage is unconditional and the shipped set must be populated: an empty/comment-only set fails this test (and fails closed in the hooks).
+	expect(pinLines.length, "shipped integrity pins must be populated (non-empty)").toBeGreaterThan(0);
+	{
 		const required: string[] = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"];
 		for (const dir of ["src", "src/host"]) for (const name of readdirSync(join(root, dir)).sort()) { if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue; if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue; required.push(`${dir}/${name}`); }
 		for (const req of required) { expect(pinned.has(req), `pin covers ${req}`).toBe(true); expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(pinned.get(req)); }

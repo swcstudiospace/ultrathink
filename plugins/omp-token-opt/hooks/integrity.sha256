@@ -5,9 +5,11 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Every entry must hash-match its file (any malformed/short/non-hex/
 # traversal/extra-field entry or mismatch fails closed in the hooks).
-# Pin coverage is gated on a non-empty pin set (F-12): a comment-only
-# shipped set does not brick the hooks; when populated, coverage fails
-# closed on any missing required pin.
+# Pin coverage is unconditional (never gated on a non-empty set):
+# an empty/comment-only set fails closed in the hooks, and coverage
+# fails closed on any missing required pin. The shipped set must
+# therefore be populated with a hash-matching entry for every
+# required file below.
 # Entries must cover every executed file (hooks/muse-pre-tool,
 # hooks/muse-prompt, .muse-plugin/plugin.json, and every executed
 # TypeScript module: src/*.ts and src/host/*.ts except *.test.ts,

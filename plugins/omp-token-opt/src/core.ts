@@ -275,15 +275,53 @@ export const TRUSTED_BIN_DIRS = [
 	"/opt/homebrew/bin",
 ] as const;
 
-/** Expand $PWD/$HOME/~/ forms in a captured env value against `pwd` (shell cwd at assignment). */
-function expandShellValue(v: string, pwd: string, homeOverride?: string): string {
+/** Expand $PWD/$HOME/~/, $VAR/${VAR} (from `vars`, then process.env) and ${VAR:-def}/${VAR-def}/${VAR:=def}/${VAR:+alt}/${VAR+alt}/${VAR:?err} forms against `pwd`. Unknown plain vars stay literal so resolution never collapses onto a wrong path. */
+function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: ReadonlyMap<string, string>): string {
 	const home = homeOverride ?? homedir();
 	let out = v.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
-	out = out.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd);
-	out = out.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home);
+	const lookup = (name: string): string | undefined => name === "PWD" ? pwd : name === "HOME" ? home : vars?.get(name) ?? process.env[name];
+	const expandBraced = (s: string): string => {
+		let prev = "";
+		let cur = s;
+		for (let depth = 0; depth < 8 && cur !== prev; depth++) {
+			prev = cur;
+			cur = cur.replace(/\$\{([^}]+)\}/g, (whole, inner: string) => {
+				const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:-|-|:=|=|:\+|\+|:\?|\?)(.*))?$/s.exec(inner);
+				if (!m) return whole;
+				const name = m[1] ?? "";
+				const op = m[2] ?? "";
+				const word = m[3] ?? "";
+				const val = lookup(name);
+				const unset = val === undefined;
+				const empty = unset || val === "";
+				if (!op) return unset ? whole : (val ?? "");
+				if (op === ":-" || op === ":=") return empty ? expandBraced(word) : (val ?? "");
+				if (op === "-" || op === "=") return unset ? expandBraced(word) : (val ?? "");
+				if (op === ":+") return empty ? "" : expandBraced(word);
+				if (op === "+") return unset ? "" : expandBraced(word);
+				if (op === ":?") return empty ? "" : (val ?? "");
+				if (op === "?") return unset ? "" : (val ?? "");
+				return whole;
+			});
+			cur = cur.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) => lookup(name) ?? whole);
+		}
+		return cur;
+	};
+	out = expandBraced(out);
 	if (out === "~") out = home;
 	else if (out.startsWith("~/")) out = join(home, out.slice(2));
 	return out;
+}
+/** Assignments (`D=/tmp/evil`, `export D=...`) anywhere in `text`, in order, expanded against prior assignments, so operands through same-command variables resolve to the path the shell would use. */
+function shellVarAssignments(text: string, pwd: string, homeOverride?: string): Map<string, string> {
+	const vars = new Map<string, string>();
+	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g;
+	for (const m of text.matchAll(re)) {
+		const name = m[1] ?? "";
+		const raw = m[2] ?? m[3] ?? m[4] ?? "";
+		if (name.length > 0) vars.set(name, expandShellValue(raw, pwd, homeOverride, vars));
+	}
+	return vars;
 }
 function capturedEnvValues(text: string, name: string): string[] {
 	const vals: string[] = [];
@@ -1392,6 +1430,8 @@ export function targetsPluginSource(
 		// The effective cwd rides the shared budget so every recursive call (substitutions, chained segments, do/then bodies, dispatcher suffixes) probes make/cmake/gradle build files under the caller's cwd, not process.cwd(); the segment loop below narrows it per `cd` target and restores it after.
 		if (cwd.length > 0) budget.cwd = cwd;
 		const effCwd = cwd.length > 0 ? cwd : (budget.cwd ?? "");
+		// Resolve same-command assignments and ${VAR:-...} forms in operands before any probe tokenises them (`D=/tmp/evil; make -C $D`, `make -C ${HOME:-/tmp}/evil`): probes then see the path the shell would use, never a literal $D.
+		text = expandShellValue(text, effCwd.length > 0 ? effCwd : process.cwd(), undefined, shellVarAssignments(text, effCwd.length > 0 ? effCwd : process.cwd()));
 		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
 			return SCRIPT_MARKER.test(text.toLowerCase());
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
@@ -2158,7 +2198,7 @@ export function targetsPluginSource(
 					// `-F none`/`--config none` (separate, attached, =-joined, or bundled after other short flags) disables config files ONLY before the destination: after the destination (or `--`) ssh treats it as the remote command, so `ssh example.com -F none` still reads ~/.ssh/config and must flag.
 					let cfgNone = false;
 					{
-						const cfgArgFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-w"]);
+						const cfgArgFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (((sshRest[k] ?? "") === "-F" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
@@ -2174,7 +2214,7 @@ export function targetsPluginSource(
 					// Only probe tokens before the destination count: tokens after it are the remote command, not local ssh options (`ssh example.com -V` still reads ~/.ssh/config).
 					let sshProbe = false;
 					{
-						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-w"]);
+						const probeFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (l === "--version" || l === "-V" || l === "--help" || l === "-h") sshProbe = true;
@@ -2188,8 +2228,7 @@ export function targetsPluginSource(
 						}
 					}
 					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
-						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r",
-						"-w", "--config",
+						"-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config",
 					]);
 					let hasOperand = false;
 					for (let k = 0; k < sshRest.length; k++) {
@@ -2761,6 +2800,20 @@ export function targetsPluginSource(
 				const folded = cand.toLowerCase();
 				// Directory destination (cp into a trusted bin dir, tar/unzip -C/-d into it): the destination is the trusted dir itself, so an archive/copy landing there forges bun/rtk inside it even though the token basename is the dir, not the binary.
 				if ((TRUSTED_BIN_DIRS as readonly string[]).includes(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded)) return true;
+				// Glob destinations the shell expands onto a trusted binary (`/opt/homebrew/bin/bu[n]`, `/opt/homebrew/*/bun`): match the pattern against representative trusted paths (and any real expansion) before the exact-basename test below.
+				if (/[*?[]/.test(folded)) {
+					const globRe = (pat: string): RegExp => new RegExp("^" + pat.replace(/\[[^\]]*\]|[*?]|[^*?[\]]/g, (c: string) => c === "*" ? "[^/]*" : c === "?" ? "[^/]" : c.startsWith("[") ? c : c.replace(/[.+^${}()|\\]/g, "\\$&")) + "$");
+					const reps: string[] = [];
+					for (const d of TRUSTED_BIN_DIRS) { reps.push(`${d}/bun`, `${d}/rtk`, d); }
+					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun", "/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
+					if (reps.some((r) => globRe(folded).test(r))) return true;
+					for (const e of expandGlobPath(cand)) {
+						const ef = e.toLowerCase();
+						if ((TRUSTED_BIN_DIRS as readonly string[]).includes(ef)) return true;
+						const eb = basename(ef);
+						if (eb === "bun" || eb === "rtk") { const ed = dirname(ef); if ((TRUSTED_BIN_DIRS as readonly string[]).includes(ed) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)) return true; }
+					}
+				}
 				const binName = basename(folded);
 				if (binName !== "bun" && binName !== "rtk") continue;
 				const dir = dirname(folded);
@@ -3738,6 +3791,7 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 /** True when an hg invocation would load a planted extension: Mercurial loads `[extensions]` from .hg/hgrc (repo root found by walking ancestors of the cwd, every `cd` target, and any `-R`/`--repository`/`--cwd` operand, plus HGRCPATH files and the user hgrc) at startup, so a planted extension module executes with no interpreter/script token in the command (F-10). Builtin extension names stay benign; path-like values and unknown names flag. */
 function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
+		text = expandShellValue(text, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()));
 		const toks = [...text.matchAll(/"([^"]*)"|'([^']*)'|([^\s;|&()<>]+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "").filter((t) => t.length > 0);
 		const hgIdxs: number[] = [];
 		for (let i = 0; i < toks.length; i++) if ((toks[i] ?? "").split("/").pop()?.toLowerCase() === "hg") hgIdxs.push(i);
@@ -3808,6 +3862,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 
 function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
+		text = expandShellValue(text, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()));
 		// Quote/operator-aware tokenisation: whitespace-splitting breaks `cd "/tmp/evil dir" && git`, `(cd /tmp/evil && git)`, and attached `cd /tmp/evil&&git status`, so a planted config in the cd target was missed when the event cwd was elsewhere.
 		const toks: string[] = [];
 		{
