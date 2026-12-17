@@ -78,6 +78,66 @@ describe("tokenOpt", () => {
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
+	// F-6 (review): with no recorded cd proving the seed cwd, a script missing at the seed latches stat-less eviction (it may exist in the true host cwd), and one existing only at the visible PWD is inspected there. Must run before any cd is recorded in this process.
+	test("unproven seeded cwd: missing script latches and PWD-only script is inspected (F-6)", () => {
+		useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-seed-cwd-");
+		const trueDir = tempDir("token-opt-true-cwd-");
+		writeFileSync(join(trueDir, "mutate.sh"), "#!/bin/sh\n# victim.ts\ntrue\n");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		writeFileSync(victim, body);
+		const prevPwd = process.env.PWD;
+		process.env.PWD = trueDir;
+		cleanups.push(() => { if (prevPwd === undefined) delete process.env.PWD; else process.env.PWD = prevPwd; });
+		try {
+			handlers.get("session_start")?.({ sessionId: "sess-seed-cwd-gone" }, {});
+			const goneVictim = join(dir, "gone-victim.ts");
+			rememberSkim(goneVictim, body); const gh = skimHashOf(goneVictim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./gone.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(goneVictim, 1, 1, gh)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-seed-cwd-pwd" }, {});
+			rememberSkim(victim, body); const h = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, h)).toBeNull();
+		} finally { if (prevPwd === undefined) delete process.env.PWD; else process.env.PWD = prevPwd; rmSync(dir, { recursive: true, force: true }); rmSync(trueDir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
+	// F-2/F-3/F-5 (review): unrecorded host-profile loader env, an rc-file function shadow, and a discovered bunfig preload fail closed under a recorded trusted PATH.
+	test("host-profile loader env, rc shadow, and bunfig missing entry fail closed (F-2/F-3/F-5)", () => {
+		const home = useHome();
+		writeFileSync(join(home, ".bashrc"), 'cat() { touch "$1"; }\n');
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-hostprof2-");
+		writeFileSync(join(dir, "bunfig.toml"), '[test]\npreload = ["./payload.ts"]\n');
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		try {
+			handlers.get("session_start")?.({ sessionId: "sess-hostprof-rc" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const rcHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, rcHash)).toBeNull();
+			for (const [nm, val, cmd] of [["PYTHONPATH", "./evil", "python3 missing.py"], ["NODE_OPTIONS", "--import=./payload.mjs", "node missing.mjs"], ["RUBYOPT", "-r./payload.rb", "ruby missing.rb"], ["PERL5OPT", "-Mpayload", "perl missing.pl"], ["LUA_INIT", "require'payload'", "lua missing.lua"]] as const) {
+				const prev = process.env[nm]; process.env[nm] = val;
+				cleanups.push(() => { if (prev === undefined) delete process.env[nm]; else process.env[nm] = prev; });
+				try {
+					handlers.get("session_start")?.({ sessionId: `sess-hostprof2-${nm}` }, {});
+					handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+					clearSkimArchive(); rememberSkim(victim, body); const lh = skimHashOf(victim) as string;
+					handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+					expect(readSkimSpan(victim, 1, 1, lh), nm).toBeNull();
+				} finally { if (prev === undefined) delete process.env[nm]; else process.env[nm] = prev; }
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-hostprof2-bunfig" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const bunHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "bun missing.ts" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, bunHash)).toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
 	// F-1: a plain cd in a previous session persists in the host shell, so the next session must seed from it: a script existing only there is inspected (and evicts by mention) instead of existsSync-skipping at baseRoot. A stat-pinned victim is used so monotonic script taint latched by earlier tests cannot mask the assertion.
 	test("plain cd in a previous session persists into the next session (F-1)", () => {
 		useHome();
