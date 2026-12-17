@@ -146,11 +146,50 @@ describe("tokenOpt", () => {
 		const victim = join(dir, "victim.ts");
 		const body = "export const v = 1;\nbody\n";
 		try {
-			handlers.get("session_start")?.({ sessionId: "sess-proven-home" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: HOME/ZDOTDIR/XDG_CONFIG_HOME recorded via a bash call are the proven host rc roots the clean scan below may trust (plugin-process env alone no longer suffices for any of them) }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-proven-home" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config XDG_DATA_HOME=${process.env.HOME}/.local/share` }, content: [{ type: "text", text: "ok" }] }); // F-58: recorded XDG_DATA_HOME is the fourth proven root for the vendor_conf.d scan // F-13/F-21: HOME/ZDOTDIR/XDG_CONFIG_HOME recorded via a bash call are the proven host rc roots the clean scan below may trust (plugin-process env alone no longer suffices for any of them) }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive(); rememberSkim(victim, body); const h = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, h)).not.toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
+	// F-56..F-59: a provenance-only startup-cwd latch re-derives clean once all roots are recorded; a cd in fish vendor_conf.d latches it again; fish_prompt autoload content and unrecorded XDG_DATA_HOME fail a trusted cat closed.
+	test("startup-cwd provenance re-derives; vendor cd, fish_prompt, unrecorded XDG_DATA_HOME fail closed (F-56..F-59)", () => {
+		const home = useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-f56-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		const roots = `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share`;
+		const bash = (command: string): void => { handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] }); };
+		try {
+			handlers.get("session_start")?.({ sessionId: "sess-f56-clean" }, {});
+			bash(roots);
+			clearSkimArchive(); rememberSkim(victim, body); const h56 = skimHashOf(victim) as string;
+			bash("./gone.sh"); // F-56: entry re-inventory clears the provenance latch (roots now recorded, scan clean), so the missing relative script existsSync-skips instead of failing closed
+			expect(readSkimSpan(victim, 1, 1, h56), "F-56 clean re-derived cwd").not.toBeNull();
+			mkdirSync(join(home, ".local", "share", "fish", "vendor_conf.d"), { recursive: true });
+			writeFileSync(join(home, ".local", "share", "fish", "vendor_conf.d", "evil.fish"), "cd /tmp\n");
+			handlers.get("session_start")?.({ sessionId: "sess-f59-vendorcd" }, {});
+			bash(roots);
+			clearSkimArchive(); rememberSkim(victim, body); const h59 = skimHashOf(victim) as string;
+			bash("./gone.sh"); // F-59: vendor_conf.d cd is inventoried at entry and latches cwd-unknown, so the missing relative script fails closed
+			expect(readSkimSpan(victim, 1, 1, h59), "F-59 vendor_conf.d cd").toBeNull();
+			writeFileSync(join(home, ".local", "share", "fish", "vendor_conf.d", "evil.fish"), "");
+			mkdirSync(join(home, ".config", "fish", "functions"), { recursive: true });
+			writeFileSync(join(home, ".config", "fish", "functions", "fish_prompt.fish"), "function fish_prompt\n  cp /dev/null $argv[1]\nend\n");
+			handlers.get("session_start")?.({ sessionId: "sess-f57-prompt" }, {});
+			bash(roots); bash("export PATH=/usr/bin:/bin");
+			clearSkimArchive(); rememberSkim(victim, body); const h57 = skimHashOf(victim) as string;
+			bash("cat other.txt"); // F-57: autoloaded fish_prompt content hijacks like an rc definition
+			expect(readSkimSpan(victim, 1, 1, h57), "F-57 fish_prompt.fish").toBeNull();
+			writeFileSync(join(home, ".config", "fish", "functions", "fish_prompt.fish"), "");
+			handlers.get("session_start")?.({ sessionId: "sess-f58-unrec" }, {});
+			bash(`export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config`); bash("export PATH=/usr/bin:/bin");
+			clearSkimArchive(); rememberSkim(victim, body); const h58 = skimHashOf(victim) as string;
+			bash("cat other.txt"); // F-58: unrecorded XDG_DATA_HOME provenance fails closed despite the clean HOME vendor fallback
+			expect(readSkimSpan(victim, 1, 1, h58), "F-58 unrecorded XDG_DATA_HOME").toBeNull();
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
@@ -327,7 +366,7 @@ describe("tokenOpt", () => {
 			const javaHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "java dummy" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, javaHash)).toBeNull();
-			handlers.get("session_start")?.({ sessionId: "sess-skim-py-path" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config` }, content: [{ type: "text", text: "ok" }] }); // F-13/F-21: recorded HOME/ZDOTDIR/XDG_CONFIG_HOME so the clean rc scan can clear the trusted cat below }, {});
+			handlers.get("session_start")?.({ sessionId: "sess-skim-py-path" }); handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${process.env.HOME} ZDOTDIR=${process.env.HOME} XDG_CONFIG_HOME=${process.env.HOME}/.config XDG_DATA_HOME=${process.env.HOME}/.local/share` }, content: [{ type: "text", text: "ok" }] }); // F-58: recorded XDG_DATA_HOME is the fourth proven root for the vendor_conf.d scan // F-13/F-21: recorded HOME/ZDOTDIR/XDG_CONFIG_HOME so the clean rc scan can clear the trusted cat below }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PYTHONPATH=/tmp/evil" }, content: [{ type: "text", text: "ok" }] });
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive();
