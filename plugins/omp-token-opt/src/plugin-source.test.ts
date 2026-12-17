@@ -426,6 +426,31 @@ test("round19 F-8..F-12: bare-name PATH hijack, copy-then-invoke TOCTOU, npm --p
 	expect(run(`HOME=${home19} ssh example.com`), "F-9 non-matching Host").toBe(false);
 });
 
+test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export assignments, $PWD npm prefix, git plumbing builtins", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
+		expect(hookText, `${hook} coverage gated on non-empty pins`).toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must not fail closed on empty _seen`).not.toContain('[ -n "$_seen" ] ||');
+	}
+	const plantBase = mkdtempSync(join(tmpdir(), "tokopt-r20-"));
+	const evil = join(plantBase, "evil");
+	expect(run(`tar xf payload.tar -C ${evil} && make -C ${evil}`), "F-8 tar -C plant then make").toBe(true);
+	expect(run(`unzip payload.zip -d ${evil} && make -C ${evil}`), "F-8 unzip -d plant then make").toBe(true);
+	expect(run(`printf x > ${evil}/$F && make -C ${evil}`), "F-8 variable filename plant then make").toBe(true);
+	expect(run("echo hi > /tmp/tokopt-r20.txt && git status"), "F-8 unrelated literal write then git").toBe(false);
+	expect(run("export PATH=/tmp/evil:$PATH; git status"), "F-9 export PATH").toBe(true);
+	expect(run("export LD_PRELOAD=/tmp/evil.so; git status"), "F-9 export LD_PRELOAD").toBe(true);
+	expect(run("git rev-list HEAD"), "F-11 rev-list builtin").toBe(false);
+	expect(run("git diff-files"), "F-11 diff-files builtin").toBe(false);
+	expect(run("git diff-index HEAD"), "F-11 diff-index builtin").toBe(false);
+	mkdirSync(evil, { recursive: true });
+	writeFileSync(join(evil, "package.json"), "{}");
+	expect(run("npm install --prefix=$PWD/evil", plantBase), "F-10 --prefix=$PWD/evil").toBe(true);
+	expect(run("npm install --prefix $PWD/evil", plantBase), "F-10 --prefix $PWD/evil").toBe(true);
+	expect(run("npm install --prefix=$PWD/missing", plantBase), "F-10 benign $PWD prefix").toBe(false);
+});
+
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
 	mkdirSync(join(repo, ".git"));
