@@ -563,8 +563,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
-				if (++tokensScanned > 1024) { break outer; }
-				if (scriptTokOverflow) break outer;
+				// F-4: past the caps a script may be uninspected, so fail closed by evicting stat-less entries (stat-pinned revalidate at span time) instead of breaking with nothing evicted.
+				if (++tokensScanned > 1024) { forgetStatLessSkim(); break outer; }
+				if (scriptTokOverflow) { forgetStatLessSkim(); break outer; }
 				// F-6: only a script that actually ran is inspected — command position, after an
 				// interpreter (flags may intervene), a command prefix, or an env assignment.
 				// A read-only mention (grep foo.py, ls *.sh) must not evict anything.
@@ -588,7 +589,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
 				const canonTok = cachedCanonicalSkimPath(tok);
 				if (seenScriptToks.has(canonTok)) continue;
-				if (seenScriptToks.size >= 8) { scriptTokOverflow = true; break; }
+				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) continue;
@@ -2568,11 +2569,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let cur = balanceDirectionalIsolates(text);
 		let recutApplied = false;
 		let priorInRecut = false;
+		// Claim of the marker recutMarkedOmitted just generated (F-1): the recut marker sits at a new index/claim, so later repair/bump must key on it, never the pre-recut genuineMarkerIndex/prior alone.
+		let recutClaim = -1;
 		const recutWithPrior = (t: string): string => {
 			recutApplied = true;
 			const out = recutMarkedOmitted(t, cap, priorOmitted, genuineMarkerIndex);
 			// F-3: only suppress the later bump when the recut actually incorporated the prior (a marker claiming >= prior); stale/missing-marker recuts fall back to headTailWithin and must not lose the prior.
-			priorInRecut = priorOmitted !== undefined && priorOmitted >= 0 && [...out.matchAll(/\n… omitted (\d+) chars …\n/g)].some((m) => Number(m[1]) >= (priorOmitted ?? 0));
+			const rms = [...out.matchAll(/\n… omitted (\d+) chars …\n/g)];
+			const rClaim = rms.filter((m) => Number(m[1]) >= (priorOmitted ?? 0)).sort((a, b) => Math.abs(a.index - out.length * 0.6) - Math.abs(b.index - out.length * 0.6))[0];
+			priorInRecut = priorOmitted !== undefined && priorOmitted >= 0 && rClaim !== undefined;
+			recutClaim = rClaim !== undefined ? Number(rClaim[1]) : -1;
 			return out;
 		};
 		for (let i = 0; i < 3 && cur.length > cap; i += 1) {
@@ -2587,11 +2593,33 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		const done = cur.length <= cap ? cur : balanceDirectionalIsolates(recutWithPrior(cur), cap);
-		const repairedDone = repairGraphemeBoundaries(done, genuineMarkerIndex);
+		// F-1: after a recut the genuine marker is the recut-generated one at its new index/claim in `done`; re-locate it by claim (unique claim-matching marker, else closest) instead of reusing the pre-recut index, which misses and neutralizes it.
+		const doneMarkerIdx = ((): number => {
+			if (!recutApplied || recutClaim < 0) return genuineMarkerIndex;
+			const hits = [...done.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => Number(m[1]) === recutClaim);
+			if (hits.length === 1) return (hits[0] as RegExpExecArray).index;
+			const ci = closestMarkerIndex(done);
+			if (ci < 0) return -1;
+			const all = [...done.matchAll(/\n… omitted (\d+) chars …\n/g)];
+			const cm = all[ci];
+			return cm !== undefined && Number(cm[1]) === recutClaim ? cm.index : -1;
+		})();
+		const effectivePrior = recutApplied && recutClaim >= 0 ? Math.max(priorOmitted ?? 0, recutClaim) : (priorOmitted ?? 0);
+		const repairedDone = repairGraphemeBoundaries(done, doneMarkerIdx);
 		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
 			const gi = closestMarkerIndex(repairedDone.text);
-			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
-			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj, genuineMarkerIndex);
+			// F-1: adj must start from the recut claim (already prior+recut increment), not prior alone on a trusted miss (drops 0), or finalizeChecked appends a prior-only marker understating omission by the recut increment.
+			const adj = effectivePrior + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
+			// Marker index in repaired text: repair shifts it only by head-tail drops before it; re-locate by expected claim (recutClaim+drops) when unique.
+			const repairedIdx = ((): number => {
+				const want = recutClaim >= 0 ? recutClaim + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0) : -1;
+				if (want >= 0) {
+					const hits = [...repairedDone.text.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => Number(m[1]) === want);
+					if (hits.length === 1) return (hits[0] as RegExpExecArray).index;
+				}
+				return doneMarkerIdx;
+			})();
+			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, adj, repairedIdx), cap, adj, repairedIdx);
 		}
 		// F-3: a balance trim to cap cuts the text end (not a marker-adjacent end,
 		// so repairGraphemeBoundaries never sees it): a dangling ZWJ or lone RI
@@ -2631,10 +2659,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		if (flags.normalizeOutput) return text;
 		if (!hasFlagOffControl(text)) {
-			// F-4: clean text from an untrusted caller (prior -1, no provenance) still neutralizes marker-shaped lines so a forged marker cannot govern a later recut/finalize by closest-split; provenance-trusted genuine markers pass through.
-			if (genuineMarkerIndex < 0 && priorOmitted === -1 && /\n… omitted \d+ chars …\n/.test(text))
-				return text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
-			return text;
+			// F-2: clean text neutralizes every non-genuine marker line regardless of prior (error/rtk/retry pass prior>0, genuineMarkerIndex=-1); only the provenance-indexed genuine marker passes, as on the flag-on path.
+			if (!/\n… omitted \d+ chars …\n/.test(text)) return text;
+			if (genuineMarkerIndex < 0) return text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+			let rebuiltClean = "";
+			let prevClean = 0;
+			for (const om of text.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+				rebuiltClean += text.slice(prevClean, om.index);
+				rebuiltClean += om.index === genuineMarkerIndex || om.index + 1 === genuineMarkerIndex ? om[0] : `\n… omitted ${om[1]} chars … \n`;
+				prevClean = om.index + om[0].length;
+			}
+			return rebuiltClean + text.slice(prevClean);
 		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
 		// F-5: neutralize marker-shaped lines delimited by bare CR/U+2028/U+2029/NEL/VT/FF before normalize folds them to LF, where the LF-only genuine search below can no longer tell a forged boundary from a generated one.
@@ -2704,9 +2739,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const trailRunF1 = (s: string): number => { let n = 0; while (n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1; return n; };
 				const fromPreCapF1 = boundedInfo.omitted > 0;
 				// Trusted emission/shrink segments already carry balance-appended trailing PDIs and synthetic tail re-openers: syntheticTrailingPdi is 0 on an already-balanced head, so exclude the full trailing PDI run (and leading re-openers on the tail) before counting, or synthetic parts inflate the stripped/original claim. Pre-cap segments use their exact generation counts (tail is raw there).
+				// F-5: unified balance-part counting with normalizeCheckedBounded — exclude only generation-appended PDIs (exact preCap count, else syntheticTrailingPdi depth-many closers) and count no tail leading openers as synthetic (emission tails carry none; preCap tails are raw). Excluding the full trailing-PDI/leading-opener runs classified real copied PDIs/openers as synthetic here while the bounded path counted them, misstating adjustedOmitted outside markedSplitOmittedRange.
+				void trailRunF1;
 				const stripped =
-					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : trustedMarker ? trailRunF1(headSegF1) : syntheticTrailingPdi(headSegF1)) +
-					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : trustedMarker ? trailRunF1(tailSegF1) : 0, fromPreCapF1 ? 0 : trustedMarker ? leadingOpenerCount(tailSegF1) : 0);
+					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(headSegF1)) +
+					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : 0, 0);
 				if (base >= 0 && trustedMarker && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					// F-1/F-6: neutralize every other marker-shaped line in retained head/tail so finalize cannot select/bump a forged closest marker and add adjustedOmitted again; only the genuine marker carries it.
@@ -2905,7 +2942,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// pre-cap amount must anchor spanPrior instead of the truncated length.
 				// F-2: only a span sanitizeFlagOff actually changed (hasFlagOffControl) may anchor spanPrior to a hypothetical pre-cap; a clean span returned unchanged carries only content markers.
 	const flagOffPreInfo =
-		!checkedSpan && !flags.normalizeOutput && normalized !== text ? preCapRaw(text, spanCap) : null;
+		!checkedSpan && !flags.normalizeOutput && hasFlagOffControl(text) ? preCapRaw(text, spanCap) : null;
 				const flagOffPreOmitted = flagOffPreInfo?.omitted ?? 0;
 				// F-1: provenance claim sanitizeFlagOff writes for its genuine pre-cap marker: the deterministic preCapRaw omission (genuine marker at markerIndex in flagOffPreInfo.text) plus units normalize strips from its retained segments. A content marker governs this span only when its claim equals this exactly (flag-on: checkedSpan.preCapOmitted exactly) — never by closest-to-60/40 deviation or by a merely-large claim, so a forged marker near the split cannot re-cut the span or supply spanPrior.
 				const flagOffAdjustedOmitted = flagOffPreInfo && flagOffPreInfo.omitted > 0 ? flagOffPreInfo.omitted + strippedByNormalize(flagOffPreInfo.text.slice(0, flagOffPreInfo.markerIndex), false, flagOffPreInfo.headAppendedPdi) + strippedByNormalize(flagOffPreInfo.text.slice(flagOffPreInfo.markerIndex + `\n… omitted ${flagOffPreInfo.omitted} chars …\n`.length), true, 0) : 0;

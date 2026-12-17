@@ -1,0 +1,4 @@
+{
+  "method": "Regenerate with: bun bench/normalize-ab.ts --out bench/normalize-ab-results.json (full-pipeline p50, DEFAULT_CAP both arms). Replace this placeholder with that output; do not commit an empty file.",
+  "rows": []
+}

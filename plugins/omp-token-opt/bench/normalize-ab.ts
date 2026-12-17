@@ -21,8 +21,8 @@ function pipeline(text: string, on: boolean): number {
 }
 
 function median(text: string, on: boolean): number {
-	// F-8: time only the step that differs between arms (normalizeOutput), not the shared cap — timing the full pipeline let the common shrink/headTail cost mask the normalize overhead the gate is about.
-	const step = on ? (): string => normalizeOutput(text) : (): string => text;
+	// F-7: time the full flag-off pipeline each arm replaces (raw + headTailWithin) vs flag-on (normalizeOutput + headTailWithin); timing normalize against an identity off-step made the +5% bound effectively against zero, failing any fixture over 0.05 ms.
+	const step = (): string => headTailWithin(on ? normalizeOutput(text) : text, DEFAULT_CAP);
 	for (let i = 0; i < 30; i += 1) step();
 	const samples: number[] = [];
 	for (let i = 0; i < 200; i += 1) {
@@ -64,7 +64,7 @@ for (const file of gateFiles) {
 }
 const out = JSON.stringify(
 	{
-		method: "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times only the differing step (normalizeOutput vs identity), median of 200 after 30 warm-up",
+		method: "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times the full pipeline in each arm (off: raw+headTailWithin, on: normalizeOutput+headTailWithin), median of 200 after 30 warm-up; gate cut>=10% and onP50 not above offP50 by both >5% and >0.05ms",
 		rows,
 	},
 	null,
