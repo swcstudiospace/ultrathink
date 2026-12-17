@@ -1829,6 +1829,7 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		try {
 			writeFileSync(join(ext, "main.ts"), "try { require('./native'); } catch { console.log('caught'); }\n");
 			writeFileSync(join(ext, "native.node"), "fake-native-v1");
+			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(join(ext, "native.node"), 0o444); chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 });

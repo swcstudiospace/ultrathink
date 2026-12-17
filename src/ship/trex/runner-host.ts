@@ -218,6 +218,8 @@ interface LiveHandle extends SandboxHandle {
 	pinnedSha: string;
 	/** Value-sensitive combined dangerous-config fingerprint pinned at acquire (F-2/F-3). */
 	configFingerprint: string;
+	/** Base64 info/attributes content at acquire (null = absent); restored on removal. */
+	infoAttrsBaseline: string | null;
 	/** Per-acquisition random parent directory of `workdir` (mkdtemp, 0700). */
 	workdirParent: string;
 	/** Ancestor plant paths present before this acquire; cleanup never deletes these (F-4). */
@@ -526,10 +528,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// pre-replacement renamed into an owner-writable dir and chmodded
 	// read-only must never be first-pinned as trusted on fingerprint
 	// success alone, anchored or not.
-	const interpreterWritable = expectedHeadSha !== undefined ? (sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath))) : (writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath)));
-	// Anchored mode: owner-inclusive (same-uid) writability governs every pin/first-use decision (below). Unanchored keeps non-owner legacy for user-installed interpreters/scripts.
-	const anchoredWritableFile = (p: string): boolean => expectedHeadSha !== undefined ? sameUidWritableFile(p) : writableByNonOwner(p);
-	const anchoredWritableDir = (p: string): boolean => expectedHeadSha !== undefined ? sameUidWritableDir(p) : nonOwnerWritableDir(p);
+	const interpreterWritable = sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath));
+	// Owner-inclusive (same-uid) writability governs every pin/first-use decision in both modes: a same-uid survivor can replace an owner-writable file, so non-owner-only checks would adopt forged bytes as the trusted pin.
+	const anchoredWritableFile = (p: string): boolean => sameUidWritableFile(p);
+	const anchoredWritableDir = (p: string): boolean => sameUidWritableDir(p);
 	if (interpreterWritable)
 		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
@@ -924,7 +926,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						count += 1;
 						if (count > 512) { overflow = true; break; }
 						files.add(full);
-						if (queueable(full)) queueScript(realpathOrResolve(full));
+						try { if (statSync(full).isFile() && queueable(full)) queueScript(realpathOrResolve(full)); } catch { /* non-regular entry: never queued for reading */ }
 						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
 					}
 				}
@@ -1012,7 +1014,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return out.replace(/,(\s*[}\]])/g, "$1");
 		};
 		const readJsonLoose = (p: string): unknown => {
-			try { if (statSync(p).size > 10 * 1024 * 1024) return null; return JSON.parse(stripJsonComments(readFileSync(p, "utf8"))); }
+			try { if (!statSync(p).isFile() || statSync(p).size > 10 * 1024 * 1024) return null; return JSON.parse(stripJsonComments(readFileSync(p, "utf8"))); }
 			catch { return null; }
 		};
 		const collectStrings = (v: unknown, acc: string[]): void => {
@@ -1082,7 +1084,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					for (const name of ["bunfig.toml", ".bunfig.toml"]) {
 						const p = join(d, name);
 						try {
-							if (statSync(p).size > 10 * 1024 * 1024) continue;
+							if (!statSync(p).isFile() || statSync(p).size > 10 * 1024 * 1024) continue;
 							addFile(p);
 							const txt = readFileSync(p, "utf8");
 							for (const m of txt.matchAll(/preload\s*=\s*\[([^\]]*)\]/gs))
@@ -1114,6 +1116,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// F-5: ANY queued oversized file fails closed —
 					// Bun/Node can load oversized JSON/helpers, so an
 					// unscanned >10MiB file must never be skipped.
+					if (!statSync(scriptReal).isFile()) { overflow = true; break; }
 					if (statSync(scriptReal).size > 10 * 1024 * 1024) { overflow = true; break; }
 					text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
@@ -1121,7 +1124,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// for scanning) are not scripts: never scan them.
 				if (text.includes("\0")) continue;
 				const specs = new Set<string>();
-				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g))
+				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"`]([^'"`]+)['"`]|require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g))
 					specs.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
@@ -1501,6 +1504,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (!st.isFile() || st.size > 10 * 1024 * 1024) return false;
 				for (const line of readFileSync(p, "utf8").split("\n")) { const t = line.trim(); if (t.length > 0 && !t.startsWith("#")) return false; }
 			} catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
+			if (infoAttrDriverBindingPresent(cwd)) return false;
 			return true;
 		} catch { return false; }
 	}
@@ -1708,7 +1712,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					cur = p;
 				}
 			}
-			const inc = collectConfigIncludes([join(common, "config")], undefined, false);
+			const inc = collectConfigIncludes([join(common, "config")], undefined, true);
 			if (inc === null) return null;
 			files.push(...inc);
 			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
@@ -1735,24 +1739,26 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	function infoAttrDriverBindingPresent(cwd: string): boolean {
 		try {
 			const common = commonDirFor(cwd);
-			if (common === null) return false;
+			if (common === null) return true;
 			let text: string;
 			try {
 				const attrPath = join(common, "info", "attributes");
 				const st = statSync(attrPath);
-				if (!st.isFile()) return false;
+				if (!st.isFile()) return true;
+				if (st.size > 10 * 1024 * 1024) return true;
 				const fd = openSync(attrPath, "r");
 				try {
-					const lim = Math.min(st.size, 1024 * 1024);
+					const lim = Math.min(st.size, 10 * 1024 * 1024);
 					const buf = Buffer.alloc(lim);
 					let off = 0;
 					while (off < lim) { const n = readSync(fd, buf, off, lim - off, off); if (n <= 0) break; off += n; }
 					text = buf.subarray(0, off).toString("utf8");
 				} finally { closeSync(fd); }
-			} catch {
-				return false;
+			} catch (attrErr) {
+				if (["ENOENT", "ENOTDIR"].includes((attrErr as NodeJS.ErrnoException | undefined)?.code ?? "")) return false;
+				return true;
 			}
-			try { for (const n of readdirSync(join(common, "info"))) { if (!n.startsWith(".trex-hidden-")) continue; try { const qp = join(common, "info", n); const qst = statSync(qp); if (!qst.isFile()) continue; const fd2 = openSync(qp, "r"); try { const lim2 = Math.min(qst.size, 1024 * 1024); const b2 = Buffer.alloc(lim2); let o2 = 0; while (o2 < lim2) { const nn = readSync(fd2, b2, o2, lim2 - o2, o2); if (nn <= 0) break; o2 += nn; } if (b2.subarray(0, o2).toString("utf8").split("\n").some((l) => { const t = l.trim(); return t.length > 0 && !t.startsWith("#") && t.split(/\s+/).slice(1).some((tok) => /^-?(filter|textconv|merge|diff)(=|$)/.test(tok)); })) return true; } finally { closeSync(fd2); } } catch { /* keep scanning */ } } } catch { /* no info dir */ }
+			try { for (const n of readdirSync(join(common, "info"))) { if (!n.startsWith(".trex-hidden-")) continue; try { const qp = join(common, "info", n); const qst = statSync(qp); if (!qst.isFile()) continue; const fd2 = openSync(qp, "r"); try { const lim2 = Math.min(qst.size, 10 * 1024 * 1024); const b2 = Buffer.alloc(lim2); let o2 = 0; while (o2 < lim2) { const nn = readSync(fd2, b2, o2, lim2 - o2, o2); if (nn <= 0) break; o2 += nn; } if (b2.subarray(0, o2).toString("utf8").split("\n").some((l) => { const t = l.trim(); return t.length > 0 && !t.startsWith("#") && t.split(/\s+/).slice(1).some((tok) => /^-?(filter|textconv|merge|diff)(=|$)/.test(tok)); })) return true; } finally { closeSync(fd2); } } catch { /* keep scanning */ } } } catch { /* no info dir */ }
 			for (const line of text.split("\n")) {
 				const trimmed = line.trim();
 				if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
@@ -1761,7 +1767,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			}
 			return false;
 		} catch {
-			return false;
+			return true;
 		}
 	}
 	function hostGit(
@@ -1929,7 +1935,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 				} catch { /* no worktrees dir */ }
 				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
-				const included = collectConfigIncludes(seeds, undefined, false);
+				const included = collectConfigIncludes(seeds, undefined, true);
 				if (included === null) return false;
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
@@ -2066,7 +2072,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// hidden by the sentinel, not a blanket pre-exec refusal.
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-			if (infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration unreadable before host git operation; refusing");
 			if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 			const spawned = hostOptions.rawStdout
 				? (spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
@@ -2115,7 +2120,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// the pure-fs info/attributes binding check (see above).
 				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 				if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-				if (infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration unreadable before host git operation; refusing");
 				if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: preEnv,
@@ -2927,6 +2931,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			seen.add(key);
 			let text: string;
 			try {
+				if (!statSync(file).isFile()) { if (!tolerant) return null; continue; }
 				const fd = openSync(file, "r");
 				try {
 					const sz = fstatSync(fd).size;
@@ -4216,6 +4221,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// first verify would otherwise become the baseline.
 				if (expectedHeadSha !== undefined) {
 					if (!anchoredCommonInputsInert(sourceRoot)) return false;
+					const ciKeyA = resolve(sourceRoot);
+					const ciPriorA = sharedPinnedCommonInputs.get(ciKeyA);
+					if (ciPriorA === undefined) sharedPinnedCommonInputs.set(ciKeyA, ciSnap);
+					else if (ciPriorA !== ciSnap) return false;
 				} else {
 					const ciKey = resolve(sourceRoot);
 					const ciPrior = sharedPinnedCommonInputs.get(ciKey);
@@ -4224,11 +4233,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				}
 				commonInputsBaseline = ciSnap;
 			}
-			if (infoAttrDriverBindingPresent(sourceRoot)) return false;
 			// F-3: later passes must recheck binding presence and
 			// common-inputs equality, not only at entry.
 			const commonInputsIntact = (): boolean =>
-				commonInputsSnapshot(sourceRoot) === commonInputsBaseline && !infoAttrDriverBindingPresent(sourceRoot);
+				commonInputsSnapshot(sourceRoot) === commonInputsBaseline;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
 			// node_modules/bunfig.toml/package.json/tsconfig.json
@@ -4680,6 +4688,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			throw new SandboxError("transport", "runner config cleanup failed: included config is unreadable or oversized; refusing incomplete cleanup");
 		const stripFiles = [...seedFiles, ...included];
 		const unscanned: string[] = [];
+		const symlinkUnscanned: string[] = [];
 		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 			// F-7: scan every enumerated file even after excess is consumed
 			// (or was zero) so oversized/broken-symlink unscanned files brick.
@@ -4694,12 +4703,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// F-6: a file that cannot be stripped (broken symlink,
 			// oversized, non-file) is recorded unscanned and fails the
 			// end check below — never silently skipped/miscounted.
-			if (st.isSymbolicLink()) {
-				try { stripTarget = realpathSync(file); } catch { unscanned.push(file); continue; }
-				try { st = lstatSync(stripTarget); } catch { unscanned.push(file); continue; }
-				if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
-			} else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
-			const text = readFileSync(stripTarget, "utf8");
+			if (st.isSymbolicLink()) { unscanned.push(file); symlinkUnscanned.push(file); continue; }
+			else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
+			let text: string;
+			try { text = readFileSync(stripTarget, "utf8"); } catch (readErr) { if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue; unscanned.push(file); continue; }
 			let section = "";
 			let dropping = false;
 			let changed = false;
@@ -4728,10 +4735,24 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			}
 			if (!changed) continue;
 			const tmp = join(dirname(stripTarget), `.trex-config-${randomUUID()}`);
-			writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
-			try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
-			renameSync(tmp, stripTarget);
+			try {
+				writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
+				try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
+				renameSync(tmp, stripTarget);
+			} catch (writeErr) {
+				try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+				if ((writeErr as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") unscanned.push(file);
+			}
 		}
+		try {
+			const attrPath = join(common, "info", "attributes");
+			const attrBase = record.infoAttrsBaseline ?? null;
+			let attrCur: string | null = null;
+			try { const ast = statSync(attrPath); if (ast.isFile() && ast.size <= 10 * 1024 * 1024) attrCur = readFileSync(attrPath).toString("base64"); } catch { attrCur = null; }
+			if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
+			else if (attrCur !== attrBase) { mkdirSync(dirname(attrPath), { recursive: true }); const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`); writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" }); renameSync(atmp, attrPath); }
+		} catch { unscanned.push(join(common, "info", "attributes")); }
+		if (symlinkUnscanned.length > 0) throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in symlinked included files; refusing incomplete cleanup");
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
 		// instead of persisting to be re-baselined next host.
@@ -4804,7 +4825,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		cleanPlantedAncestors(dirname(resolve(record.workdirParent)), tempRoot, record.plantsAtAcquire);
 		// F-3: strip dangerous config keys planted during this handle
 		// from the shared common config, or they brick every later run.
-		try { cleanPlantedConfig(record); } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); sharedBrickedSources.add(realpathOrResolve(record.source)); }
+		try { cleanPlantedConfig(record); sharedBrickedSources.delete(realpathOrResolve(record.source)); } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); }
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -5125,6 +5146,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					"runner worktree materialisation failed: git configuration is unreadable; refusing acquisition",
 				);
 			}
+			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return null; const p0 = join(c0, "info", "attributes"); const s0 = statSync(p0); if (!s0.isFile() || s0.size > 10 * 1024 * 1024) return null; return readFileSync(p0).toString("base64"); } catch { return null; } })();
 			const handle: LiveHandle = {
 				slot: free,
 				token,
@@ -5136,6 +5158,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				source: sourceRoot,
 				pinnedSha: resolvedSha,
 				configFingerprint,
+				infoAttrsBaseline,
 				workdirParent: parent,
 				plantsAtAcquire: plantsAtAcquireStart,
 				inFlight: new Set(),
@@ -5150,6 +5173,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				source: _source,
 				pinnedSha: _pinnedSha,
 				configFingerprint: _configFingerprint,
+				infoAttrsBaseline: _infoAttrsBaseline,
 				workdirParent: _workdirParent,
 				plantsAtAcquire: _plantsAtAcquire,
 				inFlight: _inFlight,
@@ -5179,6 +5203,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				source: _source,
 				pinnedSha: _pinnedSha,
 				configFingerprint: _configFingerprint,
+				infoAttrsBaseline: _infoAttrsBaseline,
 				workdirParent: _workdirParent,
 				plantsAtAcquire: _plantsAtAcquire,
 				inFlight: _inFlight,
@@ -5315,6 +5340,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// value-only rewrite or a per-worktree config.worktree plant
 			// landing between acquire and run fails here (verifyPristine's
 			// own baseline would otherwise re-baseline it).
+			{ const gateCommon = commonDirFor(record.source); if (gateCommon === null || collectConfigIncludes([join(gateCommon, "config"), join(gateCommon, "config.worktree")], undefined, false) === null) { live.delete(record.slot); releaseRecord(record, true); throw new SandboxError("transport", "runner worktree git configuration is unreadable or oversized; refusing to run in a tampered checkout"); } }
 			if (configSnapshot(record.workdir, record.source) !== record.configFingerprint) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -5832,7 +5858,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						if (!pollTampered && doFullPoll) {
 							const ciSnapPoll = commonInputsSnapshot(record.source);
 							const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
-							pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || ciSnapPoll === null || (ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) || infoAttrDriverBindingPresent(record.source) || (expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+							pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || ciSnapPoll === null || (ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) || (expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
 						}
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
