@@ -158,7 +158,12 @@ import {
 	type TodoSnapshotItem,
 	updateRecall,
 } from "./state.ts";
-import { sealForRecord, stemOfPath, verifyOriginSeal, withOriginSeal } from "./origin-seal.ts";
+import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "./origin-seal.ts";
 
 export interface PromptSubmitInput {
 	session_id?: string;
@@ -676,17 +681,26 @@ export function savePlanRecord(
 			// from a prior record whose seal does not verify - deleting the seal
 			// must not downgrade a tampered prior to trusted legacy. A seal-absent
 			// prior in a key-less dir keeps carry behaviour (nothing is stamped).
+			// F-5: capture the anchor key ONCE; the unverified checks and the
+			// final stamp below all use this single read, so a key created or
+			// rotated by another process between them cannot seal carried
+			// unverified provenance the checks meant to drop.
+			const stem = stemOfPath(statePath);
+			const anchorKey = anchorKeyForStateDir(stateDir);
 			const priorUnverified =
 				prior !== undefined &&
-				!verifyOriginSeal(prior, stemOfPath(statePath), stateDir) &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem) &&
 				(prior.originSeal !== undefined ||
-					sealForRecord(prior, stemOfPath(statePath), stateDir) !== undefined);
+					sealForRecordWithKey(anchorKey, prior, stem) !== undefined);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
-			if (priorUnverified && merged.ship !== undefined) {
-				const { ship: _dropped, ...rest } = merged;
+			if (priorUnverified) {
+				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = merged;
 				merged = rest;
 			}
-			if (late.length > 0) {
+			// F-4: never overlay an unverified prior's late answers onto the
+			// record that is about to be seal-stamped; they drop with the
+			// other carried provenance.
+			if (!priorUnverified && late.length > 0) {
 				const byQuestion = new Map<string, Clarification>(
 					late.map((c) => [normalizeQuestion(c.question), c]),
 				);
@@ -719,8 +733,8 @@ export function savePlanRecord(
 			// mismatch; the fresh record's own plan and late answers stay.
 			const priorUnverifiedAtStamp =
 				prior !== undefined &&
-				sealForRecord(prior, stemOfPath(statePath), stateDir) !== undefined &&
-				!verifyOriginSeal(prior, stemOfPath(statePath), stateDir);
+				sealForRecordWithKey(anchorKey, prior, stem) !== undefined &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem);
 			if (priorUnverifiedAtStamp && !priorUnverified) {
 				const {
 					ship: _ship,
@@ -731,7 +745,14 @@ export function savePlanRecord(
 				} = merged;
 				merged = kept;
 			}
-			merged = withOriginSeal(merged, stemOfPath(statePath), stateDir);
+			const stamp = sealForRecordWithKey(anchorKey, merged, stem);
+			merged =
+				stamp === undefined
+					? (() => {
+							const { originSeal: _seal, ...rest } = merged;
+							return rest;
+						})()
+					: { ...merged, originSeal: stamp };
 			writeFileAtomic(specPath, `${merged.result.xml}\n`);
 			lastNote = writeSession(stateDir, merged);
 			if (lastNote) log(lastNote);

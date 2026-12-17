@@ -491,15 +491,20 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// losing mergeCommit/mergedAt/author (whose loss makes
 					// stepMarkMerged stamp a local-now mergedAt, no merge SHA,
 					// and drops author continuity). Those three drop last.
+					// Fork-proof fields drop LAST: losing headRepository/
+					// isCrossRepository makes forkUnproven fail closed on an
+					// otherwise-supported gh, so an unnamed rejection of e.g.
+					// mergeCommit/author/baseRefName must be reached (and drop
+					// that field) before the fork fields are ever sacrificed.
 					const dropPriority = [
-						"headRepository",
-						"isCrossRepository",
 						"statusCheckRollup",
 						"mergeable",
 						"baseRefName",
 						"author",
 						"mergedAt",
 						"mergeCommit",
+						"isCrossRepository",
+						"headRepository",
 					];
 					const drop = dropPriority.find((f) => fields.includes(f));
 					if (!drop) return undefined;

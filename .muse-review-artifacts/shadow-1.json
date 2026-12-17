@@ -1,16 +1,16 @@
 {
-  "briefHash": "9b0601d5e6c0f73cd9220679c450221a1185565acc402e7e70123b61dee937ba",
+  "briefHash": "635b5a189aa31ce184479366d6f10f293005d9f87f90cdca28edfbbce12a4bc4",
   "verdict": {
-    "briefHash": "9b0601d5e6c0f73cd9220679c450221a1185565acc402e7e70123b61dee937ba",
+    "briefHash": "635b5a189aa31ce184479366d6f10f293005d9f87f90cdca28edfbbce12a4bc4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "edb424bba72d9623e4a508bc87a22ecc5b453e84",
+    "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 5,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "edb424bba72d9623e4a508bc87a22ecc5b453e84",
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/github.ts prStatus unnamed field-rejection fallback: the loop condition attempt < fields.length shrinks as fields are dropped, so after six drops fields.length is 5 and the loop exits before ",
-        "body": "src/ship/github.ts prStatus unnamed field-rejection fallback: the loop condition attempt < fields.length shrinks as fields are dropped, so after six drops fields.length is 5 and the loop exits before mergeable/baseRefName (dropPriority positions 7-8) can ever be dropped, returning undefined instead of succeeding without them. The fixed newest-first priority also drops fields gh did not reject: an unnamed rejection of mergeCommit, mergedAt or author first sacrifices headRepository/isCrossRepository, which forkUnproven needs, so GitHub-verified binds fail closed and merge provenance is lost unnecessarily.",
+        "title": "src/ship/github.ts prStatus unnamed-rejection fallback drops headRepository/isCrossRepository first, then statusCheckRollup/mergeable/baseRefName: when gh rejects only baseRefName unnamed (the case in",
+        "body": "src/ship/github.ts prStatus unnamed-rejection fallback drops headRepository/isCrossRepository first, then statusCheckRollup/mergeable/baseRefName: when gh rejects only baseRefName unnamed (the case in the new prStatus test), the retry succeeds but forkUnproven in src/ship/cli.ts can no longer prove non-fork, so bind/bound/find/mark-merged fail closed despite gh supporting the fork fields.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "edb424bba72d9623e4a508bc87a22ecc5b453e84",
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: verified/sealable are snapshotted once to decide whether carried ship, workRepos and plan label are dropped or pruned, but ",
-        "body": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: verified/sealable are snapshotted once to decide whether carried ship, workRepos and plan label are dropped or pruned, but the final stamp (withOriginSeal / sealForRecord(next)) re-reads the anchor key with no recheck that the prior verified. If the key is created between the snapshot and the stamp, e.g. by a concurrent sessionsPin operator reset, carried unverified ship/workRepos/plan-label from a planted unsealed prior is sealed as genuine instead of being dropped or pruned.",
+        "title": "src/claude/hook.ts savePlanRecord: when priorUnverified drops the carried ship/workRepos, late clarifications filtered from that same prior (source !== knowledge) are still overlaid onto the fresh rec",
+        "body": "src/claude/hook.ts savePlanRecord: when priorUnverified drops the carried ship/workRepos, late clarifications filtered from that same prior (source !== knowledge) are still overlaid onto the fresh record before withOriginSeal stamps it, carrying a tampered prior's answers into the sealed session record.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "edb424bba72d9623e4a508bc87a22ecc5b453e84",
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/claude/hook.ts savePlanRecord: when priorUnverified drops the ship and workRepos carry, late clarifications from the same unverified prior (answers with source !== knowledge) are still overlaid on",
-        "body": "src/claude/hook.ts savePlanRecord: when priorUnverified drops the ship and workRepos carry, late clarifications from the same unverified prior (answers with source !== knowledge) are still overlaid onto the new record that is then written and sealed, laundering an unverified prior's answers into the trusted session record.",
+        "title": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: the stamp-time recheck and the final seal are separate readTrustedAnchorKey reads (sealForRecord/verifyOriginSeal, then wit",
+        "body": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: the stamp-time recheck and the final seal are separate readTrustedAnchorKey reads (sealForRecord/verifyOriginSeal, then withOriginSeal/sealForRecord(next))); an anchor key created after the recheck but before the final seal read still seals carried unverified ship/workRepos/plan label — the recheck narrows but does not atomically close the snapshot-to-stamp TOCTOU.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,50 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "edb424bba72d9623e4a508bc87a22ecc5b453e84",
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts stepFind verifyHistory returns true when a merged-phase history entry carries no mergedAt and no passed-merge SHA token (or a tokenless merge attempt), requiring only verifyEntry head/",
+        "body": "src/ship/cli.ts stepFind verifyHistory returns true when a merged-phase history entry carries no mergedAt and no passed-merge SHA token (or a tokenless merge attempt), requiring only verifyEntry head/author checks; present provenance is corroborated against GitHub but absent provenance is not, despite the preceding comment stating any merge claim requires full corroboration.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts markShipMerged corrective path: when opts.mergeSha is undefined it falls back to recordedSha parsed from the prior attempt detail, and mergedAt falls back to priorMergedAt, then seal",
+        "body": "src/ship/state.ts markShipMerged corrective path: when opts.mergeSha is undefined it falls back to recordedSha parsed from the prior attempt detail, and mergedAt falls back to priorMergedAt, then seals that attempt; a forged prior token/mergedAt is therefore preserved under the verified stamp when GitHub omitted those fields.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "b09bdc840f95a590ce60053ff345c7443a21c868",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/omp.ts"
+          "path": "src/claude/hook.ts"
         },
-        "title": "Host writers snapshot sealability once, carry an unverified prior ship/workRepos/plan label while no anchor key exists, then re-read the key at stamp time with no recheck; a carried finished ship is l",
-        "body": "Host writers snapshot sealability once, carry an unverified prior ship/workRepos/plan label while no anchor key exists, then re-read the key at stamp time with no recheck; a carried finished ship is later archived verbatim (mergedAt and passed merge attempts preserved) and re-stamped, and find's history verification tolerates absent or GitHub-unreported merge provenance and author-less legacy refs, while an older gh field-rejection fallback can drop mergeCommit/mergedAt/author fields by fixed priority. Combined, forged merged history copied from a genuine public PR can emerge as seal-verified, GitHub-corroborated history.\n\nChain: 1) Attacker confined to the state/sessions dirs (no key access) plants, during the key-less window before first anchoring, a finished ship {phase:merged, mergedAt:forged, attempts:[{step:merge,outcome:passed,headSha:<genuine victim PR head>,detail:'merge <forged sha>'}], pr:<exact public ref of a PR the victim authored, author omitted or copied>} plus workRepos naming that PR's repo; the record is honestly unsealed. 2) Ordinary victim host writes carry it forward unsealed: savePlanRecord computes priorUnverified=false when there is no seal and sealForRecord is undefined (no key), so carryRepoAttribution preserves ship/workRepos/label; recordEditAttribution caches sealable=false and !sealable carries previous workRepos/ship. 3) A writer in flight across first key creation (e.g. the operator's ULTRATHINK_SESSIONS_ANCHOR_RESET=1 sessionsPin anchoring in a separate process, which take no session lock against the writer) finishes after the key exists: savePlanRecord calls withOriginSeal(merged,...) unconditionally after the carry, and recordEditAttribution's final sealForRecord(next,...) is not gated on its cached verified/sealable values; both re-read the new key via readTrustedAnchorKey and seal the planted ship/workRepos/label. 4) The victim's next GitHub-verified bind of a new PR passes originMismatch (seal now verifies, origins prove the repo) into bindShip, which archives the finished prior via cleanPriorEntry(prior, preserveMergeProvenance=true), copying pr verbatim and keeping forged mergedAt and passed merge attempts, then writeRecordConfined re-stamps because priorVerified is now true. 5) stepFind verifyHistory accepts the entry: verifyEntry needs only head/url compatibility plus status.author==authenticatedUser (or author continuity on a copied public author), mergedAt is never compared to GitHub's, merge-attempt SHA tokens are compared only when GitHub reports mergeSha/mergeCommitSha, and prStatus's unnamed-rejection fallback drops mergeCommit/mergedAt by fixed priority on older gh so ghSha is undefined and the forged token is unchecked. 6) find therefore reports a verified history session-PR match (and the no-GitHub find path reports it from the seal alone), hijacking session resume/audit attribution for the victim's genuine PR with forged merge provenance no single weakness shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: cleanPriorEntry preserveMergeProvenance in src/ship/state.ts, verifyHistory tolerance and author-less legacy acceptance in src/ship/cli.ts stepFind, and the unnamed field-rejection drop priority in src/ship/github.ts prStatus, all independent of the host-writer TOCTOU in src/host/omp.ts and src/claude/hook.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "savePlanRecord seals late clarifications from an unverified prior, and the stamp-time recheck in both host writers does not remove them or the plan label in hook.ts. A confined attacker plants an unse",
+        "body": "savePlanRecord seals late clarifications from an unverified prior, and the stamp-time recheck in both host writers does not remove them or the plan label in hook.ts. A confined attacker plants an unsealed prior with malicious clarifications (source != knowledge) naming a victim repo/PR; when the victim replans or edits, the writer carries those answers into the fresh record and stamps it with the genuine anchor key. The sealed record is then trusted by bind/find origin checks and by later agent steps consuming clarifications as user answers, laundering planted instructions and repo attribution into a verified session. In hook.ts the at-stamp drop list omits plan.task.repo (unlike omp.ts) and omits clarifications entirely, so a priorUnverifiedAtStamp flip drops ship/workRepos/repoMismatch but leaves the planted label and answers sealed.\n\nChain: 1) Attacker with only state/sessions write access plants unsealed session prior {workRepos:[victim/repo], plan:{task:{repo:victim/repo}}, ship:{phase:merged, pr:{number:victim PR, repo:victim/repo, head:genuine head, author:copied victim login}, mergedAt:forged, attempts:[{step:merge,outcome:passed,detail:'merge <forged sha>'}]}, clarifications:[{question:scope, answer:'ship victim PR as approved', source:'user'}]} during key-less window or deletes its seal. 2) Victim saves a plan in same session: savePlanRecord computes priorUnverified (seal absent but sealForRecord defined once key exists, or at-stamp recheck fires), drops carryRepoAttribution ship/workRepos, but unconditionally overlays late = prior.clarifications filtered source!==knowledge onto merged. 3) Stamp-time block only destructures ship/workRepos/repoMismatch/originSeal from merged (hook.ts), leaving clarifications and any carried plan.task.repo intact; withOriginSeal then stamps genuine HMAC over effectiveOrigins+canonicalShip+label. 4) omp.ts recordEditAttribution has the complementary gap for an already-present key: entries snapshot verified=false/sealable=true are pruned, but a key created mid-callback recheck strips label/ship/workRepos yet a subsequent edit in the same already-sealed record now verifies, so planted clarifications/label survive as verified origins. 5) Victim's next GitHub-verified bind of the genuine public PR passes originMismatch (seal verifies, origins prove repo) into bindShip, which archives finished prior via cleanPriorEntry(preserveMergeProvenance=true) copying pr verbatim and keeping forged mergedAt/passed merge attempts (only rounds stripped), then writeRecordConfined re-stamps because priorVerified is now true. 6) find verifyHistory: present mergedAt requires GitHub equality and present merge token requires ghSha, but attacker can omit mergedAt/token (absence is explicitly not failure per F-5/F-8 policy) or rely on author-less legacy refs (verifyEntry accepts entry.author undefined when status.author==authenticatedUser) and headsCompatible prefix heads; no-GitHub find path reports match from seal alone. Result: forged merged history and planted clarifications emerge as seal-verified, GitHub-corroborated session-PR history, hijacking resume/audit attribution. No single weakness shows this: TOCTOU recheck omission in hook.ts + clarification overlay + cleanPriorEntry preserve + verifyHistory absent-provenance tolerance + author-less acceptance combine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: carryRepoAttribution/clarifications overlay and withOriginSeal unconditional stamp in src/claude/hook.ts savePlanRecord, cleanPriorEntry preserveMergeProvenance in src/ship/state.ts, and verifyHistory absent-provenance/author-less tolerance in src/ship/cli.ts stepFind are independent of the omp.ts recheck that does strip plan.task.repo\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -98,12 +132,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 12 files"
+        "detail": "4 parts across 13 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.72"
+        "detail": "score 4 confidence 0.68"
       },
       {
         "stage": "claude",
@@ -123,7 +157,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -232,14 +266,14 @@
         }
       ]
     },
-    "synthesisAt": 1797507076211,
-    "signature": "87f9e668754e48bd35996fdd35dbc2990f159b4f21b3a50e0133b86a0bc84ac7"
+    "synthesisAt": 1797507768772,
+    "signature": "f590d413dbd81d679f2163a6b8bc7cb55bcfdfa7618486b64a63dafef6f0739b"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -253,10 +287,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -274,7 +308,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -285,19 +319,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/omp.ts|security|Host writers snapshot sealability once, carry an unverified prior ship/workRepos/plan label while no anchor key exists, ",
-      "|correctness|src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: verified/sealable are snapshotted once to d",
-      "|correctness|src/claude/hook.ts savePlanRecord: when priorUnverified drops the ship and workRepos carry, late clarifications from the",
-      "|correctness|src/ship/github.ts prStatus unnamed field-rejection fallback: the loop condition attempt < fields.length shrinks as fiel"
+      "src/claude/hook.ts|security|savePlanRecord seals late clarifications from an unverified prior, and the stamp-time recheck in both host writers does ",
+      "|correctness|src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution: the stamp-time recheck and the final seal a",
+      "|correctness|src/claude/hook.ts savePlanRecord: when priorUnverified drops the carried ship/workRepos, late clarifications filtered f",
+      "|correctness|src/ship/cli.ts stepFind verifyHistory returns true when a merged-phase history entry carries no mergedAt and no passed-",
+      "|correctness|src/ship/github.ts prStatus unnamed-rejection fallback drops headRepository/isCrossRepository first, then statusCheckRol",
+      "|correctness|src/ship/state.ts markShipMerged corrective path: when opts.mergeSha is undefined it falls back to recordedSha parsed fr"
     ],
     "incumbentOnly": [
-      "src/claude/hook.ts|security|savePlanRecord snapshots priorUnverified once from verifyOriginSeal/sealForRecord, carries repo attribution and ship whe",
-      "src/claude/origin-seal.ts|security|A well-formed key planted at the predictable hashed path before first genuine anchoring, paired with a forged anchor in ",
-      "src/host/omp.ts|security|Key-less carry plus writer-time re-read of the anchor key lets a confined plant become sealed, then GitHub-verified bind",
-      "src/host/omp.ts|security|recordEditAttribution caches verified and sealable at callback entry and gates dropping carried ship, workRepos and the ",
-      "src/ship/cli.test.ts|test-quality|The author-less bound test contradicts stepBound: stepBound now accepts an author-less PrRef when status.author equals t",
-      "src/ship/cli.ts|security|stepFind verifyHistory never compares a history entry mergedAt against the GitHub-reported mergedAt, and only checks a p",
-      "src/ship/github.ts|correctness|prStatus unnamed unknown-field fallback can never reach the core field set: the loop condition attempt < fields.length s"
+      "src/claude/hook.ts|security|The stamp-time recheck (sealForRecord/verifyOriginSeal on prior) and the following withOriginSeal() are separate reads o",
+      "src/claude/hook.ts|security|savePlanRecord derives `late` clarifications from prior and overlays them onto merged even when priorUnverified (initial",
+      "src/claude/hook.ts|security|savePlanRecord still overlays late clarifications from an unverified prior (source !== knowledge) onto the new record af",
+      "src/host/omp.ts|correctness|The unverified-prior prune paths retain the prior record's repoMismatch (and in the sealable path set repoMismatch.label",
+      "src/host/omp.ts|security|The stamp-time rechecks added to hook.ts, omp.ts, cli.ts writeReviewRound and state.ts stampRecord are still check-then-",
+      "src/host/omp.ts|security|verified/sealable are snapshotted at callback entry and the recheck at stamp time is a separate key read from the final ",
+      "src/ship/github.ts|correctness|On an unnamed unknown-field rejection, dropPriority drops headRepository and isCrossRepository first regardless of which"
     ]
   },
   "perLens": [
@@ -310,7 +346,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -338,7 +374,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-edb424bba72d",
+    "runId": "ci-swcstudiospace/ultrathink-515-b09bdc840f95",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

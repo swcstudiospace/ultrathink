@@ -325,14 +325,20 @@ describe("createGithub", () => {
 					author: { login: "dev" },
 					mergedAt: "2026-01-01T00:00:00Z",
 					mergeCommit: { oid: "d".repeat(40) },
+					headRepository: { nameWithOwner: "o/r" },
+					isCrossRepository: false,
 				}),
 			};
 		});
+		// F-7: the unnamed rejection of baseRefName must not sacrifice the
+		// fork-proof fields - losing them fails forkUnproven closed.
 		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
 			state: "MERGED",
 			author: "dev",
 			mergedAt: "2026-01-01T00:00:00Z",
 			mergeSha: "d".repeat(40),
+			headRepo: "o/r",
+			isCrossRepository: false,
 		});
 	});
 

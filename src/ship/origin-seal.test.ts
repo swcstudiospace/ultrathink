@@ -139,7 +139,7 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 
 	test("savePlanRecord stamps the final object; recordEditAttribution stamps and self-heals", () => {
 		expect(body(read("claude/hook.ts"), "export function savePlanRecord")).toContain(
-			"withOriginSeal(merged, stemOfPath(statePath), stateDir)",
+			"sealForRecordWithKey(anchorKey, merged, stem)",
 		);
 		const omp = body(read("host/omp.ts"), "export function recordEditAttribution");
 		expect(omp).toContain("sealForRecord");

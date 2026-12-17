@@ -236,6 +236,31 @@ export function sealForRecord(
  * seal can be stamped (key absent/corrupt: writers never create or rotate it,
  * V2-2), with any stale seal removed so the record is honestly unsealed.
  */
+/** The anchor key for a state dir, read once. Callers doing a check-then-stamp sequence capture this single read and pass it to the `*WithKey` helpers below, so a key created/rotated by another process between the recheck and the stamp cannot change which key seals (or whether a seal lands): the sequence is bound to one key read, atomically in effect. */
+export function anchorKeyForStateDir(stateDir: string): Buffer | null | undefined {
+	return readTrustedAnchorKey(sessionsLexical(stateDir));
+}
+
+/** `sealForRecord` under an explicitly captured key (see {@link anchorKeyForStateDir}). */
+export function sealForRecordWithKey(
+	key: Buffer | null | undefined,
+	record: OriginFields,
+	stem: string,
+): string | undefined {
+	if (key === null || key === undefined) return undefined;
+	return computeOriginSeal(key, stem, record);
+}
+
+/** `verifyOriginSeal` under an explicitly captured key (see {@link anchorKeyForStateDir}). */
+export function verifyOriginSealWithKey(
+	key: Buffer | null | undefined,
+	record: (OriginFields & { originSeal?: unknown }) | undefined,
+	stem: string,
+): boolean {
+	if (!record || key === null || key === undefined) return false;
+	return macEqual(record.originSeal, computeOriginSeal(key, stem, record));
+}
+
 export function withOriginSeal<T extends OriginFields & { originSeal?: string }>(
 	record: T,
 	stem: string,

@@ -43,7 +43,12 @@ import {
 	OMP_LOCK,
 	updateSession,
 } from "../claude/state.ts";
-import { sealForRecord, stemOfPath, verifyOriginSeal } from "../claude/origin-seal.ts";
+import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "../claude/origin-seal.ts";
 import { writeFileAtomic, type LockOptions } from "../claude/atomic.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import type { LegacyModelProvenance, UltrathinkConfig } from "../config.ts";
@@ -1431,25 +1436,31 @@ export function recordEditAttribution(
 		sessionId,
 		(record, recordPath) => {
 			const previous = record.workRepos ?? [];
-			const verified = verifyOriginSeal(record, stemOfPath(recordPath), dir);
-			const sealable = sealForRecord(record, stemOfPath(recordPath), dir) !== undefined;
+			// F-6: capture the anchor key ONCE; snapshot, recheck and final
+			// stamp all use this single read, so a key created/rotated by
+			// another process mid-callback cannot seal carried unverified
+			// ship/workRepos/plan label the checks meant to prune.
+			const stem = stemOfPath(recordPath);
+			const anchorKey = anchorKeyForStateDir(dir);
+			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
+			const sealable = sealForRecordWithKey(anchorKey, record, stem) !== undefined;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
 				// planted. Prune to only the repo this edit observed (dropping
 				// ship and the unverified plan label) before stamping.
 				if (!verified && sealable) {
-					const { ship: _ship, ...kept } = record;
+					const { ship: _ship, repoMismatch: _mismatch, ...kept } = record;
 					let pruned = { ...kept, workRepos: [edited] };
 					if (pruned.plan?.task?.repo !== undefined) {
 						const { repo: _repo, ...task } = pruned.plan.task;
 						pruned = { ...pruned, plan: { ...pruned.plan, task } };
 					}
-					const seal = sealForRecord(pruned, stemOfPath(recordPath), dir);
+					const seal = sealForRecordWithKey(anchorKey, pruned, stem);
 					return seal !== undefined ? { ...pruned, originSeal: seal } : pruned;
 				}
 				if (!verified) return undefined;
-				const seal = sealForRecord(record, stemOfPath(recordPath), dir);
+				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal
 					? { ...record, originSeal: seal }
 					: undefined;
@@ -1476,8 +1487,12 @@ export function recordEditAttribution(
 			// prior seal does not verify, drop ship so the new seal covers
 			// only origins this writer observed (the edited repo); the ship
 			// flow re-establishes ship under GitHub verification.
-			if (next.ship !== undefined && !verified && sealable) {
-				const { ship: _dropped, ...rest } = next;
+			// F-8: also drop repoMismatch here - it may carry the prior's
+			// stale edited set, or a `labelled` naming the unverified plan
+			// label stripped below; unauthenticated prior content must not
+			// drive mismatch warnings in the newly sealed record.
+			if (!verified && sealable) {
+				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = next;
 				next = rest;
 			}
 			// F-7: an unverified prior's plan label is likewise not observed
@@ -1494,8 +1509,8 @@ export function recordEditAttribution(
 			if (
 				!verified &&
 				!sealable &&
-				sealForRecord(record, stemOfPath(recordPath), dir) !== undefined &&
-				!verifyOriginSeal(record, stemOfPath(recordPath), dir)
+				sealForRecordWithKey(anchorKey, record, stem) !== undefined &&
+				!verifyOriginSealWithKey(anchorKey, record, stem)
 			) {
 				const { ship: _ship, repoMismatch: _repoMismatch, ...kept } = next;
 				next = { ...kept, workRepos: [edited] };
@@ -1506,7 +1521,7 @@ export function recordEditAttribution(
 			}
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).
-			const seal = sealForRecord(next, stemOfPath(recordPath), dir);
+			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {
 				if (next.originSeal === undefined) return next;
 				const { originSeal: _dropped, ...rest } = next;
