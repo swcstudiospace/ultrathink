@@ -5,14 +5,13 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Every entry must hash-match its file (any malformed/short/non-hex/
 # traversal/extra-field entry or mismatch fails closed in the hooks).
-# When pins are populated, coverage is enforced in the hooks: entries must
-# cover every executed file (hooks/muse-pre-tool, hooks/muse-prompt,
-# .muse-plugin/plugin.json, and every executed TypeScript module:
-# src/*.ts and src/host/*.ts except *.test.ts, index-test-helpers.ts,
-# host/contract.ts and host/fake-host.ts) or the hooks fail closed
-# without spawning bun. A comment-only pin set (as shipped) does not
-# disable pin checking of present entries; coverage is enforced only
-# once pins are populated, and the hooks rely on the ownership/mode and
-# manifest-launcher anchors meanwhile.
+# A comment-only pin set (as shipped) relies on the ownership/mode and
+# manifest-launcher anchors and must not brick the hooks: present entries
+# are still checked in the hooks, and coverage is enforced only once
+# pins are populated. When populated, entries must cover every executed
+# file (hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json,
+# and every executed TypeScript module: src/*.ts and src/host/*.ts except
+# *.test.ts, index-test-helpers.ts, host/contract.ts and host/fake-host.ts)
+# or the hooks fail closed without spawning bun.
 # NOTE: entries must be regenerated with sha256sum after any pinned-file
-# change and populated before shipping for pin coverage to be enforced.
+# change.

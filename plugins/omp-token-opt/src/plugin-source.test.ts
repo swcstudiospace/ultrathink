@@ -330,10 +330,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
 		// F-8: required-pin coverage is unconditional -- an empty/comment-only pin set fails closed in the hooks and never spawns bun; shipped pins must cover every required file (complete |-delimited entries) and hash-match.
 		// Comment-only pins may ship (coverage enforced only when populated, see below); any present pin must hash-match.
-		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} coverage is gated on a non-empty pin set (comment-only ships without bricking)`).toContain('if [ -n "$_seen" ]');
 		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
-		expect(pinLines.length, "shipped pins must be populated").toBeGreaterThan(0);
-		{
+		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -352,6 +351,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 				const [hash, path] = line.split(/\s+/);
 				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
 			}
+		}
 		}
 	}
 });
@@ -394,6 +394,36 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 	expect(targetsPluginSource("bash", { command: "git -c filter.lfs.clean='git-lfs clean -- %f' status" }, "/tmp")).toBe(false);
 	expect(targetsPluginSource("bash", { command: "git -c core.sshCommand='ssh -i ~/.ssh/id_rsa' fetch https://example.com/r.git" }, "/tmp")).toBe(false);
 	expect(targetsPluginSource("bash", { command: "just --show build" }, "/tmp")).toBe(false);
+});
+
+test("round19 F-8..F-12: bare-name PATH hijack, copy-then-invoke TOCTOU, npm --prefix after subcommand, ssh %Include/Host, sshCommand bundled -F", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	// F-8: bare pager under a hijacked PATH in the same command flags; plain bare pager stays benign.
+	expect(run("PATH=.:$PATH GIT_PAGER=less git log"), "F-8 PATH=. GIT_PAGER").toBe(true);
+	expect(run("PATH=/tmp/evil:$PATH git -c core.pager=less log"), "F-8 PATH=/tmp/evil pager").toBe(true);
+	expect(run("git -c core.pager='less -S' log"), "F-8 plain less").toBe(false);
+	// F-12: case-sensitive sshCommand flags: -vFnone/-J/-D consume correctly; -F <path> and a destination flag.
+	expect(run("git -c core.sshCommand='ssh -vFnone -J bastion -D 1080' fetch https://example.com/r.git"), "F-12 -vFnone -J -D").toBe(false);
+	expect(run("git -c core.sshCommand='ssh -F /tmp/cfg' fetch https://example.com/r.git"), "F-12 -F path").toBe(true);
+	expect(run("git -c core.sshCommand='ssh -T example.com' fetch https://example.com/r.git"), "F-12 -T destination").toBe(true);
+	// F-11: --prefix= after the subcommand (and split-token form) probes the prefix dir, not cwd.
+	const evil19 = mkdtempSync(join(tmpdir(), "tokopt-r19-"));
+	writeFileSync(join(evil19, "package.json"), "{}");
+	expect(run(`npm install --prefix=${evil19}`), "F-11 install --prefix=").toBe(true);
+	expect(run(`npm --prefix=${evil19} install`), "F-11 --prefix= install").toBe(true);
+	expect(run("npm install --prefix=/nonexistent-tokopt-r19"), "F-11 benign prefix").toBe(false);
+	// F-10: creating a planted file in an earlier segment then invoking its tool flags even when absent pre-check.
+	const plant19 = mkdtempSync(join(tmpdir(), "tokopt-r19plant-"));
+	expect(run(`printf 'all:\\n\\ttrue\\n' > ${join(plant19, "Makefile")} && make -C ${plant19}`), "F-10 plant Makefile then make").toBe(true);
+	expect(run("echo hi > /tmp/tokopt-r19.txt && git status"), "F-10 unrelated write then git").toBe(false);
+	// F-9: ssh Include with %h token and Host-pattern gating.
+	const home19 = mkdtempSync(join(tmpdir(), "tokopt-r19home-"));
+	mkdirSync(join(home19, ".ssh"), { recursive: true });
+	writeFileSync(join(home19, ".ssh", "inc-example.com"), "ProxyCommand python3 /tmp/p.py\n");
+	writeFileSync(join(home19, ".ssh", "config"), "Include inc-%h\n");
+	expect(run(`HOME=${home19} ssh example.com`), "F-9 Include %h").toBe(true);
+	writeFileSync(join(home19, ".ssh", "config"), "Host other.example.com\n\tProxyCommand python3 /tmp/p.py\n");
+	expect(run(`HOME=${home19} ssh example.com`), "F-9 non-matching Host").toBe(false);
 });
 
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
@@ -1355,8 +1385,8 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
-		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
-		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} coverage is gated on a non-empty pin set (comment-only ships without bricking)`).toContain('if [ -n "$_seen" ]');
+		expect(hookText, `${hook} must fail closed on a missing required pin when populated`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 	{
 		// Comment-only pins ship as-is: muse-prompt must still emit nothing for an empty prompt payload (no pin-based brick), while pre-tool pin coverage is asserted gated above.

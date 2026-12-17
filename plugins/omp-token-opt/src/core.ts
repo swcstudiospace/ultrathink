@@ -1508,8 +1508,12 @@ export function targetsPluginSource(
 			// Recurse per segment with the cwd narrowed by any preceding `cd`/`pushd` in this command (`cd /tmp/evil && make` probes /tmp/evil, not the event cwd), restoring the entry cwd afterwards so sibling branches never inherit a leaked target.
 			{
 				let segCwd = effCwd;
+				const PLANT_RE = /makefile|gmakefile|cmakelists\.txt|build\.gradle|settings\.gradle|pom\.xml|package\.json|\.git[\/\\]config|\.ssh[\/\\]config|ssh_config|\.hgrc|gitconfig|sconstruct|build\.xml/i;
+				const RISKY_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "git", "ssh", "scp", "sftp", "hg"]);
+				let plantedEarlier = false;
 				for (const seg of segments) {
 					budget.cwd = segCwd;
+					if (plantedEarlier) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { budget.cwd = effCwd; return true; } }
 					for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd); (budget.homes ??= []).push(ex); }
 					if (isScriptExecution(seg, depth + 1, budget)) {
 						budget.cwd = effCwd;
@@ -1525,6 +1529,7 @@ export function targetsPluginSource(
 						const tgt = segToks[tj] ?? "";
 						if (tgt.length > 0 && tgt !== "-") segCwd = resolve(segCwd.length > 0 ? segCwd : process.cwd(), tgt);
 					}
+					if (PLANT_RE.test(seg) && /(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|open\s*\()/i.test(seg)) plantedEarlier = true;
 				}
 				budget.cwd = effCwd;
 				return false;
@@ -1682,7 +1687,7 @@ export function targetsPluginSource(
 				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
 				const cfgTok = attached ? rawTok.slice(2).replace(/^=/, "") : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				const cfgEq = cfgTok.indexOf("=");
-				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); const pIdx = attached ? j : j + 1; const valToks = [cfgVal]; let vi = pIdx + 1; if ((toks[vi] ?? "") === cfgVal) vi++; const GIT_SUBS = new Set(["status", "log", "diff", "fetch", "push", "pull", "commit", "checkout", "switch", "restore", "merge", "rebase", "cherry-pick", "revert", "am", "add", "rm", "mv", "grep", "blame", "show", "branch", "tag", "stash", "clean", "clone", "ls-remote", "submodule", "config", "help", "version", "rev-parse", "difftool", "mergetool", "apply", "archive", "bisect", "shortlog", "whatchanged", "range-diff", "diff-tree", "for-each-ref", "ls-files", "ls-tree", "cat-file", "init", "gc", "fsck", "describe", "format-patch", "notes", "remote", "worktree"]); for (; vi < toks.length; vi++) { const lt = (toks[vi] ?? "").toLowerCase(); if (GIT_SUBS.has(lt)) break; valToks.push(toks[vi] ?? ""); } const cfgValFull = valToks.join(" ").trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgValFull) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey) || /^pager\./i.test(cfgKey) || (/^filter\./i.test(cfgKey) && /\.(?:clean|smudge|process)$/.test(cfgKey)) || /^gpg\..+\.program$/.test(cfgKey))) return true; }
+				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); const pIdx = attached ? j : j + 1; const valToks = [cfgVal]; let vi = pIdx + 1; if ((toks[vi] ?? "") === cfgVal) vi++; const GIT_SUBS = new Set(["status", "log", "diff", "fetch", "push", "pull", "commit", "checkout", "switch", "restore", "merge", "rebase", "cherry-pick", "revert", "am", "add", "rm", "mv", "grep", "blame", "show", "branch", "tag", "stash", "clean", "clone", "ls-remote", "submodule", "config", "help", "version", "rev-parse", "difftool", "mergetool", "apply", "archive", "bisect", "shortlog", "whatchanged", "range-diff", "diff-tree", "for-each-ref", "ls-files", "ls-tree", "cat-file", "init", "gc", "fsck", "describe", "format-patch", "notes", "remote", "worktree"]); for (; vi < toks.length; vi++) { const lt = (toks[vi] ?? "").toLowerCase(); if (GIT_SUBS.has(lt)) break; valToks.push(toks[vi] ?? ""); } const cfgValFull = valToks.join(" ").trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgValFull, text) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey) || /^pager\./i.test(cfgKey) || (/^filter\./i.test(cfgKey) && /\.(?:clean|smudge|process)$/.test(cfgKey)) || /^gpg\..+\.program$/.test(cfgKey))) return true; }
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -2115,6 +2120,8 @@ export function targetsPluginSource(
 					try {
 						const rawHomes = [...(budget.homes ?? []), ...capturedEnvValues(text, "HOME").map((hv) => expandShellValue(hv, effCwd.length > 0 ? effCwd : process.cwd()))];
 						const homes = rawHomes.length > 0 ? resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()]) : [homedir()];
+						let destHost = "";
+						{ const aFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]); for (let k = dispIdx + 1; k < toks.length; k++) { const t = toks[k] ?? ""; if (t === "--") { destHost = toks[k + 1] ?? ""; break; } if (t.length > 1 && t.startsWith("-")) { const eq = t.indexOf("="); if (eq < 0 && aFlags.has(t)) k++; else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++; continue; } destHost = t; break; } destHost = (destHost.split("@").pop() ?? "").replace(/^\[([^\]]+)\].*$/, "$1").split(":")[0]?.toLowerCase() ?? ""; }
 						const queue: string[] = [...homes.map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"];
 						const seen = new Set<string>();
 						while (queue.length > 0 && seen.size <= 64) {
@@ -2123,10 +2130,10 @@ export function targetsPluginSource(
 							seen.add(f);
 							let content = "";
 							try { content = readFileSync(f, "utf8"); } catch { continue; }
-							for (const m of content.matchAll(/^\s*(?:ProxyCommand|LocalCommand)\s*(?:=\s*|\s+)(.+)$/gim)) { const v = (m[1] ?? "").trim().replace(/^['"]+|['"]+$/g, ""); if (v.length > 0 && v.toLowerCase() !== "none") return true; }
+							{ let hostPatterns: string[] | null = null; const hostApplies = (): boolean => { if (hostPatterns === null || destHost.length === 0) return true; let pos = false; for (const p0 of hostPatterns) { const neg = p0.startsWith("!"); const p = neg ? p0.slice(1) : p0; const re = new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i"); if (re.test(destHost)) { if (neg) return false; pos = true; } } return pos; }; for (const line of content.split("\n")) { const hm = /^\s*Host\s+(?:=\s*)?(.+)$/i.exec(line); if (hm) { hostPatterns = (hm[1] ?? "").trim().split(/\s+/).filter(Boolean); continue; } const m = /^\s*(?:ProxyCommand|LocalCommand)\s*(?:=\s*|\s+)(.+)$/i.exec(line); if (m && hostApplies()) { const v = (m[1] ?? "").trim().replace(/^['"]+|['"]+$/g, ""); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } }
 							for (const m of content.matchAll(/^\s*Include\s*(?:=\s*|\s+)(.+)$/gim)) {
 								for (const patRaw of (m[1] ?? "").trim().split(/\s+/).filter((t) => t.length > 0 && !t.startsWith("#"))) {
-									const pat = patRaw.replace(/^['"]+|['"]+$/g, "");
+									const pat = patRaw.replace(/^['"]+|['"]+$/g, "").replace(/%[A-Za-z%]/g, "*");
 									const bases: string[] = [];
 									if (pat.startsWith("~/") || pat === "~") for (const h of homes) bases.push(pat === "~" ? h : join(h, pat.slice(2)).replace(/\/\.\.\//g, "/../"));
 									else if (isAbsolute(pat)) bases.push(pat);
@@ -2215,20 +2222,22 @@ export function targetsPluginSource(
 					return true;
 				// Implicit script shortcuts (`npm test/start`, `pnpm test`, `yarn test`) and bare pnpm/yarn script names (`pnpm build`, `yarn build`) execute package scripts exactly like `run <name>`; unknown positionals are scripts for pnpm/yarn but not npm (npm requires `run`). Known PM builtins and `--version` probes stay benign.
 				{
-					const PM_ARG_FLAGS = new Set(["--prefix", "--registry", "--workspace", "--dir", "-C", "--chdir", "--use-config-dir", "--global-dir", "--store-dir", "--modules-dir"]);
+					const PM_ARG_FLAGS = new Set(["--prefix", "--registry", "--workspace", "--dir", "-C", "-c", "--chdir", "--use-config-dir", "--global-dir", "--store-dir", "--modules-dir"]);
 					let pmSub = ""; let pmDir = "";
 					for (let j = 0; j < rest.length; j++) {
 						const t = rest[j] ?? "";
 						if (t === "--") break;
+						if (t === "=") continue;
 						if (t.length > 1 && t.startsWith("-")) {
 							const eq = t.indexOf("=");
 							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
 							const isDirFlag = fl === "--prefix" || fl === "--dir" || fl === "-c" || fl === "--chdir";
-							if (eq >= 0) { if (isDirFlag) pmDir = t.slice(eq + 1); continue; }
-							if (PM_ARG_FLAGS.has(fl)) { if (isDirFlag) pmDir = rest[j + 1] ?? pmDir; j++; continue; }
+							if (eq >= 0) { if (isDirFlag) pmDir = t.slice(eq + 1); if ((rest[j + 1] ?? "") === t.slice(eq + 1)) j++; continue; }
+							if (PM_ARG_FLAGS.has(fl)) { let v = rest[j + 1] ?? ""; j++; if (v === "=") { v = rest[j + 1] ?? ""; j++; } if (isDirFlag && v.length > 0) pmDir = v; continue; }
 							if (/^-c.+/i.test(t) && !t.startsWith("--") && fl !== "-c") { pmDir = t.slice(2).replace(/^=/, ""); continue; }
 							continue;
 						}
+						if (t.startsWith("=")) continue;
 						if (t.length > 0 && pmSub.length === 0) pmSub = t.toLowerCase();
 					}
 					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); if (existsSync(join(resolve(pmBase, pmDir.length > 0 ? pmDir : "."), "package.json"))) return true; }
@@ -3647,7 +3656,7 @@ export function targetsPluginSource(
 
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
 /** True for routine benign values of git config execution keys (F-12), so planted-config and inline `-c` detection is value-aware like the alias `!` check: `core.pager=less`, `credential.helper=osxkeychain`, `filter.lfs.*=git-lfs ...`, `core.fsmonitor=true` (the builtin daemon), `core.sshCommand=ssh ...`, and common editors/browsers do not flag; any other value (a planted path/interpreter) does. */
-function isBenignConfigValue(fullKey: string, value: string): boolean {
+function isBenignConfigValue(fullKey: string, value: string, context?: string): boolean {
 	const v = value.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
 	if (v.length === 0) return true;
 	// Any shell separator/expansion/substitution anywhere in the value is a trailing payload (`git-lfs clean -- %f; python3 p`, `ssh ... && python3 p`), never a routine config value.
@@ -3659,6 +3668,11 @@ function isBenignConfigValue(fullKey: string, value: string): boolean {
 	const has = (set: string[]): boolean => set.includes(base1);
 	// A path-like first token is trusted only under a trusted bin dir: /tmp/evil/less (any basename) must not classify benign for pager/editor/helper/diff/gpg/ssh values.
 	if ((first.includes("/") || first.includes("\\")) && !TRUSTED_BIN_DIRS.includes(dirname(resolve(first)).toLowerCase() as typeof TRUSTED_BIN_DIRS[number])) return false;
+	// F-8: a bare basename is resolved by the shell/git via PATH at exec time, so it is benign only when neither the command text nor the inherited PATH can divert it to a planted binary: a PATH assignment in the command with any non-trusted/relative/empty entry, or a non-trusted PATH dir ahead of the trusted hit holding this basename, makes it dangerous.
+	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
+		if (context) for (const pm of context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const pv = pm[1] ?? pm[2] ?? pm[3] ?? ""; for (const ent of pv.split(":")) { const e = ent.trim(); if (e === "$PATH" || e === "${PATH}") continue; if (e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""))) return false; } }
+		for (const dir of (process.env.PATH ?? "").split(":")) { const d = dir.trim(); if (d.length === 0 || d === ".") return false; if ((TRUSTED_BIN_DIRS as readonly string[]).includes(d.replace(/\/+$/, ""))) { if (existsSync(join(d, base1))) break; continue; } try { if (existsSync(join(d, base1))) return false; } catch { /* keep scanning */ } }
+	}
 	if (key === "protocol.ext.allow") return ["never", "user"].includes(v.toLowerCase());
 	if (key === "core.askpass") return toks.length === 1 && has(["ssh-askpass", "ksshaskpass", "pinentry", "pinentry-qt", "lxqt-pinentry", "gpg-agent", "false", "true"]);
 	if (key === "core.gitproxy") return has(["ssh", "socat", "connect", "nc", "ncat", "connect-proxy"]) && !/(?:proxycommand|localcommand)/i.test(v);
@@ -3669,22 +3683,29 @@ function isBenignConfigValue(fullKey: string, value: string): boolean {
 	if (key === "core.sshcommand") {
 		if (!has(["ssh", "plink", "tortoiseplink"])) return false;
 		if (/(?:proxycommand|localcommand|permitlocalcommand)/i.test(v)) return false;
-		const argFlags = new Set(["-i", "-l", "-p", "-j", "-w", "-b", "-c", "-e", "-m", "-o", "-r", "-s", "-d", "-f", "--config"]);
+		// F-12: ssh short flags are case-sensitive. Arg-taking (case-sensitive): b B c D E e F I i J l L m o p Q R S w W. No-arg: 4 6 a A f g K k N n q T t V v x y Y. -F (uppercase) takes the config; lowercase -f is background (no arg). Walk bundled letters so -vFnone / -J bastion / -D 1080 consume correctly and -T consumes nothing.
+		const sshArgChars = new Set("bBcDeEFijLlmopQRSsWw".split(""));
 		for (let i = 1; i < toks.length; i++) {
 			const t = toks[i] ?? "";
-			const tl = t.toLowerCase();
 			if (t === "--") return false;
-			if (tl === "-f" && t.length > 2) return false;
-			if (/^-f.+/.test(tl) && !tl.startsWith("--")) return t.slice(2).replace(/^=/, "").toLowerCase() === "none";
-			if (tl.startsWith("--config=")) return tl.slice("--config=".length) === "none";
-			if (t.length > 1 && t.startsWith("-")) {
-				if (t.includes("=") && argFlags.has(tl.slice(0, tl.indexOf("=")))) continue;
-				if (argFlags.has(tl)) {
-					if (tl === "-f" || tl === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; }
-					i++;
+			if (t === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; i++; continue; }
+			if (t.startsWith("--config=")) { if (t.slice("--config=".length).toLowerCase() !== "none") return false; continue; }
+			if (t.length > 1 && t.startsWith("-") && !t.startsWith("--")) {
+				const eqAt = t.indexOf("=");
+				const bundle = eqAt >= 0 ? t.slice(1, eqAt) : t.slice(1);
+				let consumedNext = false;
+				for (let ci = 0; ci < bundle.length; ci++) {
+					const ch = bundle[ci] ?? "";
+					if (!sshArgChars.has(ch)) continue;
+					const rest = eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
+					if (rest.length > 0) { if (ch === "F" && rest.toLowerCase() !== "none") return false; }
+					else { if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false; consumedNext = true; }
+					break;
 				}
+				if (consumedNext) i++;
 				continue;
 			}
+			if (t.length > 1 && t.startsWith("-")) continue;
 			return false;
 		}
 		return true;
@@ -3824,7 +3845,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			for (const v of envVal("GIT_WORK_TREE")) extraRoots.push(resolve(cwd, v));
 			for (const v of [...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")]) envFiles.push(resolve(cwd, v));
 			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
-			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v)) return true; } }
+			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v, text)) return true; } }
 			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
 			// Each quoted pair is a whole 'key=value' (value may contain spaces/semicolons), so split on the first '=' of the pair instead of truncating the value at its first space.
 			for (const pairM of gcpText.matchAll(/'([^']*)'|"([^"]*)"|([^\s]+)/g)) {
@@ -3833,7 +3854,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				if (eq < 0) continue;
 				const gkey = pair.slice(0, eq).trim();
 				if (!/^(?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)$/i.test(gkey)) continue;
-				if (!isBenignConfigValue(gkey, pair.slice(eq + 1))) return true;
+				if (!isBenignConfigValue(gkey, pair.slice(eq + 1), text)) return true;
 			}
 			for (const countVal of envVal("GIT_CONFIG_COUNT")) {
 			const countM = [null, countVal];
@@ -3849,7 +3870,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const vm = new RegExp(`\\bGIT_CONFIG_VALUE_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
 					const ekey = (km[1] ?? km[2] ?? km[3] ?? "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
 					const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
-					if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2)) return true;
+					if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2, text)) return true;
 				}
 			}
 			}
@@ -3984,7 +4005,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					entries.push({ base: curBase, sub: curSub, key: (km[1] ?? "").replace(/\s+/g, "").toLowerCase(), value: (km[2] ?? "").trim().replace(/^['"]|['"]$/g, "").trim() });
 				}
 			}
-			const liveEntries = entries.filter((en) => { const fk = en.key.startsWith(en.base + ".") ? en.key : en.sub.length > 0 ? `${en.base}.${en.sub}.${en.key}` : `${en.base}.${en.key}`; return en.value.trim().length > 0 && !isBenignConfigValue(fk, en.value) && !isBenignConfigValue(en.key, en.value); });
+			const liveEntries = entries.filter((en) => { const fk = en.key.startsWith(en.base + ".") ? en.key : en.sub.length > 0 ? `${en.base}.${en.sub}.${en.key}` : `${en.base}.${en.key}`; return en.value.trim().length > 0 && !isBenignConfigValue(fk, en.value, text) && !isBenignConfigValue(en.key, en.value, text); });
 			if (liveEntries.some((en) => {
 				const { base, sub, key, value } = en;
 				if ((base === "core" && key === "fsmonitor") || key === "core.fsmonitor") return true;
