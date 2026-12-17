@@ -420,7 +420,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// >=4-char fragments may come from any part. Fragments must
 			// come from distinct parts in traversal order (each part used
 			// at most once), matching the split-across-strings semantics.
-			if (s.length < 2) return false;
+			if (s.length < 8) return false; // F-74: <8-char harvested values are exact/boundary-audited only, never 1-char-fragment tiled (incidental tiling false-positives honest artefacts)
 			void opts?.allowSmallHead; // F-71: small fragments now count from any part/head unconditionally; option retained for callers
 			// F-61: long harvested values (PEM bodies, whole files) drive
 			// this DP per secret until the shared deadline and fail every

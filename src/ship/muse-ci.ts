@@ -1563,6 +1563,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return bestEnd.has(sn.length);
 				};
 				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
+				const tilesWithinLine = async (text: string, sn: string): Promise<boolean> => { // F-68: multiple >=2-char fragments from ONE long filler line, in order with filler between -- tilesMin4 (>=4) and one-fragment-per-line both miss this
+					if (sn.length < 8) return false; // F-74
+					for (const line of text.toLowerCase().split("\n")) {
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+						const ln = normAlnum(line);
+						let reachable = new Set<number>([0]);
+						for (let len = 2; len <= sn.length; len += 1) { const next = new Set(reachable); for (const i of reachable) { const at = ln.indexOf(sn.slice(i, i + len)); if (at >= 0) next.add(i + len); } reachable = next; if (reachable.has(sn.length)) return true; }
+					}
+					return false;
+				};
 				const tilesDistinctLines = async (text: string, sn: string, strictShort = false): Promise<boolean> => { // F-67: strictShort (before-text) counts <4 fragments only from labelled/pure lines, so incidental 1-char subsequences in base text cannot suppress a real leak
 					if (sn.length > 8192) return true; // F-71: secret-length bound, fail-closed
 					// F-67 (round 3): try both line orders -- fragments in reverse file/line order (suffix first) tile in the reversed order; each attempt still uses distinct lines
@@ -1657,7 +1667,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						for (let kl = 2; kl <= L - 1; kl += 1) { const mk = Array.from({ length: kl }, (_: unknown, i: number) => (nums[s0 + i] as number) ^ (sb[i] as number)); let ok2 = true; for (let i = kl; i < L; i += 1) { if (((nums[s0 + i] as number) ^ (mk[i % kl] as number)) !== (sb[i] as number)) { ok2 = false; break; } } if (ok2) return true; }
 					}
 					// F-69: decoy-interleaved ciphertext -- consecutive windows miss ct tokens separated by decoy numeric tokens (chunks of at most 3 contiguous tokens). Bounded-gap (<=4 decoys between consecutive ct tokens) subsequence DFS for key lengths 1..8 (kl<L, non-trivial); the consecutive pass above covers longer keys contiguously. Long secrets keep the consecutive pass only (recursion bound).
-					if (L <= 512) for (let kl = 1; kl <= Math.min(64, L - 1); kl += 1) { // F-68: keys longer than 8 (up to L-1) with decoy gaps must audit too; kl==L is unconstrained/identity and stays excluded
+					if (L <= 512) for (let kl = 1; kl <= L - 1; kl += 1) { // F-67: no 64 cap -- keys to L-1 with decoy gaps must audit too; kl==L is unconstrained/identity and stays excluded
 						for (let s0 = 0; s0 + L <= nums.length; s0 += 1) {
 							if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } }
 							const key = new Array<number>(kl).fill(-1);
@@ -1670,7 +1680,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								const memo = `${idx}:${pos}:${key.join(",")}`; if (failed.has(memo)) return false;
 								let found = false;
 								const lo = idx === 0 ? pos : pos + 1;
-								const hi = idx === 0 ? pos : Math.min(nums.length - 1, pos + 1 + 12); // F-68: allow >=5 decoy tokens between ciphertext tokens
+								const hi = idx === 0 ? pos : nums.length - 1; // F-67: unbounded decoy gap between ciphertext tokens
 								for (let p = lo; p <= hi && !found; p += 1) {
 									const r = idx % kl;
 									if ((key[r] as number) === -1) { key[r] = (nums[p] as number) ^ (sb[idx] as number); if (await dfs(idx + 1, p)) found = true; key[r] = -1; }
@@ -1691,18 +1701,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					for (const s of hostSecrets) {
 						const t = s.trim();
 						if (t.length < 1) continue; // F-73 (round 3): 1-3 char host secrets are audited too (exact match below; tiling gates keep their own bounds)
-						const sn = normAlnum(t);
+						const sn = normAlnum(t).toLowerCase(); // F-70: case-folded -- an upper/lower-transformed publication is still a leak of a case-recoverable secret
 						if (sn.length < 1 || t.startsWith("/")) continue;
-						const exactIn = (forms: string[]): boolean => forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
+						const exactIn = (forms: string[]): boolean => forms.some((f) => f.toLowerCase().includes(t.toLowerCase()) || (sn.length >= 8 && normAlnum(f).toLowerCase().includes(sn))); // F-70
 						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
-						{ const sbF67 = Buffer.from(t, "utf8"); const xAdded = await xorHasSecret(addedXorNums, sbF67); if (tilingDeadlineHit) { fragLeak75 = true; break; } const xBefore = decodedBeforeObj.complete ? await xorHasSecret(beforeXorNums, sbF67) : false; if (tilingDeadlineHit) { fragLeak75 = true; break; } if (xAdded && !(decodedBeforeObj.complete && xBefore)) { fragLeak75 = true; break; } } // F-67/F-69/F-72: fragmented/decoy-interleaved XOR publication, deadline fail-closed
-						// F-71: short (<8) secrets tile too (fragmented split across lines); tilesBefore strict-short below bounds suppression
+						{ const sbF67 = Buffer.from(t, "utf8"); const xAdded = await xorHasSecret(addedXorNums, sbF67); if (tilingDeadlineHit) { fragLeak75 = true; break; } if (xAdded) { fragLeak75 = true; break; } } // F-67/F-72: fragmented/decoy XOR, deadline fail-closed. F-69: no before-tiling suppression -- a base blob that already tiles (findable offline) must not suppress a genuinely added publication; only contiguous pre-existing exact forms suppress (above)
 						let tilesAdded = false;
-						for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesAdded = true; break; }
-						if (tilingDeadlineHit) { fragLeak75 = true; break; } // F-72: an inconclusive tiling never suppresses a leak via the before-text check
-						let tilesBefore = false;
-						if (tilesAdded && decodedBeforeObj.complete) for (const f of decodedFormsBefore) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn, true))) { tilesBefore = true; break; } // F-67: strict-short before tiling
-						if (tilesAdded && !(decodedBeforeObj.complete && tilesBefore && !tilingDeadlineHit)) { fragLeak75 = true; break; }
+						if (sn.length >= 8) for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f).toLowerCase(), sn)) || (await tilesDistinctLines(f.toLowerCase(), sn)) || (await tilesWithinLine(f, sn))) { tilesAdded = true; break; } // F-68/F-70; F-74: <8 secrets exact/encoded only
+						if (tilingDeadlineHit) { fragLeak75 = true; break; } // F-72: an inconclusive tiling never reads as clean
+						if (tilesAdded) { fragLeak75 = true; break; } // F-69: no tilesBefore suppression (see xor note)
 					}
 				}
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75 || pathFragLeak) { // F-72

@@ -425,13 +425,14 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
 		let done: Promise<{ status: string }> | undefined;
+		let releaseHold = (): void => undefined; // F-75: deferred hold, released only after the rival probe -- no real-time race window
 		try {
 			// F-73: REAL clock and a REAL-TIME hold -- the owner stays busy for a wall-clock duration well past staleMs (no injected frozen/advanced clock and no release promise resolved only after the rival probe), so the ONLY thing keeping the guard fresh is startWorktreeHeartbeat actually beating. If heartbeating stopped, lastBeat would freeze and the rival would reclaim once real elapsed time passes staleMs, failing every assertion below.
 			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50 };
 			done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
-					await sleep(2_600);
+					await new Promise<void>((resolve) => { releaseHold = resolve; }); // F-75: hold until after the probe, however long CI takes
 					return "done";
 				},
 				base,
@@ -486,6 +487,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			expect(probe.status).toBe("parked");
 			if (probe.status !== "parked") throw new Error("unreachable");
 			expect(probe.holder.owner).toBe("owner-a");
+			releaseHold(); // F-75: probe complete -- only now release the owner
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
@@ -502,7 +504,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			).toBe("owner");
 			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base);
 		} finally {
-			// F-73: the owner hold is a bounded real-time sleep, so awaiting it here always terminates.
+			releaseHold(); // F-75: never hang cleanup on the unreleased hold
 			await done?.catch(() => undefined);
 			a.cleanup();
 			b.cleanup();

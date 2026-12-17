@@ -1,19 +1,19 @@
 {
-  "briefHash": "aa70544e5947616763de8f32cb56203ebbf4755061c30d3509d34ce0acc49ec6",
+  "briefHash": "e9b52323edc9635df31d7f72526d14be4990f5548f232eee0e70f5c2f6f64142",
   "verdict": {
-    "briefHash": "aa70544e5947616763de8f32cb56203ebbf4755061c30d3509d34ce0acc49ec6",
+    "briefHash": "e9b52323edc9635df31d7f72526d14be4990f5548f232eee0e70f5c2f6f64142",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "4ea1743a8fe0afcf7c7edbbd86a7334ed57c9870",
+    "headSha": "b5936f9cef3e353dd4df00c9c8ef5723eeb2d749",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "4ea1743a8fe0afcf7c7edbbd86a7334ed57c9870",
+        "headSha": "b5936f9cef3e353dd4df00c9c8ef5723eeb2d749",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Muse-ci XOR audit ceilings (and the same ceilings in the TREX loop audit) let a repeating-key XOR publication pass the last gate when the key length and decoy spacing both exceed the audited bounds: x",
-        "body": "Muse-ci XOR audit ceilings (and the same ceilings in the TREX loop audit) let a repeating-key XOR publication pass the last gate when the key length and decoy spacing both exceed the audited bounds: xorDec only derives a key for a contiguous numeric run of at least secret length with kl<secret-length, xorHasSecret's consecutive-window pass requires consecutive tokens in the whole-text token stream, and its bounded-gap DFS only tries kl<=8 with at most 4 skipped tokens between ciphertext tokens.\n\nChain: 1) A compromised in-process fixer closure captured Bun.dlopen/bun:ffi before mediation (property patches and fresh-load refusals cannot intercept the captured function) and in one synchronous FFI block reads /proc/self/environ via already-mapped libc, staying within the settle allowances (rchar/read_bytes > driverReadBytes+16384, syscr > driverSyscr+512) with no new thread, socket, or mapped pathname. 2) The secret is retained by the same host fixer identity into the fixMuseFindings window, which the trexLoop tilesAcrossFiles/xorSeqHit audit never runs on. 3) The fixer XORs the secret with a repeating key of length 9+ (or length==secret-length for short secrets; the key is attacker-known, no publication needed) and commits an allowed source file containing the ciphertext as decimal/0x tokens in groups of at most 3, separated by non-numeric filler words and by at least five decoy numeric tokens between groups. 4) xorDec skips every run shorter than the secret; xorHasSecret consecutive windows misalign on the decoys and its DFS misses on both kl>8 and gap>4; exact/tiles/shape audits see only scattered numbers. 5) Forbidden-path, HEAD/tree/range, thread and git-surface checks pass on allowed paths and muse-ci pins and exact-SHA pushes the commit. 6) Attacker offline strips filler/decoys at known positions, XORs with the known repeating key, and reconstructs the secret.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts xorDec requires nums.length>=sb.length per contiguous run and kl<sb.length, xorHasSecret tries kl<=L-1 consecutively and DFS kl<=min(8,L-1) with pos+1..pos+5 search; loop.ts hitTok/xorSeqHit share kl<=8/gap<=4 DFS ceilings\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Repeating-key XOR publication with key length equal to the secret length and decoy gaps above the bounded-gap DFS limit passes every muse-ci audit and is exact-SHA pushed.",
+        "body": "Repeating-key XOR publication with key length equal to the secret length and decoy gaps above the bounded-gap DFS limit passes every muse-ci audit and is exact-SHA pushed.\n\nChain: 1) A compromised in-process fixer closure captured Bun.dlopen/bun:ffi before mediation (property patches and fresh-load refusals cannot intercept the captured function) and in one synchronous FFI block reads the pre-scrub environment via already-mapped libc, staying within the loop settle allowances (rchar/read_bytes <= driverReadBytes+16384, syscr <= driverSyscr+512) with no new thread, socket, POSIX timer, or mapped pathname. 2) The closure retains the secret in host-process state into the later fixMuseFindings window, which the TREX loop containsSecret/xorSeqHit audit never runs on. 3) It XORs the secret with an attacker-known one-time key of length == secret length and commits an allowed source file with the ciphertext as decimal/0x tokens in contiguous groups shorter than the secret, groups separated by filler words and at least 13 decoy numeric tokens. 4) xorDec skips every contiguous run shorter than the secret and only derives repeating keys with kl < sb.length; xorHasSecret's consecutive pass only tries kl <= L-1, and its decoy DFS only tries kl <= min(64, L-1) with next-token search pos+1..pos+13, missing both kl==L and gap>=13; exact/tiles/shape audits see only scattered numbers. 5) Forbidden-path, HEAD/tree/range, thread-clean and git-surface checks pass on allowed paths and clean pinned HEAD, and muse-ci pushes fixed.headSha exactly. 6) Attacker offline strips decoys at known positions, XORs with the known key, and reconstructs the secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts settle ledgers (rchar/read_bytes > driverReadBytes+16384, syscr > driverSyscr+512, already-mapped libc leaves maps/thread ledgers unchanged) bound step 1, and muse-ci.ts xorDec (nums.length>=sb.length, kl<sb.length) plus xorHasSecret (consecutive kl<=L-1, DFS kl<=min(64,L-1), hi=pos+1+12) independently bound step 4\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,37 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "4ea1743a8fe0afcf7c7edbbd86a7334ed57c9870",
+        "headSha": "b5936f9cef3e353dd4df00c9c8ef5723eeb2d749",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "One-line fragmented publication bypasses both muse-ci tiling audits: tilesMin4 only tries fragments of >=4 chars (plus a closing <4 tail), while tilesDistinctLines allows at most one fragment per line",
-        "body": "One-line fragmented publication bypasses both muse-ci tiling audits: tilesMin4 only tries fragments of >=4 chars (plus a closing <4 tail), while tilesDistinctLines allows at most one fragment per line and requires >=2 lines used, so a secret split into 2-3 char fragments all embedded in a single long filler line tiles by neither.\n\nChain: 1) Attacker obtains the host secret as in the first chain (captured FFI within settle allowances, retained in the host fixer). 2) In the fixMuseFindings commit (never loop-audited; loop tilesAcrossFiles would allow multiple fragments per file) it adds one very long line to an allowed source file in which each 2-3 char secret fragment sits at a fixed mid-line position separated by ordinary filler words chosen so no >=4-char secret substring occurs contiguously after alnum normalization. 3) tilesMin4 finds no >=4-char in-order fragment; tilesDistinctLines advances at most one fragment on that line and requires used>=2, so it returns false; exactIn and hasSecretShape miss. 4) All tree/HEAD/range/surface checks pass and muse-ci exact-SHA pushes the commit. 5) Attacker offline reads the known fixed positions in the single line in order and reassembles the secret.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts tilesMin4 loops len=4..remaining with only a final <4 tail, tilesDistinctLines snapshots dp per line (one fragment per line) and requires used>=2, while loop.ts tilesAcrossFiles allows many fragments per text but does not run on the fixMuseFindings commit\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "4ea1743a8fe0afcf7c7edbbd86a7334ed57c9870",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts"
-        },
-        "title": "Multi-line 1-char fragment publication is suppressed by base-text coincidence in the muse-ci audit: tilesDistinctLines tiles the added text from 1-char fragments on distinct filler lines, but the audi",
-        "body": "Multi-line 1-char fragment publication is suppressed by base-text coincidence in the muse-ci audit: tilesDistinctLines tiles the added text from 1-char fragments on distinct filler lines, but the audit flags only when NOT (decodedBefore.complete && tilesBefore), and tilesBefore uses the same permissive distinct-lines DP over the base versions of the changed paths, so a moderate pre-existing file whose lines contain the secret characters in order trivially tiles the before-text.\n\nChain: 1) Attacker obtains the host secret as in the first chain and retains it into the fixMuseFindings window. 2) Offline it selects an allowed, moderate-size source file already in the base tree whose alnum-normalized lines contain the secret characters in increasing line order (searched against the known base blob) and whose decode completes within the shared deadline. 3) It commits modifications to that file adding many long filler lines, each embedding exactly one secret character at a fixed position, with no >=4-char contiguous secret substring. 4) tilesDistinctLines tiles the added text, but tilesDistinctLines over decodedBefore also tiles from pre-existing characters, so decodedBeforeObj.complete && tilesBefore suppresses the flag as pre-existing; exactIn/hasSecretShape miss. 5) Forbidden-path, HEAD/tree/range and surface checks pass and the exact-SHA push proceeds. 6) Attacker offline reads the fixed position per filler line in order and reassembles the secret.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts tilesDistinctLines tries len=1.. from any line with no labelled gate, and the audit suppresses tilesAdded when decodedBeforeObj.complete && tilesBefore with beforeText built from base blobs of changed paths only\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Single-line 2-3 char fragmented publication retained from the TREX fixer window into fixMuseFindings bypasses both muse-ci tiling audits, which the loop's multi-fragment-per-file audit would have caug",
+        "body": "Single-line 2-3 char fragmented publication retained from the TREX fixer window into fixMuseFindings bypasses both muse-ci tiling audits, which the loop's multi-fragment-per-file audit would have caught in its own window.\n\nChain: 1) Attacker obtains the host secret as in the XOR chain (captured FFI within settle allowances, retained by the same host fixer identity across the restore/env-scrub boundary). 2) In the fixMuseFindings commit, never re-audited by the TREX loop's tilesAcrossFiles (which allows many fragments per text/file and runs only on loop fixer edits), it adds one very long line to an allowed source file embedding each 2-3 char secret fragment at a fixed mid-line position separated by ordinary filler words chosen so no >=4-char secret substring occurs contiguously after alnum normalization. 3) tilesMin4 only tries fragments of >=4 chars plus a closing <4 tail and finds none; tilesDistinctLines snapshots the DP per line so at most one fragment advances on the single long line and requires used>=2, so it returns false; exactIn and hasSecretShape miss, and pathFragLeak sees no secret fragments in filename tokens. 4) Forbidden-path, HEAD/tree/range, thread and git-surface checks pass, clean-tree checks pass, and muse-ci exact-SHA pushes the commit. 5) Attacker offline reads the known fixed mid-line positions in order and reassembles the secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts tilesMin4 loops len=4..remaining with only a final <4 tail and tilesDistinctLines uses a per-line snapshot (one fragment per line) requiring used>=2, while loop.ts tilesAcrossFiles allows multiple fragments per text but is only invoked on TREX-loop fixer edits, not on the fixMuseFindings commit\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 744799 bytes, over 524288"
+        "detail": "ember review: diff is 748619 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -105,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -120,7 +99,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -224,17 +203,17 @@
         }
       ]
     },
-    "synthesisAt": 1797521194270,
-    "signature": "364e027dd917d4b9069fa4bf82e9def819ffea10446476121e3f1c5f2bd31c56"
+    "synthesisAt": 1797521598712,
+    "signature": "1ddcff9c1f1cdfe15c9199b06bf52c8e83a24a5a52196d3f871bc6e169b87984"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -246,8 +225,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 5,
+    "openMajors": 6,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -280,21 +259,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Multi-line 1-char fragment publication is suppressed by base-text coincidence in the muse-ci audit: tilesDistinctLines t",
-      "src/ship/muse-ci.ts|security|Muse-ci XOR audit ceilings (and the same ceilings in the TREX loop audit) let a repeating-key XOR publication pass the l",
-      "src/ship/muse-ci.ts|security|One-line fragmented publication bypasses both muse-ci tiling audits: tilesMin4 only tries fragments of >=4 chars (plus a"
+      "src/ship/muse-ci.ts|security|Repeating-key XOR publication with key length equal to the secret length and decoy gaps above the bounded-gap DFS limit ",
+      "src/ship/muse-ci.ts|security|Single-line 2-3 char fragmented publication retained from the TREX fixer window into fixMuseFindings bypasses both muse-"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|correctness|The post-fix range check returns false when a path listed in base..tip and present in the tip tree has identical base an",
-      "src/ship/muse-ci.ts|security|After exact and XOR checks the audit does if (sn.length < 8) continue before tilesMin4 and tilesDistinctLines, and pathF",
-      "src/ship/muse-ci.ts|security|Host secret XOR-published in the fixMuseFindings commit with a repeating key exactly as long as the secret, ciphertext s",
-      "src/ship/muse-ci.ts|security|Host secret exfiltrated in the fixMuseFindings commit via 1-character fragments: tilesDistinctLines now counts 1-char fr",
-      "src/ship/muse-ci.ts|security|Short host secrets (under 8 alphanumeric characters) are exact-match-only in the muse-ci last-gate audit: after exactIn ",
-      "src/ship/muse-ci.ts|security|tilesDistinctLines iterates fragment lengths from 1 and explicitly voids labelledLine, so a secret split into single aln",
-      "src/ship/muse-ci.ts|security|xorDec only audits a contiguous numeric run with at least sb.length tokens and repeating keys with kl < sb.length, while",
-      "src/ship/trex/loop/loop.ts|correctness|isForbiddenFixerFile forbids any path with a ci or scripts segment and a listed extension including .ts, .js, .json and ",
-      "src/ship/trex/loop/loop.ts|security|The TREX loop audit has the same gap: containsSecret hitTok and xorSeqHit try consecutive token-stream windows for kl < ",
-      "src/ship/trex/loop/loop.ts|security|finish() no-fixer branch unconditionally clears fixerOwnedPids and fixerUnattributedSeen and calls clearTrexPersistentUn"
+      "src/ship/muse-ci.ts|correctness|Host-secret harvest admits >=1-char file tokens and >=4-char env values, while muse-ci tilesDistinctLines allows 1-char ",
+      "src/ship/muse-ci.ts|security|Exact and tiling audits are case-sensitive: sn=normAlnum(t) preserves case, exactIn/tilesMin4/tilesDistinctLines compare",
+      "src/ship/muse-ci.ts|security|Muse-ci decodeForms chunks audited text at 100k and tiles per single decoded form (cross-chunk joins only for 9 canonica",
+      "src/ship/muse-ci.ts|security|Muse-ci last-gate audit can be bypassed for a host secret published as 1-3 char fragments on a single line in the fixMus",
+      "src/ship/muse-ci.ts|security|Muse-ci tiles suppression against before-text built from base blobs of changed paths lets a fixer-chosen base file that ",
+      "src/ship/muse-ci.ts|security|Tiling suppression is unsound: the audited text includes context (pre-existing) lines, and a tiling is suppressed whenev",
+      "src/ship/muse-ci.ts|security|XOR audit is bounded in ways a publication can step around: xorDec only derives repeating keys (kl<sb.length) for a cont",
+      "src/ship/muse-ci.ts|security|tilesMin4 only tries fragments of >=4 chars (plus a closing <4 tail when i>0) and tilesDistinctLines takes at most one f",
+      "src/ship/trex/loop/loop.ts|correctness|finish() only mints a trusted finish digest on the audited clean-recheck path (finishAuditFingerprints set) or a clean n",
+      "src/ship/trex/loop/loop.ts|correctness|isForbiddenFixerFile is overbroad at any depth: any docker/ops path segment with a source extension, any ci.ts/workflow.",
+      "src/ship/trex/loop/loop.ts|correctness|recordNewWindowPids/hasUnattributedNewProcess flag and persist as unattributed evidence every new same-uid pid that is n",
+      "src/workflow/worktree-fsm-coord.test.ts|test-quality|The rewritten heartbeat test holds the owner for a bounded real-time 2600ms sleep while the rival loop runs 120ms + 2400"
     ]
   },
   "perLens": [
@@ -321,7 +301,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -335,7 +315,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-4ea1743a8fe0",
+    "runId": "ci-swcstudiospace/ultrathink-507-b5936f9cef3e",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
