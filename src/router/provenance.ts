@@ -49,7 +49,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// and tagged templates (`backend\`...\``) delegate exactly like a
 		// plain call, so the call shape must cover `?.` segments/calls and
 		// a backtick callee terminator (F-1).
-		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|` )|\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|`)/;
+		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|`)|\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|`)/;
 		const derived = new Set<string>();
 		// Locals picked from a `.answers` result (the Jev adapter's tier:
 		// `result.answers.tier?.choice`) are transformed construction, not
@@ -84,16 +84,31 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// backend can graft `answers` onto its outcome and launder both
 		// Wonder signals through two wrappers.
 		const jevLike = new Set<string>();
+		// F-1: a local `decide`/`withTimeout` binding in this body is not the
+		// host JevDecide closure, so its calls are never Jev-shaped.
+		const decideBoundLocally = /(?:(?:const|let|var)\s+[\[{][^\n;=]*\bdecide\b|(?<![\w$])decide\s*=(?![=>]))/.test(body) || /(?:(?:const|let|var)\s+[\[{][^\n;=]*\bwithTimeout\b|(?<![\w$])withTimeout\s*=(?![=>]))/.test(body);
 		const isJevLikeRhs = (rhs: string): boolean =>
-			/^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs));
+			!decideBoundLocally && /^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs));
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
 			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
 		}
 		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
 			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
 		}
+		// F-1: reassignment from a non-Jev RHS revokes Jev-likeness from a
+		// prior shape (last assignment wins), so a backend result bound
+		// over a Jev-shaped name cannot launder its `.answers` pick.
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
+			if (!isJevLikeRhs((decl[2] as string).trim())) jevLike.delete(decl[1] as string);
+		}
 		const stripAnswersChains = (s: string): string => s
-			.replace(/\((?:[^()]|\([^()]*\))*\)\s*(?:\?\.\s*[\w$]+|\.[\w$]+|\[[^\]]+\])+/g, (chain) => (/\banswers\b/.test(chain) && /\bdecide\s*\(/.test(chain) ? "0" : chain))
+			.replace(/\((?:[^()]|\([^()]*\))*\)\s*(?:\?\.\s*[\w$]+|\.[\w$]+|\[[^\]]+\])+/g, (chain) => {
+				if (!/\banswers\b/.test(chain)) return chain;
+				const closeIdx = chain.indexOf(").");
+				const inner = closeIdx >= 0 ? stripOuter(chain.slice(0, closeIdx + 1)) : "";
+				const callees = [...inner.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] as string);
+				return isJevLikeRhs(inner) && callees.every((c) => c === "decide" || c === "withTimeout") ? "0" : chain;
+			})
 			.replace(/[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])+/g, (chain) => {
 				if (!/\banswers\b/.test(chain) && !/\[\s*['"]answers['"]\s*\]/.test(chain)) return chain;
 				const base = chain.match(/^[A-Za-z_$][\w$]*/)?.[0] ?? "";
@@ -108,7 +123,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			}
 			const cleaned = stripAnswersChains(r);
 			if (/\banswers\b/.test(cleaned) || /\[\s*['"]answers['"]\s*\]/.test(cleaned)) return false;
-			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned) && !idsOf(r).some((id) => derived.has(id) && !answersPicked.has(id) && !jevLike.has(id));
+			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned) && !idsOf(r).some((id) => derived.has(id) && !answersPicked.has(id) && !jevLike.has(id)) && ![...r.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].some((m) => m[1] !== "decide" && m[1] !== "withTimeout");
 		};
 		const rhsTainted = (rhs: string): boolean =>
 			idsOf(rhs).some((id) => derived.has(id) && !answersPicked.has(id)) || callRe.test(rhs);
@@ -172,7 +187,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
 			if (isAnswersPick(rhs)) answersPicked.add(decl[1] as string);
-			else if (rhsTainted(rhs)) derived.add(decl[1] as string);
+			else { answersPicked.delete(decl[1] as string); if (rhsTainted(rhs)) derived.add(decl[1] as string); }
 		}
 		for (const decl of body.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
@@ -241,9 +256,19 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const argDerived = (args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
 			if (argDerived || callRe.test(args)) derived.add(mut[1] as string);
 		}
+		// F-3: alias fixpoint — `const b = a; b.push(await backend(x))`
+		// derives b by mutation; a (same object) derives too, so returning
+		// `a[0]` is delegation even though a was bound before b mutated.
+		for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)?\s*(?:[;\n]|$)/g)) {
+			const lhs = decl[1] as string;
+			const rhsId = decl[2] as string;
+			if (lhs === rhsId) continue;
+			if (derived.has(lhs) && !answersPicked.has(rhsId)) derived.add(rhsId);
+			if (derived.has(rhsId) && !answersPicked.has(lhs) && !derived.has(lhs)) derived.add(lhs);
+		}
 		// For-of/in binds (F-2): `for (const r of [await backend(x)]) return r`
 		// and destructured loop variables derive like declarations.
-		for (const m of body.matchAll(/\bfor\s*(?:await\s*)?\(/g)) {
+		for (const m of body.matchAll(/\bfor\b[\s\S]{0,24}?\(/g)) {
 			const open = (m.index ?? 0) + m[0].length - 1;
 			let depth = 0;
 			let endParen = -1;

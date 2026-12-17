@@ -92,14 +92,29 @@ function writeReport(dest: string, report: string): void {
 	if (typeof nofollow !== "number" || typeof odirectory !== "number") {
 		throw new Error(`no fd-relative write path available on this host: ${dest}`);
 	}
-	const writeChecked = (fd: number): void => {
+	const writeChecked = (fd: number, expected?: { dev: number; ino: number }): void => {
+		// F-7: fstat the opened fd before any truncate — the fd pins the
+		// inode, so this check and the truncate are atomic w.r.t. swaps.
 		const st = fstatSync(fd);
 		if (!st.isFile() || st.nlink > 1) throw new Error(`report path must be a regular single-link file: ${dest}`);
+		if (expected && (st.dev !== expected.dev || st.ino !== expected.ino)) throw new Error(`report path changed during open: ${dest}`);
 		ftruncateSync(fd, 0);
 		writeSync(fd, report);
 	};
 	// F-7: portable fd root — Linux /proc/self/fd, macOS/BSD /dev/fd.
 	const fdRoot = ["/proc/self/fd", "/dev/fd"].find((p) => existsSync(p));
+	// F-7: capture the validated final component's identity before the
+	// walk; a swapped-in inode (dev/ino mismatch on the opened fd, or
+	// EEXIST under O_EXCL for a path validated absent) is never opened
+	// for truncation — validation and use are bound by the fd check.
+	let expectedInode: { dev: number; ino: number } | undefined;
+	try {
+		const st = lstatSync(validated);
+		if (!st.isFile() || st.nlink > 1 || st.isSymbolicLink()) throw new Error(`report path must be a regular single-link file: ${dest}`);
+		expectedInode = { dev: st.dev, ino: st.ino };
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+	}
 	let dirFd: number | undefined;
 	try {
 		if (!fdRoot) {
@@ -116,9 +131,12 @@ function writeReport(dest: string, report: string): void {
 			closeSync(dirFd);
 			dirFd = next;
 		}
-		const fd = openSync(`${fdRoot}/${dirFd}/${relParts[relParts.length - 1] as string}`, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK | nofollow, 0o666);
+		const finalFlags = expectedInode
+			? constants.O_WRONLY | constants.O_NONBLOCK | nofollow
+			: constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NONBLOCK | nofollow;
+		const fd = openSync(`${fdRoot}/${dirFd}/${relParts[relParts.length - 1] as string}`, finalFlags, 0o666);
 		try {
-			writeChecked(fd);
+			writeChecked(fd, expectedInode);
 		} finally {
 			closeSync(fd);
 		}

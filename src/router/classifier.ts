@@ -328,13 +328,30 @@ export const confidencePromptView = (prompt: string): string => {
 		let first = -1;
 		let last = -1;
 		flat.forEach((f, i) => { if (anchor.test(f.text)) { if (first < 0) first = i; last = i; } });
-		let spanEnd = -1;
-		if (first >= 0) {
-			for (let j = first + 1; j <= last; j++) {
-				if (isSteeringFragment(flat.slice(first, j + 1).map((f) => f.text).join(" "))) { spanEnd = j; break; }
+		// F-5: judge every anchor pair (and a trailing completion fragment
+		// after the last anchor), marking the widest steering span per
+		// anchor — an intermediate steering prefix must not stop the span
+		// before the final component, and filler distance is uncapped here.
+		const anchors: number[] = [];
+		flat.forEach((f, i) => { if (anchor.test(f.text)) anchors.push(i); });
+		const joinedSpan = (a: number, b: number): string => flat.slice(a, b + 1).map((f) => f.text).join(" ");
+		for (let ai = 0; ai < anchors.length; ai++) {
+			const i = anchors[ai] as number;
+			for (let aj = ai + 1; aj < anchors.length; aj++) {
+				const j = anchors[aj] as number;
+				if (j - i > 128) break;
+				if (isSteeringFragment(joinedSpan(i, j))) {
+					for (let k = i; k <= j; k++) steering[k] = true;
+				} else if (aj === anchors.length - 1) {
+					for (let k = j + 1; k <= Math.min(flat.length - 1, j + 16); k++) {
+						if (isSteeringFragment(joinedSpan(i, k))) { for (let t = i; t <= k; t++) steering[t] = true; break; }
+					}
+				}
 			}
 		}
-		if (spanEnd >= 0) {
+		let spanEnd = -1;
+		if (first >= 0 && anchors.length > 0) spanEnd = last;
+		if (spanEnd >= 0 && !steering.some(Boolean)) {
 			for (let i = first; i <= spanEnd; i++) steering[i] = true;
 		} else if (flat.length > 16 && first < 0 && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
 			steering.fill(true);
@@ -891,6 +908,27 @@ export function redactSecrets(text: string): string {
 					!joiners.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
 					tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
 					new Set(content.map((w) => w.toLowerCase())).size >= Math.ceil(content.length * 0.9)
+				) {
+					return "[REDACTED]";
+				}
+				// F-6: 'the' plus further stopwords (joiner or not) splits the
+				// segment flush below threshold and exceeds the old <=2-stop
+				// rescue. A standalone run of 4+ long, distinct, non-verb
+				// content words joined by any stopwords is a passphrase;
+				// ordinary prose (short/common-verb content) survives.
+				const contentWords = tokens.filter((w) => !stop.has(w.toLowerCase()));
+				const allStopTokens = tokens.filter((w) => stop.has(w.toLowerCase()));
+				const COMMON_VERBS = new Set(["fix", "run", "deploy", "use", "make", "add", "remove", "update", "read", "write", "check", "test", "build", "create", "delete", "handle", "implement", "send", "open", "close", "work", "look", "find", "show", "include", "contain", "please", "today"]);
+				if (
+					!out.includes("[REDACTED]") &&
+					contentWords.length >= 4 &&
+					allStopTokens.length >= 1 &&
+					allStopTokens.length <= contentWords.length &&
+					!stop.has((tokens[0] ?? "").toLowerCase()) &&
+					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
+					contentWords.every((w) => w.length >= 4) &&
+					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= Math.ceil(contentWords.length * 0.9)
 				) {
 					return "[REDACTED]";
 				}
