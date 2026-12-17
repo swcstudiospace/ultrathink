@@ -752,6 +752,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 	}
 	function quarantineConfig(cwd: string): boolean {
+		// F-2: never mutate the caller's source config. Listing
+		// failures fail closed instead of renaming shared config aside.
+		void cwd;
+		return false;
 		try {
 			const common = trustedCommonDirFor(cwd);
 			if (common === null) return false;
@@ -1181,6 +1185,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// repeat the same subtree OID under sibling directories);
 			// the entry/depth/expansion caps bound repeated expansion.
 			let expansions = 0;
+			let parsedEntries = 0;
 			// Aggregate bound across every expanded tree object in this
 			// listing, not only per-object: many 256MiB siblings must not
 			// sum to an unbounded verification.
@@ -1207,52 +1212,51 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const depth = prefix === "" ? 0 : prefix.split("/").length;
 				const fd = treeObj.fd;
 				try {
-					let pending: Buffer = Buffer.alloc(0);
+					// F-7: collect chunks and concat once (linear), then
+					// parse with a cursor; per-chunk concat was O(n^2).
+					const chunks: Buffer[] = [];
 					const chunk = Buffer.alloc(65536);
-					let eof = false;
 					let offset = 0;
-					while (!eof) {
-						// Positional: fetchObjectToFile returns the fd
-						// at EOF (sequential copy writes); a sequential
-						// read here would parse an empty tree.
-						const n = readSync(fd, chunk, 0, chunk.length, offset);
-						if (n === 0) eof = true;
-						else {
-							offset += n;
-							pending = Buffer.concat([pending, chunk.subarray(0, n)]);
-						}
-						for (;;) {
-							const sp = pending.indexOf(0x20);
-							if (sp < 0) break;
-							const nul = pending.indexOf(0, sp + 1);
-							if (nul < 0 || nul + 1 + oidBytes > pending.length) break;
-							if (nul - (sp + 1) > 4096) return null;
-							const modeRaw = pending.subarray(0, sp).toString("ascii");
-							const name = pending.subarray(sp + 1, nul).toString("utf8");
-							const oid = pending.subarray(nul + 1, nul + 1 + oidBytes).toString("hex");
-							pending = pending.subarray(nul + 1 + oidBytes);
-							if (name.length === 0 || name.includes("/") || name === "." || name === "..")
-								return null;
-							const full = prefix === "" ? name : `${prefix}/${name}`;
-							if (modeRaw === "40000" || modeRaw === "040000") {
-								if (depth + 1 > MAX_TREE_DEPTH) return null;
-								if (stack.length >= MAX_TREE_ENTRIES) return null;
-								stack.push({ oid, prefix: full, ancestors: [...ancestors, treeOid] });
-							} else {
-								if (seenPaths.has(full)) return null;
-								seenPaths.add(full);
-								entries.push({
-									mode: modeRaw.padStart(6, "0"),
-									type: modeRaw === "160000" ? "commit" : "blob",
-									oid,
-									path: full,
-								});
-								if (entries.length > MAX_TREE_ENTRIES) return null;
-							}
-						}
-						if (pending.length > MAX_ENTRY_BYTES) return null;
+					let n = 0;
+					while ((n = readSync(fd, chunk, 0, chunk.length, offset)) > 0) {
+						offset += n;
+						if (offset > MAX_TREE_BYTES) return null;
+						chunks.push(Buffer.from(chunk.subarray(0, n)));
 					}
-					if (pending.length > 0) return null;
+					const data = Buffer.concat(chunks, offset);
+					let cursor = 0;
+					while (cursor < data.length) {
+						const sp = data.indexOf(0x20, cursor);
+						if (sp < 0) return null;
+						const nul = data.indexOf(0, sp + 1);
+						if (nul < 0 || nul + 1 + oidBytes > data.length) return null;
+						if (nul - (sp + 1) > 4096) return null;
+						parsedEntries += 1;
+						if (parsedEntries > MAX_TREE_ENTRIES) return null;
+						const modeRaw = data.subarray(cursor, sp).toString("ascii");
+						const name = data.subarray(sp + 1, nul).toString("utf8");
+						const oid = data.subarray(nul + 1, nul + 1 + oidBytes).toString("hex");
+						cursor = nul + 1 + oidBytes;
+						if (name.length === 0 || name.includes("/") || name === "." || name === "..")
+							return null;
+						const full = prefix === "" ? name : `${prefix}/${name}`;
+						if (depth + 1 > MAX_TREE_DEPTH) return null;
+						if (modeRaw === "40000" || modeRaw === "040000") {
+							if (stack.length >= MAX_TREE_ENTRIES) return null;
+							stack.push({ oid, prefix: full, ancestors: [...ancestors, treeOid] });
+						} else {
+							if (seenPaths.has(full)) return null;
+							seenPaths.add(full);
+							entries.push({
+								mode: modeRaw.padStart(6, "0"),
+								type: modeRaw === "160000" ? "commit" : "blob",
+								oid,
+								path: full,
+							});
+							if (entries.length > MAX_TREE_ENTRIES) return null;
+						}
+					}
+					if (cursor !== data.length) return null;
 				} finally {
 					closeSync(fd);
 				}
@@ -1550,19 +1554,31 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * no plant present, so any plant found now was made during it.
 	 * `stopDir` is retained for call-site compatibility and ignored.
 	 */
-	function cleanPlantedAncestors(startDir: string, _stopDir?: string): void {
+	function cleanPlantedAncestors(startDir: string, stopDir?: string): void {
+		// F-1: deletion is confined to the host-owned tempRoot subtree
+		// (inclusive). Never walk to the filesystem root or the driver
+		// HOME: a pre-existing plant there belongs to unrelated
+		// processes. Detection (plantedAncestor) still walks widely;
+		// only cleanup is bounded. Callers pass tempRoot as stopDir.
+		const stop = realpathOrResolve(stopDir ?? tempRoot);
 		let anc = realpathOrResolve(startDir);
 		for (;;) {
+			if (anc !== stop && !anc.startsWith(`${stop}/`)) break;
 			for (const name of ANCESTOR_PLANTS)
 				rmSync(join(anc, name), { recursive: true, force: true });
+			if (anc === stop) break;
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
 		}
-		for (const home of [homedir(), ...liveTrustedHomes]) {
+		// Live trusted homes are mkdtemp dirs under tempRoot owned by
+		// this host; only those inside the bound are cleaned.
+		for (const home of liveTrustedHomes) {
 			const homeReal = realpathOrResolve(home);
-			for (const name of ANCESTOR_PLANTS)
-				rmSync(join(homeReal, name), { recursive: true, force: true });
+			if (homeReal !== stop && !homeReal.startsWith(`${stop}/`)) continue;
+			for (const base of [homeReal, join(homeReal, ".config")])
+				for (const name of ANCESTOR_PLANTS)
+					rmSync(join(base, name), { recursive: true, force: true });
 		}
 	}
 	/**
@@ -2093,8 +2109,31 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		const scratchDir = mkdtempSync(join(tempRoot, "trex-blobs-"));
 		const adminDir = join(commonDir, "worktrees", token);
-		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
-		mkdirSync(adminDir, { recursive: true, mode: 0o755 });
+		// F-6: create admin leaf non-recursively (EEXIST if pre-planted)
+		// and write admin/.git files O_EXCL|O_NOFOLLOW below.
+		const writeNewFile = (path: string, content: string): void => {
+			const fd = openSync(
+				path,
+				fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
+				0o644,
+			);
+			try {
+				writeSync(fd, content);
+			} finally {
+				closeSync(fd);
+			}
+		};
+		const worktreesParent = join(commonDir, "worktrees");
+		try {
+			mkdirSync(worktreesParent, { mode: 0o755 });
+		} catch (e) {
+			const st = lstatSync(worktreesParent);
+			if (st.isSymbolicLink() || !st.isDirectory()) throw e;
+		}
+		mkdirSync(adminDir, { mode: 0o755 });
+		const adminStat = lstatSync(adminDir);
+		if (adminStat.isSymbolicLink() || !adminStat.isDirectory())
+			throw new Error(`unsafe worktree admin dir for ${token}`);
 		chmodSync(adminDir, 0o755);
 		// F-5: recursive mkdir may have created the worktrees parent with
 		// a umask-masked mode; pin it explicitly so pristine's mode check
@@ -2105,13 +2144,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// parent pre-existed outside our control; adminDir itself is pinned
 		}
 		try {
-			writeFileSync(join(adminDir, "commondir"), `${commonDir}\n`);
-			writeFileSync(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
-			writeFileSync(join(adminDir, "HEAD"), `${sha}\n`);
-			mkdirSync(dir, { recursive: true, mode: 0o755 });
+			writeNewFile(join(adminDir, "commondir"), `${commonDir}\n`);
+			writeNewFile(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
+			writeNewFile(join(adminDir, "HEAD"), `${sha}\n`);
+			mkdirSync(dir, { mode: 0o755 });
 			chmodSync(dir, 0o755);
 			chmodSync(dirname(dir), 0o700);
-			writeFileSync(join(dir, ".git"), `gitdir: ${adminDir}\n`);
+			writeNewFile(join(dir, ".git"), `gitdir: ${adminDir}\n`);
 			for (const entry of entries) {
 				const full = join(dir, entry.path);
 				if (entry.path.includes("/")) {
@@ -2233,6 +2272,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return resolve(p);
 				}
 			};
+			const sameMultiset = (a: string[], b: string[]): boolean =>
+				a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 			const expectedCommon = commonDirFor(sourceRoot);
 			if (expectedCommon === null) return false;
 			const dotPath = join(dir, ".git");
@@ -2305,9 +2346,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
 				flagPaths.push(raw.slice(2));
 			}
-			if (flagPaths.length !== entries.length) return false;
 			const entryPaths = new Set(entries.map((entry) => entry.path));
-			if (flagPaths.some((path) => !entryPaths.has(path))) return false;
+			if (!sameMultiset(flagPaths, [...entryPaths])) return false;
 			verifyScratch = mkdtempSync(join(tempRoot, "trex-verify-"));
 			const gitlinks = new Set(
 				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
@@ -2446,8 +2486,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// record count, streamed via hostGitRecords (no ENOBUFS).
 			const stage2 = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stage2 === null || stage2.length !== entries.length) return false;
-			const stageSet2 = new Set(stageRecords);
-			if (stage2.some((raw) => raw.length > 0 && !stageSet2.has(raw))) return false;
+			if (!sameMultiset(stage2.filter((r) => r.length > 0), stageRecords.filter((r) => r.length > 0)))
+				return false;
 			const flags2 = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
 			if (flags2 === null) return false;
 			const flagPaths2: string[] = [];
@@ -2456,8 +2496,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
 				flagPaths2.push(raw.slice(2));
 			}
-			if (flagPaths2.length !== entries.length || flagPaths2.some((p) => !entryPaths.has(p)))
-				return false;
+			if (!sameMultiset(flagPaths2, [...entryPaths])) return false;
 			leaves.clear();
 			dirs.clear();
 			dirModes.clear();
@@ -2546,8 +2585,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stageF === null || stageF.length !== entries.length) return false;
-			const stageSetF = new Set(stageRecords);
-			if (stageF.some((raw) => raw.length > 0 && !stageSetF.has(raw))) return false;
+			if (!sameMultiset(stageF.filter((r) => r.length > 0), stageRecords.filter((r) => r.length > 0)))
+				return false;
 			const flagsF = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
 			if (flagsF === null) return false;
 			const flagPathsF: string[] = [];
@@ -2556,8 +2595,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
 				flagPathsF.push(raw.slice(2));
 			}
-			if (flagPathsF.length !== entries.length || flagPathsF.some((p) => !entryPaths.has(p)))
-				return false;
+			if (!sameMultiset(flagPathsF, [...entryPaths])) return false;
 			if (plantedAncestor(dirname(resolve(dir)))) return false;
 			return true;
 		} catch {
@@ -3017,7 +3055,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// trusted HOME exists; a null driver listing or a .git layout
 			// that no longer validates refuses the run unspawned.
 			const overrides = driverOverrides(record.workdir);
-			const pinnedGit = overrides === null ? null : pinnedGitEnv(record.workdir, record.source);
+			let pinnedGit = overrides === null ? null : pinnedGitEnv(record.workdir, record.source);
 			if (overrides === null || pinnedGit === null) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -3082,9 +3120,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// are revalidated, then the per-run HOME is created fresh
 			// and handed straight to spawn, so no verify-time window
 			// exists for a survivor to plant into it or swap .git.
+			const pinnedGitFinal = pinnedGitEnv(record.workdir, record.source);
 			if (
 				plantedAncestor(dirname(resolve(record.workdir))) ||
-				pinnedGitEnv(record.workdir, record.source) === null
+				pinnedGitFinal === null
 			) {
 				record.expiryRearm.delete(rearmExpiry);
 				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
@@ -3095,6 +3134,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree is no longer pristine at the pinned commit; refusing to run in a tampered checkout",
 				);
 			}
+			pinnedGit = pinnedGitFinal;
 			const trustedHome = makeTrustedHome();
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
@@ -3123,27 +3163,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			);
 			record.pendingRuns.add(settled);
 			settled.then(() => record.pendingRuns.delete(settled));
-			let result: ChildResult;
+			let result!: ChildResult;
+			let spawnError: unknown = null;
 			try {
 				result = await runPromise;
-			} finally {
-				record.expiryRearm.delete(rearmExpiry);
-				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
-				disposeTrustedHome(trustedHome);
+			} catch (error) {
+				spawnError = error;
 			}
-			// F-4: post-spawn recheck. A same-uid survivor tampering during
-			// pinned-code startup/run must not have its forged result
-			// returned as the verdict. Skipped only for aborted/timed-out
-			// runs, whose result is already a kill outcome, not a verdict.
-			if (
+			record.expiryRearm.delete(rearmExpiry);
+			if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+			// F-5: post-spawn recheck runs while the trusted home is
+			// still live (disposed only below), so a plant in that HOME
+			// during the run is still seen by plantedAncestor. Skipped
+			// for aborted/timed-out runs, whose result is already a
+			// kill outcome, not a verdict.
+			const tampered =
+				spawnError === null &&
 				!controller.signal.aborted &&
 				!result.timedOut &&
 				!(result as unknown as { aborted?: boolean }).aborted &&
 				(!verifyPristine(record.workdir, record.pinnedSha, record.source) ||
 					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
 					plantedAncestor(dirname(resolve(record.workdir))) ||
-					pinnedGitEnv(record.workdir, record.source) === null)
-			) {
+					pinnedGitEnv(record.workdir, record.source) === null);
+			disposeTrustedHome(trustedHome);
+			if (spawnError !== null) throw spawnError;
+			if (tampered) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(

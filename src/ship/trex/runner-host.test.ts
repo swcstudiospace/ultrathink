@@ -699,13 +699,10 @@ describe("round-3 hardening regressions (F1-F7)", () => {
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
 			writeFileSync(configPath, `${original}[filter "a=b"]\n\tsmudge = cat\n`);
-			// F4: an equals-bearing driver name is quarantined (config
-			// renamed aside) and the acquire recovers, instead of
-			// bricking every later host git operation for the job.
-			const recovered = sandbox.acquire(source, { now: 1 });
-			expect(existsSync(join(recovered.workdir, "file.txt"))).toBe(true);
-			sandbox.yield(recovered);
-			await sandbox.whenIdle();
+			// F-2: an equals-bearing driver name fails closed without
+			// mutating the caller's shared config.
+			expect(() => sandbox.acquire(source, { now: 1 })).toThrow("transport");
+			expect(readFileSync(configPath, "utf8")).toContain('[filter "a=b"]');
 		} finally {
 			writeFileSync(configPath, original);
 			unset("core.eol");
@@ -833,7 +830,7 @@ describe("review round fixes (F1-F8)", () => {
 			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
 		}
 	});
-	test("F4: oversized common-dir config is quarantined and acquire recovers", async () => {
+	test("F-2: oversized common-dir config fails closed and is left untouched", async () => {
 		const configPath = join(source, ".git", "config");
 		const original = readFileSync(configPath, "utf8");
 		try {
@@ -843,10 +840,8 @@ describe("review round fixes (F1-F8)", () => {
 			).join("");
 			writeFileSync(configPath, `${original}${padding}`);
 			const sandbox = host();
-			const handle = sandbox.acquire(source, { now: 0 });
-			expect(existsSync(join(handle.workdir, "file.txt"))).toBe(true);
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
+			expect(readFileSync(configPath, "utf8")).toBe(`${original}${padding}`);
 		} finally {
 			for (const name of readdirSync(join(source, ".git"))) {
 				if (name.startsWith("config.trex-quarantine-"))
@@ -911,7 +906,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F4: a plant above tempRoot fails pristine and is cleaned by removal", async () => {
+	test("F-1: a plant above tempRoot fails pristine and is NOT deleted by removal", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -924,7 +919,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			expect(existsSync(planted)).toBe(false);
+			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(planted, { recursive: true, force: true });
 		}
