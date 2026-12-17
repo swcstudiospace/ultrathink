@@ -454,7 +454,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- arbitrary 1-char substrings of honest strings must not tile a secret char-by-char.
 						// F-76: 1-char fragments count from ANY part (padding into long filler must not exempt them); >=2-fragment + distinct-parts + deadline rules above bound false positives.
 						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- honour dpLabelled as a gate, not just a latch, so scattered single characters in honest long strings cannot tile a short secret.
-						if (len === 1 && !(labelled || dpLabPrev[i])) continue;
+						// F-70 (round 3): 1-char fragments count from any part -- padding into long unlabelled filler must not exempt them.
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
@@ -462,7 +462,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			}
 			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
 			// F-70: short-secret tilings must involve a labelled fragment, per dpLabelled above -- otherwise scattered substrings of ordinary strings fail honest artefacts closed.
-			if (s.length < 8 && !dpLabelled[s.length]) return false;
+			// F-70 (round 3): no labelled-fragment requirement for <8-char secrets -- unlabelled 1-char fragments tile too.
 			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.
 			// F-73: >=8-char secrets tiled by >=4-char (or small, per above) unlabelled fragments are leaks; no labelled-part requirement.
 			return true;
@@ -525,8 +525,15 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						(b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`,
 					)
 					.join("");
+			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+			const rot13S = rot13Of(s);
 			return [
 				...new Set([
+					rot13S,
+					Buffer.from(rot13S, "utf8").toString("hex"),
+					Buffer.from(rot13S, "utf8").toString("base64"),
+					rot13Of(hex),
+					rot13Of(b64),
 					rev,
 					b64,
 					b64.replace(/=+$/, ""),

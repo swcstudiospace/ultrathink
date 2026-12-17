@@ -81,6 +81,7 @@ import {
 	trexEnsurePersistentLayerFor,
 	trexGitConfigOverrideArgs,
 	trexHostSecretValues,
+	trexValidatedRemoteUrls,
 	trexTreeDigest,
 	isForbiddenFixerFile,
 } from "./trex/loop/loop.ts";
@@ -539,6 +540,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
 	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
 	let earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window. F-72: let, re-captured after session seed below
+	const validatedRemoteUrls = trexValidatedRemoteUrls(input.cwd); // F-67 (round 3): origin URL(s) validated at baseline capture; pinned on push and re-verified after the secret audit
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -1336,9 +1338,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						}
 						return out;
 					};
-					for (const m of show.stdout.matchAll(/^\+\+\+ (.+)$/gm)) { const p = unquoteGitPath(m[1] as string); changedPathsAll.add(p.startsWith("b/") ? p.slice(2) : p); }
-					for (const m of show.stdout.matchAll(/^--- (.+)$/gm)) { const p = unquoteGitPath(m[1] as string); changedPathsAll.add(p.startsWith("a/") ? p.slice(2) : p); }
-					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add(unquoteGitPath(m[1] as string));
+					// F-73 (round 3): collect paths only from pre-hunk headers (before the first @@ of each file, reset at diff --git) -- added/removed hunk-body lines beginning '++ '/'-- ' are content, not paths.
+					{
+						let inHunk = false;
+						for (const l of show.stdout.split("\n")) {
+							if (l.startsWith("diff --git ")) { inHunk = false; continue; }
+							if (l.startsWith("@@")) { inHunk = true; continue; }
+							if (inHunk) continue;
+							const plus = /^\+\+\+ (.+)$/.exec(l);
+							if (plus) { const p = unquoteGitPath(plus[1] as string); changedPathsAll.add(p.startsWith("b/") ? p.slice(2) : p); continue; }
+							const minus = /^--- (.+)$/.exec(l);
+							if (minus) { const p = unquoteGitPath(minus[1] as string); changedPathsAll.add(p.startsWith("a/") ? p.slice(2) : p); continue; }
+							const ren = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l);
+							if (ren) changedPathsAll.add(unquoteGitPath(ren[1] as string));
+						}
+					}
 				}
 				const changedPaths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 				if (changedPaths.some((p) => isForbiddenFixerFile(p))) {
@@ -1416,11 +1430,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const decodedBefore = decodedFormsBefore.join("\n");
 				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
 				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
+				// F-71 (round 3): bounded audit -- deadline fail-closed (return true = treat as leak) instead of unbounded synchronous tiling over attacker-controlled patch/haystack/secret sizes.
+				const auditDeadline = Date.now() + 10_000;
 				const tilesMin4 = (hayNorm: string, sn: string): boolean => {
 					if (sn.length === 0) return true;
+					if (sn.length > 8192 || hayNorm.length > 4_000_000) return true;
 					const bestEnd = new Map<number, number>([[0, 0]]);
 					let changed = true;
 					while (changed) {
+						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
 						changed = false;
 						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
 							if (i >= sn.length) continue;
@@ -1441,8 +1459,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				};
 				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
 				const tilesDistinctLines = (text: string, sn: string): boolean => {
+					if (sn.length > 8192) return true; // F-71: secret-length bound, fail-closed
 					let dp = new Map<number, number>([[0, 0]]);
 					for (const line of text.split("\n")) {
+						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
 						const ln = normAlnum(line);
 						const next = new Map(dp);
 						for (const [i2, used] of dp) {
@@ -1484,7 +1504,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// F-58: push the exact validated commit, never the moving HEAD
 			// refspec (a concurrent commit between check and spawn must not ride along).
-			const push = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation (incl. per-driver keys), so a planted helper/hook/sshCommand/filter cannot execute on push
+			// F-67 (round 3): re-validate HEAD/tree/git-surface AFTER the long secret audit, and pin remote.origin.url (validated at baseline) on the push -- a rewrite during the audit fails closed instead of redirecting the push.
+			{
+				const headNow = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				const curRemotes = trexValidatedRemoteUrls(input.cwd);
+				const remotesOk = [...validatedRemoteUrls].every(([n, u]) => curRemotes.get(n) === u);
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== fixed.headSha || !remotesOk || !(await trexSafeToCollectPatch("post", fixed.headSha, headSha))) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: HEAD/tree/git surface changed after secret audit; refusing to push" };
+				}
+			}
+			const pinArgs = [...validatedRemoteUrls].flatMap(([n, u]) => ["-c", `remote.${n}.url=${u}`]);
+			const push = run(["git", ...trexGitConfigOverrideArgs(input.cwd), ...pinArgs, "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation (incl. per-driver keys), so a planted helper/hook/sshCommand/filter cannot execute on push
 				cwd: input.cwd,
 				timeoutMs,
 			});

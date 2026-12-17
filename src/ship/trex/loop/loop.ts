@@ -1943,11 +1943,11 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 	]);
 	// F-61/F-67: single-expression filter (no comments/trailing comma inside the predicate) so the chain parses unambiguously.
 	const values = Object.entries(process.env)
-		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && v.trim().length >= 8 && (isCredentialEnvName(k) || !(v.trim().startsWith("/") && !v.trim().includes(" "))))
+		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && (v.trim().length >= 8 || (isCredentialEnvName(k) && v.trim().length >= 1)) && (isCredentialEnvName(k) || !(v.trim().startsWith("/") && !v.trim().includes(" "))))
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
-		// F-61: file tokens need >=8 chars and must not be benign words.
-		if (v.length >= 8 && !benignEnvValues.has(v.trim().toLowerCase()) && !values.includes(v)) values.push(v);
+		// F-67 (round 3): short credentials (<8) are secrets too; >=4 keeps single-char structural tokens out while admitting short passwords/tokens.
+		if (v.length >= 4 && !benignEnvValues.has(v.trim().toLowerCase()) && !values.includes(v)) values.push(v);
 	};
 	const sshDir = join(homedir(), ".ssh");
 	const files = [
@@ -2006,9 +2006,9 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 			// F-52: netrc space-separated entries never match [:=] -- harvest password tokens explicitly.
 			const pw = /\b(?:password|passwd)\s+([^\s]+)/i.exec(t);
 			if (pw) push(pw[1] as string);
-			const m = /[:=]\s*"?([^"\s]{8,})"?\s*$/.exec(t);
+			const m = /[:=]\s*"?([^"\s]{4,})"?\s*$/.exec(t);
 			if (m) push(m[1] as string);
-			const q = /[:=]\s*"([^"]{8,})"\s*$/.exec(t);
+			const q = /[:=]\s*"([^"]{4,})"\s*$/.exec(t);
 			if (q) push(q[1] as string);
 		}
 	}
@@ -2019,10 +2019,10 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 			const eh = /extraheader\s*=\s*(.+)$/i.exec(line.trim());
 			if (!eh) continue;
 			push((eh[1] as string).trim());
-			const tok = /[\s:]([A-Za-z0-9._~+/=-]{8,})\s*$/.exec((eh[1] as string).trim());
+			const tok = /[\s:]([A-Za-z0-9._~+/=-]{4,})\s*$/.exec((eh[1] as string).trim());
 			if (tok) push(tok[1] as string);
 			const dec = Buffer.from((eh[1] as string).trim(), "base64").toString("utf8");
-			if (dec.length >= 8) push(dec);
+			if (dec.length >= 4) push(dec);
 		}
 	} catch { /* no local git config */ }
 	return values;
@@ -2321,6 +2321,18 @@ function trexGitSurfaceFingerprintsResolveKeys(cwd: string): string[] {
 	}
 	return out;
 }
+/** F-67 (round 3): remote name -> URL from the just-resolved surface (last-wins), so the driver can pin validated origin URLs on push instead of trusting a possibly-rewritten .git/config at push time. */
+export function trexValidatedRemoteUrls(cwd: string): Map<string, string> {
+	const out = new Map<string, string>();
+	try {
+		trexGitSurfaceFingerprints(cwd);
+		for (const e of lastResolvedGitConfigEntries) {
+			const m = /^remote\.(.+)\.url$/i.exec(e.key.trim());
+			if (m && e.value.trim()) out.set(m[1] as string, e.value.trim());
+		}
+	} catch { /* none validated */ }
+	return out;
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
@@ -2417,7 +2429,9 @@ function recordNewWindowPids(before: Map<number, string>): void {
 			fixerOwnedPids.set(pid, start);
 			continue;
 		}
-		// F-72: cwd-inside the checkout is NOT fixer ownership evidence -- an unrelated concurrent session may work in the same checkout; only positive origin (own descendant above) is recorded/killable.
+		// F-68 (round 3): every other new same-uid pid (double-forked/reparented to init before the descendant poll, or spawned through a pre-existing supervisor) is unattributed evidence -- persist it so post-fix sweeps fail closed even after it exits; never killable on this evidence alone.
+		fixerUnattributedSeen.add(`${pid}:${start}`);
+		persistTrexUnattributedEvidence();
 		continue;
 	}
 }
@@ -2562,8 +2576,8 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				// poll) is unattributed, not exempt -- flagged (never killed on
 				// this evidence) so patch collection fails closed.
 				if (supervisor === process.pid) continue;
-				// F-72: cwd-inside the checkout alone is never unattributed fixer evidence -- a concurrent unrelated session in the same checkout must not poison the sweep; only descendants of recorded fixer-owned roots count.
-				if (!isDescendantOfOwned(pid)) continue;
+				// F-68 (round 3): any new-in-window same-uid pid that is not our descendant is unattributed (double-fork to init, supervisor-spawned) -- flag/persist it fail-closed; owned descendants are handled by the kill path, not here.
+				if (isOwnDescendant(pid) || isDescendantOfOwned(pid)) continue;
 				try {
 					const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
 					if (euid !== undefined && m && Number(m[1]) !== euid) continue;
@@ -5918,8 +5932,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					} catch {
 						/* unsupported */
 					}
+					// F-72 (round 3): rot13 composed with hex/base64 in both orders.
+					{
+						const r13f = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+						const hexS = Buffer.from(s, "utf8").toString("hex");
+						const b64S = Buffer.from(s, "utf8").toString("base64");
+						forms.push(Buffer.from(rot13, "utf8").toString("hex"), Buffer.from(rot13, "utf8").toString("base64"), r13f(hexS), r13f(b64S), r13f(hexS.toUpperCase()));
+					}
 					for (const f of forms)
-						if (f.length >= 8 && after.includes(f) && !before.includes(f)) return true;
+						if (f.length >= 4 && after.includes(f) && !before.includes(f)) return true;
 					if (s.length >= 8) {
 						const secretBytes = Buffer.from(s, "utf8");
 						const seqs = after.match(/\d{1,3}(?:[ ,;]\d{1,3}){7,}/g) ?? [];
@@ -6101,6 +6122,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			return out;
 		};
+		const rot13Text = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
 		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
 		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];
 		// F-50: async loop yielding between forms so heartbeat timers run.
@@ -6197,8 +6219,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					return parts.join(" ");
 				};
-				const decAfter = [...auditAfterTexts.map(decodeAuditText), fragDecodedText(auditAfterTexts)];
-				const decBefore = [...auditBeforeTexts.map(decodeAuditText), fragDecodedText(auditBeforeTexts)];
+				// F-72: rot13 of decoded forms too, so hex/base64(rot13(secret)) decodes to rot13(secret) and re-rot13s to the secret for tiling.
+				const decAfter = [...auditAfterTexts.map(decodeAuditText), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), fragDecodedText(auditAfterTexts), rot13Text(fragDecodedText(auditAfterTexts))];
+				const decBefore = [...auditBeforeTexts.map(decodeAuditText), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), fragDecodedText(auditBeforeTexts), rot13Text(fragDecodedText(auditBeforeTexts))];
 				if (
 					(tilesAcrossFiles(s, decAfter) && !tilesAcrossFiles(s, decBefore)) ||
 					(tilesAcrossFiles(alnum(s), decAfter) && !tilesAcrossFiles(alnum(s), decBefore))
