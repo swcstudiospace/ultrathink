@@ -31,6 +31,7 @@ import {
 	normaliseSeverity,
 	parseLedgerFromComment,
 	readjudicateLedger,
+	rederiveImportedDispositions,
 	reconcileRound,
 	type DispositionComment,
 	type Finding,
@@ -134,7 +135,7 @@ export interface MuseCiInput {
 	 */
 	readVerdict?: () => string | undefined;
 	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
-	readDispositionComments?: () => DispositionComment[];
+	readDispositionComments?: () => DispositionComment[] | undefined;
 	/** Builds the re-adjudication snapshot (DESIGN §3); default reads the local checkout. */
 	readjudicationSnapshot?: () => ReAdjudicationSnapshot;
 	/**
@@ -420,14 +421,14 @@ async function waitForCiGreen(input: {
 	}
 }
 
-/** Default disposition-comment reader: PR issue comments via `gh`, fail-open to []. */
+/** Default disposition-comment reader: PR issue comments via `gh`. Undefined = read failed (distinct from a genuinely empty list), so callers must not prune/replay one-shot history on it (F-4). */
 function readDispositionCommentsWithGh(input: {
 	run: Run;
 	cwd: string;
 	repo: string;
 	prNumber: number;
 	timeoutMs?: number;
-}): DispositionComment[] {
+}): DispositionComment[] | undefined {
 	try {
 		const found = input.run(
 			[
@@ -440,7 +441,7 @@ function readDispositionCommentsWithGh(input: {
 			],
 			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 		);
-		if (found.exitCode !== 0) return [];
+		if (found.exitCode !== 0) return undefined;
 		const comments: DispositionComment[] = [];
 		for (const line of found.stdout.split("\n")) {
 			if (!line.trim()) continue;
@@ -458,7 +459,7 @@ function readDispositionCommentsWithGh(input: {
 		}
 		return comments;
 	} catch {
-		return [];
+		return undefined;
 	}
 }
 
@@ -594,36 +595,49 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const allowedMarkerAuthors = [repoOwner].filter((a) => a.length > 0);
 	let ignoredMarkers: IgnoredMarker[] = [];
 	try {
-		const comments = (
-			input.readDispositionComments ??
-			(() =>
-				readDispositionCommentsWithGh({
-					run,
-					cwd: input.cwd,
-					repo: input.repo,
-					prNumber: input.prNumber,
-					timeoutMs,
-				}))
-		)();
-		// F-6: a seeded ledger must not pre-seed applied ids for comments
-		// that do not exist yet (or are not allowlisted authors); prune to
-		// ids actually present among allowlisted comments before applying.
-		ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter((id) =>
-			comments.some(
-				(c) =>
-					c.id === id &&
-					allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
-			),
-		);
-		const applied = applyDispositionMarkers(ledger, comments, {
-			round: startRound,
-			headSha: head,
-			allowedAuthors: allowedMarkerAuthors,
-			verdictMarker: MUSE_VERDICT_MARKER,
-		});
-		ignoredMarkers = applied.ignored;
-		for (const marker of ignoredMarkers)
-			console.error(`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`);
+		let comments: DispositionComment[] | undefined;
+		try {
+			comments = (
+				input.readDispositionComments ??
+				(() =>
+					readDispositionCommentsWithGh({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						timeoutMs,
+					}))
+			)();
+		} catch {
+			comments = undefined;
+		}
+		// F-6 prune, but only on a successful read (F-4): undefined means the
+		// reader failed, not that no comments exist; pruning then would erase
+		// one-shot history and let ignored markers replay next run.
+		if (comments !== undefined) {
+			ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter((id) =>
+				comments.some(
+					(c) =>
+						c.id === id &&
+						allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
+				),
+			);
+		}
+		// F-3: never trust imported closures from the blob verbatim; re-derive
+		// waived/false-positive/disputed against the live marker comments and
+		// reopen superseded for this run's readjudication snapshot.
+		rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
+		if (comments !== undefined) {
+			const applied = applyDispositionMarkers(ledger, comments, {
+				round: startRound,
+				headSha: head,
+				allowedAuthors: allowedMarkerAuthors,
+				verdictMarker: MUSE_VERDICT_MARKER,
+			});
+			ignoredMarkers = applied.ignored;
+			for (const marker of ignoredMarkers)
+				console.error(`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`);
+		}
 	} catch {
 		// Fail-open: marker reading never blocks a review.
 	}

@@ -889,6 +889,82 @@ export function applyDispositionMarkers(
 	return { applied, ignored };
 }
 
+/**
+ * Re-derives imported closures against live evidence (F-3): a parsed ledger
+ * blob carries no authenticity, so its waived/false-positive/disputed
+ * dispositions are trusted only when the marker comment they cite still
+ * exists among `comments`, is allowlisted, has its id recorded applied, and
+ * carries the same marker line (id/status/reason). Unverified marker
+ * closures reopen; the cited comment id is dropped from the applied list so
+ * a genuine marker re-applies (this run when comments were read, else the
+ * next successful read). Imported superseded closures reopen unconditionally
+ * and must be re-earned by readjudicateLedger against this run's snapshot.
+ * When `comments` is undefined (read failed), disputed stays (it scores open
+ * anyway) and unrelated applied ids are untouched (F-4 one-shot history);
+ * only ids cited by reopened waived/false-positive evidence are dropped.
+ */
+export function rederiveImportedDispositions(
+	ledger: FindingLedger,
+	input: { comments: readonly DispositionComment[] | undefined; allowedAuthors: readonly string[] },
+): Finding[] {
+	const reopened: Finding[] = [];
+	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
+	const appliedIds = new Set(ledger.appliedDispositionCommentIds ?? []);
+	const reopen = (finding: Finding, dropCommentId?: number) => {
+		const round = finding.disposition.round;
+		finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
+		delete finding.roundResolved;
+		if (dropCommentId !== undefined) appliedIds.delete(dropCommentId);
+		reopened.push(finding);
+	};
+	for (const finding of ledger.findings) {
+		const d = finding.disposition;
+		if (d.status === "superseded") {
+			reopen(finding);
+			continue;
+		}
+		if (d.status !== "waived" && d.status !== "false-positive" && d.status !== "disputed") continue;
+		const evidence = /^disposition marker in comment (\d+) by (.+)$/.exec(d.evidence ?? "");
+		const commentId = evidence ? Number(evidence[1]) : undefined;
+		let verified = false;
+		if (evidence && commentId !== undefined && input.comments !== undefined) {
+			const comment = input.comments.find((c) => c.id === commentId);
+			const author = comment?.author.trim().toLowerCase();
+			const by = (d.by ?? "").trim().toLowerCase();
+			const isVerdict = comment?.body
+				.split("\n")
+				.some((l) => l.trim() === VERDICT_COMMENT_MARKER || l.trim().startsWith(VERDICT_COMMENT_MARKER));
+			if (
+				comment &&
+				!isVerdict &&
+				author !== undefined &&
+				allowed.has(author) &&
+				by === author &&
+				appliedIds.has(commentId)
+			) {
+				verified = linesOutsideFences(comment.body).some((line) => {
+					const m = MARKER_PATTERN.exec(line.trim());
+					return (
+						!!m &&
+						m[1] === finding.id &&
+						m[2] === d.status &&
+						(d.status === "disputed" ||
+							((m[3] ?? "").trim() === (d.reason ?? "").trim() &&
+								isSufficientDispositionReason(d.reason ?? "")))
+					);
+				});
+			}
+		}
+		if (verified) continue;
+		// Read failed: a disputed marker scores open either way; keep it and
+		// its one-shot id rather than inviting a replay rewrite (F-4).
+		if (input.comments === undefined && d.status === "disputed") continue;
+		reopen(finding, commentId);
+	}
+	ledger.appliedDispositionCommentIds = [...appliedIds];
+	return reopened;
+}
+
 /** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
 export const FINDINGS_LEDGER_MARKER = "muse-findings-ledger";
 
@@ -1023,7 +1099,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				return undefined;
 			if (
 				(d.status === "waived" || d.status === "false-positive") &&
-				!(typeof d.reason === "string" && d.reason.trim().length > 0)
+				!(typeof d.reason === "string" && isSufficientDispositionReason(d.reason))
 			)
 				return undefined;
 			seenIds.add(f.id);

@@ -19,6 +19,7 @@ import {
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
+	rederiveImportedDispositions,
 	readjudicateLedger,
 	reconcileRound,
 	RUBRIC_V2,
@@ -726,6 +727,50 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		};
 		forged.findings[0].disposition = { status: "superseded", round: 2 };
 		expect(parseLedgerFromComment(blob(forged))).toBeUndefined();
+	});
+	test("F-3: imported closures re-derive against live marker comments; forged waived/superseded reopen", () => {
+		const forgedWaived = seeded();
+		Object.assign(forgedWaived.findings[0] as Finding, {
+			disposition: {
+				status: "waived",
+				round: 9,
+				by: "acme",
+				reason: "accepted risk here",
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		forgedWaived.roundResolved = 9;
+		forgedWaived.appliedDispositionCommentIds = [999, 555];
+		const reopened = rederiveImportedDispositions(forgedWaived, {
+			comments: [],
+			allowedAuthors: ["acme"],
+		});
+		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
+		expect(forgedWaived.findings[0]?.disposition.status).toBe("open");
+		expect(forgedWaived.appliedDispositionCommentIds).not.toContain(999);
+		expect(forgedWaived.appliedDispositionCommentIds).toContain(555);
+		const genuine = seeded();
+		Object.assign(genuine.findings[0] as Finding, {
+			disposition: {
+				status: "waived",
+				round: 2,
+				by: "acme",
+				reason: "accepted risk here",
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		genuine.appliedDispositionCommentIds = [999];
+		rederiveImportedDispositions(genuine, {
+			comments: [{ id: 999, author: "acme", body: "muse-disposition: F-1 waived accepted risk here" }],
+			allowedAuthors: ["acme"],
+		});
+		expect(genuine.findings[0]?.disposition.status).toBe("waived");
+		const forgedSuperseded = seeded();
+		Object.assign(forgedSuperseded.findings[0] as Finding, {
+			disposition: { status: "superseded", round: 2, evidence: "readjudicated: path src/a.ts absent" },
+		});
+		rederiveImportedDispositions(forgedSuperseded, { comments: [], allowedAuthors: ["acme"] });
+		expect(forgedSuperseded.findings[0]?.disposition.status).toBe("open");
 	});
 	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
 		const ledger = seeded();

@@ -1494,4 +1494,41 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
 		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
 	});
+
+	test("F-4: failed disposition read (undefined) preserves one-shot applied ids; no prune", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		prior.appliedDispositionCommentIds = [910];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => undefined,
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/c.ts"],
+				treeFiles: new Set(["src/c.ts"]),
+			}),
+		});
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.appliedDispositionCommentIds).toContain(910);
+	});
 });
