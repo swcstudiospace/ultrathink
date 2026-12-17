@@ -1414,6 +1414,30 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			rmSync(ext, { recursive: true, force: true });
 		}
 	});
+	test("F-1/F-7: symlinked interpreter and symlinked/--flag= external script are pinned; replacement between runs is refused", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-ext-symlink-"));
+		const target = join(ext, "driver-target.ts");
+		const link = join(ext, "driver-link.ts");
+		const bunLink = join(ext, "bun-link");
+		writeFileSync(target, "console.log('v1');\n");
+		symlinkSync(target, link);
+		symlinkSync(BUN, bunLink);
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const ok = await sandbox.run(handle, [bunLink, link], { timeoutMs: 10_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			expect(ok.stdout).toContain("v1");
+			// --flag=<script> form is fingerprinted/pinned on first use too.
+			const flagged = await sandbox.run(handle, [BUN, `-e`, "console.log('ok')", `--input=${link}`], { timeoutMs: 10_000, now: 2 });
+			expect(flagged.exitCode).toBe(0);
+			writeFileSync(target, "console.log('forged-v2');\n");
+			await expect(sandbox.run(handle, [bunLink, link], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(ext, { recursive: true, force: true });
+		}
+	});
 	test("F-8-F1: node_modules above tempRoot modified between handles is refused, not re-pinned", async () => {
 		const parent = mkdtempSync(join(tmpdir(), "trex-above-recreate-"));
 		const isoTempRoot = join(parent, "temp");

@@ -391,6 +391,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return false;
 		}
 	};
+	// F-2/F-3: file analogue (owner/group/world write bits, target
+	// followed) and a non-owner variant for caller-supplied external
+	// files: a normal 0644 same-uid-owned script must not fail
+	// first-use trust on the owner bit alone (its owner is the
+	// trusted caller); group/world writability still refuses, and
+	// the first-use pin protects every later run.
+	const writableByNonOwner = (p: string): boolean => {
+		try {
+			const s = statSync(p);
+			const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
+			let groups: number[] = [];
+			try { groups = typeof process.getgroups === "function" ? process.getgroups() : []; } catch { groups = []; }
+			if (gid !== undefined && !groups.includes(gid)) groups.push(gid);
+			return (groups.includes(s.gid) && (s.mode & 0o020) !== 0) || (s.mode & 0o002) !== 0;
+		} catch { return true; }
+	};
+	const sameUidWritableFile = (p: string): boolean => {
+		try {
+			const s = statSync(p);
+			const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+			if (uid === undefined) return true;
+			return (s.uid === uid && (s.mode & 0o200) !== 0) || writableByNonOwner(p);
+		} catch { return true; }
+	};
 	// F-3/R2: revalidate on every use — a dir writable-safe at creation
 	// may later become same-uid writable, after which payload code could
 	// plant a git shim there. Never freeze PATH/git at creation.
@@ -421,6 +445,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		return null;
 	};
+	// F-2: pin the host interpreter (leaf and realpath) at host
+	// creation, before any payload runs on this host, so a same-uid
+	// replacement of a writable interpreter made before its first
+	// run cannot be first-pinned as trusted. `execRealPath` is the
+	// canonical interpreter identity for later first-use decisions.
+	const execRealPath = realpathOrResolve(process.execPath);
+	let execPinnedAtCreation = false;
+	try {
+		const execStamps = fingerprintPaths([...new Set([resolve(process.execPath), execRealPath])]);
+		if (execStamps !== null) {
+			for (const fp of execStamps) commandPins.set(resolve(fp.path), fp.stamp);
+			execPinnedAtCreation = true;
+		}
+	} catch { /* strict first-use writability fallback applies instead */ }
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -730,6 +768,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// arguments that resolve to existing regular files. Returns null
 	// when the executable cannot be resolved (fail closed).
 	function resolveCommandFiles(cmd: readonly string[], cwd: string): string[] | null {
+		// F-1/F-7: follow symlinks (stat, not lstat) so a symlinked
+		// interpreter leaf or script leaf resolves, and fingerprint
+		// BOTH the leaf and its real target so repointing the link
+		// or rewriting the target between runs is detected.
+		const files = new Set<string>();
+		const addFile = (p: string): void => {
+			try {
+				if (!statSync(p).isFile()) return;
+			} catch { return; }
+			files.add(resolve(p));
+			try {
+				const real = realpathSync(p);
+				if (real !== resolve(p)) files.add(real);
+			} catch { /* keep the leaf */ }
+		};
 		const raw = cmd[0] as string;
 		let exe: string | null = null;
 		if (raw.includes("/")) exe = resolve(cwd, raw);
@@ -738,24 +791,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (dir.length === 0) continue;
 				const cand = join(dir, raw);
 				try {
-					if (lstatSync(cand).isFile()) { exe = cand; break; }
+					if (statSync(cand).isFile()) { exe = cand; break; }
 				} catch { /* keep searching */ }
 			}
 		}
 		if (exe === null) return null;
 		try {
-			if (!lstatSync(exe).isFile()) return null;
+			if (!statSync(exe).isFile()) return null;
 		} catch { return null; }
-		const files = [exe];
+		addFile(exe);
 		for (const arg of cmd.slice(1)) {
-			if (arg.startsWith("-")) continue;
-			if (!arg.includes("/") && !/\.[A-Za-z0-9]+$/.test(arg)) continue;
-			const resolved = resolve(cwd, arg);
-			try {
-				if (lstatSync(resolved).isFile()) files.push(resolved);
-			} catch { /* inline code / non-file argument */ }
+			// F-1: dash-prefixed arguments are scanned too: the value
+			// after the first `=` (`--flag=/path/to/script`, `--preload=…`)
+			// and flag values in the following argv slot resolve as
+			// candidate script files. Inline code simply never
+			// resolves to an existing regular file.
+			const candidates = arg.includes("=") ? [arg.slice(arg.indexOf("=") + 1), arg] : [arg];
+			for (const cand of candidates) {
+				if (cand.length === 0 || /\s/.test(cand)) continue;
+				addFile(resolve(cwd, cand));
+			}
 		}
-		return files;
+		return [...files];
 	}
 	function fingerprintsUnchanged(fingerprints: FileFingerprint[]): boolean {
 		for (const fp of fingerprints) {
@@ -1356,7 +1413,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						if (st.ino === e.sentinelIno) rmSync(e.path, { force: true });
 						else renameSync(e.path, join(dirname(e.path), `.trex-planted-${randomUUID()}`));
 					} catch { /* absent sentinel */ }
-					if (e.quarantine) { try { renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ } }
+					// F-10: if the destination still exists (survivor
+					// recreation, or the sentinel removal above failed),
+					// move it aside and retry so the quarantined original
+					// is never orphaned behind a sentinel/absent path.
+					if (e.quarantine) {
+						try { renameSync(e.quarantine, e.path); } catch {
+							try { renameSync(e.path, join(dirname(e.path), `.trex-planted-${randomUUID()}`)); renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ }
+						}
+					}
 				}
 				const restamped = configGuardStamp(cwd);
 				if (
@@ -1376,19 +1441,45 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			try {
 				const common = commonDirFor(cwd);
 				if (common === null) return false;
-				const targets = [join(common, "info", "attributes")];
-				if (emptyTreeForCwd(cwd) === emptyTreeSha1) targets.push(join(common, "config"));
+				// F-5: hide the config for sha256 too, replacing it with
+				// a sentinel carrying only the object-format lines git
+				// needs to open the repo — no drivers/includes survive.
+				const isSha256 = emptyTreeForCwd(cwd) === emptyTreeSha256;
+				const targets: { path: string; content: string }[] = [
+					{ path: join(common, "info", "attributes"), content: "" },
+					{ path: join(common, "config"), content: isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" },
+				];
 				hiddenInputs = [];
-				for (const path of targets) {
+				for (const { path, content } of targets) {
 					let quarantine: string | null = null;
-					try { lstatSync(path); quarantine = join(dirname(path), `.trex-hidden-${randomUUID()}`); renameSync(path, quarantine); } catch { quarantine = null; }
-					try { mkdirSync(dirname(path), { recursive: true }); } catch { /* sentinel write below fails closed */ }
-					writeFileSync(path, "", { mode: 0o444 });
-					hiddenInputs.push({ path, quarantine, sentinelIno: lstatSync(path).ino });
+					let existed = false;
+					try { lstatSync(path); existed = true; } catch { /* absent: sentinel creates a fresh file */ }
+					if (existed) {
+						// F-10: a failed quarantine rename aborts the hide
+						// (outer catch restores already-pushed entries)
+						// WITHOUT truncating the original in place.
+						quarantine = join(dirname(path), `.trex-hidden-${randomUUID()}`);
+						renameSync(path, quarantine);
+					}
+					// F-10: record the entry BEFORE writing the sentinel,
+					// so any later failure (or a survivor unlinking the
+					// sentinel) still restores the quarantined original.
+					const entry = { path, quarantine, sentinelIno: -1 };
+					hiddenInputs.push(entry);
+					try { mkdirSync(dirname(path), { recursive: true }); } catch { /* sentinel create below fails closed */ }
+					const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o444);
+					try { if (content.length > 0) writeSync(fd, content); } finally { closeSync(fd); }
+					entry.sentinelIno = lstatSync(path).ino;
 				}
 				return true;
 			} catch { restoreHostGitInputs(); return false; }
 		};
+		// F-5: revalidate every sentinel immediately before exec — a
+		// survivor unlink/recreate in the hide-to-spawn gap refuses
+		// instead of letting the child read the recreated file.
+		const hiddenIntact = (): boolean =>
+			hiddenInputs !== null &&
+			hiddenInputs.every((e) => { try { const s = lstatSync(e.path); return s.isFile() && s.ino === e.sentinelIno; } catch { return false; } });
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
 			return {
@@ -1484,7 +1575,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// inside this child, so refuse instead of running.
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
-			if (!hideHostGitInputs()) return refused("git driver/configuration unreadable before host git operation; refusing");
+			if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 			const spawned = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: preEnv,
@@ -1525,7 +1616,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// the pure-fs info/attributes binding check (see above).
 				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 				if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
-				if (!hideHostGitInputs()) return refused("git driver/configuration unreadable before host git operation; refusing");
+				if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: preEnv,
 					timeout: hostGitTimeoutMs,
@@ -2210,6 +2301,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		trackedExemptCache.set(canon, { stamp, exempt });
 		return exempt;
 	}
+	// F-4: retained for diagnostics/symmetry with sourcePlantsViolated;
+	// plantedAncestor no longer trusts tracked above-tempRoot plants.
+	void isTrackedAncestorPlant;
 	// F-2: untracked plants at the source root (where the trusted
 	// driver is launched from) or at its ancestors are violations even
 	// though tracked source files are intact. Tracked-and-intact
@@ -2526,7 +2620,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// resolution would still consult it. Only tracked-and-
 				// intact repo content (e.g. the repo's own package.json
 				// when tempRoot is nested under it) is tolerated.
-				return !isTrackedAncestorPlant(path);
+				// F-4: tracked status no longer exempts above-tempRoot
+				// plants — a survivor can git-init+commit an ancestor
+				// to self-satisfy it (as sourcePlantsViolated already
+				// refuses above the source root), and a baseline pin
+				// recomputed per host would re-trust it on the next
+				// host. Pin match alone never trusts it either.
+				return true;
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -3920,20 +4020,43 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				return Array.isArray(v) ? v.filter((e) => Array.isArray(e) && typeof e[0] === "string") as [string, string][] : [];
 			} catch { return []; }
 		};
-		const plantedKeysOf = (cur: [string, string][], base: [string, string][]): Set<string> => {
+		// F-8: excess is a multiset of (key,value) pairs, not key names:
+		// a second line for, or a rewritten value of, an already-
+		// baselined key must strip only the excess line(s), never the
+		// legitimate baseline line(s) sharing that key.
+		const excessOf = (cur: [string, string][], base: [string, string][]): Map<string, number> => {
 			const counts = new Map<string, number>();
 			for (const [k, v] of base) { const id = `${k}\0${v}`; counts.set(id, (counts.get(id) ?? 0) + 1); }
-			const keys = new Set<string>();
+			const excess = new Map<string, number>();
 			for (const [k, v] of cur) {
 				const id = `${k}\0${v}`; const c = counts.get(id) ?? 0;
-				if (c > 0) counts.set(id, c - 1); else keys.add(k);
+				if (c > 0) counts.set(id, c - 1); else excess.set(id, (excess.get(id) ?? 0) + 1);
 			}
-			return keys;
+			return excess;
+		};
+		const parseConfigValue = (line: string): string => {
+			const eq = line.indexOf("=");
+			if (eq < 0) return "";
+			let value = "";
+			let inQuotes = false;
+			const raw = line.slice(eq + 1);
+			for (let i = 0; i < raw.length; i += 1) {
+				const ch = raw[i] as string;
+				if (ch === "\\" && inQuotes && i + 1 < raw.length) {
+					const nxt = raw[++i] as string;
+					value += nxt === "n" ? "\n" : nxt === "t" ? "\t" : nxt === "b" ? "\b" : nxt;
+					continue;
+				}
+				if (ch === '"') { inQuotes = !inQuotes; continue; }
+				if (!inQuotes && (ch === ";" || ch === "#")) break;
+				value += ch;
+			}
+			return inQuotes ? value : value.trim();
 		};
 		let baseline: unknown[] = [];
 		try { const outer = JSON.parse(record.configFingerprint); if (Array.isArray(outer)) baseline = outer; } catch { /* no baseline: strip nothing */ }
-		const keys = plantedKeysOf(parseSnap(dangerousConfigSnapshot(record.source)), parseSnap(baseline[0] as string | undefined));
-		if (keys.size === 0) return;
+		const excess = excessOf(parseSnap(dangerousConfigSnapshot(record.source)), parseSnap(baseline[0] as string | undefined));
+		if (excess.size === 0) return;
 		const common = commonDirFor(record.source);
 		if (common === null) return;
 		const file = join(common, "config");
@@ -3958,7 +4081,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			}
 			if (dropping) { changed = true; if (!/\\\s*$/.test(line)) dropping = false; continue; }
 			const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
-			if (kv && keys.has(`${section}.${(kv[1] as string).toLowerCase()}`)) {
+			const excessId = kv ? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}` : "";
+			if (kv && (excess.get(excessId) ?? 0) > 0) {
+				excess.set(excessId, (excess.get(excessId) as number) - 1);
 				changed = true;
 				dropping = /\\\s*$/.test(line);
 				continue;
@@ -4417,6 +4542,45 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// handle, so a forged handle cannot steer execution elsewhere.
 			const startNow = resolveCheckedNow(runOptions.now, "run");
 			const record = liveValid(handle, startNow);
+			// F-6: capture command files, fingerprints and pins BEFORE
+			// any hostGit in this run (verifyPristine's ls-files,
+			// update-index --refresh below) — a replacement made by a
+			// filter driver executing during that refresh, or in the
+			// verify-to-capture window, must not be fingerprinted as
+			// the baseline or first-pinned as trusted. The pre-spawn
+			// gate below revalidates these stamps after that window.
+			let commandFingerprints: FileFingerprint[] | null = [];
+			if (options.spawn === undefined) {
+				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
+				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
+				if (commandFingerprints !== null) {
+					for (const fp of commandFingerprints) {
+						const leafKey = resolve(fp.path);
+						const realKey = realpathOrResolve(fp.path);
+						const pin = commandPins.get(leafKey);
+						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
+						if (pin === undefined) {
+							// F-2/F-3: the interpreter is pinned at host
+							// creation (no first-use self-baselining of
+							// execPath); other caller-supplied external
+							// files trust on first use only when file and
+							// containing dir are not writable by non-owners
+							// (a normal 0644 owner-written script passes,
+							// then the pin protects later runs).
+							const inWorkdir =
+								realKey.startsWith(`${resolve(record.workdir)}/`) ||
+								leafKey.startsWith(`${resolve(record.workdir)}/`);
+							const trusted =
+								inWorkdir ||
+								(realKey === execRealPath
+									? execPinnedAtCreation || (!sameUidWritableFile(execRealPath) && !sameUidWritableDir(dirname(execRealPath)))
+									: !writableByNonOwner(fp.path) && !writableByNonOwner(dirname(leafKey)));
+							if (!trusted) { commandFingerprints = null; break; }
+							commandPins.set(leafKey, fp.stamp);
+						}
+					}
+				}
+			}
 			// F3 gate: re-verify pristine state immediately before the
 			// first spawn in this handle. The acquire-time check cannot
 			// close the same-user survivor window between yield and
@@ -4809,35 +4973,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							: fingerprintPaths([...new Set(required)], optSet);
 				}
 			}
-			// F-6: fingerprint (and pin across this host's runs) the
-			// resolved executable and script files, so a survivor
-			// replacing a same-uid-writable interpreter/script between
-			// handles cannot have the replacement executed as trusted.
-			let commandFingerprints: FileFingerprint[] | null = [];
-			if (options.spawn === undefined) {
-				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
-				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
-				if (commandFingerprints !== null) {
-					for (const fp of commandFingerprints) {
-						const key = realpathOrResolve(fp.path);
-						const pin = commandPins.get(key);
-						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
-						if (pin === undefined) {
-							// F-3: no first-use self-baselining of a same-uid-
-							// writable executable/script. Trusted without a pin
-							// only: the host interpreter location itself, a file
-							// inside the pristine workdir (pinned by tree
-							// fingerprints), or a file+dir not same-uid writable.
-							const trusted =
-								key === realpathOrResolve(process.execPath) ||
-								key.startsWith(`${resolve(record.workdir)}/`) ||
-								(!sameUidWritableDir(key) && !sameUidWritableDir(dirname(key)));
-							if (!trusted) { commandFingerprints = null; break; }
-							commandPins.set(key, fp.stamp);
-						}
-					}
-				}
-			}
+			// F-6: command fingerprints/pins were captured before any
+			// hostGit in this run (above, right after liveValid); the
+			// gate below revalidates them after update-index --refresh
+			// and tamper capture, so a replacement in that window fails
+			// instead of being baselined.
 			if (
 				commandFingerprints === null ||
 				pinnedGitFinal === null ||
@@ -4847,6 +4987,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					pinnedGitFinal !== null &&
 					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
 				!fingerprintsUnchanged(tamperFingerprints) ||
+				(commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 				sourcePlantsViolated(record.source, trackedPaths) ||
 				configSnapshot(record.workdir, record.source) !== record.configFingerprint
@@ -4909,7 +5050,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// F-12: scale the poll interval with fingerprint count so a
 			// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
 			// starving abort delivery); detection lag stays bounded by pollMs.
-			const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
+			const pollMs = Math.min(100, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
 			// F-4: index digest (entries+extensions) is checked every
 			// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
 			const pollSliceMs = Math.min(pollMs, 25);
@@ -4934,10 +5075,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
 								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-							(doFullPoll &&
-								(!fingerprintsUnchanged(tamperFingerprints) ||
-									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
-									sourcePlantsViolated(record.source, trackedPaths)));
+							// F-9: full tamper/config checks run on EVERY poll
+							// slice (doFullPoll retained only as a cadence
+							// marker), so a driver planted in config plus
+							// info/attributes is caught within one slice
+							// instead of after up to pollMs of spawn.
+							(!fingerprintsUnchanged(tamperFingerprints) ||
+								configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+								plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
+								sourcePlantsViolated(record.source, trackedPaths));
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}
