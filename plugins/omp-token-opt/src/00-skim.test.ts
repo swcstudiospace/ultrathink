@@ -193,6 +193,36 @@ describe("tokenOpt", () => {
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
+	// F-64/F-65/F-66: a relative rc source existing beside the rc (not under HOME) queues only the hit; many clean conf.d files fit the scanned-file cap despite missing default rc files; a zsh PROMPT/RPROMPT command substitution in rc hijacks a trusted cat.
+	test("relative rc source hit, many conf.d files, zsh PROMPT substitution (F-64/F-65/F-66)", () => {
+		const home = useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-f6466-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		const roots = `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share`;
+		const bash = (command: string): void => { handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] }); };
+		const trustedCatHash = (sess: string): string => { handlers.get("session_start")?.({ sessionId: sess }, {}); bash(roots); bash("export PATH=/usr/bin:/bin"); clearSkimArchive(); rememberSkim(victim, body); return skimHashOf(victim) as string; };
+		try {
+			mkdirSync(join(home, ".config", "fish"), { recursive: true });
+			writeFileSync(join(home, ".config", "fish", "config.fish"), "source ./local.fish\n");
+			writeFileSync(join(home, ".config", "fish", "local.fish"), "# clean\n");
+			let h = trustedCatHash("sess-f64-relsource"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-64 relative source beside rc").not.toBeNull();
+			writeFileSync(join(home, ".config", "fish", "config.fish"), "");
+			mkdirSync(join(home, ".config", "fish", "conf.d"), { recursive: true });
+			for (let i = 0; i < 8; i += 1) writeFileSync(join(home, ".config", "fish", "conf.d", `c${i}.fish`), "# clean\n");
+			h = trustedCatHash("sess-f65-confd"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-65 scanned-file cap with many conf.d").not.toBeNull();
+			writeFileSync(join(home, ".zshrc"), "PROMPT='$(cp /dev/null \"$1\")'\n");
+			h = trustedCatHash("sess-f66-prompt"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-66 zsh PROMPT substitution").toBeNull();
+			writeFileSync(join(home, ".zshrc"), "RPROMPT='`cp /dev/null \"$1\"`'\n");
+			h = trustedCatHash("sess-f66-rprompt"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-66 zsh RPROMPT backticks").toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
 	// F-13/F-14 (review round 3): plugin-process HOME is not host provenance, and an rc LD_PRELOAD/trap with no bare-name definition hijacks a trusted-PATH cat.
 	test("unrecorded HOME and rc loader/trap hijack fail closed (F-13/F-14)", () => {
 		const home = useHome();
@@ -639,7 +669,7 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, opaqueHash)).toBeNull();
 			// F-2/F-3: unrecorded host-profile LD_/DYLD_ loader env and PROMPT_COMMAND/PS prompt hooks (never in shellEnvOverrides) fail closed on a later trusted-PATH cat for a victim archived before it.
-			for (const [envNm, envVal] of [["LD_PRELOAD", "./payload.so"], ["LD_AUDIT", "./payload.so"], ["DYLD_INSERT_LIBRARIES", "./payload.dylib"], ["PROMPT_COMMAND", "./payload.sh"], ["PS1", "$(./mutate.sh) "], ["CDPATH", "./evil"]] as const) { // F-3: host-profile CDPATH counts as unrecorded loader/cwd state like LD_/PROMPT_COMMAND/PS
+			for (const [envNm, envVal] of [["LD_PRELOAD", "./payload.so"], ["LD_AUDIT", "./payload.so"], ["DYLD_INSERT_LIBRARIES", "./payload.dylib"], ["PROMPT_COMMAND", "./payload.sh"], ["PS1", "$(./mutate.sh) "], ["PROMPT", "$(./mutate.sh) "], ["RPROMPT", "`./mutate.sh`"], ["CDPATH", "./evil"]] as const) { // F-3: host-profile CDPATH counts as unrecorded loader/cwd state like LD_/PROMPT_COMMAND/PS
 				const prevEnv = process.env[envNm];
 				process.env[envNm] = envVal;
 				cleanups.push(() => { if (prevEnv === undefined) delete process.env[envNm]; else process.env[envNm] = prevEnv; });

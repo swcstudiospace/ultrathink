@@ -384,10 +384,27 @@ describe("tokenOpt", () => {
 		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
 		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
 		expect(hashA).toBeTruthy();
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share` }, content: [{ type: "text", text: "ok" }] }); // F-62: record roots so the proven-roots inventory can find the rc cd; unrecorded roots alone no longer latch
 		writeFileSync(join(b, "src", "kept.ts"), "export const mutated = 1;\n"); // mutate only the true startup-cwd file; A's stat-pin is unchanged
 		const span = await tools.get("read_span")?.execute("s1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
 		expect(span?.content[0]?.text).toContain("path not in skim archive");
 		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
+	});
+
+	// F-62: a normal session that never exports HOME/ZDOTDIR/XDG_CONFIG_HOME/XDG_DATA_HOME must still serve a relative read_span with a host-supplied cwd; unrecorded startup roots alone do not latch cwd-unknown.
+	test("relative read_span works without recorded startup roots (F-62)", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-noroots-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(a, "src", "kept.ts"), body);
+		handlers.get("session_start")?.({ sessionId: "sess-span-noroots", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		const span = await tools.get("read_span")?.execute("nr1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
+		expect(span?.content[0]?.text).toContain("export function kept()");
 	});
 
 	// F-41: after a tracked plain cd to B, a read_span(cwd=B) for a relative path archived only under session root A must not serve A's body as B's content (skimLookup keys by B and misses the A entry, fail-closed)
