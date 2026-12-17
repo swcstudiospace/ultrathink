@@ -448,7 +448,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					}
 					for (let len = 1; len <= best; len += 1) {
 						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
-						if (len < 4 && !labelled && !(opts?.allowSmallHead && i === 0)) continue;
+						if (len < 4 && s.length < 8 && !labelled && !(opts?.allowSmallHead && i === 0)) continue; // F-73: for >=8-char secrets, 1-3 char fragments count from any part
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
@@ -456,7 +456,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			}
 			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
 			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.
-			if (s.length >= 8 && !opts?.allowSmallHead && !dpLabelled[s.length]) return false;
+			// F-73: >=8-char secrets tiled by >=4-char (or small, per above) unlabelled fragments are leaks; no labelled-part requirement.
 			return true;
 		};
 		const splitAcrossStrings = async (parts: readonly string[], s: string): Promise<boolean> =>
@@ -614,7 +614,16 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
 				ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
 			);
-		const decodeOnce = (t: string): string => decodePct(decodeHtml(decodeFullwidth(t)));
+		const decodeOnce = (t: string): string => {
+			// F-74: iterate to a fixpoint so double-encoded fragments decode too.
+			let cur = t;
+			for (let i = 0; i < 5; i += 1) {
+				const next = decodePct(decodeHtml(decodeFullwidth(cur)));
+				if (next === cur) break;
+				cur = next;
+			}
+			return cur;
+		};
 		const decodedParts = allStrings.map(decodeOnce);
 		const encodedLeak = async (s: string): Promise<boolean> => {
 			if (s.length < 4) return false;

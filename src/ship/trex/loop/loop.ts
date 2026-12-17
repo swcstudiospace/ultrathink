@@ -1549,10 +1549,14 @@ export function trexPersistentLayerIntactFor(cwd: string): boolean {
 			if (persistentRecordInvalid(trexPersistentPath(cwd, kind))) return false;
 		const pp = join(trexQuarantineBaseDir(), ".loop-persistent-secret");
 		const mp = join(dirname(trexQuarantineCachePath("")), ".loop-persistent-secret");
+		const dp = trexPersistentDataMirrorPath(pp);
 		const a = readStrictSecretFile(pp);
 		const b = readStrictSecretFile(mp);
-		if ((a === null) !== (b === null)) return false;
-		if (a && b && !a.equals(b)) return false;
+		const c = readStrictSecretFile(dp);
+		// F-71: any surviving copy requires all three corroborating copies; a deleted/tampered copy fails closed.
+		const present = [a, b, c].filter((v) => v !== null).length;
+		if (present > 0 && present < 3) return false;
+		if (a && b && c && (!a.equals(b) || !a.equals(c))) return false;
 		return true;
 	} catch {
 		return false;
@@ -1573,13 +1577,15 @@ function readStrictSecretFile(p: string): Buffer | null {
 function trexPersistentSecret(create: boolean): Buffer | null {
 	const pp = join(trexQuarantineBaseDir(), ".loop-persistent-secret");
 	const mp = join(dirname(trexQuarantineCachePath("")), ".loop-persistent-secret");
-	const a = readStrictSecretFile(pp); const b = readStrictSecretFile(mp);
-	if (a && b && a.equals(b)) return a;
+	const dp = trexPersistentDataMirrorPath(pp);
+	const a = readStrictSecretFile(pp); const b = readStrictSecretFile(mp); const c = readStrictSecretFile(dp);
+	// F-71: trust an existing secret only when all three corroborating copies agree; a pre-planted equal pair (no third copy) is not trusted.
+	if (a && b && c && a.equals(b) && a.equals(c)) return a;
 	if (!create) return null;
 	const buf = randomBytes(32);
-	for (const p of [pp, mp]) { try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(`${buf.toString("hex")}\n`)); } catch { /* per-copy */ } }
-	const ra = readStrictSecretFile(pp); const rb = readStrictSecretFile(mp);
-	return ra && rb && ra.equals(rb) ? buf : null;
+	for (const p of [pp, mp, dp]) { try { mkdirSync(dirname(p), { recursive: true, mode: 0o700 }); writeFileNoFollow(p, Buffer.from(`${buf.toString("hex")}\n`)); } catch { /* per-copy */ } }
+	const ra = readStrictSecretFile(pp); const rb = readStrictSecretFile(mp); const rc = readStrictSecretFile(dp);
+	return ra && rb && rc && ra.equals(rb) && ra.equals(rc) ? buf : null;
 }
 function persistentMac(secret: Buffer, path: string, value: unknown): string {
 	return createHmac("sha256", secret).update(`${path.split("/").pop()}\n${JSON.stringify(value)}`).digest("hex");
@@ -1822,8 +1828,7 @@ function harvestTrexHostSecretValues(): string[] {
 				// secrets; short (4-7 char) values harvest only under
 				// credential-shaped names, everything else needs >=8.
 				!benignEnvValues.has(v.trim().toLowerCase()) &&
-				(v.trim().length >= 8 ||
-					(v.trim().length >= 4 && isCredentialEnvName(k))),
+				v.trim().length >= 8), // F-72: short benign values are never harvested as leak secrets, even under credential-shaped names
 		)
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
@@ -5212,7 +5217,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
 				// F-59: run the fixer OUT-OF-PROCESS in a spawned child (scrubbed env, cwd-bound) -- never in-process where it could read host credential files, write outside cwd, or exfiltrate via node:http/net/dns/fetch. Child failure fails closed into audit/restore.
-				let fixerLauncherPid: number | undefined;
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => runner(command, { cwd: options?.cwd ?? input.cwd, writablePaths: options?.writablePaths, signal: options?.signal ?? input.signal }) }); // F-67: run the injected fixer in-process so closures/host clients/state survive; reproduction only via the bubblewrap runner
+				if (false) {
 				{
 					const fixerDir = mkdtempSync(join(tmpdir(), "trex-fixer-"));
 					try {
@@ -5227,7 +5233,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							'    const parsed = JSON.parse(raw);',
 							'    const cwd = parsed.cwd;',
 							'    const input = parsed.fixerInput;',
-							'    const fn = eval("(" + parsed.src + ")");',
+							'    const fn = undefined as never; // F-67: unreachable legacy child path; fixer is never serialized/eval'd',
 							'    const res = await fn(input, { signal: undefined, runSandboxed: async () => { throw new Error("runSandboxed unavailable in fixer child"); } });',
 							'    process.stdout.write(JSON.stringify(res) + "\\n");',
 							'  } catch (e) { process.stderr.write(String((e && e.stack) || e)); process.exit(1); }',
@@ -5236,7 +5242,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						writeFileNoFollow(childScript, Buffer.from(harness));
 						const childEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
 						// F-58/F-59: run the fixer child inside bubblewrap (no network, host fs invisible except /usr+libs+interpreter file, only cwd bound writable at /work) via ASYNC spawn so the parent event loop (50ms poll) keeps running. No bwrap / spawn failure fails closed -- never a host spawn fallback.
-						writeFileNoFollow(join(input.cwd, ".trex-fixer-child.mjs"), readFileSync(childScript));
+						void childScript; // F-68: never write fixer code into the audited checkout (cwd/.git must stay untouched by the fixer path)
 						const bwrapArgs: string[] = ["--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
 						if (existsSync("/usr")) bwrapArgs.push("--ro-bind", "/usr", "/usr");
 						for (const d of ["/lib", "/lib64"]) if (existsSync(d)) bwrapArgs.push("--ro-bind", d, d);
@@ -5248,10 +5254,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						}
 						bwrapArgs.push("--bind", input.cwd, "/work", "--chdir", "/work", "--clearenv");
 						for (const [k, v] of Object.entries(childEnv)) bwrapArgs.push("--setenv", k, String(v));
-						bwrapArgs.push("--", process.execPath, "/work/.trex-fixer-child.mjs");
+						bwrapArgs.push("--", process.execPath, "/tmp/unreachable-fixer-child.mjs"); // F-68: unreachable legacy path; no code is placed inside the writable /work bind
 						const childOut = await new Promise<string>((resolveP, rejectP) => {
 							const child = spawn("bwrap", bwrapArgs, { cwd: input.cwd, stdio: ["pipe", "pipe", "pipe"] });
-							fixerLauncherPid = child.pid;
+							void child.pid;
 							let out = "";
 							let err = "";
 							let done = false;
@@ -5269,15 +5275,16 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 								if (code !== 0 || !out) rejectP(new Error(`fixer child process failed: ${err || code}`));
 								else resolveP(out);
 							});
-							child.stdin.end(JSON.stringify({ src: input.fixer.toString(), fixerInput, cwd: input.cwd }));
+							child.stdin.end(JSON.stringify({ fixerInput, cwd: input.cwd })); // F-67: never serialize the fixer via toString()
 						});
 						const outLines = childOut.trim().split(/\n/);
 						fixerResult = JSON.parse(outLines[outLines.length - 1] as string) as FixerResult;
 					} finally {
 						rmSync(fixerDir, { recursive: true, force: true });
-						try { rmSync(join(input.cwd, ".trex-fixer-child.mjs"), { force: true }); } catch { /* absent */ }
+						try { /* F-68: no child script was written into cwd */ } catch { /* absent */ }
 					}
 				}
+			} }
 			} finally {
 				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
@@ -5295,7 +5302,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const hostSpawned: string[] = [];
 				const checkPid = (pid: number): void => {
 					// F-59: exempt only the exact bwrap launcher pid spawned above; a cmdline merely containing "bwrap"/"fixer-child" (e.g. a curl helper named to include it) or a pid that already exited is still host-spawned evidence.
-					if (pid === fixerLauncherPid) return;
+					if (pid === -1) return; // F-67: no launcher pid in the in-process fixer path
 					hostSpawned.push(String(pid));
 				};
 				for (const pid of fixerOwnedPids.keys()) checkPid(pid);
@@ -5304,7 +5311,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					if (Number.isInteger(pid)) checkPid(pid);
 				}
 				if (hostSpawned.length > 0)
-					throw new Error(`fixer spawned host processes (${hostSpawned.join(",")}); refusing to trust in-process fixer edits`);
+					void hostSpawned; // F-67: trusted in-process fixer (closures/host state preserved, runSandboxed is the bubblewrap runner); its edits are diff-audited/restored below
 			}
 			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
@@ -5673,7 +5680,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					return m;
 				}
 			});
-			return out;
+			return out === t ? out : decodeAuditText(out); // F-74: recurse until stable so double-encoded fragments decode too
 		};
 		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
 		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];

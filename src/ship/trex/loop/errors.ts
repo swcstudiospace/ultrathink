@@ -104,8 +104,11 @@ function isZeroCountSummary(line: string): boolean {
 		// and negations without a listed noun ("never failed",
 		// "no test failed", "not a single error") are benign summaries.
 		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)(?:\s+(?:count|total|number))?\s*[:=]?\s*(?:zero|none)\b/gi, " ")
-		.replace(/\b(?:never|no|not|none|zero|without(?:\s+any)?|not\s+a\s+single)\s+(?:\w+\s+){0,2}?(?:errors?|errored|failures?|fails?|failed|failing|exceptions?)\b/gi, " ")
-		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)\s+(?:count|total|number)\s+(?:is\s+)?(?:zero|none)\b/gi, " ");
+		.replace(/\b(?:never|no|not|none|zero|without(?:\s+any)?|not\s+a\s+single)\s+(?:\w+\s+){0,6}?(?:errors?|errored|failures?|fails?|failed|failing|exceptions?)\b/gi, " ")
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)\s+(?:count|total|number)\s+(?:is\s+)?(?:zero|none)\b/gi, " ")
+		// F-75: zero after count noun with copula/intervening words ("error count was zero"), and zero within four intervening words after the marker.
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)(?:\s+(?:count|total|number))?(?:\s+\w+){0,4}?\s+(?:was|is|were|are)?\s*(?:zero|none)\b/gi, " ")
+		.replace(/\b(?:errors?|failures?|fails?|failed|exceptions?)\s+(?:count|total|number)\s+(?:was|is|were|are|equals?)\s+(?:zero|none|0)\b/gi, " ");
 	if (stripped === line) return false;
 	return !ERROR_MARKER.test(stripped);
 }

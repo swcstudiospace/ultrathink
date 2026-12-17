@@ -1060,96 +1060,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// that surface at the pre-fix check (which verifies the tree against the
 	// TREX finish baseline) and re-verify it post-fix; also pin the first
 	// post-fix tree digest so later post checks must match it exactly.
-	const gitSurfaceDigest = (cwd: string): string | null => {
-		// F-56/F-57/F-63: shared resolver (quoted values, last hooksPath, cwd-relative hooksPath, recursive includes, system/global config + external programs, commondir). Legacy body below is unreachable.
-		return trexGitSurfaceDigest(cwd);
-		try {
-			let gitDir = join(cwd, ".git");
-			if (!statSync(gitDir).isDirectory()) {
-				const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
-				if (!m) return null;
-				gitDir = isAbsolute(m[1] as string) ? (m[1] as string) : join(cwd, m[1] as string);
-			}
-			const h = createHash("sha256");
-			// F-57: linked worktree gitdir holds only per-worktree state; shared config/hooks live in commondir. Hash both (common first).
-			let commonDir = gitDir;
-			try {
-				const cd = readFileSync(join(gitDir, "commondir"), "utf8").trim().split(/\r?\n/)[0]?.trim();
-				if (cd) commonDir = isAbsolute(cd) ? cd : join(gitDir, cd);
-			} catch {
-				/* not a linked worktree */
-			}
-			const hashSurface = (dir: string): void => {
-				try {
-					const cfg = readFileSync(join(dir, "config"), "utf8")
-						.split(/\r?\n/)
-						// F-56: drop only the http.*.extraheader assignment line
-						// itself (key is extraheader, optionally http-prefixed);
-						// a credential.helper/pager/protocol line whose value
-						// merely contains "extraheader" must stay in the digest.
-						.filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l))
-						.join("\n");
-					h.update(cfg);
-					// F-56: resolve core.hooksPath + include.path/includeIf.*.path targets (relative to the config dir) and hash them -- a hook/helper planted there must change the surface.
-					const resolveCfgPath = (v: string): string => { const t = v.trim(); const e = t.startsWith("~/") ? join(process.env.HOME ?? "~", t.slice(2)) : t; return isAbsolute(e) ? e : join(dir, e); };
-					for (const m of cfg.matchAll(/^\s*path\s*=\s*([^\n\r]+)$/gim)) { try { h.update(readFileSync(resolveCfgPath(m[1] as string))); } catch { h.update("missing-include"); } h.update("\0"); }
-					// F-57: hash external programs named by config (credential.helper, core.fsmonitor/pager/sshCommand/gitProxy, protocol.*.ext, alias.*, *.helper/driver, filter/diff/merge drivers) incl. `!cmd` forms and targets in included files -- a target created empty then filled (or outside cwd) must change the digest.
-					const progSeen = new Set<string>();
-					const hashProgram = (raw: string): void => {
-						const v0 = raw.trim().replace(/^!/, "").trim();
-						const tok = v0.split(/\s+/)[0]?.replace(/^["']|["']$/g, "") ?? "";
-						if (!tok || progSeen.has(tok)) return;
-						progSeen.add(tok);
-						h.update(`prog=${tok}\0`);
-						const cands: string[] = [];
-						if (tok.includes("/")) cands.push(resolveCfgPath(tok));
-						else for (const d of (process.env.PATH ?? "").split(":").filter(Boolean)) cands.push(join(d, tok));
-						let done = false;
-						for (const c of cands) {
-							try { const st = lstatSync(c); if (!st.isFile()) continue; h.update(`\0${(st.mode & 0o7777).toString(8)}\0`); h.update(readFileSync(c)); done = true; break; } catch { /* next */ }
-						}
-						if (!done) h.update("missing-prog\0");
-					};
-					const progRe = /^\s*(?:[A-Za-z0-9_-]+\.)*(?:credential\.helper|helper|fsmonitor|pager|sshcommand|gitproxy|ext|driver|command|textconv|clean|smudge|process)\s*=\s*([^\n\r]+)$|^\s*alias\.([A-Za-z0-9_-]+)\s*=\s*([^\n\r]+)$|^\s*(?:protocol\.[A-Za-z0-9_-]+\.ext)\s*=\s*([^\n\r]+)$/gim;
-					for (const m of cfg.matchAll(progRe)) hashProgram((m[1] ?? m[3] ?? m[4] ?? "") as string);
-					for (const m of cfg.matchAll(/^\s*(?:credential\.helper|core\.(?:fsmonitor|pager|sshCommand|gitProxy))\s*=\s*([^\n\r]+)$/gim)) hashProgram(m[1] as string);
-					const hp = /^\s*hooksPath\s*=\s*([^\n\r]+)$/im.exec(cfg)?.[1];
-					if (hp) { h.update(`hooksPath=${hp}\0`); try { for (const n of readdirSync(resolveCfgPath(hp)).sort()) { h.update(n); try { const st = lstatSync(join(resolveCfgPath(hp), n)); h.update(`\0${(st.mode & 0o7777).toString(8)}\0`); } catch { h.update("?"); } try { h.update(readFileSync(join(resolveCfgPath(hp), n))); } catch { h.update("?"); } h.update("\0"); } } catch { h.update("no-hooksPath"); } }
-				} catch {
-					h.update("no-config");
-				}
-				h.update("\0hooks\0");
-				let names: string[] = [];
-				try {
-					names = readdirSync(join(dir, "hooks")).sort();
-				} catch {
-					/* no hooks dir */
-				}
-				for (const n of names) {
-					h.update(n);
-					// F-58: hash the mode (executable bit) too -- chmod +x on an
-					// inert hook must change the surface digest.
-					try {
-						const st = lstatSync(join(dir, "hooks", n));
-						h.update(`\0${(st.mode & 0o7777).toString(8)}${st.isSymbolicLink() ? "L" : ""}\0`);
-					} catch {
-						h.update("\0?\0");
-					}
-					try {
-						h.update(readFileSync(join(dir, "hooks", n)));
-					} catch {
-						h.update("?");
-					}
-					h.update("\0");
-				}
-			};
-			hashSurface(commonDir);
-			if (commonDir !== gitDir) hashSurface(gitDir);
-			return h.digest("hex");
-		} catch {
-			return null;
-		}
-	};
+	const gitSurfaceDigest = (cwd: string): string | null => trexGitSurfaceDigest(cwd); // F-76: shared resolver only; legacy unreachable hashSurface body removed
 	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
@@ -1208,7 +1119,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		if (baseline !== undefined) {
 			try {
 				const ok = (await trexTreeDigest(input.cwd)) === baseline;
-				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) return false; }
+				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) return false; if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; } // F-69: surface must still match the pre-window baseline, chained to the verified finish digest
 				return ok;
 			} catch {
 				return false;
@@ -1227,6 +1138,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		// F-60/F-63: baseline absence is safe only with the pre-window baseline captured and the persistent layer intact (no record deleted/invalid, secret copies corroborated); never adopt the current surface here.
 		if (gitSurfaceBaseline === undefined) return false;
+		if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; // F-69: never trust absence alone -- current surface must equal the pre-window baseline
 		if (!trexPersistentLayerIntactFor(input.cwd)) return false;
 		return true;
 	};
@@ -1314,7 +1226,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			// F-58: push the exact validated commit, never the moving HEAD
 			// refspec (a concurrent commit between check and spawn must not ride along).
-			const push = run(["git", "push", "origin", `${fixed.headSha}:${headRef}`], {
+			const push = run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "protocol.ext.allow=never", "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation, so a planted helper/hook cannot execute on push
 				cwd: input.cwd,
 				timeoutMs,
 			});
