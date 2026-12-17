@@ -669,44 +669,20 @@ export function readjudicateLedger(
 					(n.split("/").at(-1)?.toLowerCase() ?? "") === basename
 				);
 			});
-			if (relocationCandidates.length === 1) {
-				// Exactly one same-basename candidate (DESIGN §3.1): retarget
-				// like a confirmed rename - prior-path alias + new location,
-				// stays open/scored. The head stamp is one-shot here (the
-				// retargeted path is in the tree, so this branch cannot
-				// re-enter next run), and the unverified-relocation evidence
-				// blocks reconcile addressing on silence until a re-raise
-				// confirms the location (F-5).
-				const target = normaliseFindingPath(relocationCandidates[0] as string);
-				if (finding.location) {
-					const prevNorm = normaliseFindingPath(finding.location.path);
-					if (prevNorm.toLowerCase() !== target.toLowerCase()) {
-						finding.priorPaths ??= [];
-						if (
-							!finding.priorPaths.some(
-								(p) => normaliseFindingPath(p).toLowerCase() === prevNorm.toLowerCase(),
-							)
-						)
-							finding.priorPaths.push(prevNorm);
-					}
-					finding.location = { ...finding.location, path: target };
-				}
-				finding.headSha = input.headSha;
-				finding.disposition = {
-					...finding.disposition,
-					headSha: input.headSha,
-					evidence: `readjudicated: path ${shownPath} retargeted to ${evidenceToken(target)} via unverified delete+add relocation candidate at ${headToken}; stays open`,
-				};
-				continue;
-			}
-			if (relocationCandidates.length > 1) {
-				// Ambiguous relocation: never supersede and never guess the
-				// target. Stay open at the original path, alias every
-				// candidate path so a re-raise at any of them binds this id
-				// instead of allocating a duplicate (F-5), and do NOT stamp
-				// finding.headSha (F-7): the raised-head baseline must survive
+			if (relocationCandidates.length >= 1) {
+				// Unverified delete+add relocation (exactly one candidate or
+				// several): never supersede and never guess/retarget the
+				// target - a same-basename added file may be a benign decoy
+				// while the defect moved elsewhere, so retargeting there (and
+				// stamping this head) would let a later silence+change at the
+				// decoy close the original finding (F-4). Stay open at the
+				// original path, alias every candidate path so a re-raise at
+				// any of them binds this id instead of allocating a duplicate
+				// (findingMatchKey includes path), and do NOT stamp
+				// finding.headSha: the raised-head baseline must survive
 				// across runs while candidates persist; the relocation
-				// evidence blocks churn addressing in reconcile.
+				// evidence blocks churn addressing in reconcile until a
+				// re-raise at a candidate path confirms the location.
 				finding.priorPaths ??= [];
 				for (const cand of relocationCandidates) {
 					const n = normaliseFindingPath(cand);
@@ -770,6 +746,7 @@ function linesOutsideFences(body: string): string[] {
 	let fenceLen = 0;
 	let inHtmlComment = false;
 	let inBlockquote = false;
+	let inHtmlBlock = false;
 	// Visible text of one line with HTML-comment spans removed (F-6):
 	// text before `<!--` and after `-->` on the same line stays visible,
 	// so a marker after `-->` is honoured and one inside is not.
@@ -822,6 +799,20 @@ function linesOutsideFences(body: string): string[] {
 			}
 			continue;
 		}
+		if (inHtmlBlock) {
+			if (rawLine.includes("-->")) inHtmlBlock = false;
+			continue;
+		}
+		const htmlProbe = stripContainers(rawLine);
+		if (/^ {0,3}<!--/.test(htmlProbe)) {
+			// HTML block (CommonMark type 2): GitHub renders the whole line(s)
+			// through --> as raw HTML, including any text after --> on the
+			// closing line, so no marker there is visible (F-5). Inline
+			// comments mid-paragraph keep span stripping below.
+			if (!htmlProbe.slice(htmlProbe.indexOf("<!--") + 4).includes("-->"))
+				inHtmlBlock = true;
+			continue;
+		}
 		const line = stripHtmlComments(rawLine);
 		if (line.trim() === "") {
 			inBlockquote = false;
@@ -829,7 +820,10 @@ function linesOutsideFences(body: string): string[] {
 			continue;
 		}
 		const strippedLine = stripContainers(line);
-		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(strippedLine);
+		// Any indentation opens a fence here (fail-closed, F-5): a fence
+		// indented 4+ spaces/tab is an indented code block on GitHub, so a
+		// marker after it is code, never a visible disposition.
+		const fence = /^[\t ]*(`{3,}|~{3,})/.exec(strippedLine);
 		if (fence) {
 			const run = fence[1] as string;
 			// A backtick fence whose info string contains a backtick is
@@ -974,21 +968,12 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
-			// Monotonic escalation only: open -> disputed -> waived/false-positive.
-			// A resolved finding is terminal; later markers cannot reopen or flip it.
-			if (
-				(finding.disposition.status === "waived" ||
-					finding.disposition.status === "false-positive") &&
-				!applied.includes(finding)
-			) {
-				ignored.push({
-					findingId,
-					reason: "already resolved",
-					commentId: comment.id,
-					author: comment.author,
-				});
-				continue;
-			}
+			// Latest allowlisted marker wins among open/disputed/waived/
+			// false-positive (F-5): a corrective owner marker (e.g. disputed
+			// after a waived) must not be ignored forever just because an
+			// earlier marker - possibly a quoted/code line misread as a
+			// disposition - already resolved the finding. Only
+			// machine-closed addressed/superseded stay exempt (above).
 			if (applied.includes(finding) && status === "disputed") continue;
 			finding.disposition = {
 				status,
@@ -1031,6 +1016,26 @@ export function rederiveImportedDispositions(
 	const reopened: Finding[] = [];
 	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds ?? []);
+	// F-6: imported applied ids are never trusted verbatim. On a successful
+	// read, keep only ids of present comments carrying a visible marker
+	// line (genuine recorded ids always had one); forged ids - including
+	// ids of genuine owner markers never actually applied - are dropped so
+	// they cannot suppress those markers forever. On a failed read no id
+	// can be verified, so all imported one-shot history is cleared rather
+	// than re-emitted as genuine (waived closures reopen below and genuine
+	// markers re-apply on the next successful read).
+	if (input.comments === undefined) {
+		appliedIds.clear();
+	} else {
+		for (const id of [...appliedIds]) {
+			const comment = input.comments.find((c) => c.id === id);
+			if (
+				!comment ||
+				!linesOutsideFences(comment.body).some((l) => MARKER_PATTERN.test(l.trim()))
+			)
+				appliedIds.delete(id);
+		}
+	}
 	const reopen = (finding: Finding, dropCommentId?: number) => {
 		const round = finding.disposition.round;
 		finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
@@ -1284,15 +1289,33 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			// F-4: recomputed from the records only; ledger.lastRound verbatim
 			// would let a forged blob inflate the round sequence arbitrarily.
 			lastRound: maxRound,
-			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
-				? [
-						...new Set(
-							ledger.appliedDispositionCommentIds.filter(
-								(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+			// F-6: keep only ids cited by a finding's marker evidence.
+			// Uncited imported ids are unverifiable at parse time and a
+			// forged blob listing genuine (or arbitrary) comment ids would
+			// otherwise suppress those owner markers forever once adopted;
+			// rederiveImportedDispositions further prunes to live comments.
+			appliedDispositionCommentIds: (() => {
+				const cited = new Set<number>();
+				for (const f of ledger.findings as Finding[]) {
+					const m = /^disposition marker in comment (\d+) by .+$/.exec(
+						f.disposition.evidence ?? "",
+					);
+					if (m) cited.add(Number(m[1]));
+				}
+				return Array.isArray(ledger.appliedDispositionCommentIds)
+					? [
+							...new Set(
+								ledger.appliedDispositionCommentIds.filter(
+									(id): id is number =>
+										typeof id === "number" &&
+										Number.isInteger(id) &&
+										id > 0 &&
+										cited.has(id),
+								),
 							),
-						),
-					]
-				: [],
+						]
+					: [];
+			})(),
 			// F-7: canonicalise stored paths on import so variant
 			// spellings in a blob cannot split alias matching later.
 			findings: (ledger.findings as Finding[]).map((f) => {

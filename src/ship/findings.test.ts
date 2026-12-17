@@ -749,7 +749,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(reopened.map((f) => f.id)).toEqual(["F-1"]);
 		expect(forgedWaived.findings[0]?.disposition.status).toBe("open");
 		expect(forgedWaived.appliedDispositionCommentIds).not.toContain(999);
-		expect(forgedWaived.appliedDispositionCommentIds).toContain(555);
+		expect(forgedWaived.appliedDispositionCommentIds).not.toContain(555);
 		const genuine = seeded();
 		Object.assign(genuine.findings[0] as Finding, {
 			disposition: {
@@ -856,9 +856,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(rel.closed).toEqual([]);
 		expect(relocated.findings[0]?.disposition.status).toBe("open");
-		// F-5: exactly one candidate retargets (DESIGN §3.1) with a prior-path alias.
-		expect(relocated.findings[0]?.location?.path).toBe("src/new/util.ts");
-		expect(relocated.findings[0]?.priorPaths).toContain("src/old/util.ts");
+		// F-4: a single same-basename candidate is an unverified relocation
+		// decoy risk - no retarget, no head stamp; candidate is aliased so a
+		// re-raise there binds this id.
+		expect(relocated.findings[0]?.location?.path).toBe("src/old/util.ts");
+		expect(relocated.findings[0]?.priorPaths).toContain("src/new/util.ts");
 		const ambiguous = seeded({
 			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
 		});
@@ -890,9 +892,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		// relocation, so the confirmed deletion supersedes.
 		expect(del.closed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(gone.findings[0]?.disposition.status).toBe("superseded");
-		// F-4: the same-basename deferral stamped the raised head, so this
-		// round's reconcile cannot address it on silence.
-		expect(relocated.findings[0]?.headSha).toBe(HEAD_B);
+		// F-4: the same-basename deferral must not stamp the raised head, so
+		// this round's reconcile cannot address it on silence.
+		expect(relocated.findings[0]?.headSha).toBe("a".repeat(40));
 		const silent = reconcileRound(relocated, [], {
 			round: 2,
 			headSha: HEAD_B,
@@ -920,7 +922,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(empty?.lastRound).toBe(0);
 		expect(empty?.nextId).toBe(1);
-		expect(empty?.appliedDispositionCommentIds).toEqual([4242]);
+		expect(empty?.appliedDispositionCommentIds).toEqual([]);
 		// F-3: addressed without evidence/headSha rejected whole; a
 		// well-formed imported addressed still reopens in rederive.
 		const forged = JSON.parse(
@@ -1065,8 +1067,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			],
 			{ round: 3, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
-		expect(reopen.applied).toEqual([]);
-		expect(termLedger.findings[0]?.disposition.status).toBe("waived");
+		// F-5: a corrective owner marker is not ignored forever - latest wins.
+		expect(reopen.applied).toHaveLength(1);
+		expect(termLedger.findings[0]?.disposition.status).toBe("disputed");
 	});
 	test("F-3 one-shot: ignored markers (unknown id, author gate) are recorded and never replayed", () => {
 		const ledger = seeded();
@@ -1175,7 +1178,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				{
 					id: 930,
 					author: "acme",
-					body: "<!-- muse-disposition: F-1 waived accepted risk after review -->\n<!-- x --> muse-disposition: F-1 waived accepted risk after review",
+					body: "<!-- muse-disposition: F-1 waived accepted risk after review -->\n<!-- x --> muse-disposition: F-1 waived accepted risk after review\nmuse-disposition: F-1 waived accepted risk after review",
 				},
 			],
 			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },

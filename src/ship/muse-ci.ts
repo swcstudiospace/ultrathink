@@ -576,7 +576,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const priorVerdict = readVerdict();
 	if (priorVerdict) {
 		const prior = parseLedgerFromComment(priorVerdict);
-		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
+		// F-3: an empty findings list is never adopted - it is
+		// indistinguishable from a forged blob erasing the genuine record,
+		// and a genuine empty ledger is equivalent to a fresh one.
+		if (
+			prior &&
+			prior.repo === input.repo &&
+			prior.pr === input.prNumber &&
+			prior.findings.length > 0
+		)
+			ledger = prior;
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
 	const startRound = (ledger.lastRound ?? 0) + 1;
@@ -624,7 +633,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-3: never trust imported closures from the blob verbatim; re-derive
 		// waived/false-positive/disputed against the live marker comments and
 		// reopen superseded for this run's readjudication snapshot.
-		rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
+		try {
+			rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
+		} catch {
+			// F-3/F-6 fail-closed: never score or re-emit imported closures
+			// or applied ids that could not be re-derived.
+			for (const finding of ledger.findings) {
+				if (finding.disposition.status !== "open") {
+					const round = finding.disposition.round;
+					finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
+					delete finding.roundResolved;
+				}
+			}
+			ledger.appliedDispositionCommentIds = [];
+		}
 		// F-8: defer application to first reconcile, where reviewedHead is
 		// known; stamping run-start `head` here mis-provenances markers when
 		// the reviewed head differs per round.
