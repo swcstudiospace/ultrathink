@@ -1049,12 +1049,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					: undefined;
 			inFd =
 				hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
-			const result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
-				env: sanitisedEnv(hostOptions.attrSource),
-				timeout: hostGitTimeoutMs,
-				maxBuffer: 10 * 1024 * 1024,
-				stdio: [inFd ?? "pipe", outFd ?? "pipe", "pipe"],
-			});
+			// F-7: whichever side is not streamed goes to /dev/null,
+			// never a buffered pipe, so the unused side cannot hit
+			// ENOBUFS at the 10MiB pipe cap.
+			const devNullInFd = inFd === undefined ? openSync(devNull, "r") : undefined;
+			const devNullOutFd = outFd === undefined ? openSync(devNull, "w") : undefined;
+			let result: ReturnType<typeof spawnSync<string>>;
+			try {
+				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+					env: sanitisedEnv(hostOptions.attrSource),
+					timeout: hostGitTimeoutMs,
+					maxBuffer: 10 * 1024 * 1024,
+					stdio: [inFd ?? devNullInFd, outFd ?? devNullOutFd, "pipe"],
+				});
+			} finally {
+				if (devNullInFd !== undefined) closeSync(devNullInFd);
+				if (devNullOutFd !== undefined) closeSync(devNullOutFd);
+			}
 			return {
 				...result,
 				stdout: "",
@@ -1250,6 +1261,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						} else {
 							if (seenPaths.has(full)) return null;
 							seenPaths.add(full);
+							// F-8: bound before push so length never exceeds the cap.
+							if (entries.length >= MAX_TREE_ENTRIES) return null;
 							entries.push({
 								// F-5: normalise legacy 100664 like verifyPristine
 								// normalises ls-files, or such trees never match.
@@ -1640,6 +1653,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch {
 			exempt = false;
 		}
+		// F-3: re-stamp after the host-git/listTree verification; a
+		// swap during it changes ctime, so never cache (or trust) an
+		// exemption computed against different bytes than stamped.
+		try {
+			const s2 = lstatSync(canon, { bigint: true });
+			if (`${s2.dev}:${s2.ino}:${s2.mode}:${s2.size}:${s2.mtimeNs}:${s2.ctimeNs}` !== stamp)
+				return false;
+		} catch {
+			return false;
+		}
 		trackedExemptCache.set(canon, { stamp, exempt });
 		return exempt;
 	}
@@ -1681,7 +1704,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						}
 						if (st.isDirectory() && !st.isSymbolicLink()) {
 							if (!walkNm(full, rel2)) return false;
-						} else found.push(rel2);
+						} else if (st.isFile() || st.isSymbolicLink()) found.push(rel2);
+						// F-6: sockets/FIFOs/devices under a tracked
+						// node_modules are never tracked leaves.
+						else return false;
 					}
 					return true;
 				};
@@ -1777,10 +1803,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				value = q ? value : value.trim();
 				if (value.length === 0) continue;
 				let target: string;
-				if (value === "~") target = homedir() || resolve(file, "..");
+				// F-1: expand ~ against the HOME git itself uses for host
+				// git (options env, else process.env), not homedir() or a
+				// per-run trusted HOME git never reads for this listing.
+				// ~user targets cannot be resolved portably here; fail
+				// closed (null) instead of silently skipping a file git
+				// would read and a survivor could transiently edit.
+				const gitHome = env.HOME || process.env.HOME || homedir();
+				if (value === "~") target = gitHome || resolve(file, "..");
 				else if (value.startsWith("~/"))
-					target = join(homedir() || resolve(file, ".."), value.slice(2));
-				else if (/^~[^/]/.test(value)) continue;
+					target = join(gitHome || resolve(file, ".."), value.slice(2));
+				else if (/^~[^/]/.test(value)) return null;
 				else target = resolve(dirname(key), value);
 				found.push(target);
 				queue.push(target);
@@ -1828,11 +1861,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
 		void stopDir;
-		// F-3: deletion is bounded to the host-owned tempRoot only;
-		// plants above it are refused by detection but never deleted
-		// (they may belong to unrelated processes).
+		// F-4: deletion mirrors detection's full walk to the
+		// filesystem root. Plants above tempRoot made during this
+		// handle (absent from the plantsAtAcquire exclude set) are
+		// deleted on removal; pre-existing plants stay excluded.
 		let anc = realpathOrResolve(startDir);
-		if (anc !== tempRootReal && !anc.startsWith(`${tempRootReal}/`)) anc = tempRootReal;
 		for (;;) {
 			for (const name of ANCESTOR_PLANTS) {
 				const candidate = join(anc, name);
@@ -1845,18 +1878,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 				}
 			}
-			if (anc === tempRootReal) break;
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
 		}
 		// Live trusted homes are mkdtemp dirs under tempRoot owned by
-		// this host; clean them under the same exclude rule.
+		// this host; clean them under the same exclude rule (F-4:
+		// compare canonical spellings so a symlinked home spelling
+		// cannot escape the plantsAtAcquire exclusion).
 		for (const home of liveTrustedHomes) {
 			const homeReal = realpathOrResolve(home);
 			for (const base of [homeReal, join(homeReal, ".config")])
 				for (const name of ANCESTOR_PLANTS)
-					if (!skip.has(join(base, name)))
+					if (!skip.has(canonPlantPath(join(base, name))))
 						rmSync(join(base, name), { recursive: true, force: true });
 		}
 	}
@@ -3702,18 +3736,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-5: recheck BEFORE disposing the trusted HOME, exactly
 			// once — verifyPristine/plantedAncestor must see the HOME
 			// actually used during the spawn, not an already-wiped dir.
+			// F-2: tamper evidence is judged even when the run was
+			// aborted (kill/expiry/timer race): a tampered+restored
+			// file changes ctime fingerprints regardless of who
+			// aborted, and must throw instead of returning a
+			// null-exit result a caller could read as a verdict.
+			// An untouched killed run still passes every check here
+			// and returns exitCode null below.
 			const tampered =
 				spawnError === null &&
 				!result.timedOut &&
 				(tamperDuringRun ||
-					(!fingerprintsUnchanged(tamperFingerprints) && !controller.signal.aborted) ||
-					(!controller.signal.aborted &&
-						!(result as unknown as { aborted?: boolean }).aborted &&
-						(!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
-							configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-							plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-							sourcePlantsViolated(record.source, trackedPaths) ||
-							pinnedGitEnv(record.workdir, record.source) === null)));
+					!fingerprintsUnchanged(tamperFingerprints) ||
+					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
+					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+					plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+					sourcePlantsViolated(record.source, trackedPaths) ||
+					pinnedGitEnv(record.workdir, record.source) === null);
 			disposeTrustedHome(trustedHome);
 			if (spawnError !== null) throw spawnError;
 			if (tampered) {

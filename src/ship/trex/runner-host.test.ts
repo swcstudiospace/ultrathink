@@ -461,7 +461,9 @@ describe("isolation regressions", () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		chmodSync(join(handle.workdir, "file.txt"), 0o666);
-		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow();
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
 		chmodSync(join(handle.workdir, "file.txt"), 0o644);
 		sandbox.yield(handle);
 		await sandbox.whenIdle();
@@ -920,7 +922,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-1: a plant above tempRoot is refused on run and NOT deleted on removal", async () => {
+	test("F-1: a plant above tempRoot made during a handle is refused on run and deleted on removal (F-4)", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -933,7 +935,10 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			expect(existsSync(planted)).toBe(true);
+			// F-4: a plant created during the handle (not in
+			// plantsAtAcquire) is cleaned even above tempRoot, so it
+			// cannot brick later handles on this host.
+			expect(existsSync(planted)).toBe(false);
 		} finally {
 			rmSync(planted, { recursive: true, force: true });
 		}
