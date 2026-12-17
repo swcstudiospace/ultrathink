@@ -1044,7 +1044,7 @@ export function targetsPluginSource(
 		);
 	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
 	const SCRIPT_EXT =
-		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar|class|csx)$/i;
+		/\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua|swift|jl|scpt|applescript|ps1|psm1|bat|cmd|groovy|kts|scala|gdb|r|go|java|jar|class|csx|cmake)$/i;
 	const INTERPRETERS: ReadonlySet<string> = new Set([
 		"python",
 		"python3",
@@ -1645,6 +1645,12 @@ export function targetsPluginSource(
 			for (let k = 0; k < toks.length; k++) {
 				if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
 				const defined = new Set<string>();
+				// shellTokens emits the value after `=` as its own token: skip that duplicate too, or `git -c user.name=x status` lands on `x` and treats it as the subcommand (same for attached -c<value> and --git-dir=<path>).
+				const skipEqDup = (idx: number): number => {
+					const t0 = toks[idx] ?? "";
+					const eq0 = t0.indexOf("=");
+					return eq0 >= 0 && eq0 + 1 < t0.length && (toks[idx + 1] ?? "") === t0.slice(eq0 + 1) ? idx + 2 : idx + 1;
+				};
 				let j = k + 1;
 				while (j < toks.length) {
 					const t = toks[j] ?? "";
@@ -1653,21 +1659,21 @@ export function targetsPluginSource(
 						const def = toks[j + 1] ?? "";
 						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
 							defined.add(def.slice("alias.".length, def.indexOf("=")));
-						j += 2;
+						j = skipEqDup(j + 1);
 						continue;
 					}
 					if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) {
 						const def = t.slice(2).replace(/^=/, "");
 						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
 							defined.add(def.slice("alias.".length, def.indexOf("=")));
-						j++;
+						j = skipEqDup(j);
 						continue;
 					}
 					if (
 						l === "-C" || l === "--git-dir" || l === "--work-tree" ||
 						l === "--namespace" || l === "--super-prefix" || l === "--config-env"
 					) {
-						j += 2;
+						j = skipEqDup(j + 1);
 						continue;
 					}
 					if (
@@ -1676,7 +1682,7 @@ export function targetsPluginSource(
 						l.startsWith("--config-env=") ||
 						(l.startsWith("-c") && l.length > 2 && !l.startsWith("--"))
 					) {
-						j++;
+						j = skipEqDup(j);
 						continue;
 					}
 					if (l === "--") {
@@ -2020,9 +2026,22 @@ export function targetsPluginSource(
 						if ((l === "-f" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
 						else if (l === "--config=none" || /^-[a-z]*fnone$/.test(l)) cfgNone = true;
 					}
-					const sshProbe = sshLow.some(
-						(l) => l === "--version" || l === "-V" || l === "--help" || l === "-h",
-					);
+					// Only probe tokens before the destination count: tokens after it are the remote command, not local ssh options (`ssh example.com -V` still reads ~/.ssh/config).
+					let sshProbe = false;
+					{
+						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-s", "-w"]);
+						for (let k = 0; k < sshLow.length; k++) {
+							const l = sshLow[k] ?? "";
+							if (l === "--version" || l === "-V" || l === "--help" || l === "-h") sshProbe = true;
+							if (l === "--") break;
+							if ((sshRest[k] ?? "").length > 1 && (sshRest[k] ?? "").startsWith("-")) {
+								const eqp = l.indexOf("=");
+								if (eqp < 0 && probeFlags.has(l)) k++;
+								continue;
+							}
+							if ((sshRest[k] ?? "").length > 0) break;
+						}
+					}
 					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
 						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-s",
 						"-w", "--config",
@@ -2076,7 +2095,7 @@ export function targetsPluginSource(
 						}
 						if (t.length > 0) { pmSub = t.toLowerCase(); break; }
 					}
-					if (pmSub === "test" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
+					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
 						if (!PM_BUILTINS.has(pmSub)) return true;
@@ -2154,9 +2173,12 @@ export function targetsPluginSource(
 				// Recipe runners (F-10) execute shell recipes from a cwd recipe file (justfile/Taskfile/build.ninja) with no interpreter/script/path token (`just build`, bare `just`, `task build`, `ninja target`), exactly like bare `make`. Flag every non-probe invocation; listing/showing recipes and version/help probes stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				const probe = restLow.some(
+				// -v/-V only probe when no task/target operand follows: for go-task/ninja -v is --verbose and still executes the named task/target (`task -v evil`, `ninja -v clean`).
+				const probeToken = restLow.some(
 					(l) => l === "--version" || l === "-v" || l === "-V" || l === "--help" || l === "-h",
 				);
+				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				const probe = probeToken && !hasPositional;
 				const listOnly =
 					dispBase === "ninja"
 						? restLow.some(
@@ -2183,7 +2205,8 @@ export function targetsPluginSource(
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				if (restLow.some((l) => l === "run" || l === "script")) return true;
+				// build/test also compile and run build.rs, test code and MSBuild targets from the cwd project, so they execute unchecked exactly like run.
+				if (restLow.some((l) => l === "run" || l === "script" || l === "build" || l === "test")) return true;
 				if (dispBase === "cargo-script" && restLow.some((l) => l.length > 0 && !l.startsWith("-")))
 					return true;
 				if (
@@ -2191,6 +2214,37 @@ export function targetsPluginSource(
 					rest.some((t) => SCRIPT_EXT.test((t ?? "").toLowerCase()))
 				)
 					return true;
+			} else if (dispBase === "cmake") {
+				// cmake -P FILE runs FILE (execute_process) and cmake -S/-B reads a planted CMakeLists.txt, like make -f.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const cmakeProbe =
+					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
+					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				if (
+					!cmakeProbe &&
+					restLow.some(
+						(l) =>
+							l === "-P" || l === "--script" || l.startsWith("--script=") ||
+							(l.startsWith("-P") && l.length > 2 && !l.startsWith("--")) ||
+							l === "-S" || l === "--source" || l.startsWith("--source=") ||
+							l === "-B" || l === "--build" || l.startsWith("--build=") ||
+							l.startsWith("--preset") ||
+							(l.startsWith("-S") && l.length > 2 && !l.startsWith("--")) ||
+							(l.startsWith("-B") && l.length > 2 && !l.startsWith("--")),
+					)
+				)
+					return true;
+				if (!cmakeProbe && rest.some((t) => /\.cmake$/i.test(t ?? "") || /CMakeLists/i.test(t ?? ""))) return true;
+			} else if (dispBase === "scons" || dispBase === "ant") {
+				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				const probe =
+					restLow.some((l) => l === "--version" || l === "-V" || l === "--help" || l === "-h" || l === "-version") &&
+					!hasPositional;
+				if (!probe) return true;
 			}
 		}
 		const strippedIdx = stripWrappers(toks);
@@ -3222,7 +3276,8 @@ export function targetsPluginSource(
 				// Indirect spellings evade a literal `bz2.decompress(` match, so check the derived forms too: `getattr(bz2,'de'+'compress')(<blob>)` (quote/`+`-stripped form spells `decompress(`), `from bz2 import decompress`, `__import__('bz2').decompress`, and aliased modules all recover the bz2/lzma + decompress + blob co-occurrence in the haystack. tryDecompress above only decodes zlib/gzip/unzip/brotli, so none of these are decoded precisely.
 				{
 					const bzHay = [value, ...forms].join("\n");
-					const hasEncodedBlob = [value, ...forms].some((f) => /[A-Za-z0-9+/]{16,}={0,2}/.test(f));
+					// Python base64.b64decode discards whitespace, so strip it before requiring a contiguous run: 8-char chunks separated by spaces inside one literal must not evade.
+					const hasEncodedBlob = [value, ...forms].some((f) => /[A-Za-z0-9+/]{16,}={0,2}/.test(f.replace(/\s+/g, "")));
 					if (
 						hasEncodedBlob &&
 						/\b(?:bz2|lzma)\b/.test(bzHay) &&
@@ -3324,29 +3379,46 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const toks = text.split(/\s+/).map((t) => t.replace(/^['"]+|['"]+$/g, "")).filter(Boolean);
 		const gi = toks.findIndex((t) => (t.split("/").pop() ?? "").toLowerCase() === "git");
 		if (gi < 0) return false;
+		// Candidate repo roots: the event cwd, any `cd <repo>` earlier in the same command, and any `git -C <repo>` / `--git-dir=<repo>` operand -- a planted config in that repo must not be missed by searching only cwd ancestors.
+		const extraRoots: string[] = [];
+		for (let j = 0; j < gi; j++) {
+			if ((toks[j] ?? "").toLowerCase() === "cd" && (toks[j + 1] ?? "").length > 0) extraRoots.push(resolve(cwd, toks[j + 1] ?? ""));
+		}
 		let sub = "";
 		for (let j = gi + 1; j < toks.length; j++) {
-			const t = (toks[j] ?? "").toLowerCase();
-			if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree") { j++; continue; }
+			const raw = toks[j] ?? "";
+			const t = raw.toLowerCase();
+			if (t === "-c") { j++; continue; }
+			if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
+				const v = toks[j + 1] ?? "";
+				if (v.length > 0) extraRoots.push(resolve(cwd, v));
+				j++;
+				continue;
+			}
+			if (t.startsWith("--git-dir=")) extraRoots.push(resolve(cwd, raw.slice("--git-dir=".length)));
+			else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(cwd, raw.slice("--work-tree=".length)));
+			else if (t.startsWith("-C") && t.length > 2 && !t.startsWith("--")) extraRoots.push(resolve(cwd, raw.slice(2).replace(/^=/, "")));
 			if (t.startsWith("-")) continue;
 			sub = t.split("/").pop() ?? "";
 			break;
 		}
 		if (!sub || sub === "version" || sub === "help" || sub === "config") return false;
 		const files: string[] = [];
-		let dir = cwd;
-		for (let d = 0; d < 24; d++) {
-			const dot = join(dir, ".git");
-			try {
-				if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
-				else if (existsSync(dot)) {
-					const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
-					if (m) files.push(join(resolve(dir, (m[1] ?? "").trim()), "config"));
-				}
-			} catch { /* keep walking */ }
-			const parent = dirname(dir);
-			if (parent === dir) break;
-			dir = parent;
+		for (const rootDir of [cwd, ...extraRoots]) {
+			let dir = rootDir;
+			for (let d = 0; d < 24; d++) {
+				const dot = join(dir, ".git");
+				try {
+					if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
+					else if (existsSync(dot)) {
+						const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+						if (m) files.push(join(resolve(dir, (m[1] ?? "").trim()), "config"));
+					}
+				} catch { /* keep walking */ }
+				const parent = dirname(dir);
+				if (parent === dir) break;
+				dir = parent;
+			}
 		}
 		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
@@ -3363,6 +3435,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			if (hooky.has(sub) && has(/\bhookspath\s*=/i)) return true;
 			if (remote.has(sub) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;
 			if (remote.has(sub) && has(/\bsshcommand\s*=/i)) return true;
+			if (remote.has(sub) && has(/\[credential[^\]]*\][\s\S]*?\bhelper\s*=/i)) return true;
 		}
 		return false;
 	} catch {

@@ -282,7 +282,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
+	const chunkedBlob = blob.replace(/(.{8})/g, "$1 ").trim();
 	for (const content of [
+		`exec(bz2.decompress(base64.b64decode('${chunkedBlob}')))`,
 		`exec(bz2.decompress(base64.b64decode('${blob}')))`,
 		`exec(lzma.decompress(base64.b64decode('${blob}')))`,
 		// F-9: getattr/split-string and from-import indirection must not evade the bz2/lzma fail-closed check (tryDecompress only decodes zlib/gzip/unzip/brotli).
@@ -309,7 +311,8 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 	// F-7: pins are defence-in-depth -- any shipped entry must be well-formed and hash-match (asserted in the hooks-integrity test below), but absent pins must not fail the hooks closed or they are dead as shipped.
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
-	for (const line of integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"))) {
+	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
+	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);
 		expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `F-7 well-formed pin: ${path}`).toBe(true);
 	}
@@ -317,6 +320,14 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
+		// Shipped-state consistency (always runs, never vacuous): required-pin enforcement is guarded on a populated pin set, so a comment-only file cannot leave the hook dead; if any pin is populated, the required pins must all be present.
+		expect(hookText, `${hook} must guard required pins on populated $_seen`).toContain('if [ -n "$_seen" ]; then');
+		if (pinLines.length > 0) {
+			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
+			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
+				expect(pinned, `populated pins must cover ${req}`).toContain(req);
+			}
+		}
 	}
 });
 
@@ -325,11 +336,11 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 	for (const command of ["git pwn", "git -C /tmp pwn", "git -c user.name=x pwn"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	for (const command of ["git status", "git --version", "git -c alias.x='!echo hi' x"]) {
+	for (const command of ["git status", "git --version", "git -c alias.x='!echo hi' x", "git -c user.name=x status", "git --git-dir=/tmp/.git status"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	// F-10: recipe runners execute cwd recipe files like bare make; probes/listing stay benign.
-	for (const command of ["just build", "just", "task build", "ninja clean", "ninja"]) {
+	for (const command of ["just build", "just", "task build", "ninja clean", "ninja", "task -v evil", "ninja -v clean", "cmake -P /tmp/p.cmake", "cmake -S /tmp/proj -B /tmp/build", "npm t", "npm tst", "scons", "ant", "ssh example.com -V"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	for (const command of ["just --version", "just --list", "task --list", "ninja -t targets"]) {
@@ -1014,6 +1025,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"dotnet run",
 			"dotnet script /tmp/p.csx",
 			"cargo run",
+			"dotnet build",
+			"dotnet test",
+			"cargo build",
+			"cargo test",
 			"cargo-script /tmp/p.rs",
 			"pwsh -File /tmp/p.ps1",
 			"powershell -File /tmp/p.ps1",
@@ -1028,7 +1043,6 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"cargo --version",
 			"pwsh --version",
 			"powershell --version",
-			"dotnet build",
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
