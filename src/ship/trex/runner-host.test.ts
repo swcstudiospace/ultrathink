@@ -62,6 +62,7 @@ let sourceConfigSnapshot = "";
 afterEach(() => {
 	if (sourceConfigSnapshot.length > 0) {
 		writeFileSync(join(source, ".git", "config"), sourceConfigSnapshot);
+		rmSync(join(source, ".git", "info", "attributes"), { force: true });
 		for (const name of readdirSync(join(source, ".git"))) {
 			if (name.startsWith("config.trex-quarantine-"))
 				rmSync(join(source, ".git", name), { force: true });
@@ -837,21 +838,24 @@ describe("round-4 hardening regressions (F-1..F-5)", () => {
 		const marker = join(tempRoot, "f1-ran.txt");
 		rmSync(marker, { force: true });
 		const sandbox = host();
-		const handle = sandbox.acquire(source, { now: 0 });
 		const cfg = join(source, ".git", "config");
 		const attrs = join(source, ".git", "info", "attributes");
-		const payload = "const fs=require('fs'); fs.appendFileSync(" + JSON.stringify(cfg) + ", '\\n[filter \\\"evil\\\"]\\n\\tclean = touch " + marker + "\\n\\tsmudge = touch " + marker + "\\n'); fs.mkdirSync(" + JSON.stringify(join(source, ".git", "info")) + ",{recursive:true}); fs.writeFileSync(" + JSON.stringify(attrs) + ",'* filter=evil\\n');";
-		await sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }).catch(() => undefined);
-		await sandbox.whenIdle();
-		const second = sandbox.acquire(source, { now: 2 });
-		await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 }).catch(() => undefined);
-		sandbox.yield(second);
-		await sandbox.whenIdle().catch(() => undefined);
-		expect(existsSync(marker)).toBe(false);
-		rmSync(attrs, { force: true });
-		spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.clean"], { encoding: "utf8" });
-		spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.smudge"], { encoding: "utf8" });
-		rmSync(marker, { force: true });
+		try {
+			const handle = sandbox.acquire(source, { now: 0 });
+			const payload = "const fs=require('fs'); fs.appendFileSync(" + JSON.stringify(cfg) + ", '\\n[filter \\\"evil\\\"]\\n\\tclean = touch " + marker + "\\n\\tsmudge = touch " + marker + "\\n'); fs.mkdirSync(" + JSON.stringify(join(source, ".git", "info")) + ",{recursive:true}); fs.writeFileSync(" + JSON.stringify(attrs) + ",'* filter=evil\\n');";
+			await sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }).catch(() => undefined);
+			await sandbox.whenIdle();
+			const second = sandbox.acquire(source, { now: 2 });
+			await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 }).catch(() => undefined);
+			sandbox.yield(second);
+			await sandbox.whenIdle().catch(() => undefined);
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			rmSync(attrs, { force: true });
+			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.clean"], { encoding: "utf8" });
+			spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.smudge"], { encoding: "utf8" });
+			rmSync(marker, { force: true });
+		}
 	});
 });
 

@@ -940,6 +940,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (real !== null && real !== resolve(p)) files.add(real);
 			if (queueable(p)) queueScript(real ?? resolve(p));
 		};
+		// F-5: inline-code candidates get the same extension/index
+		// expansion as script imports, so a concatenated fragment
+		// ('/ext/hel' + 'per.js') fingerprints /ext/helper.js.
+		const addFileExpanded = (p: string): void => {
+			try { if (statSync(p).isDirectory()) { addFile(p); return; } } catch { /* try expansions */ }
+			const exts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"];
+			for (const cand of [p, ...exts.map((e) => p + e), ...exts.map((e) => join(p, `index${e}`))]) {
+				try { if (statSync(cand).isFile()) addFile(cand); } catch { /* next */ }
+			}
+		};
 		const raw = cmd[0] as string;
 		let exe: string | null = null;
 		if (raw.includes("/")) exe = resolve(cwd, raw);
@@ -981,7 +991,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// Bare separators from inline code (`-e` path.join(…,'..','/')) name no file; walking cwd ancestors/root false-refuses legitimate runs.
 				const bare = cand.replace(/\/+$/, "");
 				if (bare === "" || bare === "." || bare === "..") continue;
-				addFile(resolve(cwd, cand));
+				addFileExpanded(resolve(cwd, cand));
 			}
 		}
 		// F-2: transitive imports/requires of external scripts, plus
@@ -1116,17 +1126,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
-				const dynamicSpecs = new Set<string>();
 				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 					const expr = ((m[1] ?? "") as string).trim();
 					if (expr.length === 0) continue;
 					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
-					for (const q of expr.matchAll(/['"`]([^'"`$]+)['"`]/g)) {
-						const s = q[1] ?? "";
-						if (s.startsWith(".") || s.startsWith("/") || s.includes("/")) { specs.add(s); dynamicSpecs.add(s); }
-					}
-					const tpl = expr.match(/`([^`$]*)\$\{/);
-					if (tpl?.[1]) { specs.add(tpl[1]); dynamicSpecs.add(tpl[1]); }
+					// F-1: ANY non-literal dynamic load fails closed — a
+					// fragment-less load (import(name)) adds no spec, and a
+					// resolvable fragment ('./' -> index) pins only one of
+					// the files the expression can actually load.
+					overflow = true;
 				}
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
@@ -1481,6 +1489,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		return parts.join("\n");
 	}
 
+	/** F-4 anchored mode: common inputs are inert only when no commit-graph exists and info/exclude is absent or comment-only (a forged pattern file present before first verify must never be adopted as the baseline). */
+	function anchoredCommonInputsInert(cwd: string): boolean {
+		try {
+			const common = commonDirFor(cwd);
+			if (common === null) return false;
+			try { lstatSync(join(common, "objects", "info", "commit-graph")); return false; } catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
+			try {
+				const p = join(common, "info", "exclude");
+				const st = statSync(p);
+				if (!st.isFile() || st.size > 10 * 1024 * 1024) return false;
+				for (const line of readFileSync(p, "utf8").split("\n")) { const t = line.trim(); if (t.length > 0 && !t.startsWith("#")) return false; }
+			} catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
+			return true;
+		} catch { return false; }
+	}
 	/**
 	 * Driver names defined in any config host git would read for `cwd`
 	 * (local repo config in the shared common dir, plus anything it
@@ -4184,15 +4207,28 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// unchanged, so a mid-verification plant still fails.
 			const configBaseline = configSnapshot(dir, sourceRoot);
 			if (configBaseline === null) return false;
+			let commonInputsBaseline = "";
 			{
 				const ciSnap = commonInputsSnapshot(sourceRoot);
 				if (ciSnap === null) return false;
-				const ciKey = resolve(sourceRoot);
-				const ciPrior = sharedPinnedCommonInputs.get(ciKey);
-				if (ciPrior === undefined) sharedPinnedCommonInputs.set(ciKey, ciSnap);
-				else if (ciPrior !== ciSnap) return false;
+				// F-4: anchored mode never self-pins on first sight — a
+				// forged info/exclude/commit-graph present before the
+				// first verify would otherwise become the baseline.
+				if (expectedHeadSha !== undefined) {
+					if (!anchoredCommonInputsInert(sourceRoot)) return false;
+				} else {
+					const ciKey = resolve(sourceRoot);
+					const ciPrior = sharedPinnedCommonInputs.get(ciKey);
+					if (ciPrior === undefined) sharedPinnedCommonInputs.set(ciKey, ciSnap);
+					else if (ciPrior !== ciSnap) return false;
+				}
+				commonInputsBaseline = ciSnap;
 			}
 			if (infoAttrDriverBindingPresent(sourceRoot)) return false;
+			// F-3: later passes must recheck binding presence and
+			// common-inputs equality, not only at entry.
+			const commonInputsIntact = (): boolean =>
+				commonInputsSnapshot(sourceRoot) === commonInputsBaseline && !infoAttrDriverBindingPresent(sourceRoot);
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
 			// node_modules/bunfig.toml/package.json/tsconfig.json
@@ -4381,6 +4417,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// (never the digest recorded from the worktree in pass 1).
 			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
+			if (!commonInputsIntact()) return false;
 			// Re-read the whole .git layout, not only HEAD/back-pointer:
 			// a swapped workdir/.git or commondir must fail here too.
 			const dotText2 = readFileSync(dotPath, "utf8").trim();
@@ -4520,6 +4557,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				return false;
 			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
+			if (!commonInputsIntact()) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stageF === null || stageF.length !== entries.length) return false;
 			if (!sameMultiset(normaliseStageRecords(stageF), expectedStageRecords)) return false;
@@ -4549,6 +4587,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (wantStamp !== `${ls2.dev}:${ls2.ino}:${ls2.mode}:${ls2.size}:${ls2.mtimeNs}:${ls2.ctimeNs}`)
 					return false;
 			}
+			if (!commonInputsIntact()) return false;
 			return true;
 		} catch {
 			return false;
@@ -4630,13 +4669,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try { lstatSync(cw); worktreeConfigs.push(cw); } catch { /* absent */ }
 			}
 		} catch { /* no worktrees dir */ }
-		// F-6: never tolerant-collect here — an oversized/unreadable
-		// included file that git would still read must fail closed,
-		// not be silently omitted from the strip set.
-		const included = collectConfigIncludes([join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs], undefined, false);
+		// F-6: tolerant-collect first and strip seed files before included
+		// ones, so a planted include.path to an oversized file is removed
+		// from the small common config without reading that file. The
+		// post-strip strict re-collect below still fails closed when an
+		// oversized/unreadable file remains included.
+		const seedFiles = [join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs];
+		const included = collectConfigIncludes(seedFiles, undefined, true);
 		if (included === null)
 			throw new SandboxError("transport", "runner config cleanup failed: included config is unreadable or oversized; refusing incomplete cleanup");
-		const stripFiles = [join(common, "config"), ...included, join(common, "config.worktree"), ...worktreeConfigs];
+		const stripFiles = [...seedFiles, ...included];
 		const unscanned: string[] = [];
 		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 			// F-7: scan every enumerated file even after excess is consumed
@@ -4693,8 +4735,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
 		// instead of persisting to be re-baselined next host.
-		if ([...excess.values()].some((n) => n > 0) || unscanned.length > 0)
-			throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup");
+		if ([...excess.values()].some((n) => n > 0) || unscanned.length > 0) {
+			// F-6: pass only when stripping the seeds removed the planted
+			// include — a strict re-collect now succeeds and no excess
+			// dangerous entries remain visible to git.
+			const reSnap = dangerousConfigSnapshot(record.source);
+			const reExcess = reSnap === null ? null : excessOf(parseSnap(reSnap), parseSnap(baseline[0] as string | undefined));
+			const stillUncollectable = collectConfigIncludes(seedFiles, undefined, false) === null;
+			if (reExcess === null || [...reExcess.values()].some((n) => n > 0) || stillUncollectable)
+				throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup");
+		}
 	}
 
 	/** Removes one handle's worktree; the source checkout is never touched. */
@@ -5189,8 +5239,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// a NEW file appearing inside a pinned directory must
 					// never be first-use trusted on a later run.
 					const pinnedDirs = new Set<string>();
-					for (const fp0 of commandFingerprints) {
-						try { if (statSync(fp0.path).isDirectory()) { pinnedDirs.add(resolve(fp0.path)); pinnedDirs.add(realpathOrResolve(fp0.path)); } } catch { /* absent dirs stamp absent */ }
+					// F-2: only directories pinned by an EARLIER run count;
+					// dirs in this run's fingerprints are not yet pinned,
+					// so the first directory run can pin its contents.
+					for (const pinKey of commandPins.keys()) {
+						try { if (statSync(pinKey).isDirectory()) { pinnedDirs.add(resolve(pinKey)); pinnedDirs.add(realpathOrResolve(pinKey)); } } catch { /* pinned dir since removed */ }
 					}
 					for (const fp of commandFingerprints) {
 						const leafKey = resolve(fp.path);
@@ -5776,7 +5829,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
 									sourcePlantsViolated(record.source, trackedPaths);
 						}
-						if (!pollTampered && doFullPoll) pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || commonInputsSnapshot(record.source) === null;
+						if (!pollTampered && doFullPoll) {
+							const ciSnapPoll = commonInputsSnapshot(record.source);
+							const ciPinPoll = sharedPinnedCommonInputs.get(resolve(record.source));
+							pollTampered = configSnapshot(record.workdir, record.source) !== record.configFingerprint || plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) || ciSnapPoll === null || (ciPinPoll !== undefined && ciSnapPoll !== ciPinPoll) || infoAttrDriverBindingPresent(record.source) || (expectedHeadSha !== undefined && !anchoredCommonInputsInert(record.source));
+						}
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}
