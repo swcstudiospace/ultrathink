@@ -30,3 +30,8 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
+
+# Reviewer shadow artifacts (bot-written, never committed, no exceptions):
+# absence means no evidence - never commit a tombstone/verdict artifact for
+# a superseded head as if it were auditable evidence (F-8).
+.muse-review-artifacts/*
