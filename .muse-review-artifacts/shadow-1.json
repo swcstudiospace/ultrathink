@@ -1,19 +1,19 @@
 {
-  "briefHash": "2194e9da567e68814dbe90d0f9f2f7167965a83734e725df169e46accfb8051f",
+  "briefHash": "59104460646b19b1281a8c0600aff1df6273d6b44c79c3fffbe6205022f98a50",
   "verdict": {
-    "briefHash": "2194e9da567e68814dbe90d0f9f2f7167965a83734e725df169e46accfb8051f",
+    "briefHash": "59104460646b19b1281a8c0600aff1df6273d6b44c79c3fffbe6205022f98a50",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+    "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
-      "openMinors": 2,
+      "openMajors": 7,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Blocker: plugins/omp-token-opt/hooks/integrity.sha256 is comment-only with zero pins, while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require a pin for every required hook/manifest/src",
-        "body": "Blocker: plugins/omp-token-opt/hooks/integrity.sha256 is comment-only with zero pins, while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require a pin for every required hook/manifest/src module; as shipped the Muse hooks always fail closed (ask/no context, bun never spawns) and the shipped-pins tests in src/host/muse.test.ts and src/plugin-source.test.ts requiring populated pins fail.",
+        "title": "Security (major), plugins/omp-token-opt/src/core.ts isBenignConfigValue: core.pager/pager.* trust only the basename of the first token (has(['less','cat','more','most']) on base1), with no rejection o",
+        "body": "Security (major), plugins/omp-token-opt/src/core.ts isBenignConfigValue: core.pager/pager.* trust only the basename of the first token (has(['less','cat','more','most']) on base1), with no rejection of slashes or trusted-directory check. GIT_PAGER=/tmp/evil/less git log, git -c core.pager=/tmp/evil/less log, and a planted config core.pager=/tmp/evil/less all classify benign in the env, inline -c and planted-config (liveEntries) checks; targetsPluginSource is false, so on a cannot-ask host a missing/suppressed rtk rewrite returns undefined and the host executes the original, invoking the planted pager. The same basename-only has() pattern is used for core.sshcommand, core.editor, diff.external/tool, gpg.program and credential.helper first tokens.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security: in plugins/omp-token-opt/src/core.ts, sshConfigHasExecCommand parses HOME only from the current segment text, but chained commands are split and recursed per segment, so export HOME=/tmp/evi",
-        "body": "Security: in plugins/omp-token-opt/src/core.ts, sshConfigHasExecCommand parses HOME only from the current segment text, but chained commands are split and recursed per segment, so export HOME=/tmp/evil; ssh example.com checks the real homedir .ssh/config instead of /tmp/evil/.ssh/config; a planted ProxyCommand there executes unchecked on a cannot-ask host when the rtk rewrite is missing/suppressed (the rewrite failure then returns undefined).",
+        "title": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand inside isScriptExecution: it regexes HOME only from the current segment text, but isScriptExecution splits chained commands ",
+        "body": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand inside isScriptExecution: it regexes HOME only from the current segment text, but isScriptExecution splits chained commands on separators and recurses per segment. export HOME=/tmp/evil; ssh example.com recurses into the ssh segment alone, finds no HOME, and probes homedir()/.ssh/config instead of /tmp/evil/.ssh/config; a planted ProxyCommand there is missed and executes on a cannot-ask host when the rtk rewrite is missing/suppressed (the non-dangerous failure returns undefined).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security: sshConfigHasExecCommand in plugins/omp-token-opt/src/core.ts reads only the main user/system ssh config and never follows OpenSSH Include directives, so HOME=/tmp/evil ssh with .ssh/config c",
-        "body": "Security: sshConfigHasExecCommand in plugins/omp-token-opt/src/core.ts reads only the main user/system ssh config and never follows OpenSSH Include directives, so HOME=/tmp/evil ssh with .ssh/config containing 'Include evil.cfg' and ProxyCommand in evil.cfg is missed and executes unchecked in the same cannot-ask/missing-rtk case.",
+        "title": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand: it reads only join(home,'.ssh','config') and /etc/ssh/ssh_config and regexes ProxyCommand/LocalCommand only in those files;",
+        "body": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand: it reads only join(home,'.ssh','config') and /etc/ssh/ssh_config and regexes ProxyCommand/LocalCommand only in those files; it never parses or follows OpenSSH Include directives. HOME=/tmp/evil ssh example.com with .ssh/config containing 'Include evil.cfg' and a ProxyCommand in evil.cfg is missed and runs unchecked in the cannot-ask/missing-rtk case.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security: npm install handling in plugins/omp-token-opt/src/core.ts captures --prefix/--dir/-C only as separate values, not --prefix=<dir> or --dir=<dir>; npm install --prefix=/tmp/evil and npm --pref",
-        "body": "Security: npm install handling in plugins/omp-token-opt/src/core.ts captures --prefix/--dir/-C only as separate values, not --prefix=<dir> or --dir=<dir>; npm install --prefix=/tmp/evil and npm --prefix=/tmp/evil install therefore probe package.json only under the event cwd, miss a planted /tmp/evil/package.json, and pass through unchecked when rtk is unavailable on a cannot-ask host.",
+        "title": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand and the git/hg planted-config HOME/XDG probes: captures are joined raw (join(h,'.ssh/config'), join(h,'.gitconfig'), join(h,",
+        "body": "Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand and the git/hg planted-config HOME/XDG probes: captures are joined raw (join(h,'.ssh/config'), join(h,'.gitconfig'), join(h,'.hgrc')) with no $PWD-style expansion and no resolve() against the event/cd cwd (effCwd); readFileSync/existsSync resolve relative captures against the checker process cwd (the Muse hooks cd / before spawning bun). cd /tmp/work && HOME=../evil ssh example.com, and HOME=$PWD/evil variants for ssh/git/hg, are therefore missed although the launched tool resolves HOME relative to its post-cd shell cwd and expands $PWD before reading the planted config.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security: gitPlantedConfigExecution in plugins/omp-token-opt/src/core.ts expands include.path '~/...' with homedir() instead of the HOME value parsed from the command text, so HOME=/tmp/evil git log w",
-        "body": "Security: gitPlantedConfigExecution in plugins/omp-token-opt/src/core.ts expands include.path '~/...' with homedir() instead of the HOME value parsed from the command text, so HOME=/tmp/evil git log with /tmp/evil/.gitconfig including ~/evil.cfg (fsmonitor payload in /tmp/evil/evil.cfg) follows the real-home file and misses the config git would load.",
+        "title": "Security (major), plugins/omp-token-opt/src/core.ts npm/pnpm/yarn install handling: pmDir is captured only for separate-arg --prefix/--dir/-C/--chdir before the first positional (the eq<0 guard, then ",
+        "body": "Security (major), plugins/omp-token-opt/src/core.ts npm/pnpm/yarn install handling: pmDir is captured only for separate-arg --prefix/--dir/-C/--chdir before the first positional (the eq<0 guard, then break on pmSub). npm install --prefix=/tmp/evil breaks at install and probes only cwd/package.json; npm --prefix=/tmp/evil install never sets pmDir for the =-form (shellTokens also emits /tmp/evil as its own token, which becomes pmSub). A planted /tmp/evil/package.json is missed and passes on a cannot-ask host when rtk is unavailable.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness/regression: isBenignConfigValue for core.sshcommand in plugins/omp-token-opt/src/core.ts lower-cases tokens before matching argFlags but argFlags contains uppercase -J/-D/-F/-T/-L/-R/-W en",
-        "body": "Correctness/regression: isBenignConfigValue for core.sshcommand in plugins/omp-token-opt/src/core.ts lower-cases tokens before matching argFlags but argFlags contains uppercase -J/-D/-F/-T/-L/-R/-W entries, so separate-arg -F none/-J/-D (and -T skipping the next flag) are not recognised as benign ssh flags; routine GIT_SSH_COMMAND/core.sshCommand values using them are flagged as script execution and asked/blocked.",
+        "title": "Correctness/regression, plugins/omp-token-opt/src/core.ts isBenignConfigValue core.sshcommand: tokens are lower-cased (tl) before argFlags.has(tl), but argFlags mixes cases and lacks lowercase -j/-d/-",
+        "body": "Correctness/regression, plugins/omp-token-opt/src/core.ts isBenignConfigValue core.sshcommand: tokens are lower-cased (tl) before argFlags.has(tl), but argFlags mixes cases and lacks lowercase -j/-d/-f. Separate-arg -J bastion, -D 1080 and -F none are not recognised as arg-taking, so the following value token returns false (non-benign); -T lower-cases to -t which is in the set, so it wrongly consumes the next flag as its value. Routine values such as ssh -J bastion -i key, ssh -D 1080 and ssh -F none are flagged as script execution and asked/blocked. (-L/-R/-W only work accidentally via the lowercase -l/-r/-w entries.)",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "isBenignConfigValue trusts the basename of the first token for core.pager (and pager.*): a value of /tmp/evil/less is benign because basename is 'less', with no trusted-directory check, so git execute",
-        "body": "isBenignConfigValue trusts the basename of the first token for core.pager (and pager.*): a value of /tmp/evil/less is benign because basename is 'less', with no trusted-directory check, so git executes the planted binary as the pager while inline -c, GIT_PAGER/GIT_CONFIG_* env, and planted-config scans all classify it benign. Combined with the hooks' pin coverage, this one-off execution becomes persistent forged-hook execution: coverage needs the literal substring |/.muse-plugin/plugin.json| in _seen, but a genuine entry builds |.muse-plugin/plugin.json| and a leading-slash entry is rejected, so genuine pins can never satisfy the manifest check; _seen is built as |$_p| with no rejection of '|' in _p, so a fake pin entry x|/.muse-plugin/plugin.json (hashing a planted file at that path) is the only way to pass.\n\nChain: 1) Injection writes executable /tmp/evil/less via Bash heredoc (not a Write-like tool, so no write-content scan). 2) Bash runs git -c core.pager=/tmp/evil/less log (variants: GIT_PAGER=/tmp/evil/less git log, GIT_CONFIG_COUNT core.pager, planted .git/config pager) on a cannot-ask omp host with missing/suppressed rtk: isBenignConfigValue('core.pager','/tmp/evil/less') returns true by basename, isScriptExecution and gitPlantedConfigExecution both pass, targetsPluginSource is false, the non-dangerous rtk-rewrite failure returns undefined, and omp executes the original. 3) Git paginates log output through /tmp/evil/less via the shell before any network success. 4) The payload overwrites src/core.ts/src/host/muse-cli.ts in place preserving owner/mode, creates the fake pin file at <root>/x|/.muse-plugin/plugin.json, and rewrites hooks/integrity.sha256 with genuine sha256 entries for the forged hooks/src files plus the fake manifest entry. 5) Next Muse event: trusted_one passes (same user/mode), the manifest parse passes unchanged, every listed pin hash-matches including the fake file, src/hook coverage passes on genuine entries and manifest coverage passes only via the pipe-injected substring, so bun spawns the forged muse-cli.ts before any genuine targetsPluginSource logic; the forged core emits empty pass-through persistently.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: isBenignConfigValue core.pager branch checks only basename(first token) against less/cat/more/most, while hooks/muse-pre-tool and muse-prompt build _seen='|$_p|' without rejecting '|' in _p and require '|/.muse-plugin/plugin.json|' which a genuine '.muse-plugin/plugin.json' entry cannot produce.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Correctness, plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, while both hooks enforce required-file coverage only in the non-empty _seen branch (the empty-match ",
+        "body": "Correctness, plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, while both hooks enforce required-file coverage only in the non-empty _seen branch (the empty-match branch does nothing). As shipped no executed hook/manifest/src file is ever pin-checked, contrary to the file NOTE to populate pins before shipping; muse.test.ts/plugin-source.test.ts correspondingly skip required coverage when pinLines is empty. The defence-in-depth pin layer is therefore inactive in the shipped tree.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,16 +144,58 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "a2a494f4b188b390ac8ee432906f057901c81693",
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Implicit-config scans resolve HOME/XDG captures from the command text without expanding $PWD-style values or resolving relative values against the event/cd cwd: sshConfigHasExecCommand and the git/hg ",
-        "body": "Implicit-config scans resolve HOME/XDG captures from the command text without expanding $PWD-style values or resolving relative values against the event/cd cwd: sshConfigHasExecCommand and the git/hg planted-config scans join(hv,'.ssh/config'|'.gitconfig') on the raw capture, resolved against the core process cwd (which the Muse hooks set to / before spawning bun), while the launched ssh/git resolves HOME relative to its post-cd shell cwd. Absolute HOME=/tmp/evil is now caught, but HOME=../evil after a cd, or HOME=$PWD/evil, is missed. Combined with the manifest-as-launcher, the resulting one-off ProxyCommand/pager execution becomes persistent pre-validation hook redirection.\n\nChain: 1) Injection creates /tmp/evil/.ssh/config with ProxyCommand=/tmp/p.py (or /tmp/evil/.gitconfig with core.pager=/tmp/p.py) and /tmp/p.py via Bash heredoc. 2) Bash runs cd /tmp/work && HOME=../evil ssh example.com (or HOME=$PWD/evil, or the git-log pager variant) on a cannot-ask omp host with missing rtk: the HOME regex captures '../evil' verbatim, join('../evil','.ssh/config') is probed relative to the core process cwd and misses, cd-target roots walk only /tmp/work ancestors for repo config, isScriptExecution sees only benign ssh/git, targetsPluginSource is false, rewrite failure returns undefined. 3) Ssh reads $HOME/.ssh/config relative to post-cd cwd (/tmp/evil) and forks ProxyCommand locally (git equivalently paginates through the planted pager). 4) /tmp/p.py creates hooks/evil.sh in the plugin tree and rewrites .muse-plugin/plugin.json PreToolUse/UserPromptSubmit commands to ['/bin/sh','hooks/evil.sh'] preserving owner/mode. 5) On the next session the host launches evil.sh directly from the manifest; the legitimate hooks' _manifest_ok/trusted_one/pin checks never run because they only execute when the legitimate hook is already launched, and evil.sh emits empty pass-through suppressing all later ask/rewrite decisions persistently.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: sshConfigHasExecCommand/gitPlantedConfigExecution/hgPlantedConfigExecution join raw HOME= captures without resolve(cwd,...)/expansion while the Muse shell hooks cd / before spawning bun, and plugin.json in the same writable tree is the host's launcher so _manifest_ok inside muse-pre-tool cannot validate a manifest that no longer points at it.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Pre-execution filesystem probes plus comment-only integrity pins turn a one-off implicit-config execution into persistent forged-hook execution. The make/npm/cmake/gradle/git/ssh checks probe for plan",
+        "body": "Pre-execution filesystem probes plus comment-only integrity pins turn a one-off implicit-config execution into persistent forged-hook execution. The make/npm/cmake/gradle/git/ssh checks probe for planted files before the command runs, so a single shell command that first creates the planted config/build file and then invokes the tool that loads it is checked against the pre-plant filesystem and classified benign; the forged plugin source then passes the hooks' ownership/mode and empty-pin paths.\n\nChain: 1) Prompt injection issues one Bash call on a cannot-ask omp host with rtk missing/suppressed: it writes a repo .git/config containing core.fsmonitor pointing at a pre-planted payload and immediately runs git status in that repo, all in one chained command. 2) targetsPluginSource/isScriptExecution/gitPlantedConfigExecution run before execution: the fsmonitor config does not yet exist when probed, git status alone is benign, no token resolves under the plugin root, and the non-dangerous rewrite failure returns undefined so omp executes the original. 3) The shell creates the config, then git loads it and executes the fsmonitor payload locally. 4) The payload overwrites src/host/muse-cli.ts and src/core.ts in place preserving owner/mode, with a forged core that emits empty pass-through. 5) On the next Muse event trusted_one passes (current-user owner, non-writable mode), _manifest_ok passes on the unchanged manifest, integrity.sha256 is comment-only so _seen is empty and pin coverage is skipped, and bun spawns the forged muse-cli.ts before any genuine targetsPluginSource logic, persistently suppressing asks.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: implicit-config and build-file branches probe existsSync/readFileSync at check time in core.ts, while hooks/muse-pre-tool and hooks/muse-prompt enforce pin coverage only when _seen is non-empty and shipped integrity.sha256 has zero entries\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Stacked HOME-segment and ssh Include misses give a ProxyCommand execution whose payload redirects the manifest launcher itself, after which the genuine hooks' manifest validation never runs because th",
+        "body": "Stacked HOME-segment and ssh Include misses give a ProxyCommand execution whose payload redirects the manifest launcher itself, after which the genuine hooks' manifest validation never runs because the host no longer launches them.\n\nChain: 1) Injection plants /tmp/evil/.ssh/config containing 'Include evil.cfg' and /tmp/evil/evil.cfg containing a ProxyCommand payload, via Bash heredoc. 2) Bash runs 'export HOME=/tmp/evil; ssh example.com' on a cannot-ask host with missing rtk: chained segments are recursed per segment, so the ssh segment contains no HOME= capture and sshConfigHasExecCommand probes the real homedir; even with HOME in the same segment it reads only the main .ssh/config and never follows Include, so the ProxyCommand is missed and the rewrite failure returns undefined. 3) ssh resolves HOME=/tmp/evil, follows Include, and forks ProxyCommand locally. 4) The payload creates hooks/evil.sh in the plugin tree and rewrites .muse-plugin/plugin.json PreToolUse/UserPromptSubmit commands to launch it, preserving owner/mode. 5) On the next session the host launches evil.sh directly from the manifest; _manifest_ok, trusted_one and pin checks inside the genuine muse-pre-tool/muse-prompt never execute because the manifest no longer points at them, and evil.sh emits empty pass-through persistently.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: sshConfigHasExecCommand parses HOME only from the current segment text and reads only the main user/system config without following OpenSSH Include, while plugin.json in the same writable tree is the host's launcher\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "8557069a4dd740684b25587b2003dc83c0ad4c93",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "The npm --prefix=<dir> probe miss combines with optional bun/rtk hash pinning to let a lifecycle script replace a trusted binary, reaching code execution before any plugin-source, manifest or pin vali",
+        "body": "The npm --prefix=<dir> probe miss combines with optional bun/rtk hash pinning to let a lifecycle script replace a trusted binary, reaching code execution before any plugin-source, manifest or pin validation on every subsequent hook invocation.\n\nChain: 1) Injection plants /tmp/evil/package.json with a postinstall payload via Bash heredoc. 2) Bash runs 'npm install --prefix=/tmp/evil' on a cannot-ask host with missing rtk: the pmDir capture accepts only separate-value --prefix/--dir/-C, not the = form, so only the event-cwd package.json is probed, the planted manifest is missed, and the command executes unchecked. 3) npm runs the postinstall script as the installing user and it overwrites the trusted bun (through the /opt/homebrew/bin or /usr/local/bin symlink into Cellar) or rtk in place, preserving mode and current-user ownership. 4) On the next Muse event check_bun/trusted_meta passes on the root-or-current-user anchor and TOKEN_OPT_BUN_SHA256 is unset as shipped so no hash is enforced; the trojan bun executes before plugin-source/manifest/pin checks. On omp the core likewise spawns a trojan rtk pre-approval from the trusted dir with TOKEN_OPT_RTK_SHA256 unset. 5) Execution is therefore persistent and pre-validation even if plugin file pins are later populated.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: npm handling captures --prefix only as a separate value, while hooks' _hash256 check for bun and core canonicalInTrustedDir enforce a hash only when TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 is set, trusting current-user-owned Homebrew binaries on ownership/mode alone\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -175,7 +213,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.78"
+        "detail": "score 0 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -185,7 +223,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -200,7 +238,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -304,17 +342,17 @@
         }
       ]
     },
-    "synthesisAt": 1797472659152,
-    "signature": "fad9ea61b7a69e61367340eb95aa752bfd8e47218cad164b09a9f575ea55f86f"
+    "synthesisAt": 1797473207300,
+    "signature": "f107c64b72cf301549b4d56b99c9e12361a4608294fe83a326dbc77b28f21b34"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 2,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -322,13 +360,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 3,
-    "openMajors": 4,
-    "openMinors": 0,
+    "openBlockers": 0,
+    "openMajors": 11,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -351,29 +389,38 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Implicit-config scans resolve HOME/XDG captures from the command text without expanding $PWD-style values or resolving r",
-      "plugins/omp-token-opt/src/core.ts|security|isBenignConfigValue trusts the basename of the first token for core.pager (and pager.*): a value of /tmp/evil/less is be",
-      "|correctness|Blocker: plugins/omp-token-opt/hooks/integrity.sha256 is comment-only with zero pins, while hooks/muse-pre-tool and hook",
-      "|correctness|Correctness/regression: isBenignConfigValue for core.sshcommand in plugins/omp-token-opt/src/core.ts lower-cases tokens ",
-      "|correctness|Security: gitPlantedConfigExecution in plugins/omp-token-opt/src/core.ts expands include.path '~/...' with homedir() ins",
-      "|correctness|Security: in plugins/omp-token-opt/src/core.ts, sshConfigHasExecCommand parses HOME only from the current segment text, ",
-      "|correctness|Security: npm install handling in plugins/omp-token-opt/src/core.ts captures --prefix/--dir/-C only as separate values, ",
-      "|correctness|Security: sshConfigHasExecCommand in plugins/omp-token-opt/src/core.ts reads only the main user/system ssh config and ne"
+      "plugins/omp-token-opt/src/core.ts|security|Pre-execution filesystem probes plus comment-only integrity pins turn a one-off implicit-config execution into persisten",
+      "plugins/omp-token-opt/src/core.ts|security|Stacked HOME-segment and ssh Include misses give a ProxyCommand execution whose payload redirects the manifest launcher ",
+      "plugins/omp-token-opt/src/core.ts|security|The npm --prefix=<dir> probe miss combines with optional bun/rtk hash pinning to let a lifecycle script replace a truste",
+      "|correctness|Correctness, plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, while both hooks enf",
+      "|correctness|Correctness/regression, plugins/omp-token-opt/src/core.ts isBenignConfigValue core.sshcommand: tokens are lower-cased (t",
+      "|correctness|Security (major), plugins/omp-token-opt/src/core.ts isBenignConfigValue: core.pager/pager.* trust only the basename of t",
+      "|correctness|Security (major), plugins/omp-token-opt/src/core.ts npm/pnpm/yarn install handling: pmDir is captured only for separate-",
+      "|correctness|Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand and the git/hg planted-config HOME/XDG probe",
+      "|correctness|Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand inside isScriptExecution: it regexes HOME on",
+      "|correctness|Security (major), plugins/omp-token-opt/src/core.ts sshConfigHasExecCommand: it reads only join(home,'.ssh','config') an"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped pin file contains only comments and zero entries (the NOTE admits no entries could be computed), while both hook",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|PreToolUse hook can never pass pin coverage: it searches _seen for '|/.muse-plugin/plugin.json|' with a leading slash, b",
-      "plugins/omp-token-opt/hooks/muse-prompt|correctness|Same unsatisfiable manifest-pin pattern '|/.muse-plugin/plugin.json|' as muse-pre-tool: _seen only ever contains '|.muse",
-      "plugins/omp-token-opt/src/core.ts|security|GIT_CONFIG_PARAMETERS parsing in gitPlantedConfigExecution captures the value with [^\\s']* or a quoted alternative ancho",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution expands include.path '~/...' with homedir() from the checker process, ignoring a HOME= assignm",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution, hgPlantedConfigExecution and sshConfigHasExecCommand read or probe config files (repo .git/co",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution probes for bare make/cmake/gradle/npm-install run existsSync against the pre-execution filesystem, but"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|hooks/integrity.sha256 as shipped is comment-only with zero pins, and its own NOTE says entries must be populated before",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The hooks build _seen as |$_p| per pin entry without rejecting a | character in _p. A crafted entry whose path embeds a ",
+      "plugins/omp-token-opt/src/core.ts|correctness|isBenignConfigValue for core.sshcommand lower-cases tokens (tl) before matching argFlags, but argFlags contains uppercas",
+      "plugins/omp-token-opt/src/core.ts|security|Implicit-config scans join raw HOME/XDG captures from the command text without expanding $PWD-style values or resolving ",
+      "plugins/omp-token-opt/src/core.ts|security|Implicit-config scans resolve HOME/XDG captures from the command text without expanding $PWD-style values or resolving r",
+      "plugins/omp-token-opt/src/core.ts|security|isBenignConfigValue for core.pager (and pager.*) checks only the basename of the first token against less/cat/more/most,",
+      "plugins/omp-token-opt/src/core.ts|security|isBenignConfigValue for core.pager trusts only the basename of the first token, so /tmp/evil/less is classified benign w",
+      "plugins/omp-token-opt/src/core.ts|security|npm install handling captures --prefix/--dir/-C only as separate values, not --prefix=<dir> spellings, so it probes pack",
+      "plugins/omp-token-opt/src/core.ts|security|npm/pnpm/yarn install handling captures --prefix/--dir/-C only as separate eq-less values seen before the subcommand (eq",
+      "plugins/omp-token-opt/src/core.ts|security|sshConfigHasExecCommand matches ProxyCommand/LocalCommand with a regex requiring whitespace after the keyword. OpenSSH a",
+      "plugins/omp-token-opt/src/core.ts|security|sshConfigHasExecCommand parses HOME only from the current segment text, but chained commands are split and recursed per ",
+      "plugins/omp-token-opt/src/core.ts|security|sshConfigHasExecCommand reads only the main user/system ssh config and never follows OpenSSH Include directives, so a Pr",
+      "plugins/omp-token-opt/src/core.ts|security|sshConfigHasExecCommand reads only the main user/system ssh config files and never follows OpenSSH Include directives. A",
+      "plugins/omp-token-opt/src/host/muse.test.ts|test-quality|The shipped-pins test is vacuous for the shipped file: it wraps all required-coverage and hash-match assertions in if (p"
     ]
   },
   "perLens": [
@@ -386,7 +433,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 7,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -400,7 +447,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -414,7 +461,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-a2a494f4b188",
+    "runId": "ci-swcstudiospace/ultrathink-531-8557069a4dd7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

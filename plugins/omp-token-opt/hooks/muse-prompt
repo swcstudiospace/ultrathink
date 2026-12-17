@@ -244,15 +244,14 @@ while read -r _h _p _r; do
 	[ ${#_h} -eq 64 ] || exit 0
 	case "$_h" in *[!0-9a-fA-F]*) exit 0 ;; esac
 	case "$_p" in ''|/*|*../*|../*|*/..) exit 0 ;; esac
+	case "$_p" in *'|'*) exit 0 ;; esac
 	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$root/$_p") || exit 0
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
 # Defence-in-depth: when pins are populated, every required file must be pinned as a complete |-delimited entry in $_seen and hash-match (checked in the loop above). A comment-only pin set ships relying on the ownership/mode and manifest-launcher anchors above instead of bricking the hook, so coverage is only enforced when _seen is non-empty.
-case "$_seen" in
-'') ;;
-*)
+[ -n "$_seen" ] || exit 0
 _ok=0
 case "$_seen" in *"|hooks/muse-pre-tool|"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 case "$_seen" in *"|hooks/muse-prompt|"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
@@ -263,8 +262,6 @@ for _r in "$root"/src/*.ts "$root"/src/host/*.ts; do
 	case "$_seen" in *"|$_rel|"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 done
 [ "$_ok" -gt 3 ] || exit 0
-;;
-esac
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

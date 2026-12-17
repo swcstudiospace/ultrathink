@@ -332,8 +332,10 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		// Comment-only pins may ship (coverage enforced only when populated, see below); any present pin must hash-match.
 		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
 		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
-		if (pinLines.length > 0) {
+		expect(pinLines.length, "shipped pins must be populated").toBeGreaterThan(0);
+		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
+			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
 				expect(pinned, `populated pins must cover ${req}`).toContain(req);
 			}
