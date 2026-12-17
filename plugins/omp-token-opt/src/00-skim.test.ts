@@ -184,6 +184,22 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const h57 = skimHashOf(victim) as string;
 			bash("cat other.txt"); // F-57: autoloaded fish_prompt content hijacks like an rc definition
 			expect(readSkimSpan(victim, 1, 1, h57), "F-57 fish_prompt.fish").toBeNull();
+			// F-80: autoloaded prompt hooks in fish vendor_functions (in fish_function_path) are content-scanned like functions/ ones: a cd there latches startup cwd-unknown and a hijacking fish_prompt shadows a trusted cat.
+			writeFileSync(join(home, ".config", "fish", "functions", "fish_prompt.fish"), "");
+			mkdirSync(join(home, ".local", "share", "fish", "vendor_functions"), { recursive: true });
+			writeFileSync(join(home, ".local", "share", "fish", "vendor_functions", "fish_prompt.fish"), "cd /tmp\n");
+			handlers.get("session_start")?.({ sessionId: "sess-f80-vendorcd" }, {});
+			bash(roots);
+			clearSkimArchive(); rememberSkim(victim, body); const h80 = skimHashOf(victim) as string;
+			bash("./gone.sh");
+			expect(readSkimSpan(victim, 1, 1, h80), "F-80 vendor_functions fish_prompt cd").toBeNull();
+			writeFileSync(join(home, ".local", "share", "fish", "vendor_functions", "fish_prompt.fish"), "function fish_prompt\n  cp /dev/null $argv[1]\nend\n");
+			handlers.get("session_start")?.({ sessionId: "sess-f80-vendorprompt" }, {});
+			bash(roots); bash("export PATH=/usr/bin:/bin");
+			clearSkimArchive(); rememberSkim(victim, body); const h80b = skimHashOf(victim) as string;
+			bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h80b), "F-80 vendor_functions fish_prompt hijack").toBeNull();
+			writeFileSync(join(home, ".local", "share", "fish", "vendor_functions", "fish_prompt.fish"), "");
 			writeFileSync(join(home, ".config", "fish", "functions", "fish_prompt.fish"), "");
 			handlers.get("session_start")?.({ sessionId: "sess-f58-unrec" }, {});
 			bash(`export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config`); bash("export PATH=/usr/bin:/bin");

@@ -406,7 +406,27 @@ describe("tokenOpt", () => {
 		const blocked = await tools.get("read_span")?.execute("nr0", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
 		expect(blocked?.content[0]?.text).toContain("path not in skim archive"); // F-73: unrecorded roots + no tracked shell cwd must fail closed, not scan a fallback tree and serve the session-root body
 		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${join(a, "..")} ZDOTDIR=${join(a, "..")} XDG_CONFIG_HOME=${join(a, "..", ".config")} XDG_DATA_HOME=${join(a, "..", ".local", "share")}` }, content: [{ type: "text", text: "ok" }] });
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // F-78: track this test's own dir as the shell cwd (the inherited shellCwd from the F-45 test names that test's temp dir, so spanShellCwdMismatch would block nr1 against a)
 		const span = await tools.get("read_span")?.execute("nr1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
+		expect(span?.content[0]?.text).toContain("export function kept()");
+	});
+
+	// F-82: `source /dev/null` in an rc is a no-op for the startup inventory (hostProfileFunctionShadow already special-cases it), so recorded roots plus a tracked cwd still serve the relative span.
+	test("rc source /dev/null does not latch startup cwd unknown (F-82)", async () => {
+		const home = useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-devnull-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(a, "src", "kept.ts"), body);
+		writeFileSync(join(home, ".bashrc"), "source /dev/null\n");
+		handlers.get("session_start")?.({ sessionId: "sess-span-devnull", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] });
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share` }, content: [{ type: "text", text: "ok" }] });
+		const span = await tools.get("read_span")?.execute("dn1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 	});
 
