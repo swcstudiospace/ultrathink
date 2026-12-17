@@ -74,6 +74,7 @@ import * as nodeDns from "node:dns";
 import * as nodeCp from "node:child_process";
 import * as nodeModule from "node:module";
 import * as nodeWorker from "node:worker_threads";
+import * as nodeTimers from "node:timers";
 import { dirname, join } from "node:path";
 import {
 	isCredentialEnvName,
@@ -2221,7 +2222,8 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 		}
 	}
 	lastResolvedGitConfigEntries = [...entries];
-	entries.forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
+	// F-72: exclude the driver's own quarantine section from the surface fingerprint -- clearTrexQuarantineMarker rewriting .git/config to remove it must never invalidate a baseline captured before the clear.
+	entries.filter((e) => !/^ultrathink\.trex-quarantine-/i.test(e.key)).forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
 	let hooksPathVal: string | undefined;
 	for (const e of entries) if (e.key === "core.hookspath") hooksPathVal = e.value;
 	const hashHookDir = (label: string, dir: string): void => {
@@ -2309,7 +2311,8 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 			const m = /^GIT_CONFIG_KEY_(\d+)$/.exec(name);
 			if (m && process.env[name]) allEntries.push({ key: process.env[name] as string, value: process.env[`GIT_CONFIG_VALUE_${m[1]}`] ?? "" });
 		}
-		const remotes = allEntries.filter((e) => /^remote\..+\.url$/i.test(e.key)).map((e) => e.value.trim()).filter(Boolean);
+		const remoteEntries = allEntries.filter((e) => /^remote\..+\.url$/i.test(e.key)).map((e) => ({ name: /^remote\.(.+)\.url$/i.exec(e.key.trim())?.[1] ?? "", url: e.value.trim() })).filter((r) => r.url);
+		const remotes = remoteEntries.map((r) => r.url);
 		const pushedArgs = new Set(args);
 		const pushArg = (a: string): void => { if (!pushedArgs.has(a)) { pushedArgs.add(a); args.push("-c", a); } };
 		for (const e of allEntries) {
@@ -2319,6 +2322,8 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 			const pfx = e.value.trim();
 			if (pfx) pushArg(`url.${pfx}.${suffix}=${pfx}`);
 			for (const ru of remotes) if (!pfx || ru.startsWith(pfx)) pushArg(`url.${ru}.${suffix}=${ru}`);
+			// F-74: an exact-URL planted prefix ties an identity rewrite at equal length with no documented command-scope tie win -- counter it with a strictly longer identity prefix (remote URL + '/') and point the remote at that exact form, so the longest-match rule itself defeats the planted rewrite.
+			if (pfx) for (const r of remoteEntries) if (r.url === pfx) { pushArg(`url.${pfx}/.${suffix}=${pfx}/`); if (r.name) pushArg(`remote.${r.name}.url=${pfx}/`); }
 		}
 	}
 	return args;
@@ -2432,8 +2437,8 @@ function recordNewWindowPids(before: Map<number, string>): void {
 			fixerOwnedPids.set(pid, start);
 			continue;
 		}
-		fixerUnattributedSeen.add(`${pid}:${start}`);
-		persistTrexUnattributedEvidence();
+		// F-71: a new same-uid pid that is not our descendant and whose cwd is outside the checkout is NOT fixer evidence -- on a shared host it may belong to another session/runner; never record, persist, or kill it as unattributed fixer work.
+		continue;
 	}
 }
 /** F-52/F-47: cheap poll -- BFS only OUR descendant tree via per-pid
@@ -2577,6 +2582,8 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				// poll) is unattributed, not exempt -- flagged (never killed on
 				// this evidence) so patch collection fails closed.
 				if (supervisor === process.pid) continue;
+				// F-71: only cwd-inside-checkout new pids can be fixer-attributed evidence; unrelated same-uid processes spawned during the window by other sessions/helpers are spared and do not poison the sweep.
+				if (!fixerWindowCwd || !pidCwdInside(pid, fixerWindowCwd)) continue;
 				try {
 					const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
 					if (euid !== undefined && m && Number(m[1]) !== euid) continue;
@@ -2585,9 +2592,7 @@ function killFixerSpawnedProcesses(before: Map<number, string>): boolean {
 				}
 				fixerUnattributedSeen.add(`${pid}:${start}`);
 				persistTrexUnattributedEvidence();
-				// F-60: kill unattributed new same-uid helpers in-window -- flagging alone lets them survive to plant surface payloads in later gaps.
-				try { process.kill(pid, "SIGSTOP"); } catch { /* gone */ }
-				try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+				// F-71: flag only, never SIGSTOP/SIGKILL on unattributed evidence alone -- attribution is not positive origin, and killing an unrelated process violates the never-kill-unrelated invariant.
 				return true;
 			}
 		} catch {
@@ -5598,10 +5603,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						const guardedReq = ((id: unknown): unknown => {
 							const mod = req(String(id)) as Record<string, unknown> | undefined;
 							const spec = String(id);
-							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process)$/.test(spec) || spec === "fs/promises")) {
+							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process|timers)$/.test(spec) || spec === "fs/promises")) { // F-70: node:timers freshly required is a deferred-work surface too
 								const target = spec.endsWith("/promises") ? ((mod as { default?: Record<string, unknown> }).default ?? mod) : mod;
 								for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) if (typeof target[k] === "function") patchMod(target, k, guardFs(target[k] as AnyFn));
 								for (const k of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "request", "get", "connect", "createConnection", "lookup", "resolve"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(k));
+								if (/(^|:)timers$/.test(spec)) for (const k of ["setTimeout", "setInterval", "setImmediate"]) if (typeof target[k] === "function") patchMod(target, k, wrapTimer(target[k] as AnyFn)); // F-70: freshly-required timers tracked/cleared like globals
 							}
 							return mod;
 						}) as unknown as Record<string, unknown>;
@@ -5630,11 +5636,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					return (orig as (...a: unknown[]) => unknown).apply(this, args);
 				} as AnyFn;
-			for (const k of ["writeFileSync", "writeFile", "appendFileSync", "appendFile", "createWriteStream", "mkdirSync", "mkdir", "renameSync", "rename", "copyFileSync", "copyFile", "rmSync", "rm", "unlinkSync", "unlink"]) {
+			for (const k of ["writeFileSync", "writeFile", "appendFileSync", "appendFile", "createWriteStream", "mkdirSync", "mkdir", "renameSync", "rename", "copyFileSync", "copyFile", "cpSync", "cp", "linkSync", "link", "rmSync", "rm", "unlinkSync", "unlink"]) { // F-75: cp/cpSync/link/linkSync guarded too -- copying/hardlinking a host credential into (or onto) the checkout must raise mediationViolated like every other write path
 				const m = nodeFs as unknown as Record<string, unknown>;
 				if (typeof m[k] === "function") patchMod(m, k, guardWrite(m[k] as AnyFn));
 			}
-			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn));
+			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn)); // F-75: promises cp/link guarded too
 			// F-68: fd-based reads/writes bypass path guards when the fd was opened before patching -- check the fd's /proc/self/fd target at call time.
 			{
 				const fdOutside = (fd: unknown): boolean => {
@@ -5686,6 +5692,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			patchMod(globalThis as unknown as Record<string, unknown>, "setInterval", wrapTimer(globalThis.setInterval));
 			patchMod(globalThis as unknown as Record<string, unknown>, "setImmediate", wrapTimer(globalThis.setImmediate));
 			patchMod(globalThis as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
+			// F-70: patch node:timers module exports too -- a fixer using timers.setTimeout (captured module binding, not the global) must be tracked and cleared before restore, or its callback survives mediationRestore and fires during later driver awaits against the shared checkout.
+			for (const k of ["setTimeout", "setInterval", "setImmediate"]) { const tm = nodeTimers as unknown as Record<string, unknown>; if (typeof tm[k] === "function") patchMod(tm, k, wrapTimer(tm[k])); }
+			patchMod(nodeTimers as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });

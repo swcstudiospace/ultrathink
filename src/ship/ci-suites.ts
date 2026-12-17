@@ -452,7 +452,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
 						// F-71: 1-3 char fragments count from ANY part at every secret length -- a labelled<=28-char gate is bypassed by padding the fragment into long filler or appending filler after it. The >=2-fragment rule, distinct-parts snapshot and shared deadline bound false positives.
 						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- arbitrary 1-char substrings of honest strings must not tile a secret char-by-char.
-						if (len === 1 && !labelled && !dpLabPrev[i]) continue;
+						// F-76: 1-char fragments count from ANY part (padding into long filler must not exempt them); >=2-fragment + distinct-parts + deadline rules above bound false positives.
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
@@ -1714,6 +1714,8 @@ export async function createCiSuitesSession(
 						writeTrexQuarantineMarker(cwd);
 					}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+					// F-73: re-baseline after the driver's own artefact write -- the artefact just written in-checkout must not itself count as a late tree change; helper writes during the synchronous write are still caught by the survivor sweep below and the post-write digest becomes the late baseline.
+					try { const postWriteDigest = await trexTreeDigest(cwd); if (postWriteDigest) treeDigestBeforeRedact = postWriteDigest; } catch { /* keep pre-write baseline */ }
 					// F-49 (round 6): writes during writeArtifact/verdict return
 					// are audited too -- final kill sweep + digest vs baseline.
 					{

@@ -531,7 +531,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// it never gates, blocks, or throws into this driver.
 	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
 	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
-	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window
+	let earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window. F-72: let, re-captured after session seed below
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -544,6 +544,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		run,
 		seams: input.ciSuites,
 	});
+	earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd) ?? earlyGitSurfaceBaseline; // F-72: seed revalidation inside createCiSuitesSession may clear the quarantine marker (rewriting .git/config); re-capture so the driver's own clear never invalidates the baseline
 	// Findings ledger (Greptile-Parity Phase 2): seeded from the ledger the
 	// previous run embedded in the verdict comment, so finding ids stay
 	// stable across runs of this PR. Fail-open like the workflow-file
@@ -1258,7 +1259,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			{
 				// F-70: secret-content audit of the exact fix commit before push -- a fixer/host-agent plant of credential-shaped or host-secret content in an allowed path must not be pushed uninspected. Added lines only (removing a secret is not a leak); drivers disabled and safe -c overrides applied so the audit itself cannot execute a planted driver.
-				const show = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", fixed.headSha], { cwd: input.cwd, timeoutMs });
+				const show = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", fixed.headSha], { cwd: input.cwd, timeoutMs }); // F-67: unquote unicode/special paths so +++ b/ parsing cannot miss a forbidden workflow file
 				if (show.exitCode !== 0) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
@@ -1280,22 +1281,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{8,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); return /^[\x20-\x7e]*$/.test(out) && out.length >= 2 ? out : m; } catch { return m; } });
 				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; });
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
-				const decodeForms = (x: string): string[] => [
-					x,
-					x.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
-					rot13(x),
-					b32dec(x),
-					xorDec(x),
-					x.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
+				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
 						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
 						.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0))
 						.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
 						.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
 						.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
-						.replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
-					x.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
-					x.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
-				];
+						.replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)));
+				const hexDec = (y: string): string => y.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8")));
+				const b64Dec = (y: string): string => y.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } });
+				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
+				const decodeForms = (x: string): string[] => {
+					const chain = chainDec(x); const hex = hexDec(x); const b64 = b64Dec(x);
+					return [x, x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), rot13(x), b32dec(x), xorDec(x), chain, hex, b64,
+						chainDec(hex), chainDec(b64), hexDec(chain), b64Dec(chain), hexDec(b64), b64Dec(hex),
+						chainDec(hexDec(chain)), chainDec(b64Dec(chain)), hexDec(chainDec(b64)), b64Dec(chainDec(hex)), hexDec(b64Dec(chain)), b64Dec(hexDec(chain))];
+				};
 				const decodedFormsAdded = decodeForms(audited);
 				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
@@ -1361,7 +1362,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						return decodedFormsAdded.some((f) => tilesDistinctLines(f, sn)) && !decodedFormsBefore.some((f) => tilesDistinctLines(f, sn));
 					}
 					// F-70/F-69: >=4-char fragments must tile within ONE decoded form, suppressed when a before form already tiles the secret.
-					return decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn)) && !decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn));
+					// F-68: long secrets also tile via the distinct-lines 1-8 char fragmentation (2-3 char fragments separated by filler across added lines), not only >=4-char contiguous fragments.
+					const tilesAdded = decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
+					const tilesBefore = decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
+					return tilesAdded && !tilesBefore;
 				});
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
 					ciSuitesBlocked = true;
