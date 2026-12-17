@@ -337,6 +337,34 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const ebHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mut" + String.fromCharCode(92, 92) + "ate.sh" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, ebHash)).toBeNull();
+			// F-2: builtin/command-prefixed export runs in the current shell, so its LD_PRELOAD is recorded for a victim archived afterwards.
+			for (const [sess, cmd] of [
+				["sess-skim-r8-builtin-export", "builtin export LD_PRELOAD=./payload.so"],
+				["sess-skim-r8-command-export", "command export LD_PRELOAD=./payload.so"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r8Hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r8Hash)).toBeNull();
+			}
+			// F-3/F-5: env -C/--chdir (separated or attached) and builtin/command cd move the segment cwd, so the following script in sub/ is inspected instead of existsSync-skipped at the base root.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r8-chdir" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n");
+			writeFileSync(join(sub, "mutate.sh"), "#!/bin/sh\ntrue\n");
+			for (const command of ["env -C sub ./mutate.sh", "env --chdir sub ./mutate.sh", "env --chdir=sub ./mutate.sh", "builtin cd sub; ./mutate.sh", "command cd sub; ./mutate.sh"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r8DirHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r8DirHash)).toBeNull();
+			}
+			// F-4: ANSI-C quoting and $"..." decode host-side to ./mutate.sh, so the ran script is inspected instead of a literal nonexistent token.
+			for (const command of ["$'\\x2e/mutate.sh'", "$'./mut\\x61te.sh'", '$"./mutate.sh"']) {
+				clearSkimArchive(); rememberSkim(victim, body); const r8AnsiHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r8AnsiHash)).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

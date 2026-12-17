@@ -1,19 +1,19 @@
 {
-  "briefHash": "962b5ce9466135e8bb9e93df726f9ff6c86878e37db1c222db9a4510cd93fc83",
+  "briefHash": "5bf33c578d91127f6fb282a64daa17bf61999cf632cc77c3c20c757a35b8caa6",
   "verdict": {
-    "briefHash": "962b5ce9466135e8bb9e93df726f9ff6c86878e37db1c222db9a4510cd93fc83",
+    "briefHash": "5bf33c578d91127f6fb282a64daa17bf61999cf632cc77c3c20c757a35b8caa6",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
+    "headSha": "dc493750cad643353881a1c6a6d52641a42941d4",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 2,
+      "openMajors": 0,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,12 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json: tracked empty generated-output file defeats the new bench/.gitignore rule in the same diff and deterministically fails the existsSync==false asse",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json: tracked empty generated-output file defeats the new bench/.gitignore rule in the same diff and deterministically fails the existsSync==false assertion for that path in plugins/omp-token-opt/src/00-skim.test.ts.",
+        "headSha": "dc493750cad643353881a1c6a6d52641a42941d4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "env -C/--chdir changes the host directory before executing the script, but plugin-side cwd tracking never applies it: WRAP_FLAG_ARGS treats -C/--chdir as a consumed env flag argument, and --chdir=<dir",
+        "body": "env -C/--chdir changes the host directory before executing the script, but plugin-side cwd tracking never applies it: WRAP_FLAG_ARGS treats -C/--chdir as a consumed env flag argument, and --chdir=<dir> is skipped as a flag token, while segCwd moves only for a bare cd target. The script therefore canonicalizes against the base root, fails existsSync, and is skipped with no pre-run digest and no post-run forgetStatLessSkim.\n\nChain: 1. Place a mutating script only in sub/ of the workspace; it rewrites ../victim.ts using a runtime-built path with no victim basename in the command. 2. Archive the benign victim stat-less plugin-side under its published skim hash. 3. Run env -C sub ./mutate.sh (or env --chdir=sub ./mutate.sh): plugin-side segCwd stays at baseRoot, ./mutate.sh canonicalizes to <baseRoot>/mutate.sh which does not exist, hadPreRunDigest is false, and the token is continued past with no script read, digest, or forgetStatLessSkim. 4. Host-side env changes to sub/ and executes sub/mutate.sh, which mutates the victim. 5. A later read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: WRAP_FLAG_ARGS for env explicitly lists -C and --chdir as arguments-taking flags (so the chdir form is recognized), while segCwd is updated only in the isCdTarget/bare-cd branch and the script gate skips a nonexistent canonical token instead of failing closed; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: the hash -p regex is anchored to segment start or a separator/wrapper, so 'builtin hash -p /tmp/evil/cat cat' (or command hash) is neither r",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: the hash -p regex is anchored to segment start or a separator/wrapper, so 'builtin hash -p /tmp/evil/cat cat' (or command hash) is neither recorded in shellFunctions nor latched in shellStateUntracked; a later trusted-PATH cat can take the trusted-bin skip while the persistent host shell resolves cat to the attacker path, allowing rewrite of a stat-less skim victim later served under expectedHash.",
+        "headSha": "dc493750cad643353881a1c6a6d52641a42941d4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "recordPersistentShellEnv strips only leading export/declare/local/typeset/readonly at segment start before the whole-segment NAME=value test, with no builtin/command prefix form and no untracked-state",
+        "body": "recordPersistentShellEnv strips only leading export/declare/local/typeset/readonly at segment start before the whole-segment NAME=value test, with no builtin/command prefix form and no untracked-state latch for it. 'builtin export LD_PRELOAD=./payload.so' therefore records nothing in shellEnvOverrides, even though builtin runs in the persistent host shell and the loader stays exported for later calls.\n\nChain: 1. Pre-stage a payload library and archive a benign victim stat-less plugin-side, publishing its skim hash. 2. In an earlier bash call run builtin export LD_PRELOAD=./payload.so: the segment begins with builtin, fails the whole-segment assignment test, records no shellEnvOverrides entry, and sets no shellStateUntracked latch; the dequote recursion is a no-op without quotes/backslashes. The per-token loader check fires only at setup time. 3. Re-archive/re-read the victim after setup, defeating that setup-time eviction. 4. Record a trusted PATH (export PATH=/usr/bin:/bin), then run /usr/bin/cat or cat on an unrelated file: shellFunctions has no cat entry, no loader override is recorded, no latch is set, the resolved binary is a trusted system bin, and there is no redirection or script argument, so the trusted-bin skip continues with no digest and no forgetStatLessSkim. 5. The persistent host shell actually applies the builtin-exported LD_PRELOAD, so the dynamic loader runs the attacker library during cat and it rewrites the victim on disk. 6. A later read_span with the published expectedHash takes the stat-less pinned branch and serves the pre-mutation archived benign body while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the hash -p regex in the same recordPersistentShellEnv function explicitly accepts an optional (?:builtin|command) prefix, while the assignment strip and whole-segment test accept no such prefix, and the trusted-bin skip consults only the unpopulated shellEnvOverrides/shellFunctions/shellStateUntracked state; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: segment stripping removes only leading export/declare/local/typeset/readonly and brace/then/do/else wrappers before the whole-segment assign",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: segment stripping removes only leading export/declare/local/typeset/readonly and brace/then/do/else wrappers before the whole-segment assignment test, so 'builtin export LD_PRELOAD=./payload.so' is not recorded in shellEnvOverrides and does not latch untracked state; a victim archived after that setup is not evicted by the persisted-loader check on a later trusted-PATH invocation.",
+        "headSha": "dc493750cad643353881a1c6a6d52641a42941d4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "cd tracking requires wasCmdPos for the cd token, and wasCmdPos/prevIsCmdish recognize only segment start, cmdPrefix wrappers, assignments, and interpreter contexts. builtin is in none of those sets (c",
+        "body": "cd tracking requires wasCmdPos for the cd token, and wasCmdPos/prevIsCmdish recognize only segment start, cmdPrefix wrappers, assignments, and interpreter contexts. builtin is in none of those sets (cmdPrefix has command but not builtin), so 'builtin cd sub' never sets pendingCd and never moves segCwd, although the host builtin changes directory in the persistent shell for the rest of the command.\n\nChain: 1. Place mutate.sh only in subdirectory sub/; it rewrites ../victim.ts via a runtime-built path. 2. Archive the benign victim stat-less under its published skim hash. 3. Run: builtin cd sub; ./mutate.sh — plugin-side the cd token is not wasCmdPos (builtin is not a cmdPrefix, assignment, or interpreter), pendingCd stays false, segCwd stays at baseRoot, and ./mutate.sh canonicalizes to the nonexistent <baseRoot>/mutate.sh, so it is existsSync-skipped with no pre-run digest and no post-run forgetStatLessSkim. 4. Host-side builtin cd persists across the ; separator and executes sub/mutate.sh, mutating the victim. 5. A later read_span with the published expectedHash hits the stat-less pinned branch and serves the archived benign body as the pinned current version while the victim on disk is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: cmdPrefix includes command but omits builtin, and the hash -p regex in recordPersistentShellEnv explicitly handles the builtin prefix as a current-shell spelling, showing builtin-prefixed commands are a recognized persistent form that the cd/wasCmdPos path does not handle; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,37 +89,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
+        "headSha": "dc493750cad643353881a1c6a6d52641a42941d4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "recordPersistentShellEnv only records a persistent assignment when, after stripping leading export/declare wrappers at the very start of a segment, the whole segment is NAME=value assignments, and onl",
-        "body": "recordPersistentShellEnv only records a persistent assignment when, after stripping leading export/declare wrappers at the very start of a segment, the whole segment is NAME=value assignments, and only records hash -p when hash is anchored at a segment start or after a separator/wrapper. An unquoted builtin/command prefix therefore matches neither the assignment test nor the dequote recursion (which only normalizes quotes/backslashes and leaves the word builtin/command in place), and no untracked-state latch is set for this spelling. The per-token loader check does fire on the LD_PRELOAD=... token itself, but only at setup time; re-archiving the victim afterwards defeats it, and the trusted-bin skip on a later call is gated only on the recorded shellFunctions/shellEnvOverrides/latch state that was never populated.\n\nChain: 1. Pre-stage a payload library and archive a benign victim stat-less plugin-side (skimStat null for its canonical key, e.g. a host-workspace relative spelling the plugin resolves against a decoy root), publishing its skim hash in the skim marker. 2. Earlier bash call: builtin export LD_PRELOAD=./payload.so (builtin hash -p /tmp/evil/cat cat is the same shape for bare-name resolution). recordPersistentShellEnv strips a leading export only at segment start, so the segment beginning with builtin fails the whole-segment assignment test, records nothing in shellEnvOverrides, and sets no latch; the dequote recursion is a no-op without quotes/backslashes. 3. Re-archive/re-read the victim after setup, defeating the setup-time per-token loader eviction. 4. Record a trusted PATH (export PATH=/usr/bin:/bin), then run /usr/bin/cat or cat on an unrelated file: shellFunctions has no cat entry, no loader override is recorded, no latch is set, shellResolved is a trusted system bin, and there is no redirection or script argument, so the trusted-bin skip continues with no digest and no forgetStatLessSkim. 5. The host persistent shell actually applies the builtin-exported LD_PRELOAD (builtin is not a subshell), so the dynamic loader runs the attacker library during cat and it rewrites the victim on disk. 6. A later read_span with the published expectedHash takes the stat-less pinned branch (entry.stat null and skimStat(path) still null plugin-side) and serves the pre-mutation archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the trusted-bin skip and the persisted-loader token check consult only shellEnvOverrides/shellFunctions/shellStateUntracked, while recordPersistentShellEnv anchors both its assignment test (leading export/declare stripped only at segment start) and its hash regex (segment-start/separator anchored) with no builtin/command-prefix form and no latch for it; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "5f462cb105fb50dc864a24676037fe92cf778fe8",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Within-command cwd tracking in evictSkimForInput starts segCwd at the call base root and moves it only for a bare cd token in command position. The env wrapper's -C/--chdir argument is consumed as a w",
-        "body": "Within-command cwd tracking in evictSkimForInput starts segCwd at the call base root and moves it only for a bare cd token in command position. The env wrapper's -C/--chdir argument is consumed as a wrapper flag argument (WRAP_FLAG_ARGS for env includes -C and --chdir) without ever updating segCwd, and the attached --chdir=<dir> form is skipped as a flag token, also without updating segCwd. A script token after env -C therefore resolves against the wrong directory, fails existsSync, and is skipped with no pre-run digest and no post-run forgetStatLessSkim, even though the host env process changes directory before executing it.\n\nChain: 1. Place mutate.sh only in subdirectory sub/ of the workspace; it rewrites ../victim.ts using a path built at runtime (no victim basename in the command). 2. Archive the benign victim stat-less plugin-side under its published skim hash. 3. Run env -C sub ./mutate.sh (or env --chdir=sub ./mutate.sh). Plugin side: env sets wrapPrefix, -C's separated argument sub is consumed as a wrapper flag argument (or --chdir=sub is skipped as a dash token), segCwd is never moved, ./mutate.sh is judged in command position via the segLastNonFlag==env chain but canonicalizes to <baseRoot>/mutate.sh, which does not exist, hadPreRunDigest is false, and the token is continued past with no script read, no digest, and no forgetStatLessSkim; the command-string mention scan only sees mutate.sh, not the victim. 4. Host side: env changes to sub/ and executes sub/mutate.sh, which mutates the victim. 5. read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: cd tracking is gated on bareTok===cd && wasCmdPos updating segCwd per string, while WRAP_FLAG_ARGS consumes env -C/--chdir as a plain wrapper argument and the script gate skips a nonexistent canonical token with no pre-run digest instead of failing closed; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "bareTok/scriptTok strip quotes and backslash escapes but never strip the leading $ of bash $'...' ANSI-C quoting or $\"...\" locale quoting. The judged token keeps a literal $, expandShellPath only expa",
+        "body": "bareTok/scriptTok strip quotes and backslash escapes but never strip the leading $ of bash $'...' ANSI-C quoting or $\"...\" locale quoting. The judged token keeps a literal $, expandShellPath only expands $VAR/${VAR} so $./mutate.sh survives unchanged and non-null, canonicalization resolves a nonexistent $-prefixed path, and the script is existsSync-skipped with no digest and no post-run eviction, while the host shell expands the quoting to the real script.\n\nChain: 1. Place mutate.sh in the workspace; it rewrites victim.ts via a runtime-built path with no victim basename in the command. 2. Archive the benign victim stat-less under its published skim hash. 3. Run $'./mutate.sh' (escape forms such as $'\\x2e/mutate.sh' diverge further): plugin-side bareTok removes the quotes but leaves $, expandShellPath returns $./mutate.sh, cachedCanonicalSkimPath resolves <cwd>/$./mutate.sh which does not exist, and the token is continued past in both pre and post phases with no script read, no pre-run digest, and no forgetStatLessSkim. 4. Host-side bash ANSI-C quoting expands the token to ./mutate.sh and executes it, mutating the victim. 5. A later read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat still null) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: bareTok quote-stripping runs before the scriptTok $ check, and expandShellPath's substitution pattern covers only ${VAR}/$VAR (leaving a lone $ before a quote untouched and non-null), so two successive stages both pass the $-prefixed nonexistent path through to the existsSync skip instead of failing closed on an unexpanded $; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -124,8 +115,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.82"
+        "status": "failed",
+        "detail": "ember review: diff is 525548 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -135,7 +126,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -150,7 +141,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -254,17 +245,17 @@
         }
       ]
     },
-    "synthesisAt": 1797509795304,
-    "signature": "ac7cb1000fa711da01807584ec9da09b8b4b45d3725400e4439504ed4fe43c96"
+    "synthesisAt": 1797510322191,
+    "signature": "0355a71fe4c1c435a06290d85be284dd18ce7ca2e492d54a2e44e3c43b2e90f6"
   },
   "panelScore": {
-    "score": 1,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
+    "openMajors": 0,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -275,11 +266,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 5,
-    "openMinors": 0,
+    "openBlockers": 0,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -304,25 +295,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Within-command cwd tracking in evictSkimForInput starts segCwd at the call base root and moves it only for a bare cd tok",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv only records a persistent assignment when, after stripping leading export/declare wrappers at t",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json: tracked empty generated-output file defeats the new bench/.gitign",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: segment stripping removes only leading export/declare/local/",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv: the hash -p regex is anchored to segment start or a separato"
+      "plugins/omp-token-opt/src/core.ts|security|bareTok/scriptTok strip quotes and backslash escapes but never strip the leading $ of bash $'...' ANSI-C quoting or $\"..",
+      "plugins/omp-token-opt/src/core.ts|security|cd tracking requires wasCmdPos for the cd token, and wasCmdPos/prevIsCmdish recognize only segment start, cmdPrefix wrap",
+      "plugins/omp-token-opt/src/core.ts|security|env -C/--chdir changes the host directory before executing the script, but plugin-side cwd tracking never applies it: WR",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv strips only leading export/declare/local/typeset/readonly at segment start before the whole-seg"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is added as a tracked (empty) file in the same diff that adds bench/.gitignore ignoring ",
-      "plugins/omp-token-opt/src/core.ts|security|bareTok is derived by stripping quotes and backslash-escaping it (`replace(/\\\\([\\s\\S])/g, \"$1\")`), but scriptTok is then",
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty generated-output file defeats the new bench/.gitignore rule in the same diff and deterministically fails t",
+      "plugins/omp-token-opt/src/core.ts|security|Within-command cwd tracking in evictSkimForInput moves segCwd only for a bare cd token in command position, while env -C",
+      "plugins/omp-token-opt/src/core.ts|security|Within-command cwd tracking in evictSkimForInput moves segCwd only for a bare cd token in command position; env -C/--chd",
       "plugins/omp-token-opt/src/core.ts|security|bareTok/scriptTok strip quotes and backslash escapes but not the $ marker of bash $'...' ANSI-C quoting or $\"...\" locale",
-      "plugins/omp-token-opt/src/core.ts|security|cd tracking in evictSkimForInput requires wasCmdPos for the cd token, and wasCmdPos/prevIsCmdish only recognize cmdPrefi",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv and the segment-assignment strip only recognize export/declare/local/typeset/readonly at segmen",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv only records `hash -p <path> <name>` when `hash` is anchored at a segment start or after ;/|&/n"
+      "plugins/omp-token-opt/src/core.ts|security|bareTok/scriptTok strip quotes and one level of backslash escapes but do not handle bash ANSI-C quoting $'...' (or $\"...",
+      "plugins/omp-token-opt/src/core.ts|security|cd tracking in evictSkimForInput requires bareTok===cd && wasCmdPos, and wasCmdPos/prevIsCmdish only recognize command p",
+      "plugins/omp-token-opt/src/core.ts|security|cd tracking requires wasCmdPos for the cd token, and wasCmdPos/prevIsCmdish only recognise the listed cmdPrefix wrappers",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv only strips a leading export/declare/local/typeset/readonly at segment start before the whole-s",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv strips export/declare/local/typeset/readonly only at segment start, so a builtin/command-prefix"
     ]
   },
   "perLens": [
@@ -335,9 +328,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -349,7 +342,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -363,7 +356,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-5f462cb105fb",
+    "runId": "ci-swcstudiospace/ultrathink-530-dc493750cad6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
