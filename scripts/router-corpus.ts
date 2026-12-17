@@ -85,7 +85,13 @@ function writeReport(dest: string, report: string): void {
 	if (relParts.length === 0 || relParts.some((p) => p === ".." || p === "." || p.includes("/") || p.includes("\\") || p.includes("\0"))) {
 		throw new Error(`report path must name a regular file inside the work tree: ${dest}`);
 	}
-	const nofollow = constants.O_NOFOLLOW ?? 0;
+	const nofollow = constants.O_NOFOLLOW;
+	const odirectory = constants.O_DIRECTORY;
+	// F-6: without O_NOFOLLOW/O_DIRECTORY the fd-relative walk would follow
+	// a swapped-in symlink; fail closed instead of claiming protection.
+	if (typeof nofollow !== "number" || typeof odirectory !== "number") {
+		throw new Error(`no fd-relative write path available on this host: ${dest}`);
+	}
 	const writeChecked = (fd: number): void => {
 		const st = fstatSync(fd);
 		if (!st.isFile() || st.nlink > 1) throw new Error(`report path must be a regular single-link file: ${dest}`);
@@ -104,9 +110,9 @@ function writeReport(dest: string, report: string): void {
 			// truncate/write outside the validated in-tree location.
 			throw new Error(`no fd-relative write path available on this host: ${dest}`);
 		}
-		dirFd = openSync(cwd, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
+		dirFd = openSync(cwd, constants.O_RDONLY | odirectory);
 		for (const part of relParts.slice(0, -1)) {
-			const next = openSync(`${fdRoot}/${dirFd}/${part}`, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | nofollow);
+			const next = openSync(`${fdRoot}/${dirFd}/${part}`, constants.O_RDONLY | odirectory | nofollow);
 			closeSync(dirFd);
 			dirFd = next;
 		}

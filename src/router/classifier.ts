@@ -320,13 +320,25 @@ export const confidencePromptView = (prompt: string): string => {
 			for (const i of idxs) steering[i] = true;
 		}
 	}
-	if (flat.length > 16 && !steering.some(Boolean) && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
+	// F-2: steering split across lines with >16 fragments between its
+	// components fits no window and no single line; judge the whole
+	// anchor span (first..last anchor fragment) wherever it sits.
+	{
 		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})`, "i");
 		let first = -1;
 		let last = -1;
 		flat.forEach((f, i) => { if (anchor.test(f.text)) { if (first < 0) first = i; last = i; } });
-		if (first >= 0) { for (let i = first; i <= last; i++) steering[i] = true; }
-		else steering.fill(true);
+		let spanEnd = -1;
+		if (first >= 0) {
+			for (let j = first + 1; j <= last; j++) {
+				if (isSteeringFragment(flat.slice(first, j + 1).map((f) => f.text).join(" "))) { spanEnd = j; break; }
+			}
+		}
+		if (spanEnd >= 0) {
+			for (let i = first; i <= spanEnd; i++) steering[i] = true;
+		} else if (flat.length > 16 && first < 0 && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
+			steering.fill(true);
+		}
 	}
 	const srcLines = stripped.split("\n");
 	const kept: string[] = [];
@@ -595,7 +607,7 @@ export function redactSecrets(text: string): string {
 			const word = norm(t[0]);
 			if (CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(norm(x[0])));
-				const theJoin = word === "the" && content >= 1 && totalDistinct >= 4 && hasLaterContent;
+				const theJoin = word === "the" && content >= 1 && hasLaterContent;
 				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || theJoin) {
 					joinedClause = true;
 					end = (t.index ?? 0) + t[0].length;
@@ -639,7 +651,7 @@ export function redactSecrets(text: string): string {
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
 			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(normTok(x[0])));
-				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || (word === "the" && content >= 1 && totalDistinct >= 4 && hasLaterContent)) {
+				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || (word === "the" && content >= 1 && hasLaterContent)) {
 					seenPlain = true;
 					content += 1;
 					end = tok.index + raw.length;
@@ -843,7 +855,7 @@ export function redactSecrets(text: string): string {
 				// unlabeled passphrase/mnemonic (F-2: "correct horse
 				// battery staple" is below the old 12-word threshold).
 				// Ordinary prose is segmented by stopwords and survives.
-				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via"]);
+				const stop = new Set(["the", "a", "an", "and", "or", "are", "was", "were", "been", "being", "for", "with", "from", "this", "that", "these", "those", "into", "over", "under", "after", "before", "then", "than", "please", "in", "on", "at", "by", "of", "to", "as", "it", "its", "is", "be", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "through", "must", "shall"]);
 				const out: string[] = [];
 				let seg: string[] = [];
 				const flush = (): void => {
@@ -866,7 +878,7 @@ export function redactSecrets(text: string): string {
 				// words (modals, articles, auxiliaries) keep ordinary
 				// prose ("cookie handling must respect consent") intact.
 				const tokens = m.split(/[\s,;]+/).filter(Boolean);
-				const joiners = new Set(["and", "or", "is", "are", "was", "were", "be", "been", "being", "of"]);
+				const joiners = new Set(["and", "or", "the", "is", "are", "was", "were", "be", "been", "being", "of"]);
 				const content = tokens.filter((w) => !joiners.has(w.toLowerCase()));
 				const stops = tokens.filter((w) => joiners.has(w.toLowerCase()));
 				if (
@@ -875,6 +887,8 @@ export function redactSecrets(text: string): string {
 					content.length >= 4 &&
 					stops.length >= 1 &&
 					stops.length <= 2 &&
+					!joiners.has((tokens[0] ?? "").toLowerCase()) &&
+					!joiners.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
 					tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
 					new Set(content.map((w) => w.toLowerCase())).size >= Math.ceil(content.length * 0.9)
 				) {

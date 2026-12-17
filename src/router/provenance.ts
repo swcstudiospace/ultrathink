@@ -49,7 +49,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// and tagged templates (`backend\`...\``) delegate exactly like a
 		// plain call, so the call shape must cover `?.` segments/calls and
 		// a backtick callee terminator (F-1).
-		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|` )|\)\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|` )/;
+		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|` )|\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|`)/;
 		const derived = new Set<string>();
 		// Locals picked from a `.answers` result (the Jev adapter's tier:
 		// `result.answers.tier?.choice`) are transformed construction, not
@@ -60,17 +60,55 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		const answersPicked = new Set<string>();
 		const idsOf = (s: string): string[] => s.match(/[A-Za-z_$][\w$]*/g) ?? [];
 		const pureChain = (s: string): boolean => /^[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])*\s*$/.test(s.trim());
+		// Balanced outer-paren stripping: `(backend)(input)` must not be
+		// mangled to `backend)(input` by naive first/last-char slicing.
+		const stripOuter = (s: string): string => {
+			let r = s.trim().replace(/^await\s+/, "");
+			while (r.startsWith("(") && r.endsWith(")")) {
+				let depth = 0;
+				let wraps = true;
+				for (let i = 0; i < r.length; i++) {
+					if (r[i] === "(") depth += 1;
+					else if (r[i] === ")") { depth -= 1; if (depth === 0 && i < r.length - 1) { wraps = false; break; } }
+				}
+				if (!wraps || depth !== 0) break;
+				r = r.slice(1, -1).trim().replace(/^await\s+/, "");
+			}
+			return r;
+		};
+		// F-1: only the Jev envelope shape is transformed construction: a
+		// local bound to `decide(...)`/`withTimeout(decide(...))` whose
+		// `.answers.tier.choice` is picked into a fresh literal. Any other
+		// `.answers` chain (inline `(await B(x)).answers...`, or a pick off
+		// a derived backend result `r.answers...`) is delegation: a shared
+		// backend can graft `answers` onto its outcome and launder both
+		// Wonder signals through two wrappers.
+		const jevLike = new Set<string>();
+		const isJevLikeRhs = (rhs: string): boolean =>
+			/^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs));
+		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
+			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
+		}
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
+			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
+		}
 		const stripAnswersChains = (s: string): string => s
-			.replace(/\((?:[^()]|\([^()]*\))*\)\s*(?:\?\.\s*[\w$]+|\.[\w$]+|\[[^\]]+\])+/g, (chain) => (/\banswers\b/.test(chain) ? "0" : chain))
-			.replace(/[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])+/g, (chain) => (/\banswers\b/.test(chain) ? "0" : chain));
+			.replace(/\((?:[^()]|\([^()]*\))*\)\s*(?:\?\.\s*[\w$]+|\.[\w$]+|\[[^\]]+\])+/g, (chain) => (/\banswers\b/.test(chain) && /\bdecide\s*\(/.test(chain) ? "0" : chain))
+			.replace(/[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])+/g, (chain) => {
+				if (!/\banswers\b/.test(chain) && !/\[\s*['"]answers['"]\s*\]/.test(chain)) return chain;
+				const base = chain.match(/^[A-Za-z_$][\w$]*/)?.[0] ?? "";
+				return jevLike.has(base) ? "0" : chain;
+			});
 		const isAnswersPick = (rhs: string): boolean => {
-			let r = rhs.trim().replace(/^await\s+/, "");
-			while (r.startsWith("(") && r.endsWith(")")) r = r.slice(1, -1).trim().replace(/^await\s+/, "");
+			const r = stripOuter(rhs);
 			if (!/\banswers\b/.test(r) && !/\[\s*['"]answers['"]\s*\]/.test(r)) {
-				return pureChain(r) && answersPicked.has(r.split(/[\s.[\]]/).find(Boolean) as string);
+				if (!pureChain(r)) return false;
+				const base = r.split(/[\s.[\]]/).find(Boolean) as string;
+				return answersPicked.has(base) || jevLike.has(base);
 			}
 			const cleaned = stripAnswersChains(r);
-			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned);
+			if (/\banswers\b/.test(cleaned) || /\[\s*['"]answers['"]\s*\]/.test(cleaned)) return false;
+			return !idsOf(cleaned).some((id) => derived.has(id) && !answersPicked.has(id)) && !callRe.test(cleaned) && !idsOf(r).some((id) => derived.has(id) && !answersPicked.has(id) && !jevLike.has(id));
 		};
 		const rhsTainted = (rhs: string): boolean =>
 			idsOf(rhs).some((id) => derived.has(id) && !answersPicked.has(id)) || callRe.test(rhs);
@@ -138,7 +176,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		}
 		for (const decl of body.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
-			const clean = isAnswersPick(rhs) || /\banswers\b/.test(decl[1] as string);
+			const clean = isAnswersPick(rhs);
 			if (!clean && !derived.has(rhs) && !callRe.test(rhs)) continue;
 			for (const part of (decl[1] as string).split(",")) {
 				const name = part.split(/[:=]/).map((s) => s.trim()).filter(Boolean).pop();
@@ -182,7 +220,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			if (!eq) continue;
 			const rhs = (after.slice(eq[0].length).split(/[;\n]/)[0] as string).trim();
 			const names = boundNames(body.slice(start, endIdx + 1));
-			const clean = (body[start] === "{" && /\banswers\b/.test(inner)) || isAnswersPick(rhs);
+			const clean = isAnswersPick(rhs);
 			if (clean) { for (const n of names) answersPicked.add(n); }
 			else if (rhsTainted(rhs)) { for (const n of names) if (!answersPicked.has(n)) derived.add(n); }
 		}
@@ -205,7 +243,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		}
 		// For-of/in binds (F-2): `for (const r of [await backend(x)]) return r`
 		// and destructured loop variables derive like declarations.
-		for (const m of body.matchAll(/\bfor\s*\(/g)) {
+		for (const m of body.matchAll(/\bfor\s*(?:await\s*)?\(/g)) {
 			const open = (m.index ?? 0) + m[0].length - 1;
 			let depth = 0;
 			let endParen = -1;
@@ -219,7 +257,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const pat = hm[1] as string;
 			const names = pat.startsWith("{") || pat.startsWith("[") ? boundNames(pat) : [pat];
 			const rhs = hm[2] as string;
-			const clean = (pat.startsWith("{") && /\banswers\b/.test(pat)) || isAnswersPick(rhs);
+			const clean = isAnswersPick(rhs);
 			if (clean) { for (const n of names) answersPicked.add(n); }
 			else if (rhsTainted(rhs)) { for (const n of names) if (!answersPicked.has(n)) derived.add(n); }
 		}
@@ -230,15 +268,14 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			: [...body.matchAll(/\breturn\s+([^;]+)/g)].map((m) => m[1] as string);
 		for (const rawExpr of exprs) {
 			let expr = rawExpr.trim().replace(/;$/, "");
-			expr = expr.replace(/^await\s+/, "");
-			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim().replace(/^await\s+/, "");
+			expr = stripOuter(expr);
 			expr = stripAnswersChains(expr);
 			// A `status:` literal is independent only when no call/derived
 			// value feeds it: the anchored-call, derived-local and
 			// call-anywhere checks below must run first, so a wrapper that
 			// picks fields off a backend result is still delegation.
 			const callTarget = expr.replace(/[\s}]+$/, "");
-			if (/^[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/.test(callTarget) && (callTarget.endsWith(")") || callTarget.endsWith("`"))) return true;
+			if ((/^\(?\s*[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/.test(callTarget) || /^\(+[^()]*\)+\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\?\.\s*)?(?:\(|`)/.test(callTarget)) && (callTarget.endsWith(")") || callTarget.endsWith("`"))) return true;
 			const refsDerived = (expr.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id) && !answersPicked.has(id));
 			if (refsDerived) return true;
 			// F-1: a call anywhere in the returned expression delegates,
