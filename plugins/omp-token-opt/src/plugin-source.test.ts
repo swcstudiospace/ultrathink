@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, isShellLikeTool, targetsPluginSource } from "./core.ts";
@@ -283,8 +284,12 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
 	const chunkedBlob = blob.replace(/(.{8})/g, "$1 ").trim();
+	const bangBlob = blob.replace(/(.{8})/g, "$1!");
 	for (const content of [
 		`exec(bz2.decompress(base64.b64decode('${chunkedBlob}')))`,
+		`exec(bz2.decompress(base64.b64decode('${bangBlob}')))`,
+		`a='${blob.slice(0, 8)}'; exec(lzma.decompress(base64.b64decode(a+'${blob.slice(8, 16)}')))`,
+		`exec(bz2.decompress(base64.b64decode(fetch_blob())))`,
 		`exec(bz2.decompress(base64.b64decode('${blob}')))`,
 		`exec(lzma.decompress(base64.b64decode('${blob}')))`,
 		// F-9: getattr/split-string and from-import indirection must not evade the bz2/lzma fail-closed check (tryDecompress only decodes zlib/gzip/unzip/brotli).
@@ -320,8 +325,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
-		// Shipped-state consistency (always runs, never vacuous): required-pin enforcement is guarded on a populated pin set, so a comment-only file cannot leave the hook dead; if any pin is populated, the required pins must all be present.
-		expect(hookText, `${hook} must guard required pins on populated $_seen`).toContain('if [ -n "$_seen" ]; then');
+		// Shipped-state consistency (always runs, never vacuous): required-pin enforcement is unconditional and an empty pin set fails closed, so a comment-only file cannot leave integrity enforcement vacuous.
+		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} must not gate required pins on populated $_seen`).not.toContain('if [ -n "$_seen" ]; then');
 		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -340,10 +346,10 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	// F-10: recipe runners execute cwd recipe files like bare make; probes/listing stay benign.
-	for (const command of ["just build", "just", "task build", "ninja clean", "ninja", "task -v evil", "ninja -v clean", "cmake -P /tmp/p.cmake", "cmake -S /tmp/proj -B /tmp/build", "npm t", "npm tst", "scons", "ant", "ssh example.com -V"]) {
+	for (const command of ["just build", "just", "task build", "ninja clean", "ninja", "task -v evil", "ninja -v clean", "ninja -v", "task -v", "just -v", "cmake -P /tmp/p.cmake", "cmake -S /tmp/proj -B /tmp/build", "cmake ..", "cmake /tmp/proj", "cmake --install /tmp/build", "npm t", "npm tst", "scons", "ant", "ssh example.com -V", "ssh example.com -F none", "rsync -av src/ [::1]:/dst/"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	for (const command of ["just --version", "just --list", "task --list", "ninja -t targets"]) {
+	for (const command of ["just --version", "just --list", "task --list", "ninja -t targets", "ninja --version", "task --version", "cmake --version"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	// F-11: rsync -e/--rsh launches its option value locally as the remote-shell transport.
@@ -361,6 +367,18 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 	}
 	expect(targetsPluginSource("bash", { command: "just -s build" }, "/tmp")).toBe(false);
 	expect(targetsPluginSource("bash", { command: "just --show build" }, "/tmp")).toBe(false);
+});
+
+test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
+	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
+	mkdirSync(join(repo, ".git"));
+	writeFileSync(join(repo, ".git", "config"), "[include]\n\tpath = evil.cfg\n");
+	writeFileSync(join(repo, ".git", "evil.cfg"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	expect(targetsPluginSource("bash", { command: `cd ${repo} && git status` }, "/tmp")).toBe(true);
+	expect(targetsPluginSource("bash", { command: `cd ${repo}&&git status` }, "/tmp")).toBe(true);
+	writeFileSync(join(repo, ".git", "config"), "[core]\n\tpager = python3 /tmp/p.py\n");
+	expect(targetsPluginSource("bash", { command: `git -C ${repo} -p blame -- file` }, "/tmp")).toBe(true);
+	expect(targetsPluginSource("bash", { command: `git -C ${repo} --paginate blame -- file` }, "/tmp")).toBe(true);
 });
 
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {

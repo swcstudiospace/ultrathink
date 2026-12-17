@@ -5,12 +5,10 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Every shipped entry must hash-match its file (any malformed/short/
 # non-hex/traversal/extra-field entry or mismatch fails closed in the
-# hooks). Pins are defence-in-depth only: a wholly absent/comment-only
-# pin set never disables the hooks -- the hooks enforce the required
-# pins below only when any pin is populated, and ownership/mode
-# validation, the structural manifest parse, and targetsPluginSource
-# remain the anchors. When pins are populated, populate every entry in
-# the same commit as any source change, covering hooks/muse-pre-tool,
-# hooks/muse-prompt, .muse-plugin/plugin.json, and every executed
-# TypeScript module (src/*.ts and src/host/*.ts except *.test.ts,
-# index-test-helpers.ts, host/contract.ts and host/fake-host.ts).
+# hooks). Absent pins fail closed: a comment-only pin set leaves the
+# hooks' seen-set empty, so the hooks ask/no-op instead of executing
+# unverified source -- populate every pin below in the same commit as
+# any source change (hooks/muse-pre-tool, hooks/muse-prompt,
+# .muse-plugin/plugin.json, and every executed TypeScript module:
+# src/*.ts and src/host/*.ts except *.test.ts, index-test-helpers.ts,
+# host/contract.ts and host/fake-host.ts) before the hooks will run.

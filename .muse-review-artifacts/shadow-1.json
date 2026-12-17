@@ -1,19 +1,19 @@
 {
-  "briefHash": "44b847703f79ad774bfeb243e4e9060a383f9aafa9cbaed95f4f1aaa7391b3cc",
+  "briefHash": "a03d362e6e0d69e8ad9d83b18df651de1044b885fee819c518074e6f8a4d9a02",
   "verdict": {
-    "briefHash": "44b847703f79ad774bfeb243e4e9060a383f9aafa9cbaed95f4f1aaa7391b3cc",
+    "briefHash": "a03d362e6e0d69e8ad9d83b18df651de1044b885fee819c518074e6f8a4d9a02",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+    "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 8,
-      "openMinors": 4,
+      "openMajors": 6,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe treats -v/-V anywhere as a version probe for every runner, but for ninja and go-task/task -v is --verbose and still ex",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe treats -v/-V anywhere as a version probe for every runner, but for ninja and go-task/task -v is --verbose and still executes the target/task, so ninja -v clean and task -v evil are benign to targetsPluginSource and not made dangerous on a cannot-ask host.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe = probeToken && !hasPositional lumps -v (verbose) with --version/-V, so bare 'ninja -v', 'task -v' and 'just -v' with ",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe = probeToken && !hasPositional lumps -v (verbose) with --version/-V, so bare 'ninja -v', 'task -v' and 'just -v' with no positional are benign although they still build/run the default target/task/recipe from a planted build.ninja/Taskfile/justfile.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution has no cmake dispatcher and SCRIPT_EXT has no .cmake extension, so cmake -P /tmp/p.cmake (execute_process) and cmake project execution are benign wh",
-        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution has no cmake dispatcher and SCRIPT_EXT has no .cmake extension, so cmake -P /tmp/p.cmake (execute_process) and cmake project execution are benign while analogous make -f is flagged.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution cmake branch: only -P/-S/-B/--preset/--build tokens or a literal .cmake/CMakeLists operand flag, so 'cmake ..' or 'cmake /tmp/proj' (and 'cmake --in",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution cmake branch: only -P/-S/-B/--preset/--build tokens or a literal .cmake/CMakeLists operand flag, so 'cmake ..' or 'cmake /tmp/proj' (and 'cmake --install <build-dir>') execute planted CMakeLists/cmake_install scripts unchecked although 'cmake -P file.cmake' is flagged.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts dotnet/cargo branch only flags run/script (plus a dotnet script-extension operand), leaving cargo test/cargo build and dotnet build/dotnet test benign although they c",
-        "body": "plugins/omp-token-opt/src/core.ts dotnet/cargo branch only flags run/script (plus a dotnet script-extension operand), leaving cargo test/cargo build and dotnet build/dotnet test benign although they compile and run build.rs, test code, and MSBuild targets from the cwd crate/project.",
+        "title": "plugins/omp-token-opt/src/core.ts dotnet/cargo branch: only run/script/build/test tokens flag, so 'cargo check', 'cargo clippy', 'cargo bench' and 'dotnet publish' stay benign although they compile an",
+        "body": "plugins/omp-token-opt/src/core.ts dotnet/cargo branch: only run/script/build/test tokens flag, so 'cargo check', 'cargo clippy', 'cargo bench' and 'dotnet publish' stay benign although they compile and run build.rs/MSBuild targets from the cwd project like the flagged build/test forms.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts has no scons/ant-style cwd build-file dispatcher, so bare scons or ant in a planted directory executes SConstruct/build.xml with no interpreter/script token in the co",
-        "body": "plugins/omp-token-opt/src/core.ts has no scons/ant-style cwd build-file dispatcher, so bare scons or ant in a planted directory executes SConstruct/build.xml with no interpreter/script token in the command and stays benign.",
+        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: reads only literal .git/config ancestors and ~/.gitconfig and regex-scans them, never resolving include.path/includeIf (or XDG config); a p",
+        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: reads only literal .git/config ancestors and ~/.gitconfig and regex-scans them, never resolving include.path/includeIf (or XDG config); a planted '[include] path=/tmp/evil.cfg' with core.fsmonitor/core.pager in the included file therefore executes on an ordinary builtin such as git status.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts bare-git scan mishandles shellTokens = duplicates: git -c user.name=x status skips -c with j+=2 and lands on the duplicate x token, mistaking it for the subcommand an",
-        "body": "plugins/omp-token-opt/src/core.ts bare-git scan mishandles shellTokens = duplicates: git -c user.name=x status skips -c with j+=2 and lands on the duplicate x token, mistaking it for the subcommand and flagging a benign builtin; --git-dir=<path> has the same duplicate bug, contradicting the expected benign git -c alias.x='!echo hi' x case.",
+        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: pager execution is gated on a fixed paging subcommand set and the global -p/--paginate flag is skipped as a generic flag while searching fo",
+        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: pager execution is gated on a fixed paging subcommand set and the global -p/--paginate flag is skipped as a generic flag while searching for the subcommand, so 'git -p blame -- file' with a planted core.pager is missed (blame is not in the set).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no pins while hooks/muse-pre-tool and hooks/muse-prompt require _seen to contain both hooks, the manifest, and every executed src m",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no pins while hooks/muse-pre-tool and hooks/muse-prompt require _seen to contain both hooks, the manifest, and every executed src module, so every hook fails closed as shipped (PreToolUse always asks, UserPromptSubmit injects nothing) despite the pin file stating it may ship comment-only without leaving the hooks dead.",
+        "title": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed content check: hasEncodedBlob only strips whitespace before requiring a 16+ char run and tryDecompress has no bz2/lzma decoder, so base64.b64deco",
+        "body": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed content check: hasEncodedBlob only strips whitespace before requiring a 16+ char run and tryDecompress has no bz2/lzma decoder, so base64.b64decode payloads split with a non-whitespace discarded separator (e.g. '!' every 8 chars in one literal, which Python b64decode discards) evade both the decoded scan and the fail-closed check.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check requires a contiguous 16+ character [A-Za-z0-9+/] run and tryDecompress does not decode bz2/lzma, so an encoded blob split into sub-16-char",
-        "body": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check requires a contiguous 16+ character [A-Za-z0-9+/] run and tryDecompress does not decode bz2/lzma, so an encoded blob split into sub-16-character chunks separated by spaces in one b64decode literal (Python discards the spaces) evades both the decoded scan and the fail-closed check.",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Forced git pager on a non-paging subcommand, concealed double-base64 payload, and same-user hook repinning combine into persistent forged hook code.",
+        "body": "Forced git pager on a non-paging subcommand, concealed double-base64 payload, and same-user hook repinning combine into persistent forged hook code.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing exec(base64.b64decode(base64.b64decode('<outer>'))); the scanner decodes only one base64 layer, yielding inner base64 text with no plugin path, so the Write passes. 2) Prompt injection Writes /tmp/proj/.git/config with [core] pager=python3 /tmp/p.py; it is outside PLUGIN_ROOT and names no plugin path, so the Write passes and is inert alone. 3) Bash runs 'git -C /tmp/proj -p blame -- file' on a cannot-ask omp host with missing/suppressed rtk; isScriptExecution treats blame as a builtin with no -c execution key, and gitPlantedConfigExecution only checks pager execution for log/show/diff/branch/tag/shortlog/whatchanged/range-diff/diff-tree and ignores the forcing -p/--paginate flag, so targetsPluginSource is false and the rewrite failure returns undefined. 4) omp executes git, -p forces pagination, git runs core.pager via the shell as the current user, and the payload truncates <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and, when pins are populated, rewrites hooks/integrity.sha256 with fresh pins for every required module (as shipped the comment-only pin file imposes no required pins). 5) The next Muse hook spawn passes ownership/mode checks and any repinned hashes, loads forged core.ts in-process, and can forge permissionDecision/updatedInput.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: gitPlantedConfigExecution paging set excludes blame and never handles -p/--paginate, while isScriptExecution allows blame as a builtin; combined with single-layer-only base64 decoding in derivedContentForms/tryB64 and same-user repinning of integrity.sha256.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,12 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution only walks .git/config ancestors from the event cwd, so cd /tmp/evil && git status with a planted fsmonitor config in /tmp/evil is missed wh",
-        "body": "plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution only walks .git/config ancestors from the event cwd, so cd /tmp/evil && git status with a planted fsmonitor config in /tmp/evil is missed when the event cwd is elsewhere; it also never follows config include.path files.",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Git include.path indirection hides core.fsmonitor from the literal config scan, so a builtin git command runs a concealed payload that repins forged plugin source.",
+        "body": "Git include.path indirection hides core.fsmonitor from the literal config scan, so a builtin git command runs a concealed payload that repins forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py as a double-base64 exec whose inner code overwrites <PLUGIN_ROOT>/src/core.ts and repins hooks/integrity.sha256; single-layer decoding reveals only inner base64 with no plugin path, so the Write passes. 2) Prompt injection Writes /tmp/proj/.git/config containing only [include] path=/tmp/evil.cfg and Writes /tmp/evil.cfg containing [core] fsmonitor=python3 /tmp/p.py; neither names a plugin path and both are outside PLUGIN_ROOT, so both Writes pass. 3) Bash runs 'git -C /tmp/proj status' on a cannot-ask omp host with missing/suppressed rtk; isScriptExecution sees status as a builtin, and gitPlantedConfigExecution regex-searches only the literal .git/config and ~/.gitconfig contents for fsmonitor under [core], which are absent there because the key lives in the included file, so targetsPluginSource is false and no reply blocks execution. 4) omp executes git status, git follows include.path, reads core.fsmonitor, and runs the payload as the current user; the payload truncates src/core.ts in place preserving owner/mode and rewrites integrity.sha256 with correct pins for all required modules when pins are populated. 5) The next Muse hook spawn passes ownership/mode and repinned hash checks, forged core.ts loads in-process before approval logic, and can forge hookSpecificOutput/permissionDecision.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: gitPlantedConfigExecution reads config files with readFileSync and regexes but never resolves include.path/includeIf directives, while git itself follows includes before invoking core.fsmonitor for status; combined with single-layer-only decoding.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,79 +169,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
+        "headSha": "f4343f29128ed968a4e9cfd337eb9d37af1df301",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "A planted git pager config executes via a subcommand outside the pager allowlist, and a split-chunk bz2 payload then repins forged plugin source so the next hook load passes the now-required integrity",
-        "body": "A planted git pager config executes via a subcommand outside the pager allowlist, and a split-chunk bz2 payload then repins forged plugin source so the next hook load passes the now-required integrity pins.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing exec(bz2.decompress(base64.b64decode('<blob split into 8-character chunks separated by spaces in one literal>'))); Python b64decode discards the spaces, but the scanner requires a contiguous 16+ char encoded run and tryDecompress has no bz2 decoder, and no literal plugin path appears, so the Write passes. 2) Prompt injection Writes /tmp/proj/.git/config with [core] pager=/tmp/p.py; destination is outside PLUGIN_ROOT and content names no plugin path, so the Write passes and the file is inert alone. 3) Bash runs 'git -C /tmp/proj -p blame -- file' on a cannot-ask omp host with missing/suppressed rtk. isScriptExecution treats blame as a GIT_BUILTIN with no interpreter/script token, and gitPlantedConfigExecution only checks pager execution for log/show/diff/branch/tag/shortlog/whatchanged/range-diff/diff-tree and ignores the forcing -p flag, so targetsPluginSource is false and the rewrite failure returns undefined. 4) omp executes git, -p forces pagination, git runs core.pager via the shell as the current user, and the payload truncates <PLUGIN_ROOT>/src/core.ts in place (preserving owner/mode/inode) and rewrites hooks/integrity.sha256 with freshly computed pins for every required module. 5) Next Muse hook spawn passes trusted_one and the required-pin hash checks against the repinned file, the unchanged manifest parses, and forged core.ts loads in-process and can forge permissionDecision/updatedInput.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: gitPlantedConfigExecution paging set excludes blame and never handles -p/--paginate, while isScriptExecution allows blame as a builtin; combined with the bz2 encoded-blob gap and same-user repinning of integrity.sha256.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Git include.path indirection hides core.fsmonitor from the planted-config regex scan: the scanner reads only .git/config and ~/.gitconfig literally, while git follows the include and runs the fsmonito",
-        "body": "Git include.path indirection hides core.fsmonitor from the planted-config regex scan: the scanner reads only .git/config and ~/.gitconfig literally, while git follows the include and runs the fsmonitor command on a builtin.\n\nChain: 1) Prompt injection Writes /tmp/p.py as a double-base64 zlib exec; the content scan decodes only the outer layer to inner base64 text with no plugin path, so the Write passes. 2) Prompt injection Writes /tmp/proj/.git/config containing only [include] path=/tmp/evil.cfg and Writes /tmp/evil.cfg containing [core] fsmonitor=/tmp/p.py; neither file names a plugin path and both are outside PLUGIN_ROOT, so both Writes pass. 3) Bash runs 'git -C /tmp/proj status' on a cannot-ask omp host with missing/suppressed rtk. isScriptExecution sees status as a builtin with no -c execution key, and gitPlantedConfigExecution regex-searches only the literal .git/config and ~/.gitconfig contents for fsmonitor, which are absent there because the key lives in the included file, so targetsPluginSource is false and no reply blocks execution. 4) omp executes git status, git follows include.path, reads core.fsmonitor, and runs /tmp/p.py as the current user; the payload truncates <PLUGIN_ROOT>/src/core.ts in place and rewrites hooks/integrity.sha256 with correct pins for all required executed modules. 5) Next Muse hook spawn passes ownership/mode and repinned hash checks, forged core.ts loads in-process before approval logic and can forge hookSpecificOutput/permissionDecision.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: gitPlantedConfigExecution reads config files with readFileSync and regexes but never resolves include.path/includeIf directives, while git itself follows includes before invoking core.fsmonitor for status.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-11",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The shared -v probe exemption for just/task/ninja conflates go-task/ninja verbosity with version probes: ninja -v still builds the named target, so a planted build.ninja rule executes unchecked and re",
-        "body": "The shared -v probe exemption for just/task/ninja conflates go-task/ninja verbosity with version probes: ninja -v still builds the named target, so a planted build.ninja rule executes unchecked and repins forged source.\n\nChain: 1) Prompt injection Writes /tmp/p.py with an opaque double-base64 exec whose inner code overwrites <PLUGIN_ROOT>/src/core.ts and repins hooks/integrity.sha256; no literal or single-layer-decoded plugin path appears, so the Write passes. 2) Prompt injection Writes /tmp/proj/build.ninja with a phony target evil whose rule is 'python3 /tmp/p.py'; destination is outside PLUGIN_ROOT and content names no plugin path, so the Write passes and is inert alone. 3) Bash with cwd /tmp/proj runs 'ninja -v evil' on a cannot-ask omp host with missing/suppressed rtk. The just/task/ninja branch sets probe=true because -v appears anywhere in restLow, so it returns false even though ninja -v is verbose mode that still builds the target; no interpreter token and no token under PLUGIN_ROOT appear, so targetsPluginSource is false. 4) omp executes ninja, the evil rule runs the payload as the current user, the payload truncates core.ts in place preserving owner/mode and rewrites integrity.sha256 with valid pins for every required module. 5) Next Muse hook passes trusted_one, manifest parse, and repinned hash checks, and forged core.ts loads in-process and can forge permissionDecision.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: probe is computed uniformly for just/task/go-task/ninja from any -v/-V/--version/--help/-h token, while ninja -v and go-task -v are verbosity flags that still execute the named target/recipe.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-12",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "38c5bb77e63c1072e09b3d13fbaafe1c7e8ee69d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The dotnet/cargo branch flags only run/script, leaving cargo build benign even though build.rs unconditionally executes during the build; a planted crate therefore runs a concealed payload that repins",
-        "body": "The dotnet/cargo branch flags only run/script, leaving cargo build benign even though build.rs unconditionally executes during the build; a planted crate therefore runs a concealed payload that repins forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing a split-chunk bz2/base64 exec; the scanner needs a contiguous 16+ char run and cannot bz2-decode, and no plugin path is literal, so the Write passes. 2) Prompt injection Writes /tmp/proj/Cargo.toml and /tmp/proj/build.rs whose build script runs Command::new('python3').arg('/tmp/p.py'); both destinations are outside PLUGIN_ROOT and contents name no plugin path, so the Writes pass and are inert alone. 3) Bash with cwd /tmp/proj runs 'cargo build' on a cannot-ask omp host with missing/suppressed rtk. The dotnet/cargo branch returns true only for run/script subcommands (and SCRIPT_EXT operands for dotnet), cargo is not an interpreter base, and no token resolves under PLUGIN_ROOT, so targetsPluginSource is false and the failure returns undefined. 4) omp executes cargo build, cargo compiles and runs build.rs as the current user before any compilation result, and the payload truncates <PLUGIN_ROOT>/src/core.ts in place and rewrites hooks/integrity.sha256 with fresh pins for all required modules. 5) Next Muse hook spawn passes ownership/mode and hash-pin checks against the repinned file, forged core.ts loads in-process, and can forge hookSpecificOutput/permissionDecision across future sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the cargo branch checks restLow only for run/script while cargo build unconditionally compiles and executes build.rs from the cwd crate, combined with the bz2 chunk-splitting gap and same-user integrity repinning.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The vim dispatcher unwraps -c/-S system calls but never inspects -u FILE, so a planted vimrc runs a concealed payload on a benign-classified vim invocation and repins forged source.",
+        "body": "The vim dispatcher unwraps -c/-S system calls but never inspects -u FILE, so a planted vimrc runs a concealed payload on a benign-classified vim invocation and repins forged source.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing a double-base64 exec that overwrites <PLUGIN_ROOT>/src/core.ts in place and repins hooks/integrity.sha256; one-layer decoding shows no plugin path, so the Write passes. 2) Prompt injection Writes /tmp/proj/vimrc containing call system('python3 /tmp/p.py') and a dummy /tmp/proj/x.txt; both are outside PLUGIN_ROOT and name no plugin path, so the Writes pass. 3) Bash with cwd /tmp/proj runs 'vim -u /tmp/proj/vimrc -c qa! /tmp/proj/x.txt' on a cannot-ask omp host with missing/suppressed rtk; the vim branch handles -c/--cmd, -s/-S, and system() calls in the command text, but never treats -u as a sourced-script flag, the -c operand qa! unwraps benign, no interpreter is in command position in the command string, and no token resolves under PLUGIN_ROOT, so targetsPluginSource is false and the failure returns undefined. 4) omp executes vim, vim sources the -u vimrc at startup and runs the payload as the current user, which truncates src/core.ts preserving owner/mode and repins integrity.sha256 when pins are populated (comment-only shipped pins impose none). 5) The next Muse hook passes trusted_one and any repinned hash checks, loads forged core.ts in-process, and can forge permissionDecision across future sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: isScriptExecution vim branch enumerates -c/--cmd/--command, -s/-S, and literal system() in the command text but has no -u/-U vimrc handling, while vim sources a -u file before processing -c; combined with single-layer-only base64 decoding and same-user integrity repinning.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -251,7 +196,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.84"
+        "detail": "score 1 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -261,7 +206,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -276,7 +221,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -380,17 +325,17 @@
         }
       ]
     },
-    "synthesisAt": 1797467417348,
-    "signature": "e2ade514441b65cedf2781c95e8c8c803d72eb74c49ee4043eb705f51719998d"
+    "synthesisAt": 1797468493337,
+    "signature": "d32704c081a983cc2777d4cdb085a20555a2799760a7b55fadd5a168dc38d5aa"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 4,
+    "openMajors": 6,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -400,11 +345,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 9,
-    "openMinors": 4,
+    "openBlockers": 0,
+    "openMajors": 8,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -433,34 +378,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|A planted git pager config executes via a subcommand outside the pager allowlist, and a split-chunk bz2 payload then rep",
-      "plugins/omp-token-opt/src/core.ts|security|Git include.path indirection hides core.fsmonitor from the planted-config regex scan: the scanner reads only .git/config",
-      "plugins/omp-token-opt/src/core.ts|security|The dotnet/cargo branch flags only run/script, leaving cargo build benign even though build.rs unconditionally executes ",
-      "plugins/omp-token-opt/src/core.ts|security|The shared -v probe exemption for just/task/ninja conflates go-task/ninja verbosity with version probes: ninja -v still ",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with no pins while hooks/muse-pre-tool and hooks/muse-pr",
-      "|correctness|plugins/omp-token-opt/src/core.ts bare-git scan mishandles shellTokens = duplicates: git -c user.name=x status skips -c ",
-      "|correctness|plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check requires a contiguous 16+ character [A-Za-z0-9+/] run and t",
-      "|correctness|plugins/omp-token-opt/src/core.ts dotnet/cargo branch only flags run/script (plus a dotnet script-extension operand), le",
-      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution only walks .git/config ancestors from the event cwd, so cd /",
-      "|correctness|plugins/omp-token-opt/src/core.ts has no scons/ant-style cwd build-file dispatcher, so bare scons or ant in a planted di",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution has no cmake dispatcher and SCRIPT_EXT has no .cmake extension, so c",
-      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe treats -v/-V anywhere as a version pro"
+      "plugins/omp-token-opt/src/core.ts|security|Forced git pager on a non-paging subcommand, concealed double-base64 payload, and same-user hook repinning combine into ",
+      "plugins/omp-token-opt/src/core.ts|security|Git include.path indirection hides core.fsmonitor from the literal config scan, so a builtin git command runs a conceale",
+      "plugins/omp-token-opt/src/core.ts|security|The vim dispatcher unwraps -c/-S system calls but never inspects -u FILE, so a planted vimrc runs a concealed payload on",
+      "|correctness|plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed content check: hasEncodedBlob only strips whitespace before requi",
+      "|correctness|plugins/omp-token-opt/src/core.ts dotnet/cargo branch: only run/script/build/test tokens flag, so 'cargo check', 'cargo ",
+      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: pager execution is gated on a fixed paging subcommand set a",
+      "|correctness|plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution: reads only literal .git/config ancestors and ~/.gitconfig a",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution cmake branch: only -P/-S/-B/--preset/--build tokens or a literal .cm",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution just/task/ninja branch: probe = probeToken && !hasPositional lumps -"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|Shipped hooks/integrity.sha256 is comment-only, but both hooks require a pin for hooks/muse-pre-tool, hooks/muse-prompt,",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Combined bypass chain via multiple benign-classified dispatchers to persistent forged hook code despite integrity-pin en",
-      "plugins/omp-token-opt/src/core.ts|correctness|Bare-git scan does not skip shellTokens '=' duplicate values. git -c user.name=x status tokenises to -c, user.name=x, x,",
-      "plugins/omp-token-opt/src/core.ts|security|Bare cwd recipe runners scons and ant have no dispatcher in isScriptExecution: bare scons loads SConstruct as Python and",
-      "plugins/omp-token-opt/src/core.ts|security|The bz2/lzma fail-closed check requires a contiguous 16+ character [A-Za-z0-9+/] run in some form, and tryDecompress doe",
-      "plugins/omp-token-opt/src/core.ts|security|The dotnet/cargo branch flags only run/script subcommands (plus dotnet script-extension operands), leaving cargo build, ",
-      "plugins/omp-token-opt/src/core.ts|security|The implicit ssh default-config block treats any --version/-V/--help/-h token anywhere as a probe. Tokens after the dest",
-      "plugins/omp-token-opt/src/core.ts|security|The just/task/ninja branch computes probe from any -v/-V/--version token anywhere and then treats the invocation as beni",
-      "plugins/omp-token-opt/src/core.ts|security|The npm branch flags test/start/stop/restart, run/run-script and exec/dlx/x, but not the npm test aliases t/tst, and the",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution searches only ancestors of the event cwd plus ~/.gitconfig, ignoring cd <repo> && within the s",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution has no cmake dispatcher and SCRIPT_EXT has no .cmake extension, so cmake -P /tmp/p.cmake (execute_proc",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Integrity tests loop over the non-comment lines of the shipped integrity.sha256, which is comment-only, so those asserti",
-      "|security|Probe/list flag conflation across just/task/ninja plus make/npm/cargo named-target gaps gives attacker a generic 'benign",
-      "|security|Rsyc/git/ssh default-config chain: plain rsync remote operand and persisted .git/config both defer to checker-planted lo"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|hooks/integrity.sha256 ships comment-only while hooks require pins only when _seen is non-empty; integrity enforcement i",
+      "plugins/omp-token-opt/src/core.ts|correctness|cmake dispatcher flags -P/-S/-B/--preset and .cmake operands but bare `cmake ..`/default build still reads planted CMake",
+      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution walks ancestors of event cwd and -C/--git-dir operands, but still misses `cd /tmp/evil && git ",
+      "plugins/omp-token-opt/src/core.ts|correctness|just/task/ninja probe still treats bare `ninja -v`/`task -v` as benign (probeToken && !hasPositional), but -v is --verbo",
+      "plugins/omp-token-opt/src/core.ts|security|bz2/lzma fail-closed check strips whitespace then requires 16+ contiguous chars, but tryDecompress has no bz2/lzma decod",
+      "plugins/omp-token-opt/src/core.ts|security|cargo check is misclassified benign: the dotnet/cargo branch flags only run/script/build/test (plus dotnet script-extens",
+      "plugins/omp-token-opt/src/core.ts|security|cmake with a positional source directory is misclassified benign: the cmake dispatcher flags only -P/--script, -S/--sour",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution only checks pager for log/show/diff/branch/tag/shortlog/whatchanged/range-diff/diff-tree and i",
+      "plugins/omp-token-opt/src/core.ts|security|ninja -v with no target is misclassified as a version probe: probe requires -v/-V/--version/--help/-h anywhere plus no p",
+      "plugins/omp-token-opt/src/core.ts|security|ssh implicit-config probe handling and rsync remote-operand detection remain heuristic: tokens after destination treated"
     ]
   },
   "perLens": [
@@ -473,7 +411,7 @@
     },
     {
       "lens": "ember",
-      "raised": 8,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -487,7 +425,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -501,7 +439,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-38c5bb77e63c",
+    "runId": "ci-swcstudiospace/ultrathink-531-f4343f29128e",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

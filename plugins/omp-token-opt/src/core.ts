@@ -2020,16 +2020,26 @@ export function targetsPluginSource(
 				{
 					const sshRest = toks.slice(dispIdx + 1);
 					const sshLow = sshRest.map((t) => (t ?? "").toLowerCase());
+					// `-F none`/`--config none` (separate, attached, =-joined, or bundled after other short flags) disables config files ONLY before the destination: after the destination (or `--`) ssh treats it as the remote command, so `ssh example.com -F none` still reads ~/.ssh/config and must flag.
 					let cfgNone = false;
-					for (let k = 0; k < sshLow.length; k++) {
-						const l = sshLow[k] ?? "";
-						if ((l === "-f" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
-						else if (l === "--config=none" || /^-[a-z]*fnone$/.test(l)) cfgNone = true;
+					{
+						const cfgArgFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s", "-w"]);
+						for (let k = 0; k < sshLow.length; k++) {
+							const l = sshLow[k] ?? "";
+							if ((l === "-f" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
+							else if (l === "--config=none" || /^-[a-z]*fnone$/.test(l) || /^-[a-z]*f=none$/.test(l)) cfgNone = true;
+							if (l === "--") break;
+							if ((sshRest[k] ?? "").length > 1 && (sshRest[k] ?? "").startsWith("-")) {
+								if (l.indexOf("=") < 0 && cfgArgFlags.has(l)) k++;
+								continue;
+							}
+							if ((sshRest[k] ?? "").length > 0) break;
+						}
 					}
 					// Only probe tokens before the destination count: tokens after it are the remote command, not local ssh options (`ssh example.com -V` still reads ~/.ssh/config).
 					let sshProbe = false;
 					{
-						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-s", "-w"]);
+						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s", "-w"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (l === "--version" || l === "-V" || l === "--help" || l === "-h") sshProbe = true;
@@ -2043,7 +2053,7 @@ export function targetsPluginSource(
 						}
 					}
 					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
-						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-s",
+						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s",
 						"-w", "--config",
 					]);
 					let hasOperand = false;
@@ -2137,8 +2147,8 @@ export function targetsPluginSource(
 					} else if (/^-[a-z]*e$/.test(low) && !low.startsWith("--")) {
 						val = toks[k + 1] ?? "";
 						valAt = k + 2;
-					} else if (/^-e.+$/.test(low) && !low.startsWith("--")) {
-						val = raw.slice(2).replace(/^=/, "");
+					} else if (/^-[a-z]*e.+/.test(low) && !low.startsWith("--")) {
+						val = raw.slice(low.indexOf("e") + 1).replace(/^=/, "");
 						valAt = k + 1;
 					} else continue;
 					rsyncTransport = true;
@@ -2157,11 +2167,15 @@ export function targetsPluginSource(
 				// F-9: remote rsync without -e/--rsh uses ssh default transport reading ~/.ssh/config ProxyCommand; flag remote operands and daemon mode like bare ssh. Local-only copies stay benign.
 				if (!rsyncTransport) {
 					const rrest = toks.slice(dispIdx + 1);
-					if (rrest.some((t) => (t ?? "").toLowerCase() === "--daemon")) return true;
+					if (rrest.some((t) => (t ?? "").toLowerCase().startsWith("--daemon"))) return true;
 					for (const t of rrest) {
 						const tok = (t ?? "").replace(/^['"]+|['"]+$/g, "");
 						if (tok.startsWith("rsync://") || tok.includes("::")) return true;
-						if (/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+:/.test(tok) && !tok.startsWith("-") && !tok.startsWith("/") && !tok.startsWith(".")) return true;
+						if (/^\[[^\]]+\]:/.test(tok)) return true;
+						// Any operand with a colon before its first slash is an rsync remote host:path (user@host, host, bracketed IPv6), not a local path -- rsync itself parses it that way, so broader than a hostname charset.
+						const colonAt = tok.indexOf(":");
+						const slashAt = tok.indexOf("/");
+						if (colonAt > 0 && (slashAt < 0 || colonAt < slashAt) && !tok.startsWith("-") && !tok.startsWith("/") && !tok.startsWith(".") && !/^[a-z]:[\\/]/i.test(tok)) return true;
 					}
 				}
 			} else if (
@@ -2173,10 +2187,12 @@ export function targetsPluginSource(
 				// Recipe runners (F-10) execute shell recipes from a cwd recipe file (justfile/Taskfile/build.ninja) with no interpreter/script/path token (`just build`, bare `just`, `task build`, `ninja target`), exactly like bare `make`. Flag every non-probe invocation; listing/showing recipes and version/help probes stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				// -v/-V only probe when no task/target operand follows: for go-task/ninja -v is --verbose and still executes the named task/target (`task -v evil`, `ninja -v clean`).
-				const probeToken = restLow.some(
-					(l) => l === "--version" || l === "-v" || l === "-V" || l === "--help" || l === "-h",
-				);
+				// -v is --verbose (not a version probe) for go-task/ninja/just: bare `task -v`/`ninja -v`/`just -v` still executes the default task/target/recipe from the cwd recipe file, so -v never counts as a probe. Only --version/-V (ninja/just)/--help/-h probe, and only with no positional operand (`task -v evil`, `ninja -v clean` execute the named task/target).
+				const probeTokens: ReadonlySet<string> =
+					dispBase === "task" || dispBase === "go-task"
+						? new Set(["--version", "--help", "-h"])
+						: new Set(["--version", "-V", "--help", "-h"]);
+				const probeToken = restLow.some((l) => probeTokens.has(l));
 				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
 				const probe = probeToken && !hasPositional;
 				const listOnly =
@@ -2215,34 +2231,25 @@ export function targetsPluginSource(
 				)
 					return true;
 			} else if (dispBase === "cmake") {
-				// cmake -P FILE runs FILE (execute_process) and cmake -S/-B reads a planted CMakeLists.txt, like make -f.
+				// cmake reads a planted CMakeLists.txt/cmake_install.cmake for bare/positional forms (`cmake ..`, `cmake /tmp/proj`, `cmake --install <dir>`, default build in cwd) exactly like -P/-S/-B/--preset: flag every non-probe invocation, including attached forms (-S/tmp, -B/tmp, -Pfile.cmake, --preset=, --install=, --build=).
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (
-					!cmakeProbe &&
-					restLow.some(
-						(l) =>
-							l === "-P" || l === "--script" || l.startsWith("--script=") ||
-							(l.startsWith("-P") && l.length > 2 && !l.startsWith("--")) ||
-							l === "-S" || l === "--source" || l.startsWith("--source=") ||
-							l === "-B" || l === "--build" || l.startsWith("--build=") ||
-							l.startsWith("--preset") ||
-							(l.startsWith("-S") && l.length > 2 && !l.startsWith("--")) ||
-							(l.startsWith("-B") && l.length > 2 && !l.startsWith("--")),
-					)
-				)
-					return true;
-				if (!cmakeProbe && rest.some((t) => /\.cmake$/i.test(t ?? "") || /CMakeLists/i.test(t ?? ""))) return true;
+				if (!cmakeProbe) return true;
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				// Probe spellings include attached/= forms (`--version=`, `-version=`, `--help=`); every other form (bare, positional targets, attached -f/-D/-lib values) executes the cwd SConstruct/build.xml and flags.
 				const probe =
-					restLow.some((l) => l === "--version" || l === "-V" || l === "--help" || l === "-h" || l === "-version") &&
+					restLow.some(
+						(l) =>
+							l === "--version" || l.startsWith("--version=") || l === "-V" || l === "--help" || l.startsWith("--help=") ||
+							l === "-h" || l === "-version" || l.startsWith("-version="),
+					) &&
 					!hasPositional;
 				if (!probe) return true;
 			}
@@ -3276,10 +3283,8 @@ export function targetsPluginSource(
 				// Indirect spellings evade a literal `bz2.decompress(` match, so check the derived forms too: `getattr(bz2,'de'+'compress')(<blob>)` (quote/`+`-stripped form spells `decompress(`), `from bz2 import decompress`, `__import__('bz2').decompress`, and aliased modules all recover the bz2/lzma + decompress + blob co-occurrence in the haystack. tryDecompress above only decodes zlib/gzip/unzip/brotli, so none of these are decoded precisely.
 				{
 					const bzHay = [value, ...forms].join("\n");
-					// Python base64.b64decode discards whitespace, so strip it before requiring a contiguous run: 8-char chunks separated by spaces inside one literal must not evade.
-					const hasEncodedBlob = [value, ...forms].some((f) => /[A-Za-z0-9+/]{16,}={0,2}/.test(f.replace(/\s+/g, "")));
+					// Python b64decode discards EVERY non-alphabet character (not only whitespace), blobs arrive split across variables/concatenated fragments below any run length, or fetched indirectly with no blob in the text at all -- and tryDecompress has no bz2/lzma decoder, so any bz2/lzma decompress invocation is unchecked decoded code and fails closed regardless of blob shape, length, or presence.
 					if (
-						hasEncodedBlob &&
 						/\b(?:bz2|lzma)\b/.test(bzHay) &&
 						/\bdecompress\b/.test(bzHay) &&
 						/(?:\bdecompress\s*\(|getattr\s*\(|__import__\s*\(|\bimport\s+[^;\n]*(?:bz2|lzma)\b|\bfrom\s+(?:bz2|lzma)\s+import\b)/.test(
@@ -3376,13 +3381,61 @@ export function targetsPluginSource(
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
 function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
-		const toks = text.split(/\s+/).map((t) => t.replace(/^['"]+|['"]+$/g, "")).filter(Boolean);
-		const gi = toks.findIndex((t) => (t.split("/").pop() ?? "").toLowerCase() === "git");
-		if (gi < 0) return false;
-		// Candidate repo roots: the event cwd, any `cd <repo>` earlier in the same command, and any `git -C <repo>` / `--git-dir=<repo>` operand -- a planted config in that repo must not be missed by searching only cwd ancestors.
+		// Quote/operator-aware tokenisation: whitespace-splitting breaks `cd "/tmp/evil dir" && git`, `(cd /tmp/evil && git)`, and attached `cd /tmp/evil&&git status`, so a planted config in the cd target was missed when the event cwd was elsewhere.
+		const toks: string[] = [];
+		{
+			let cur = "";
+			let quote = "";
+			let has = false;
+			const flush = (): void => { if (has) toks.push(cur); cur = ""; has = false; };
+			for (let ci = 0; ci < text.length; ci++) {
+				const ch = text[ci] ?? "";
+				if (quote) {
+					if (ch === quote) quote = "";
+					else if (ch === "\\" && quote === '"' && ci + 1 < text.length) cur += text[++ci] ?? "";
+					else cur += ch;
+					has = true;
+					continue;
+				}
+				if (ch === "'" || ch === '"') { quote = ch; has = true; continue; }
+				if (ch === "\\" && ci + 1 < text.length) { cur += text[++ci] ?? ""; has = true; continue; }
+				if (/\s/.test(ch) || ";|&()<>".includes(ch)) { flush(); continue; }
+				cur += ch;
+				has = true;
+			}
+			flush();
+		}
+		const gitIdxs: number[] = [];
+		for (let i2 = 0; i2 < toks.length; i2++) if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
+		if (gitIdxs.length === 0) return false;
+		const gi = gitIdxs[gitIdxs.length - 1] ?? 0;
+		// Subcommands of every git invocation in the command, and whether any invocation forces pagination (-p/--paginate before its subcommand, e.g. `git -p blame`): core.pager must be checked for those too, not only the fixed paging set on the last invocation.
+		const allSubs = new Set<string>();
+		let forcePaginate = false;
+		for (const gx of gitIdxs) {
+			for (let j = gx + 1; j < toks.length; j++) {
+				const t = (toks[j] ?? "").toLowerCase();
+				if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree") { j++; continue; }
+				if (t === "--paginate" || t.startsWith("--paginate=")) forcePaginate = true;
+				else if (!t.startsWith("--") && /^-[a-z]*p[a-z]*$/.test(t)) forcePaginate = true;
+				if (t.startsWith("-")) continue;
+				allSubs.add(t.split("/").pop() ?? "");
+				break;
+			}
+		}
+		// Candidate repo roots: the event cwd, the directory reached by applying every `cd`/`pushd` before the (last) git invocation sequentially from cwd, and any `git -C <repo>` / `--git-dir=<repo>` operand below -- a planted config in that repo must not be missed by searching only cwd ancestors, nor by stopping the cd scan at an earlier unrelated `git` word.
 		const extraRoots: string[] = [];
-		for (let j = 0; j < gi; j++) {
-			if ((toks[j] ?? "").toLowerCase() === "cd" && (toks[j + 1] ?? "").length > 0) extraRoots.push(resolve(cwd, toks[j + 1] ?? ""));
+		{
+			let curDir = cwd;
+			for (let j = 0; j < gi; j++) {
+				const tl = (toks[j] ?? "").toLowerCase();
+				if (tl !== "cd" && tl !== "pushd") continue;
+				let k = j + 1;
+				while (k < gi && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
+				if (k < gi && (toks[k] ?? "") === "--") k++;
+				const tgt = toks[k] ?? "";
+				if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, tgt); extraRoots.push(curDir); }
+			}
 		}
 		let sub = "";
 		for (let j = gi + 1; j < toks.length; j++) {
@@ -3402,7 +3455,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			sub = t.split("/").pop() ?? "";
 			break;
 		}
-		if (!sub || sub === "version" || sub === "help" || sub === "config") return false;
+		if (allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help" || s === "config")) return false;
 		const files: string[] = [];
 		for (const rootDir of [cwd, ...extraRoots]) {
 			let dir = rootDir;
@@ -3420,17 +3473,38 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				dir = parent;
 			}
 		}
-		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } catch { /* no home */ }
+		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); const xdgCfg = join(homedir(), ".config", "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } catch { /* no home */ }
 		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
 		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index"]);
 		const hooky = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "checkout", "switch", "pull", "push"]);
 		const remote = new Set(["clone", "fetch", "pull", "push", "ls-remote", "submodule"]);
-		for (const file of files) {
+		const seenFiles = new Set<string>();
+		const queue = [...files];
+		while (queue.length > 0) {
+			const file = queue.shift() ?? "";
+			if (seenFiles.has(file) || queue.length > 64) continue;
+			seenFiles.add(file);
 			let content = "";
 			try { content = readFileSync(file, "utf8"); } catch { continue; }
+			// Follow [include]/[includeIf ...] path= directives (relative to the including file, ~/ expanded) so execution keys hidden in included files are scanned too.
+			{
+				let section = "";
+				for (const line of content.split("\n")) {
+					const sec = /^\s*\[([^\]]+)\]/.exec(line);
+					if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
+					if (section !== "include" && !section.startsWith("includeif")) continue;
+					const pm = /^\s*path\s*=\s*(.+?)\s*$/.exec(line);
+					if (!pm) continue;
+					let inc = (pm[1] ?? "").replace(/^['"]|['"]$/g, "").split(/[;#]/)[0]?.trim() ?? "";
+					if (inc.startsWith("~/")) inc = join(homedir(), inc.slice(2));
+					else if (inc === "~") inc = homedir();
+					else if (!isAbsolute(inc)) inc = resolve(dirname(file), inc);
+					if (inc.length > 0) queue.push(inc);
+				}
+			}
 			const has = (re: RegExp): boolean => re.test(content);
 			if (has(/\bfsmonitor\s*=/i) && /\[core\]/i.test(content)) return true;
-			if (paging.has(sub) && (has(/\bpager\s*=/i) || has(new RegExp(`\\[${sub}\\]|\\bpager\\.${sub}\\s*=`, "i")) && has(/\bpager\b/i))) return true;
+			if (([...allSubs].some((s) => paging.has(s)) || forcePaginate) && (has(/\bpager\s*=/i) || (has(new RegExp(`\\[${sub}\\]|\\bpager\\s*\\.\\s*${sub}\\s*=|\\bpager\\s+"${sub}"`, "i")) && has(/\bpager\b/i)))) return true;
 			if (diffy.has(sub) && has(/\[diff\]/i) && has(/\bexternal\s*=/i)) return true;
 			if (hooky.has(sub) && has(/\bhookspath\s*=/i)) return true;
 			if (remote.has(sub) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;

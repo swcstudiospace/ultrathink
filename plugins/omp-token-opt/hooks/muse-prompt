@@ -136,7 +136,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done
-# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): every listed pin must match or this hook fails closed; absent pins never disable the hook (see the pin loop below); populate every pin in the same commit as any source change; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): every listed pin must match or this hook fails closed; absent pins fail closed (see the pin loop below); populate every pin in the same commit as any source change; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one UserPromptSubmit object must exist whose command array is exactly ["/bin/sh", "hooks/muse-prompt"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -251,8 +251,8 @@ while read -r _h _p _r; do
 done < "$root/hooks/integrity.sha256"
 # Required pins (F-12): every executed module, both hooks, and the manifest must be pinned in integrity.sha256 and hash-match above (_seen accumulates validated entries, _ok counts them); an unpinned executed file fails closed.
 _ok=0
-# Absent pins never disable the hook as shipped (comment-only integrity file): required-pin enforcement applies only when pins are populated ($_seen non-empty); present entries above already hash-matched.
-if [ -n "$_seen" ]; then
+# Absent pins fail closed: a comment-only integrity file leaves $_seen empty, so the hook injects nothing instead of executing unverified source; present entries above already hash-matched.
+[ -n "$_seen" ] || exit 0
 case "$_seen" in *"|hooks/muse-pre-tool"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 case "$_seen" in *"|hooks/muse-prompt"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 case "$_seen" in *"|/.muse-plugin/plugin.json"|*".muse-plugin/plugin.json"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
@@ -262,7 +262,6 @@ for _r in "$root"/src/*.ts "$root"/src/host/*.ts; do
 	case "$_seen" in *"|$_rel"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
 done
 [ "$_ok" -gt 3 ] || exit 0
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac
