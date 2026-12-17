@@ -1,19 +1,19 @@
 {
-  "briefHash": "de60917066162fd3a8eb1cefb52bc6c1020ed366c6d9bc3a13297f1341a64eb4",
+  "briefHash": "da9bf76535e8bf21fa94a71a3659d2b1f99c6b5a0225d9fa5aeb1ba5707c4d03",
   "verdict": {
-    "briefHash": "de60917066162fd3a8eb1cefb52bc6c1020ed366c6d9bc3a13297f1341a64eb4",
+    "briefHash": "da9bf76535e8bf21fa94a71a3659d2b1f99c6b5a0225d9fa5aeb1ba5707c4d03",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+    "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
-      "openMinors": 3,
+      "openMajors": 6,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts hasEstablishedMarker: readAnchorAt returns null only for ENOENT and undefined for corrupt/MAC-mismatch, so !== null counts an empty or planted .established file, and a stale pre-rotati",
-        "body": "src/ship/cli.ts hasEstablishedMarker: readAnchorAt returns null only for ENOENT and undefined for corrupt/MAC-mismatch, so !== null counts an empty or planted .established file, and a stale pre-rotation marker MACed under the old key, as established; production therefore skips relinking and rotation, and a state-parent planter can pin a known planted key, especially as the matching-anchor rotation gates also stop once any record verifies under that key.",
+        "title": "src/ship/cli.ts hasEstablishedMarker/establishedMarkerMac: the marker is an HMAC under the anchor key itself, so a pre-first-anchoring planter who can plant a known key at anchorKeyPath can also plant",
+        "body": "src/ship/cli.ts hasEstablishedMarker/establishedMarkerMac: the marker is an HMAC under the anchor key itself, so a pre-first-anchoring planter who can plant a known key at anchorKeyPath can also plant a valid established-v1 marker MAC for the genuine sessions core; hasEstablishedMarker then returns true, both matching-anchor rotation gates are skipped, and the attacker-known key is permanently pinned as the trust root that host writers seal under.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts validatedPrRef, headVerified and attemptHeadOk reject legacy non-hex branch heads: the validatedPrRef fallback requires a 7-64 hex head, headsCompatible requires hex on both sides, and",
-        "body": "src/ship/cli.ts validatedPrRef, headVerified and attemptHeadOk reject legacy non-hex branch heads: the validatedPrRef fallback requires a 7-64 hex head, headsCompatible requires hex on both sides, and attemptHeadOk has no GitHub-head corroboration branch despite its comment; pre-existing refs such as feat/x therefore fail bound, find and mark-merged in the CLI (and the added legacy branch-head find test cannot match), even though src/ship/state.ts isLegacyPrRef accepts that shape at the state layer.",
+        "title": "src/ship/cli.ts sessionsDirResetProven: when the external sidecar is absent it returns true on proven>0 alone (with unsealed==0), and this branch also ignores allowSidecarShortcut=false/recreatedDelet",
+        "body": "src/ship/cli.ts sessionsDirResetProven: when the external sidecar is absent it returns true on proven>0 alone (with unsealed==0), and this branch also ignores allowSidecarShortcut=false/recreatedDeletionProven on the mismatched-anchor path; verifyOriginSeal binds stem+content+key only, not candidate dev/ino/real, so a replacement sessions dir containing one copied genuine sealed record re-anchors under the existing key after the operator removes the stale sidecar as ANCHOR_RECOVERY instructs, persisting trusted-directory substitution.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin matching-anchor reset branch sets anchorResetConsumed=true before writeAnchorWithBootstrapKey, so a transient anchor/key write failure burns the one-shot operator reset for",
-        "body": "src/ship/cli.ts sessionsPin matching-anchor reset branch sets anchorResetConsumed=true before writeAnchorWithBootstrapKey, so a transient anchor/key write failure burns the one-shot operator reset for the process and leaves the dir unanchored, contradicting the consume-only-on-success rule used by the neighbouring missing/mismatched anchor paths.",
+        "title": "src/ship/cli.ts attemptHeadOk contradicts its comment and the added F-7 legacy find test: for a non-hex entry head it requires attemptHead to equal entryHead, so an attempt naming GitHub's full head a",
+        "body": "src/ship/cli.ts attemptHeadOk contradicts its comment and the added F-7 legacy find test: for a non-hex entry head it requires attemptHead to equal entryHead, so an attempt naming GitHub's full head against entry head 'feature-branch' returns false and verifyHistory rejects genuine legacy history; the missing branch is an attempt prefix-compatible with status.headSha when the entry head is legacy.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts writeAnchorWithBootstrapKey hardlink-backs up the key file (linkSync to .bak), making its nlink 2 while src/claude/origin-seal.ts readAnchorKeyFileBound requires nlink 1; concurrent ho",
-        "body": "src/ship/cli.ts writeAnchorWithBootstrapKey hardlink-backs up the key file (linkSync to .bak), making its nlink 2 while src/claude/origin-seal.ts readAnchorKeyFileBound requires nlink 1; concurrent host writers and verifiers therefore read the key as corrupt/undefined and fail closed for the whole backup-plus-rewrite window, and processes that pinned the old key also mismatch after rotation.",
+        "title": "src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups: targets absent at backup lstat have no backup entry and rollback unconditionally unlinkSync(target)s them; if ensureAnchorKey or writeAnchor",
+        "body": "src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups: targets absent at backup lstat have no backup entry and rollback unconditionally unlinkSync(target)s them; if ensureAnchorKey or writeAnchor fails after a concurrent process creates the key/anchor/sidecar/marker at that predictable path, rollback deletes that other process's freshly created file instead of only files this call created.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups unlinks every target that had no backup; when ensureAnchorKey or writeAnchor fails after a concurrent process creates the key or anchor at th",
-        "body": "src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups unlinks every target that had no backup; when ensureAnchorKey or writeAnchor fails after a concurrent process creates the key or anchor at that predictable path, rollback deletes that other process's freshly created file instead of only rolling back files this call created.",
+        "title": "src/ship/cli.ts writeAnchorWithBootstrapKey/restoreBackups with src/claude/origin-seal.ts pinTrustedAnchorKey: the key backup is a copy via writeFileAtomic, not a hardlink, but restore pins boundKey.d",
+        "body": "src/ship/cli.ts writeAnchorWithBootstrapKey/restoreBackups with src/claude/origin-seal.ts pinTrustedAnchorKey: the key backup is a copy via writeFileAtomic, not a hardlink, but restore pins boundKey.dev/ino (the original key inode); the renamed-back copy has a different inode, so subsequent readTrustedAnchorKey in the same process mismatches the trusted pin and returns undefined after a rolled-back rotation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsDirResetProven with an existing key passes on proven>0 alone when no sidecar exists and ignores unsealed records, and with a sidecar shortcut it skips unreadable and invalid-se",
-        "body": "src/ship/cli.ts sessionsDirResetProven with an existing key passes on proven>0 alone when no sidecar exists and ignores unsealed records, and with a sidecar shortcut it skips unreadable and invalid-sealed records; because the origin seal binds stem and content rather than the directory dev/ino, a replacement sessions dir containing one copied genuine sealed record plus unsealed attacker records satisfies the missing-anchor reset proof and is re-anchored.",
+        "title": "src/ship/cli.ts sessionsDirResetProven: the loop counts unsealed records and the final rule returns false when unsealed>0, despite comments stating unsealed legacy records are ignored and the MACed si",
+        "body": "src/ship/cli.ts sessionsDirResetProven: the loop counts unsealed records and the final rule returns false when unsealed>0, despite comments stating unsealed legacy records are ignored and the MACed sidecar shortcut applies (sidecarShortcut is computed but never used to skip records in the loop, which returns false early on unverifiable records); a legitimate mixed dir containing any pre-seal record can therefore never satisfy missing/mismatched anchor recovery.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/github.ts prStatus can drop author: the named-rejection filter excludes only state/headRefOid/url and the single/pair/rebuilt probing lists author as droppable, yielding a status with no auth",
-        "body": "src/ship/github.ts prStatus can drop author: the named-rejection filter excludes only state/headRefOid/url and the single/pair/rebuilt probing lists author as droppable, yielding a status with no author that bind/bound/find/mark-merged all reject via authorOk, contradicting the in-code statements that author is never dropped and making legitimate PRs unverifiable on a gh build that rejects the author field.",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Rollback deletion of a concurrent writer's freshly created anchor/key combines with the fail-closed corrupt-key handling to permanently brick anchoring and force the operator into the manual key-delet",
+        "body": "Rollback deletion of a concurrent writer's freshly created anchor/key combines with the fail-closed corrupt-key handling to permanently brick anchoring and force the operator into the manual key-deletion recovery that destroys the trust root. restoreBackups() unlinks every target that had no backup when ensureAnchorKey/writeAnchor fails (src/ship/cli.ts writeAnchorWithBootstrapKey), even if a concurrent genuine process created that file at the predictable hashed path in the interval after the lstat backup check. The deleted key leaves sealed records and a .dir.json sidecar with no trust root; subsequent reads fail closed (verifyOriginSealWithKey false under absent/corrupt key) and sessionsDirResetProven returns false for a corrupt/missing key over sealed records (hasPriorTrustRoot), so ANCHOR_RECOVERY's only remedy is deleting the key+sidecar for a fresh bootstrap — after which the planter's replacement directory, now unprovable against the lost key, can be anchored fresh. A transient/concurrent write failure is thus converted into permanent trust-root loss and a forced re-bootstrap under attacker-chosen state, an impact neither the unlink race nor the fail-closed key handling shows alone.\n\nChain: 1) Victim sessionsPin enters writeAnchorWithBootstrapKey; backup lstat finds no key/anchor yet. 2) Concurrent genuine process creates the key (ensureAnchorKey exclusive link) and anchor at the predictable paths. 3) First process's ensure/write fails transiently; restoreBackups() unlinks targets with no backup, deleting the concurrent process's fresh key/anchor. 4) Sealed records remain but the trust root is gone; verify fails closed and reset proof refuses (prior trust root exists via sidecar/sealed records). 5) Operator follows ANCHOR_RECOVERY, deletes key+sidecar, fresh-bootstraps whatever directory now sits at the pathname — attacker replacement dir with forged records becomes the anchored trusted dir under a new key.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: restoreBackups unlink-on-no-backup in writeAnchorWithBootstrapKey (src/ship/cli.ts) plus hasPriorTrustRoot refusing null-key bootstrap over sealed records/sidecar and sessionsDirResetProven key===undefined returning false (src/ship/cli.ts), with ANCHOR_RECOVERY instructing key deletion — no single deterministic finding covers this combined brick-and-rebootstrap path\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,58 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
+        "headSha": "f1a8a64e94dc0fa0450bf5e631c7e0d81f6103f8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Permanent pinning of a pre-planted anchor key: hasEstablishedMarker() in src/ship/cli.ts returns readAnchorAt(establishedMarkerPath) !== null, so a present-but-invalid/empty planted .established file ",
-        "body": "Permanent pinning of a pre-planted anchor key: hasEstablishedMarker() in src/ship/cli.ts returns readAnchorAt(establishedMarkerPath) !== null, so a present-but-invalid/empty planted .established file (JSON parse/MAC failure -> undefined) counts as established, contradicting the MAC-verified comment; only ENOENT (null) is unestablished. Both the default and operator-reset matching-anchor rotation branches are additionally gated on !hasVerifyingSealedRecord(), so one genuine writer seal under the planted key blocks rotation forever.\n\nChain: 1) Before first genuine anchoring, a state-parent planter plants a known 0600 key at the predictable hashed .key path, MAC-valid .sessions-anchor.json and .dir.json sidecar naming the genuine sessions dir (computable from the known key and lstat dev/ino/real), and an empty .established file. 2) First genuine sessionsPin: anchor matches candidate; hasEstablishedMarker is true because undefined !== null for the empty planted marker, so the default rotation condition (!marker && !verifyingSeal) is false and the reset branch passes rotatePreexisting=false. 3) Host writers (src/host/omp.ts, src/claude/hook.ts, hooks/answers.ts) stamp new records under that first-read planted key via sealForRecordWithKey, making hasVerifyingSealedRecord() true; even deleting the marker thereafter cannot rotate on either path, and writeAnchorWithBootstrapKey links the anchor as a now-genuine MACed marker over the planted key. 4) The planter, thereafter needing only sessions-dir writes, forges a record for a victim stem naming a public MERGED PR (real head/author/mergedAt/mergeSha and a passed merge attempt) sealed under the known key using the public computeOriginSeal in src/claude/origin-seal.ts. 5) Victim bound/find/mark-merged passes sessionOriginRepos, headVerified, authorOk and forkUnproven checks on the copied public GitHub fields under the victim gh auth. Result: a permanently pinned attacker-known trust root and a seal-verified forged binding.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: hasEstablishedMarker uses !== null (undefined-as-established) in src/ship/cli.ts while readAnchorAt MAC-verifies anchor/sidecar, and both matching-anchor rotation gates additionally require !hasVerifyingSealedRecord(lexical); host writers seal under readTrustedAnchorKey without rotation in src/claude/origin-seal.ts\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Replacement-directory re-anchor via copied genuine seal: sessionsDirResetProven requires only proven>0 (one record verifying under the existing key; the seal binds stem+content+key, not dev/ino/real),",
-        "body": "Replacement-directory re-anchor via copied genuine seal: sessionsDirResetProven requires only proven>0 (one record verifying under the existing key; the seal binds stem+content+key, not dev/ino/real), ignores unsealed records, returns true when the external sidecar is absent, and with allowSidecarShortcut continues past unreadable/invalid-sealed records; the missing-anchor path then reuses the existing key (rotate=false) and writes anchor+sidecar naming the candidate.\n\nChain: 1) An attacker confined to the state/sessions dirs deletes the genuine sessions dir and .sessions-anchor.json, recreates a replacement dir at the same lexical path (new inode), copies one genuine sealed record into it under its original stem, and plants additional forged seal-absent/invalid-sealed records. 2) Victim bound fails closed and surfaces ANCHOR_RECOVERY, instructing the operator to verify the directory, remove the stale .dir.json sidecar in the state parent, keep the key, and re-run with ULTRATHINK_SESSIONS_ANCHOR_RESET=1. 3) The operator follows that recovery: with the sidecar removed, sessionsDirResetProven sees proven=1 from the copied record (verifyOriginSeal does not bind dev/ino), ignores the forged unsealed records, and the external===null branch returns true (in the pre-planted-sidecar variant, sidecarShortcut naming the candidate instead skips the invalid-sealed records and reaches the same proven>0 gate). 4) writeAnchorWithBootstrapKey(rotate=false) reuses the existing key so the proof seal stays valid, writes MACed anchor+sidecar and the established marker for the replacement dir. 5) trustedSessionsReal now pins the replacement inode: the copied record's ship provenance verifies in the attacker-chosen dir, forged records survive inside a trusted directory, future genuine host seals accrue to the replacement, and restoring the genuine dir fails closed on anchor mismatch. Result: trusted-directory substitution persisted by the legitimate recovery flow, beyond the proof weakness alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ANCHOR_RECOVERY in src/ship/cli.ts instructs removing the stale .dir.json sidecar and setting ULTRATHINK_SESSIONS_ANCHOR_RESET=1, and verifyOriginSeal/computeOriginSeal in src/claude/origin-seal.ts MAC stem+content+key with no directory dev/ino input\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "a081c85823db5989acd0f5e0d4f32ef03bbd4701",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Transient rotation-window provenance destruction: writeAnchorWithBootstrapKey hardlink-backs-up the key file (nlink becomes 2) while readAnchorKeyFileBound requires nlink===1, so host writers concurre",
-        "body": "Transient rotation-window provenance destruction: writeAnchorWithBootstrapKey hardlink-backs-up the key file (nlink becomes 2) while readAnchorKeyFileBound requires nlink===1, so host writers concurrently reading the key get undefined (corrupt). The writers treat any unverified prior with anchorKey!==null as tampered and prune it, converting a transient read failure into permanent on-disk loss of plan/result/ship/decisions/clarifications.\n\nChain: 1) A rotation/reset-triggering sessionsPin invocation enters writeAnchorWithBootstrapKey and hardlinks the live key to its .bak backup, raising nlink to 2. 2) A concurrent victim host writer calls anchorKeyForStateDir -> readTrustedAnchorKey -> readAnchorKeyFileBound, which fails closed (undefined) on nlink!==1; verifyOriginSealWithKey is therefore false for a genuine sealed prior. 3) In src/host/omp.ts sealable = !verified && (originSeal!==undefined || anchorKey!==null) is true (undefined!==null, and a genuine record has a seal), so the writer destructures away ship/repoMismatch/clarifications/plan/result/decisions and stamps with sealForRecordWithKey(undefined)=undefined, writing the pruned record honestly unsealed; hooks/answers.ts prunePrior and src/claude/hook.ts priorUnverified prune genuine clarifications/ship the same way. 4) When backups are removed and the key reads cleanly again, the destroyed plan/ship/result content is already gone from the only copy and the pruned record is seal-absent in a key-present dir, so later writers prune again rather than restoring it. Result: permanent integrity loss of genuine session provenance from a momentary rotation race, not merely the transient fail-closed read.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: readAnchorKeyFileBound requires st.nlink===1 in src/claude/origin-seal.ts while rotation backups are hardlinks in writeAnchorWithBootstrapKey in src/ship/cli.ts, and the prune-on-unverified branches in src/host/omp.ts, src/claude/hook.ts and hooks/answers.ts key on anchorKey!==null\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The key backup-by-copy in writeAnchorWithBootstrapKey (writeFileAtomic(backup, hex key) for the key target, src/ship/cli.ts) sits in dirname(keyTarget) — the state parent shared/readable by other loca",
+        "body": "The key backup-by-copy in writeAnchorWithBootstrapKey (writeFileAtomic(backup, hex key) for the key target, src/ship/cli.ts) sits in dirname(keyTarget) — the state parent shared/readable by other local uids — for the whole writeAnchor+marker window, and on any crash/failure path backups are only best-effort unlinked (restoreBackups catch-all, success-path unlink loop ignores errors). If writeFileAtomic creates the backup with default umask permissions rather than the key's 0600 (the key itself is created 0600 O_EXCL in ensureAnchorKey, src/claude/origin-seal.ts), a different-uid local attacker who cannot read the 0600 key can read the backup copy during rotation, learn the trust-root key, and thereafter forge origin seals (public computeOriginSeal) and MACed anchors/sidecars/markers for victim stems — defeating the stated boundary that readAnchorKeyFileBound's mode/uid/nlink checks enforce for the live key, and persisting after rotation rollback restores the old key from that same backup. Chain requires the backup's actual mode; flagged as exploitable contingent on writeFileAtomic's mode handling in src/claude/atomic.ts not forcing 0600 for this call (no mode argument is passed at the call site).\n\nChain: 1) Rotation/reset sessionsPin calls writeAnchorWithBootstrapKey, which copies the live hex key to '<key>.bak-<pid>-<rand>' via writeFileAtomic with no explicit 0600 mode. 2) Backup persists in the state-parent dir until success cleanup or restoreBackups; a crash leaves it orphaned (cleanup is best-effort catch-all). 3) Other-uid local attacker reads the backup (if created group/world-readable under umask), obtaining the 32-byte anchor key. 4) Attacker computes computeOriginSeal for a victim stem over forged workRepos/plan/ship naming a public MERGED PR, and MACs a forged anchor/sidecar. 5) Victim bind/bound/find verify the seal and anchor under the learned key and accept the forged binding — full origin-proof forgery by an attacker the 0600 key file was meant to exclude.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ensureAnchorKey creates the live key 0600 O_EXCL and readAnchorKeyFileBound rejects mode&0o077 (src/claude/origin-seal.ts), while the backup call site in writeAnchorWithBootstrapKey passes no mode to writeFileAtomic — the copy path is the only key-material write in the rotation flow without an explicit restrictive mode\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -213,7 +175,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.86"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -223,7 +185,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -238,7 +200,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -342,17 +304,17 @@
         }
       ]
     },
-    "synthesisAt": 1797524102284,
-    "signature": "656336f80dd575643bbd30678e9881aef702054dc963e8ed0aa44c5ba69204c1"
+    "synthesisAt": 1797524550763,
+    "signature": "d5464682d744c3139d8bd708d9bc1473ea20da2bd4fd8b2d4126af1bbcc85f9e"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -363,10 +325,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
-    "openMinors": 0,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -389,33 +351,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Permanent pinning of a pre-planted anchor key: hasEstablishedMarker() in src/ship/cli.ts returns readAnchorAt(establishe",
-      "src/ship/cli.ts|security|Replacement-directory re-anchor via copied genuine seal: sessionsDirResetProven requires only proven>0 (one record verif",
-      "src/ship/cli.ts|security|Transient rotation-window provenance destruction: writeAnchorWithBootstrapKey hardlink-backs-up the key file (nlink beco",
-      "|correctness|src/ship/cli.ts hasEstablishedMarker: readAnchorAt returns null only for ENOENT and undefined for corrupt/MAC-mismatch, ",
-      "|correctness|src/ship/cli.ts sessionsDirResetProven with an existing key passes on proven>0 alone when no sidecar exists and ignores ",
-      "|correctness|src/ship/cli.ts sessionsPin matching-anchor reset branch sets anchorResetConsumed=true before writeAnchorWithBootstrapKe",
-      "|correctness|src/ship/cli.ts validatedPrRef, headVerified and attemptHeadOk reject legacy non-hex branch heads: the validatedPrRef fa",
-      "|correctness|src/ship/cli.ts writeAnchorWithBootstrapKey hardlink-backs up the key file (linkSync to .bak), making its nlink 2 while ",
-      "|correctness|src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups unlinks every target that had no backup; when ensureAnchorKey",
-      "|correctness|src/ship/github.ts prStatus can drop author: the named-rejection filter excludes only state/headRefOid/url and the singl"
+      "src/ship/cli.ts|security|Rollback deletion of a concurrent writer's freshly created anchor/key combines with the fail-closed corrupt-key handling",
+      "src/ship/cli.ts|security|The key backup-by-copy in writeAnchorWithBootstrapKey (writeFileAtomic(backup, hex key) for the key target, src/ship/cli",
+      "|correctness|src/ship/cli.ts attemptHeadOk contradicts its comment and the added F-7 legacy find test: for a non-hex entry head it re",
+      "|correctness|src/ship/cli.ts hasEstablishedMarker/establishedMarkerMac: the marker is an HMAC under the anchor key itself, so a pre-f",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven: the loop counts unsealed records and the final rule returns false when unsealed>",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven: when the external sidecar is absent it returns true on proven>0 alone (with unse",
+      "|correctness|src/ship/cli.ts writeAnchorWithBootstrapKey restoreBackups: targets absent at backup lstat have no backup entry and roll",
+      "|correctness|src/ship/cli.ts writeAnchorWithBootstrapKey/restoreBackups with src/claude/origin-seal.ts pinTrustedAnchorKey: the key b"
     ],
     "incumbentOnly": [
-      "src/host/omp.ts|security|Host writers still launder seal-stripped provenance: in omp.ts sealable is true for seal-absent+key-present, so previous",
-      "src/ship/cli.ts|correctness|sessionsPin matching-anchor reset branch sets anchorResetConsumed=true before writeAnchorWithBootstrapKey returns, so a ",
-      "src/ship/cli.ts|correctness|validatedPrRef's legacy fallback still requires the head to match /^[0-9a-f]{7,64}$/i, and headVerified/headsCompatible ",
-      "src/ship/cli.ts|correctness|writeAnchorWithBootstrapKey still creates hardlink backups of the key file (linkSync(target, backup)), making the live k",
-      "src/ship/cli.ts|security|Pre-anchor planted anchor key is permanently pinned by the MACed-marker copy and the verifying-seal gate, after which a ",
-      "src/ship/cli.ts|security|The one-shot anchor reset is gated only by a caller-controlled env var plus a seal proof that binds stem+content but not",
-      "src/ship/cli.ts|security|hasEstablishedMarker still gates rotation of a matching-anchor key, and although the marker must now MAC-verify via read",
-      "src/ship/cli.ts|security|sessionsDirResetProven still allows the sidecar shortcut to skip unverifiable/invalid-sealed records (continue on !bound",
-      "src/ship/github.ts|correctness|prStatus unnamed-rejection probing: candidates list now ends with author (last probe), but the rebuilt-fallback optional"
+      "src/ship/cli.ts|correctness|Rollback of the key file cannot restore the in-process trust pin: the key backup is a copy written by writeFileAtomic (n",
+      "src/ship/cli.ts|correctness|attemptHeadOk fails the legacy case it is meant to accept: for entry head 'feature-branch' and a passed merge attempt wh",
+      "src/ship/cli.ts|correctness|writeAnchorWithBootstrapKey.restoreBackups treats every target without a backup (absent when the backup pass ran) as cre",
+      "src/ship/cli.ts|security|A pre-planted anchor key can be made permanently established: hasEstablishedMarker only proves the marker MAC verifies u",
+      "src/ship/cli.ts|security|A transient failure during writeAnchorWithBootstrapKey can cascade into permanent provenance loss: restoreBackups unlink",
+      "src/ship/cli.ts|security|The missing/mismatched-anchor operator reset can permanently re-anchor a replacement sessions directory: sessionsDirRese",
+      "src/ship/cli.ts|security|hasEstablishedMarker verifies only a labelled MAC under the currently read key over core fields taken from the marker fi",
+      "src/ship/cli.ts|security|sessionsDirResetProven passes with external===null on proven>0 and unsealed===0 alone, but computeOriginSeal binds only "
     ]
   },
   "perLens": [
@@ -428,7 +387,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -442,7 +401,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -456,7 +415,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-a081c85823db",
+    "runId": "ci-swcstudiospace/ultrathink-515-f1a8a64e94dc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -2226,7 +2226,7 @@ const lastPinAtBoundary = new Set<string>();
 /** Last anchor-failure reason from sessionsPin, surfaced to operators with the recovery hint (F-6). */
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
-	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by verifying the sessions directory is the legitimate one, removing .sessions-anchor.json if it is corrupt or mismatched, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is wrong-mode or unreadable, repair it to mode 0600 or restore it from backup - do NOT delete the key file while sealed records or the .dir.json sidecar exist (deleting it destroys the trust root, bootstrap is then refused, and genuine seals under the old key are lost); for a deleted-and-recreated sessions directory keep the key, and after operator verification remove the stale .sessions-anchor-<hash>.dir.json sidecar in the state parent (keeping a sidecar that exactly names the current directory also works) so the reset re-anchors under the existing key instead of requiring a fresh key; first anchoring with no key, no sidecar and no sealed records additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag";
+	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by verifying the sessions directory is the legitimate one, removing .sessions-anchor.json if it is corrupt or mismatched, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is wrong-mode or unreadable, repair it to mode 0600 or restore it from backup - do NOT delete the key file while sealed records or the .dir.json sidecar exist (deleting it destroys the trust root, bootstrap is then refused, and genuine seals under the old key are lost); for a deleted-and-recreated sessions directory keep the key and the sidecar: a sidecar exactly naming the current directory re-anchors under the existing key on reset, and removing the sidecar never substitutes for that proof (seals bind record content, not the directory); first anchoring with no key, no sidecar and no sealed records additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	// Burn the one-shot reset for this process: a surfaced/missing/symlink
@@ -2534,7 +2534,12 @@ function sessionsDirResetProven(
 		// proof; no sidecar (operator removed the stale one, or legacy)
 		// passes on seal proof alone. An empty dir proves nothing.
 		if (proven === 0 || unsealed > 0) return false;
-		if (external === null) return true;
+		// Seal proof binds stem+record fields, not the directory identity:
+		// a replacement dir holding only copied genuine sealed records
+		// passes the seal check, so an absent sidecar (external === null,
+		// e.g. removed during recovery) never proves this candidate is the
+		// genuine dir. Require the MACed sidecar naming exactly this
+		// candidate, or boundary deletion proof.
 		return sidecarShortcut || recreatedDeletionProven;
 	} catch {
 		return false;
@@ -2577,7 +2582,7 @@ function establishedMarkerMac(key: Buffer, core: SessionsAnchor): string {
 		.update(`established:${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
 		.digest("hex");
 }
-function hasEstablishedMarker(lexical: string): boolean {
+function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boolean {
 	// F-5: the marker is its OWN MACed file (labelled MAC over the anchor
 	// core), never a hardlink/copy of the anchor file: a planter who copied
 	// or linked the MACed anchor to the marker path (exactly what the old
@@ -2604,11 +2609,31 @@ function hasEstablishedMarker(lexical: string): boolean {
 			typeof core.pino !== "number"
 		)
 			return false;
+		// The marker counts only for THIS candidate dir: a marker core
+		// naming any other dir (planted with a MAC computed under a planted
+		// key over arbitrary fields) never establishes the candidate.
+		if (
+			core.dev !== candidate.dev ||
+			core.ino !== candidate.ino ||
+			core.real !== candidate.real ||
+			core.pdev !== candidate.pdev ||
+			core.pino !== candidate.pino
+		)
+			return false;
 		const expected = establishedMarkerMac(key, core);
 		const got = typeof parsed.mac === "string" ? parsed.mac : "";
 		return got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
 	} catch {
 		return false;
+	}
+}
+/** dev/ino of path, null when absent, undefined on any other lstat error. */
+function fileIdentity(path: string): { dev: number; ino: number } | null | undefined {
+	try {
+		const s = lstatSync(path);
+		return { dev: s.dev, ino: s.ino };
+	} catch (error) {
+		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
 	}
 }
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
@@ -2636,13 +2661,23 @@ function writeAnchorWithBootstrapKey(
 	const backupTargets = [keyTarget, anchorPath(lexical), externalAnchorPath(lexical), establishedMarkerPath(lexical)];
 	const backupSuffix = `.bak-${process.pid}-${randomBytes(4).toString("hex")}`;
 	const backups = new Map<string, string>();
+	const preExisting = new Map<string, { dev: number; ino: number } | null>();
+	const landed = new Map<string, { dev: number; ino: number }>();
 	const boundKey = existing !== null ? readAnchorKeyFileBound(lexical) : null;
 	for (const target of backupTargets) {
-		try {
-			lstatSync(target);
-		} catch {
-			continue;
+		const pre = fileIdentity(target);
+		if (pre === undefined) {
+			for (const b of backups.values()) {
+				try {
+					unlinkSync(b);
+				} catch {
+					/* best effort */
+				}
+			}
+			return false;
 		}
+		preExisting.set(target, pre);
+		if (pre === null) continue;
 		const backup = `${target}${backupSuffix}`;
 		try {
 			// F-9: never hardlink the key file (nlink=2 breaks every concurrent
@@ -2662,29 +2697,71 @@ function writeAnchorWithBootstrapKey(
 			return false;
 		}
 	}
+	// Record the dev/ino this call actually landed at target (only when it
+	// differs from whatever was there before), so rollback undoes only this
+	// call's writes and never deletes/replaces a concurrent process's files.
+	const recordLanded = (target: string): void => {
+		const cur = fileIdentity(target);
+		const pre = preExisting.get(target);
+		if (
+			cur &&
+			(pre === null || pre === undefined || cur.dev !== pre.dev || cur.ino !== pre.ino)
+		)
+			landed.set(target, cur);
+	};
 	const restoreBackups = (): void => {
 		for (const target of backupTargets) {
 			const backup = backups.get(target);
+			const pre = preExisting.get(target);
+			const cur = fileIdentity(target);
 			try {
-				if (backup) renameSync(backup, target);
-				else unlinkSync(target);
+				// Cannot tell whose file this is; leave target and backup.
+				if (cur === undefined) continue;
+				if (backup) {
+					const isOriginal =
+						cur !== null &&
+						pre != null &&
+						cur.dev === pre.dev &&
+						cur.ino === pre.ino;
+					const mine = landed.get(target);
+					const isMine =
+						cur !== null &&
+						mine !== undefined &&
+						cur.dev === mine.dev &&
+						cur.ino === mine.ino;
+					if (cur === null || (isMine && !isOriginal)) renameSync(backup, target);
+					else unlinkSync(backup);
+				} else if (cur !== null) {
+					const mine = landed.get(target);
+					if (mine && cur.dev === mine.dev && cur.ino === mine.ino) unlinkSync(target);
+				}
 			} catch {
 				/* best effort: operator recovery removes orphaned files */
 			}
 		}
-		if (existing !== null && boundKey && boundKey.key.equals(existing))
-			pinTrustedAnchorKey(lexical, existing, boundKey.dev, boundKey.ino);
+		// The key backup is a copy (new inode): pin the restored file's
+		// ACTUAL dev/ino, verified against the original key bytes, or the
+		// in-process trust pin would reject the correctly restored key.
+		if (existing !== null) {
+			const restored = readAnchorKeyFileBound(lexical);
+			if (restored && restored.key.equals(existing))
+				pinTrustedAnchorKey(lexical, existing, restored.dev, restored.ino);
+		}
 	};
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) {
 		restoreBackups();
 		return false;
 	}
-	if (writeAnchor(lexical, candidate, true)) {
+	recordLanded(keyTarget);
+	const anchorOk = writeAnchor(lexical, candidate, true);
+	recordLanded(anchorPath(lexical));
+	recordLanded(externalAnchorPath(lexical));
+	if (anchorOk) {
 		// Establish the authenticated marker BEFORE dropping the backups:
 		// if it cannot be established (link failure, or a planted invalid
 		// marker that cannot be replaced), roll back rather than silently
 		// leaving an unmarked key that the next invocation re-rotates.
-		if (!hasEstablishedMarker(lexical)) {
+		if (!hasEstablishedMarker(lexical, candidate)) {
 			let markerOk = true;
 			try {
 				unlinkSync(establishedMarkerPath(lexical));
@@ -2697,16 +2774,18 @@ function writeAnchorWithBootstrapKey(
 					// hasEstablishedMarker), never a link/copy of the anchor.
 					const markerKey = readTrustedAnchorKey(lexical);
 					if (!markerKey) markerOk = false;
-					else
+					else {
 						writeFileAtomic(
 							establishedMarkerPath(lexical),
 							`${JSON.stringify({ ...candidate, marker: "established-v1", mac: establishedMarkerMac(markerKey, candidate) })}\n`,
 						);
+						recordLanded(establishedMarkerPath(lexical));
+					}
 				} catch {
 					markerOk = false;
 				}
 			}
-			if (!markerOk || !hasEstablishedMarker(lexical)) {
+			if (!markerOk || !hasEstablishedMarker(lexical, candidate)) {
 				restoreBackups();
 				return false;
 			}
@@ -2901,7 +2980,7 @@ function sessionsPin(): SessionsPin | undefined {
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasEstablishedMarker(lexical),
+						!hasEstablishedMarker(lexical, candidate),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -2915,7 +2994,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical)) {
+			} else if (!hasEstablishedMarker(lexical, candidate)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3125,16 +3204,21 @@ function attemptHeadOk(
 		headsCompatible(attemptHead, entryHead)
 	)
 		return true;
-	// F-7: identical legacy branch-style attempt/entry heads corroborate when
-	// GitHub reports a (hex) head for this PR - headVerified accepts the
-	// legacy entry head on that GitHub identity, and find must match exactly
-	// where bound/mark-merged do (headsCompatible alone can never pass).
+	// Legacy entry head (e.g. a branch name): headVerified accepts it on
+	// GitHub's verified PR identity, so the attempt corroborates only by
+	// naming GitHub's authoritative head itself (prefix-compatible with
+	// status.headSha) - never by merely equalling the legacy entry string,
+	// and never requiring attempt === entry (a genuine merge attempt stores
+	// GitHub's full head, not the legacy branch name).
 	return (
 		typeof attemptHead === "string" &&
 		typeof entryHead === "string" &&
 		attemptHead !== "" &&
-		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
-		headVerified(status, entryHead)
+		entryHead !== "" &&
+		!/\s/.test(attemptHead) &&
+		!/\s/.test(entryHead) &&
+		headVerified(status, entryHead) &&
+		headsCompatible(attemptHead, status?.headSha)
 	);
 }
 
