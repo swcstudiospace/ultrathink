@@ -494,9 +494,11 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						.filter(
 							(n) =>
 								fields.includes(n!) &&
-								// F-15: protected fields are never dropped, named or not.
+								// F-15/F-8: required fields are never dropped, named
+								// or not; baseRefName is optional in the result, so
+								// a gh rejecting only it must be able to drop it
+								// (last-resort probe below) instead of failing all.
 								n !== "author" &&
-								n !== "baseRefName" &&
 								n !== "state" &&
 								n !== "headRefOid" &&
 								n !== "url",
@@ -515,6 +517,11 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// F-15: author/baseRefName are never probe-dropped (and
 					// never named-dropped below): dropping them made
 					// legitimate PRs unverifiable on older gh.
+					// F-8: baseRefName is droppable as the LAST probe: it is
+					// optional in the returned status, so a gh rejecting only
+					// it (unnamed error) recovers by dropping it alone while
+					// author/mergedAt/mergeSha/fork fields survive. Author is
+					// never probed (statuses without it fail every caller).
 					const candidates = [
 						"mergeCommit",
 						"headRepository",
@@ -522,6 +529,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
+						"baseRefName",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {

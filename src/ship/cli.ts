@@ -94,6 +94,7 @@ import {
 	archiveShip,
 	bindShip,
 	headsCompatible,
+	isValidHead,
 	isFinished,
 	sameHead,
 	isValidPrRef,
@@ -2527,10 +2528,39 @@ function pinWasDeleted(pin: SessionsPin): boolean {
 }
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
 function writeAnchorWithBootstrapKey(lexical: string, candidate: SessionsAnchor): boolean {
-	const createdFresh = readTrustedAnchorKey(lexical) === null;
-	if (ensureAnchorKey(lexical, false) === undefined) return false;
+	const existing = readTrustedAnchorKey(lexical);
+	// F-9: a corrupt/unreadable key fails closed here too — never rotate or
+	// adopt over it on this path (operator recovery removes it manually).
+	if (existing === undefined) return false;
+	const createdFresh = existing === null;
+	let rotated = false;
+	if (existing !== null) {
+		// F-9: never adopt a pre-existing key at the predictable anchor-key
+		// path as the trust root on first anchoring/reset: a planted known
+		// key would stay the root forever. Preserve only the verified-seal
+		// case (a record in this dir seals validly under that key, so it is
+		// the genuine root the reset proof relied on); otherwise rotate it
+		// via ensureAnchorKey(lexical, true) below, which now actually rotates.
+		let verifiedSeal = false;
+		try {
+			for (const name of readdirSync(lexical)) {
+				if (!name.endsWith(".json") || name === "last.json") continue;
+				const bound = readRecordNoFollowBound(join(lexical, name));
+				if (bound && verifyOriginSealWithKey(existing, bound.record, stemOfPath(name))) {
+					verifiedSeal = true;
+					break;
+				}
+			}
+		} catch {
+			verifiedSeal = false;
+		}
+		rotated = !verifiedSeal;
+	}
+	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) return false;
 	if (writeAnchor(lexical, candidate, false)) return true;
-	if (createdFresh) {
+	// Roll back a fresh or rotated key with its anchor files: a rotated-away
+	// planted key is never restored, and no orphan key is left for a retry.
+	if (createdFresh || rotated) {
 		// F-9: writeAnchor lands .sessions-anchor.json before the sidecar, so
 		// also unlink both anchor files written under the fresh key; leaving
 		// the anchor would dead-end a retry as a corrupt anchor (key gone).
@@ -2865,6 +2895,32 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	if (typeof boundHead === "string" && boundHead !== "" && !/^[0-9a-f]{7,64}$/i.test(boundHead))
 		return /^[0-9a-f]{7,64}$/i.test(status.headSha);
 	return headsCompatible(status.headSha, boundHead);
+}
+
+/**
+ * F-7: one head-compatibility rule for find's attempt checks, matching
+ * headVerified: exact/prefix SHA forms always count; for a legacy
+ * branch-style (non-hex) entry head — which headVerified accepts on
+ * GitHub's full head alone, as bound/mark-merged do — the attempt must
+ * name that GitHub head (prefix-compatible), so genuine legacy history
+ * matches in find exactly where it matches elsewhere.
+ */
+function attemptHeadOk(
+	attemptHead: unknown,
+	entryHead: unknown,
+	status: PrStatus | undefined,
+): boolean {
+	if (sameHead(attemptHead, entryHead) || headsCompatible(attemptHead, entryHead)) return true;
+	if (
+		typeof entryHead === "string" &&
+		entryHead !== "" &&
+		!isValidHead(entryHead) &&
+		status !== undefined &&
+		isValidHead(attemptHead) &&
+		isValidHead(status.headSha)
+	)
+		return headsCompatible(attemptHead, status.headSha);
+	return false;
 }
 
 /** True when GitHub does not prove this is a non-fork PR in `repo`. */
@@ -3434,7 +3490,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					for (const a of liveMergeAttempts) {
 						if (
 							!validatedLive ||
-							!(sameHead(a.headSha, validatedLive.head) || headsCompatible(a.headSha, validatedLive.head))
+							!attemptHeadOk(a.headSha, validatedLive.head, status)
 						) {
 							liveOk = false;
 							break;
@@ -3514,7 +3570,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
-					if (!(sameHead(a.headSha, h.pr.head) || headsCompatible(a.headSha, h.pr.head)))
+					if (!attemptHeadOk(a.headSha, h.pr.head, status))
 						return false;
 					const tok =
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;

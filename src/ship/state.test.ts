@@ -171,6 +171,25 @@ describe("archiveShip", () => {
 		expect(Object.keys(ship?.history?.[0] ?? { unexpected: true })).toEqual([]);
 		expect(ship?.phase).toBe("not-done");
 	});
+
+	test("F-11: archived entries strip assessment and unenumerated fields", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 9,
+				assessment: { done: true },
+				evil: "forged",
+				updatedAt: 2,
+			} as unknown as Record<string, unknown>,
+		});
+		const ship = archiveShip(statePath, 50);
+		const entry = ship?.history?.[0] as Record<string, unknown> | undefined;
+		expect(entry).toMatchObject({ phase: "merged", mergedAt: 9 });
+		expect(entry).not.toHaveProperty("assessment");
+		expect(entry).not.toHaveProperty("evil");
+	});
 });
 
 describe("appendAttempts", () => {
@@ -935,6 +954,26 @@ describe("markShipMerged", () => {
 		expect(archived).toMatchObject({ phase: "merged", pr: PR7 });
 		expect(archived).not.toHaveProperty("assessment");
 		expect(archived).not.toHaveProperty("evil");
+	});
+
+	test("F-6: a non-SHA recorded token with gh-omitted fields does not trigger a provenance-erasing repair", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 999,
+				attempts: [
+					{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge garbage" },
+				],
+				updatedAt: 5,
+			},
+		});
+		const before = readFileSync(statePath, "utf8");
+		const again = markShipMerged(statePath, {}, 300);
+		expect(again.outcome).toBe("already-merged");
+		expect(again.mergedAt).toBe(999);
+		expect(readFileSync(statePath, "utf8")).toBe(before);
 	});
 
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {

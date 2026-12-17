@@ -4971,6 +4971,43 @@ describe("session↔PR binding commands", () => {
 		).not.toMatchObject({ matches: [{ session: "s", where: "history" }] });
 	});
 
+	test("F-7: find matches a legacy branch-head history entry whose merge attempt names GitHub's head", async () => {
+		const mergedIso = new Date(1000).toISOString();
+		const ghHead = `abc1234${"0".repeat(33)}`;
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			history: [
+				{
+					phase: "merged",
+					rounds: [],
+					pr: {
+						number: 7,
+						url: "https://github.com/o/r/pull/7",
+						head: "feature-branch",
+						base: "main",
+						repo: "o/r",
+						author: "dev",
+					},
+					mergedAt: 1000,
+					attempts: [{ at: 1, step: "merge", headSha: ghHead, outcome: "passed" }],
+					updatedAt: 1,
+				},
+			],
+			updatedAt: 1,
+		} as Record<string, unknown>);
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps({
+						status: { state: "MERGED", headSha: ghHead, mergedAt: mergedIso },
+					}),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+	});
+
 	test("F-8: find requires GitHub corroboration for present mergedAt and merge-SHA token in history", async () => {
 		const mergedIso = new Date(1000).toISOString();
 		const hist = (mergedAt: number, token: string) =>

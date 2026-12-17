@@ -40,15 +40,12 @@ function stampRecord(
 	capturedKey?: Buffer | null,
 ): Record<string, unknown> {
 	const stem = stemOfPath(statePath);
-	const dir = dirname(dirname(statePath));
-	// F-7: capture the anchor key once for the whole check-then-stamp
-	// sequence (caller may pass its single capture used for verification).
-	const anchorKey = capturedKey !== undefined ? capturedKey : anchorKeyForStateDir(dir);
-	const sealable = sealForRecordWithKey(
-		anchorKey,
-		record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
-		stem,
-	);
+	// F-7/F-4/F-5: the caller's single captured key governs the whole
+	// check-then-stamp sequence. Never recapture at stamp time: a key
+	// that appears (or a corrupt read) after capture must not change
+	// which key seals, and an omitted capture (undefined) fails closed
+	// instead of sealing under a freshly read key.
+	const anchorKey = capturedKey;
 	// F-8: never re-stamp over an unverified prior (present-but-invalid seal, or a
 	// stripped seal in a key-present dir): write honestly unsealed instead of
 	// sealing forged ship provenance.
@@ -61,11 +58,15 @@ function stampRecord(
 	// time is tampered, exactly as a present-but-invalid seal is: never
 	// legacy-stamp carried provenance (workRepos/plan/result/ship) under a
 	// fresh seal. Write honestly unsealed instead.
-	if (
-		priorVerified === false &&
-		anchorKey !== null &&
-		anchorKey !== undefined
-	) {
+	// F-4/F-5: fail closed on ANY unverified prior when a key is present —
+	// present-but-invalid seal, seal-stripped record, or a caller that
+	// never verified (priorVerified undefined, e.g. writeRecord without
+	// it, or a key captured under a different/no key). Only a prior
+	// verified under this same captured key may be resealed; anything
+	// else is written honestly unsealed, never sealed over carried
+	// ship/workRepos/plan/result. (No-key writers strip below via the
+	// undefined seal, so legacy migration never launders provenance.)
+	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -581,13 +582,39 @@ export function writeShip(
  * Starts a fresh ship in the same session: the current ship (without its own history) moves to the end of
  * `history`, keeping the newest MAX_SHIP_HISTORY. Replaces `ship` rather than merging into it. Never throws.
  */
+/** F-11: fields an archived history entry may carry — every enumerated ShipState field except history and assessment. A verbatim prior spread would persist a forged assessment and unenumerated (evil) fields into history and reseal them. */
+const ARCHIVE_FIELDS: (keyof ShipState)[] = [
+	"phase",
+	"pr",
+	"rounds",
+	"mergedAt",
+	"blockedReason",
+	"nudgedAt",
+	"reviewWaiver",
+	"pending",
+	"attempts",
+	"waiting",
+	"updatedAt",
+];
+function archiveEntry(source: Partial<ShipState>): ShipHistoryEntry {
+	const out: Partial<ShipState> = {};
+	for (const field of ARCHIVE_FIELDS) {
+		const value = (source as Record<string, unknown>)[field];
+		if (value !== undefined) (out as Record<string, unknown>)[field] = value;
+	}
+	return out as ShipHistoryEntry;
+}
+
 export function archiveShip(statePath: string, now: number = Date.now()): ShipState | undefined {
 	return updateShip(statePath, (record) => {
-		const { history, ...finished } = priorShip(record) as ShipState;
+		const prior = priorShip(record);
+		const history = Array.isArray(prior.history) ? prior.history : [];
 		return {
 			phase: "not-done",
 			rounds: [],
-			history: [...(Array.isArray(history) ? history : []), finished].slice(-MAX_SHIP_HISTORY),
+			history: [...history.map((entry) => archiveEntry(entry)), archiveEntry(prior)].slice(
+				-MAX_SHIP_HISTORY,
+			),
 			updatedAt: now,
 		};
 	});
@@ -1132,18 +1159,20 @@ export function markShipMerged(
 						typeof recorded.detail === "string"
 							? recorded.detail.match(/^merge\s+(\S+)/)?.[1]
 							: undefined;
-					const recordedSha =
-						recordedToken !== undefined && isValidHead(recordedToken) ? recordedToken : undefined;
 					// F-6: an undefined opts value means gh dropped the field, not
 					// a mismatch: only a present value that differs needs repair,
 					// and a repair never erases priorMergedAt/recordedSha.
+					// F-6: a present GitHub SHA contradicts the recorded token
+					// unless prefix-compatible (headsCompatible, as find
+					// checks); a non-SHA/short token alone never triggers
+					// repair when gh omits the SHA — repair then has no
+					// authoritative value to install and would only erase
+					// prior mergedAt/SHA provenance on a repeat call.
 					const shaMismatch =
 						opts.mergeSha !== undefined &&
-						(recordedSha?.toLowerCase() ?? undefined) !== opts.mergeSha.toLowerCase();
+						!(recordedToken !== undefined && headsCompatible(recordedToken, opts.mergeSha));
 					const needsRepair =
-						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) ||
-						shaMismatch ||
-						(recordedToken !== undefined && recordedSha === undefined);
+						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) || shaMismatch;
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
@@ -1159,19 +1188,20 @@ export function markShipMerged(
 					// priorForHead, history) under the GitHub-verified merged stamp.
 					// F-5/F-6: persist the GitHub-named SHA when present; when gh
 					// omitted it, keep the prior recorded SHA rather than erasing it.
-					const effectiveSha = opts.mergeSha ?? recordedSha;
+					// F-6: install GitHub's SHA when present; when gh omitted
+					// it, preserve the recorded attempt's detail verbatim
+					// (valid, short-prefixed, or legacy token alike) instead
+					// of dropping to a tokenless stamp.
+					const effectiveDetail = opts.mergeSha ? `merge ${opts.mergeSha}` : recorded.detail;
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,
 							step: "merge",
 							headSha: pr.head,
 							outcome: "passed",
-							...(effectiveSha
+							...(typeof effectiveDetail === "string" && effectiveDetail !== ""
 								? {
-										detail: `merge ${effectiveSha}`
-											.replace(/\s+/g, " ")
-											.trim()
-											.slice(0, MAX_DETAIL),
+										detail: effectiveDetail.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL),
 									}
 								: {}),
 						},

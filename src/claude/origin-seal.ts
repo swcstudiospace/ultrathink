@@ -61,6 +61,18 @@ export function readAnchorKeyFileBound(
 	let fd: number | undefined;
 	try {
 		const keyPath = anchorKeyPath(lexical);
+		if (constants.O_NOFOLLOW === undefined) {
+			// F-10: without O_NOFOLLOW a plain open follows a planted symlink, so
+			// bind the pathname BEFORE opening (non-symlink regular file, ENOENT
+			// stays the absent/null case) and again after (below); a symlink at
+			// either check, or an inode mismatch, fails closed as corrupt.
+			try {
+				const pre = lstatSync(keyPath);
+				if (pre.isSymbolicLink() || !pre.isFile()) return undefined;
+			} catch (error) {
+				return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+			}
+		}
 		fd = openSync(keyPath, (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
 		const st = fstatSync(fd);
 		if (constants.O_NOFOLLOW === undefined) {
@@ -115,13 +127,16 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 /** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
-	// F-4: never rotate over a live/corrupt key by rename alone: only a
-	// proven-absent target (existing === null, operator removed the key
-	// after verifying the dir, as ANCHOR_RECOVERY instructs) may be
-	// created fresh via the exclusive-link path below. Renaming over a
-	// present key would let any caller reaching the reset path rotate
-	// the trust root and would desync other processes' F-4 pins.
-	if (replaceCorrupt && existing !== null) return undefined;
+	// F-9: rotation is live only on the operator-reset path
+	// (replaceCorrupt): a pre-existing key — including a well-formed key
+	// planted at the predictable path before first genuine anchoring —
+	// is ROTATED below, never adopted as the trust root. Without
+	// replaceCorrupt a present key is returned as-is and a corrupt one
+	// fails closed, so no plain anchoring path can rotate the root.
+	// (The bootstrap caller keeps replaceCorrupt=false: the reset proof
+	// that gates it already required sealed records verifying under the
+	// existing key or an empty/absent-key dir, and rotating there would
+	// invalidate genuine seals in a merely re-anchored genuine dir.)
 	if (existing && !replaceCorrupt) {
 		// F-9/F-10: return exactly the key readTrustedAnchorKey validated
 		// and pinned; a second bound read could adopt/re-pin a key file
@@ -138,7 +153,7 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 	// replaces the pathname — including a symlink itself — without an
 	// unlink gap and without following it).
 	const target = anchorKeyPath(lexical);
-	const rotating = false;
+	const rotating = replaceCorrupt && existing !== null;
 	const key = randomBytes(32);
 	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	let fd: number | undefined;
