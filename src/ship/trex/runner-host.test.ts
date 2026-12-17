@@ -384,7 +384,7 @@ describe("deferred removal races and failures", () => {
 			},
 		});
 		const first = sandbox.acquire(source, { now: 0 });
-		const running = sandbox.run(first, ["x"], { timeoutMs: 10_000, now: 1 });
+		const running = sandbox.run(first, ["true"], { timeoutMs: 10_000, now: 1 });
 		sandbox.yield(first);
 		const idle = sandbox.whenIdle();
 		expect(() => sandbox.acquire(source, { now: 2 })).toThrow("no-slots");
@@ -543,7 +543,7 @@ describe("isolation regressions", () => {
 			}),
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		const result = await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1, maxBytes: 5 });
+		const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1, maxBytes: 5 });
 		expect(Buffer.byteLength(result.stdout, "utf8")).toBe(4);
 		expect(result.stdout).toBe("éé");
 		expect(Buffer.byteLength(result.stderr, "utf8")).toBe(3);
@@ -1369,7 +1369,7 @@ describe("review round-6 fixes (F-1..F-4)", () => {
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(sandbox.run(handle, ["x"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
 			"transport",
 		);
 		await sandbox.whenIdle();
@@ -1616,7 +1616,7 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(sandbox.run(handle, ["x"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
 			"transport",
 		);
 		await sandbox.whenIdle();
@@ -1774,8 +1774,8 @@ describe("review round-9 fixes (F-1/F-2/F-4)", () => {
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1, maxBytes: 123 });
-		await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 2 });
+		await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1, maxBytes: 123 });
+		await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 });
 		expect(seen).toEqual([
 			{ maxStdoutBytes: 123, maxStderrBytes: 123 },
 			{ maxStdoutBytes: 8 * 1024 * 1024, maxStderrBytes: 256 * 1024 },
@@ -1859,6 +1859,19 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
+	test("F-25: a renamed createRequire loader fails closed instead of loading an unfingerprinted helper", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-loader-"));
+		try {
+			writeFileSync(join(ext, "loader.ts"), "import { createRequire as cr } from 'node:module';\nconst r = cr(import.meta.url);\nconst m = r('./helper.js');\nconsole.log(m.x);\n");
+			writeFileSync(join(ext, "helper.js"), "exports.x = 42;\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(sandbox.run(handle, [BUN, join(ext, "loader.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+
 	test("F-7: bunfig preload beside the worktree cwd is fingerprinted; external preload swap refuses", async () => {
 		const root = mkdtempSync(join(tmpdir(), "trex-bunfig-"));
 		try {
@@ -1920,7 +1933,7 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 			},
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
-		await expect(sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
 		await sandbox.whenIdle().catch(() => undefined);
 	});
 	test("F-3: transient tempRoot plant during run fails the run", async () => {
@@ -1937,7 +1950,7 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 		});
 		const handle = sandbox.acquire(source, { now: 0 });
 		try {
-			await expect(sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
 		} finally {
 			rmSync(plant, { force: true });
 			await sandbox.whenIdle().catch(() => undefined);

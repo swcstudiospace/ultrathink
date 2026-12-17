@@ -480,7 +480,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// F-5/R2: resolve host git per spawn from system dirs only, only
 	// while the containing dir is still not same-uid writable; null
 	// (fail closed) when no candidate passes at spawn time.
-	const resolveTrustedGit = (): string | null => {
+	const resolveTrustedGit = (allowFirstPin = expectedHeadSha === undefined): string | null => {
 		for (const dir of trustedGitDirs) {
 			if (sameUidWritableDir(dir)) continue;
 			const cand = join(dir, "git");
@@ -495,6 +495,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// hostGit() spawns through the leaf.
 				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
 				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
+				// F-24: anchored mode also requires the leaf, target, and
+				// target dir to NOT be same-uid owned — a survivor can chmod
+				// its own forged git/dir read-only momentarily, defeating
+				// point-in-time writability checks alone.
+				if (expectedHeadSha !== undefined && typeof process.getuid === "function") {
+					const uid240 = process.getuid();
+					try { if (ts.uid === uid240 || s.uid === uid240 || lstatSync(dirname(real)).uid === uid240) continue; } catch { continue; }
+				}
 				if (s.isSymbolicLink() && ![...trustedGitDirs, interpreterDir].some((d) => { try { return realpathSync(d) === realpathSync(dirname(real)); } catch { return resolve(d) === resolve(dirname(real)); } })) continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
@@ -504,6 +512,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				for (const fp of stamps) {
 					const prior = commandPins.get(resolve(fp.path));
 					if (prior !== undefined && prior !== fp.stamp) { pinnedOk = false; break; }
+					// F-24: anchored resolutions never first-pin (only the
+					// creation-time call above may); an unpinned candidate
+					// fails closed instead of being adopted as trusted.
+					if (prior === undefined && !allowFirstPin) { pinnedOk = false; break; }
 				}
 				if (!pinnedOk) continue;
 				for (const fp of stamps) commandPins.set(resolve(fp.path), fp.stamp);
@@ -559,6 +571,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			throw error;
 		}
 	}
+	// F-24: anchored mode pins trusted git once at creation (under the
+	// owner-identity guard in resolveTrustedGit); every later anchored
+	// resolution requires that pin and never first-pins a candidate.
+	if (expectedHeadSha !== undefined) resolveTrustedGit(true);
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -1049,7 +1065,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				candidates.add(m[1] as string);
 			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
 				if (tok.length > 0) candidates.add(tok);
-			if (/\bcreateRequire\s*\(/.test(arg) || /\.\s*(?:require|import)\s*\(/.test(arg)) overflow = true;
+			if (/\bcreateRequire\b/.test(arg) || /\.\s*(?:require|import)\s*\(/.test(arg)) overflow = true;
 			for (const am of arg.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(arg)) overflow = true; }
 			for (const hm of arg.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 				const hexpr = ((hm[1] ?? "") as string).trim();
@@ -1200,7 +1216,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
-				if (/\bcreateRequire\s*\(/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) overflow = true;
+				// F-25: ANY createRequire reference overflows — direct calls, renamed import/destructured aliases (`createRequire as cr`, `{createRequire: cr}`), and member access all produce a loader whose later loads (`r('./helper.js')`) the literal-spec scan never records; fail closed instead of spawning unfingerprinted code.
+				if (/\bcreateRequire\b/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) overflow = true;
 				for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) overflow = true; }
 				if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) overflow = true;
 				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
@@ -2019,10 +2036,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const targets: { path: string; content: string }[] = [];
 				for (const p of [join(common, "info", "attributes"), ...seeds, ...included]) {
 					const canonHide = (hp: string): string => { try { return realpathSync(hp); } catch { return join(realpathOrResolve(dirname(hp)), basename(hp)); } };
-					const key = canonHide(p);
+					// F-26: dedup by lexical path, not realpath — hiding only
+					// the first (possibly symlinked) path would leave the
+					// real target readable via a later path git also reads.
+					const key = resolve(p);
 					if (seenTargets.has(key)) continue;
 					seenTargets.add(key);
-					targets.push({ path: p, content: key === canonHide(join(common, "config")) && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
+					targets.push({ path: p, content: canonHide(p) === canonHide(join(common, "config")) && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
 				}
 				hiddenInputs = [];
 				for (const { path, content } of targets) {
@@ -2879,8 +2899,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							// equal modulo line endings to the pinned blob
 							// is tracked-and-intact regardless.
 							try {
-								const raw = readFileSync(canon);
-								if (raw.length <= 10 * 1024 * 1024) {
+								const raw = readBoundedBuffer(canon, 10 * 1024 * 1024);
+								if (raw !== null) {
 									const algo = entry.oid.length === 64 ? "sha256" : "sha1";
 									const txt = raw.toString("utf8");
 									const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -3212,8 +3232,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (!entry || entry.mode === "160000") continue;
 				try { if (sourceLeafIntact(src, entry, entry.oid)) return true; } catch { /* digest fallback below */ }
 				try {
-					const raw = readFileSync(canon);
-					if (raw.length <= 10 * 1024 * 1024) {
+					const raw = readBoundedBuffer(canon, 10 * 1024 * 1024);
+					if (raw !== null) {
 						const algo = entry.oid.length === 64 ? "sha256" : "sha1";
 						const txt = raw.toString("utf8");
 						const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -4859,7 +4879,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const tmp = join(dirname(stripTarget), `.trex-config-${randomUUID()}`);
 			try {
 				writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
-				try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
+				// F-27: stat (not lstat) the strip target — a symlink's lstat mode 0o120777 would leave the stripped config world-writable.
+				try { chmodSync(tmp, statSync(stripTarget).mode & 0o7777); } catch { /* keep 0600 */ }
 				renameSync(tmp, stripTarget);
 			} catch (writeErr) {
 				try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
