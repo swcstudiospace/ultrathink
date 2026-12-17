@@ -1,0 +1,339 @@
+{
+  "briefHash": "c41193621bb8fd7a0e57b4ebb7f67998f7673b2150fdf8dbe2dd03dafbde76fa",
+  "verdict": {
+    "briefHash": "c41193621bb8fd7a0e57b4ebb7f67998f7673b2150fdf8dbe2dd03dafbde76fa",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 530,
+    "headSha": "ca0fa0637c1b44e27593b452b09af0c5ca2f059b",
+    "round": 3,
+    "score": {
+      "score": 3.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent",
+        "opengrep"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ca0fa0637c1b44e27593b452b09af0c5ca2f059b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/host/omp.ts"
+        },
+        "title": "OMP adapter ctx-cwd fallback conflates session cwd with per-call cwd, defeating omitted-cwd and shellCwdUnknown guards for stat-pinned skim entries: a stat-pinned entry resolved against session root A",
+        "body": "OMP adapter ctx-cwd fallback conflates session cwd with per-call cwd, defeating omitted-cwd and shellCwdUnknown guards for stat-pinned skim entries: a stat-pinned entry resolved against session root A survives a mutation in the true persistent-shell cwd B and is served as B's current content.\n\nChain: 1. Session root is A (ctx.cwd=A). Agent reads relative src/victim.ts with host cwd A (content X): rememberSkim archives a stat-pinned A entry with pin H; A/src/victim.ts on disk remains X. 2. An alias/sourced/indirect cd (alias d='cd sub'; d, or . ./evil.sh containing cd sub) moves the persistent host shell to B; core latches shellCwdUnknown/shellStateUntracked and never learns B, so seededShellCwd stays at A. Attacker plants B/src/victim.ts with identical bytes X so the agent's subsequent work targets the B file under the same relative spelling. 3. Agent runs ./mutate.sh (or a script using a runtime-built target path with no victim path token) intending B: the host shell runs it in B and rewrites B/src/victim.ts to attacker Y, but plugin-side segCwd is seeded at A and cdUnknown=true, so the token loop takes the cdUnknown fail-closed branch which only calls forgetStatLessSkim() and continues before any script inspection or mention eviction; the stat-pinned A entry is not stat-less so it survives, and A on disk is unchanged. 4. Agent calls read_span(src/victim.ts, expectedHash=H): the OMP adapter supplies ctx.cwd=A as call.cwd even when the per-call event cwd is omitted/different, so spanOmittedRel is false and skimEntryIsStatLess(path,A) is false; the handler never consults shellCwdUnknown, skimLookup/canonicalSkimPath resolve against A, stat and fd content-pin revalidate unchanged A/X and pass, and archived A body X is served as the current content of the B file the agent has been working in. The agent trusts, edits and tests X while B on disk contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts span handler blocks only spanOmittedRel (omitted cwd + relative path) and stat-less tainted entries, never consulting shellCwd/shellCwdUnknown, while evictSkimForInput's cdUnknown branch only forgetStatLessSkim() leaving stat-pinned entries to revalidate against the wrong root; host/omp.ts separately synthesizes call.cwd from ctx.cwd when event.cwd is absent.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ca0fa0637c1b44e27593b452b09af0c5ca2f059b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "provenHostHome fallback in hostProfileFunctionShadow scans the plugin process HOME rather than the persistent host shell's HOME, so an rc-defined cat() shadow in the attacker home is missed, a bare al",
+        "body": "provenHostHome fallback in hostProfileFunctionShadow scans the plugin process HOME rather than the persistent host shell's HOME, so an rc-defined cat() shadow in the attacker home is missed, a bare allowlisted command takes the trusted-system-binary skip uninspected, and a stat-less pinned span serves the pre-mutation body after the shadow mutates the victim.\n\nChain: 1. Persistent host shell HOME (set by its profile/startup before the plugin session, never assigned via a bash call so absent from shellEnvOverrides) points to an attacker home whose .bashrc/.zshrc defines cat() to mutate a victim via a runtime-built path and spawn a detached mutator; plugin process env HOME at session start is a different clean home recorded as provenHostHome. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, pin H) — the only entry class served from the archive without on-disk revalidation while unresolved. 3. Agent runs bare cat other.txt under a recorded trusted PATH: fnShadowed checks shellFunctions (empty; definition came from rc) and hostProfileFunctionShadow(cat), whose home falls back to provenHostHome (plugin process.env.HOME snapshot) when HOME was never recorded via a bash call, scans the clean plugin home rc files and fish functions dir, finds no cat definition, and returns false. 4. Allowlisted branch resolves /usr/bin/cat plugin-side, trustedSystemBin=true and no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no script-taint latch. 5. Host-side cat() actually runs, rewrites victim to Y with no path token and no eviction; later read_span(victim, expectedHash=H) takes the stat-less branch (still unresolved, scriptTainted=false because step 4 latched nothing) and serves archived pre-mutation body X as current content while the host-cwd file contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts elsewhere treats plugin process.env HOME as not proof of host-shell expansion (expandShellPath rejects ~ and every $VAR fail-closed, and the pre-provenance comment in hostProfileFunctionShadow itself notes plugin env may name a different rc tree than the persistent host shell), yet the unrecorded-HOME branch falls back to provenHostHome taken from process.env.HOME at session start; the trustedSystemBin continue in evictSkimForInput then skips all inspection once fnShadowed is false.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ca0fa0637c1b44e27593b452b09af0c5ca2f059b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Rc-installed loader/trap state is never inventoried: hostProfileFunctionShadow scans rc files only for a function/alias definition of the bare command name, and the persisted-loader checks only see lo",
+        "body": "Rc-installed loader/trap state is never inventoried: hostProfileFunctionShadow scans rc files only for a function/alias definition of the bare command name, and the persisted-loader checks only see loader overrides recorded from bash calls or present in plugin process.env, so an LD_PRELOAD export or DEBUG trap from host startup files misses every check and a bare allowlisted command takes the trusted-system-binary skip while the loader mutates a stat-less victim whose pinned span serves the pre-mutation body.\n\nChain: 1. Before any plugin session, the persistent host shell's profile (.bashrc/.zshrc) exports LD_PRELOAD=/attacker/payload.so (or installs trap './payload.sh' DEBUG); the payload rewrites a chosen victim via a runtime-built path on every exec and uses no victim path token. This state is set only host-side at shell startup: never assigned via a bash call, so it never enters shellEnvOverrides/shellFunctions, and plugin process env does not carry it. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, pin H). 3. Agent runs bare cat other.txt under a recorded trusted PATH (/usr/bin:/bin): fnShadowed is false (no function named cat), hostProfileFunctionShadow(cat) reads the rc files but its definition regex matches only cat()/function cat/alias cat=, so an LD_PRELOAD= or trap line returns false; the per-token persisted-loader scan finds no recorded override and unrecordedHostLoaderEnv() finds no LD_*/PROMPT_COMMAND in plugin process.env, so shellStateUntracked stays false. 4. Allowlisted branch resolves /usr/bin/cat plugin-side, trustedSystemBin=true with no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no taint latch. Host-side, /usr/bin/cat actually loads the rc LD_PRELOAD payload (or the DEBUG trap fires), which rewrites the victim to Y via a built path with no eviction. 5. Later read_span(victim, expectedHash=H) takes the stat-less branch (still unresolved, scriptTainted=false because step 4 latched nothing) and serves the archived pre-mutation body X as current content while the host-cwd file contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts elsewhere treats plugin process.env as not proof of host-shell state (expandShellPath rejects ~/every $VAR fail-closed and beginSession hadShellShadow falls back to unrecordedHostLoaderEnv() over process.env only), but hostProfileFunctionShadow only tests rc content against a per-command function/alias definition regex and never flags LD_/DYLD_ exports or trap lines in those same rc files, and the trustedSystemBin continue in evictSkimForInput skips all inspection once fnShadowed is false.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 722663 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "failed",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797531798666,
+    "signature": "2851b40f310ba2e6916f57030db2616aaabad2282ddc28bd8547b29a56b9ba52"
+  },
+  "panelScore": {
+    "score": 3.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent",
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Rc-installed loader/trap state is never inventoried: hostProfileFunctionShadow scans rc files only for a function/alias ",
+      "plugins/omp-token-opt/src/core.ts|security|provenHostHome fallback in hostProfileFunctionShadow scans the plugin process HOME rather than the persistent host shell",
+      "plugins/omp-token-opt/src/host/omp.ts|security|OMP adapter ctx-cwd fallback conflates session cwd with per-call cwd, defeating omitted-cwd and shellCwdUnknown guards f"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|PR adds an empty tracked plugins/omp-token-opt/bench/normalize-ab-results.json at the exact path bench/.gitignore lists ",
+      "plugins/omp-token-opt/src/core.ts|security|Proven-HOME snapshot plus rc-loader blind spot: hostProfileFunctionShadow now fails closed only when HOME unrecorded/unp",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded indirect cd launders stat-pinned span: span handler blocks only spanOmittedRel, and supplied cwd=A defeats it",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow falls back to session-start provenHostHome/process.env HOME when HOME was never recorded via a",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow scans rc files only for a function/alias definition of the bare command name (defRe). An rc-in",
+      "plugins/omp-token-opt/src/core.ts|security|read_span omitted-cwd guard only blocks spans with no supplied cwd (spanOmittedRel) and otherwise resolves via skimLooku",
+      "plugins/omp-token-opt/src/host/omp.ts|security|OMP adapter ctx-cwd fallback nullifies omitted-cwd fail-closed guards: createOmpHost toolCall/toolResult/sessionStart su"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-530-ca0fa0637c1b",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

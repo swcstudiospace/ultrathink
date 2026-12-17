@@ -343,10 +343,29 @@ describe("tokenOpt", () => {
 		expect(hashB).not.toBe(hashA); // identical bytes in an unproven cwd must not reuse A's archived pin
 		const omitted = await tools.get("read_span")?.execute("3", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashB });
 		expect(omitted?.content[0]?.text).toContain("path not in skim archive"); // omitted cwd + relative path fails closed instead of revalidating against A's unchanged file
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // F-12: a plain known cd clears any shellCwdUnknown latched by earlier tests, so the proven-cwd span below is judged on its supplied cwd
 		const proven = await tools.get("read_span")?.execute("4", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
 		expect(proven?.content[0]?.text).toContain("export function kept()");
 		const spoofed = await tools.get("read_span")?.execute("6", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA, cwd: a });
 		expect(spoofed?.content[0]?.text).toContain("path not in skim archive"); // F-9: params.cwd is not host-supplied call.cwd, so it must fail closed like omitted cwd
+	});
+
+	// F-12 (review round 3): an alias-cd latches shellCwdUnknown, so a relative span must not serve the session-root stat-pinned entry (revalidated against unchanged A) as the unknown true cwd B's content.
+	test("alias-cd unknown cwd blocks relative read_span against session root (F-12)", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-unknown-a-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(a, "src", "kept.ts"), body);
+		handlers.get("session_start")?.({ sessionId: "sess-span-unknown", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: "alias zzcd='cd /tmp'" }, content: [{ type: "text", text: "ok" }] });
+		const span = await tools.get("read_span")?.execute("u1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
+		expect(span?.content[0]?.text).toContain("path not in skim archive");
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
 	});
 
 	// F-8: an empty re-read under a per-call cwd must evict the entry archived under that cwd, not only the session-root spelling.
