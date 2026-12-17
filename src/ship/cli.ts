@@ -484,8 +484,10 @@ function authorOk(
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
 			statusAuthor.toLowerCase() === authUser.toLowerCase()
 		);
-	// F-7: an author-less entry never verifies on the public author alone.
-	return false;
+	// F-11: an author-less entry has no bind-time author to continue, so it
+	// verifies only when GitHub's author is the authenticated user (the
+	// same continuity stepBind stamps); never on the public author alone.
+	return statusAuthor.toLowerCase() === authUser.toLowerCase();
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -2544,20 +2546,43 @@ function pinWasDeleted(pin: SessionsPin): boolean {
 		return false;
 	}
 }
+/** Whether any record in the dir verifies its seal under the current key. */
+function hasVerifyingSealedRecord(lexical: string): boolean {
+	try {
+		for (const name of readdirSync(lexical)) {
+			if (!name.endsWith(".json") || name === "last.json") continue;
+			const bound = readRecordNoFollowBound(join(lexical, name));
+			if (!bound || (bound.record as { originSeal?: unknown }).originSeal === undefined)
+				continue;
+			if (verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return true;
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
-function writeAnchorWithBootstrapKey(lexical: string, candidate: SessionsAnchor): boolean {
+function writeAnchorWithBootstrapKey(
+	lexical: string,
+	candidate: SessionsAnchor,
+	rotatePreexisting = false,
+): boolean {
 	const existing = readTrustedAnchorKey(lexical);
 	// F-9: a corrupt/unreadable key fails closed here too — never rotate or
 	// adopt over it on this path (operator recovery removes it manually).
 	if (existing === undefined) return false;
 	const createdFresh = existing === null;
-	// F-4: never adopt a pre-existing key at the predictable anchor-key path
-	// as the trust root on first anchoring/reset: a planted known key plus a
-	// record sealed (or sidecar MACed) under it satisfies the reset proof
-	// just as a genuine key does, so verifiedSeal cannot distinguish them.
-	// Always rotate a pre-existing key here; genuine seals under the old key
-	// then fail closed until a host writer re-stamps under the fresh key.
-	const rotated = existing !== null;
+	// F-5: rotation is opt-in per caller. The reset paths pass false: their
+	// proof (sessionsDirResetProven) verified genuine seals under the
+	// existing key, so that key is the trust root and is REUSED — rotating
+	// would invalidate every genuine seal the proof relied on and leave
+	// existing sessions unbindable (host writers cannot re-stamp an
+	// unverified prior). The matching-anchor path passes true only where
+	// no seal proof is being relied on (operator reset, or no record
+	// verifies under the first-read key), so a key+anchor+sidecar planted
+	// before first genuine anchoring is rotated away instead of becoming
+	// the permanent trust root (F-4).
+	const rotated = rotatePreexisting && existing !== null;
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) return false;
 	if (writeAnchor(lexical, candidate, true)) return true;
 	// Roll back a fresh or rotated key with its anchor files: a rotated-away
@@ -2740,10 +2765,24 @@ function sessionsPin(): SessionsPin | undefined {
 				// reset, rotate the pre-existing (possibly planted) key and
 				// rewrite anchor+sidecar under the fresh key, so a key planted
 				// before first genuine anchoring never becomes a permanent
-				// trust root. Without the reset flag the genuine matching
-				// anchor pins as before.
+				// trust root.
 				anchorResetConsumed = true;
-				if (!writeAnchorWithBootstrapKey(lexical, candidate)) {
+				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
+					sessionsPinFailure = ANCHOR_RECOVERY;
+					closeSync(fd);
+					fd = undefined;
+					return undefined;
+				}
+			} else if (!hasVerifyingSealedRecord(lexical)) {
+				// F-4: on the default path a matching anchor whose key has
+				// verified no seal yet is indistinguishable from a key+anchor
+				// +sidecar planted before first genuine anchoring. Rotate it
+				// away (rewriting anchor+sidecar under a fresh key) instead
+				// of pinning it as the permanent trust root writers then seal
+				// under. No verifying seal exists to invalidate, so genuine
+				// (unsealed) records lose nothing; once a record verifies
+				// under the key, the matching anchor pins as established.
+				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
 					fd = undefined;
@@ -2903,14 +2942,18 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	if (!status) return false;
 	if (headsCompatible(status.headSha, boundHead)) return true;
 	// Legacy migration path: a non-hex (branch-style) bound head kept visible
-	// by validatedPrRef/isLegacyPrRef cannot be SHA-compared, so it verifies
-	// on GitHub's authoritative full head alone (plus the callers' author/
-	// url/repo/origin checks, and in find the attemptHeadOk corroboration) -
-	// otherwise stepBound/stepBind/stepMarkMerged/stepFind could never
-	// migrate such a ref. Empty/whitespace/non-string heads and a missing/
-	// non-hex status head still fail closed.
-	// F-7: a non-hex (branch-style) bound head never verifies.
-	return false;
+	// by validatedPrRef cannot be SHA-compared, so it verifies only on
+	// GitHub's authoritative full head (plus the callers' author/url/repo/
+	// origin checks, and in find the attemptHeadOk corroboration naming
+	// that same head) - otherwise stepBound/stepMarkMerged/stepFind could
+	// never migrate such a ref. Empty/whitespace/non-string heads and a
+	// missing/non-hex status head still fail closed.
+	return (
+		typeof boundHead === "string" &&
+		boundHead !== "" &&
+		!/^\s|\s$/.test(boundHead) &&
+		/^[0-9a-f]{7,64}$/i.test(status.headSha)
+	);
 }
 
 /**
@@ -2926,9 +2969,19 @@ function attemptHeadOk(
 	entryHead: unknown,
 	status: PrStatus | undefined,
 ): boolean {
-	if (sameHead(attemptHead, entryHead) || headsCompatible(attemptHead, entryHead)) return true;
-	// F-7: a non-hex entry head never corroborates an attempt by status head alone.
-	void status;
+	// F-7: exact-string equality alone never corroborates: two matching
+	// non-hex (branch-style) strings name no GitHub head at all. A hex
+	// attempt/entry pair corroborates by headsCompatible; a legacy
+	// non-hex entry head corroborates only when the attempt names
+	// GitHub's authoritative head (prefix-compatible with status).
+	if (headsCompatible(attemptHead, entryHead)) return true;
+	if (
+		typeof entryHead === "string" &&
+		!/^[0-9a-f]{7,64}$/i.test(entryHead) &&
+		status !== undefined &&
+		headsCompatible(attemptHead, status.headSha)
+	)
+		return true;
 	return false;
 }
 
@@ -3130,17 +3183,47 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 
 /** A stored PR validated as a PrRef (the state-layer invariant set), or null for any corrupt value. */
 function validatedPrRef(value: unknown): PrRef | null {
-	// F-19: legacy refs with a non-hex (branch-style) head stay visible;
-	// GitHub verification (headVerified/status head) decides mutating paths.
-	// F-7: only the strict invariant set (hex head) is admitted.
-	if (!isValidPrRef(value)) return null;
+	// F-9: legacy refs with a non-hex (branch-style) head stay visible for
+	// GitHub-verified migration (bound/find/mark-merged); every other
+	// invariant (number, canonical url naming it, base, valid repo/author
+	// when present) still applies. GitHub verification decides them.
+	if (isValidPrRef(value))
+		return {
+			number: value.number,
+			url: value.url,
+			head: value.head,
+			base: value.base,
+			...(value.repo !== undefined ? { repo: value.repo } : {}),
+			...(value.author !== undefined ? { author: value.author } : {}),
+		};
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const pr = value as Record<string, unknown>;
+	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0)
+		return null;
+	if (typeof pr.head !== "string" || pr.head === "" || /\s/.test(pr.head)) return null;
+	if (typeof pr.base !== "string" || !pr.base) return null;
+	if (
+		pr.author !== undefined &&
+		(typeof pr.author !== "string" ||
+			!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(pr.author))
+	)
+		return null;
+	if (typeof pr.url !== "string") return null;
+	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/);
+	if (!match || Number(match[3]) !== pr.number) return null;
+	if (
+		pr.repo !== undefined &&
+		(typeof pr.repo !== "string" ||
+			pr.repo.toLowerCase() !== `${match[1]}/${match[2]}`.toLowerCase())
+	)
+		return null;
 	return {
-		number: value.number,
-		url: value.url,
-		head: value.head,
-		base: value.base,
-		...(value.repo !== undefined ? { repo: value.repo } : {}),
-		...(value.author !== undefined ? { author: value.author } : {}),
+		number: pr.number,
+		url: pr.url,
+		head: pr.head,
+		base: pr.base,
+		...(pr.repo !== undefined ? { repo: pr.repo as string } : {}),
+		...(pr.author !== undefined ? { author: pr.author as string } : {}),
 	};
 }
 
@@ -3290,7 +3373,10 @@ function stepBound(ctx: Ctx): Output {
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
 		!authorOk(status.author, pr.author, authUser) ||
-		// F-7: when an author was recorded it must continue; a legacy/pre-existing-flow author-less ref (allowed by isValidPrRef, with no stamping path except stepBind) verifies on status.author === authenticatedUser above, as mark-merged/find accept it.
+		// F-11: when an author was recorded it must continue (authorOk);
+		// an author-less legacy ref verifies only via authorOk's
+		// status.author === authenticatedUser requirement above — never
+		// on head/url/public author alone.
 		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase())
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
@@ -3441,8 +3527,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				headVerified(status, entry.head) &&
 				status.author !== undefined &&
 				authorOk(status.author, entry.author, authUser) &&
-				// F-8: a legacy author-less entry has no bind-time author to continue;
-				// like mark-merged, head/url + status.author === authenticated user verifies it.
+				// F-11: authorOk already requires status.author === authUser
+				// for author-less entries and recorded-author continuity
+				// otherwise; this clause is the recorded-author restatement.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
 			// F-5: the live slot gets the same merge-provenance gate as history: a merged claim requires GitHub MERGED, and any present mergedAt / merge-SHA token must corroborate. Placement (live vs history) must not change the GitHub proof required.
@@ -3464,31 +3551,17 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// and is excused when gh omits that field.
 				const liveNeedsCorroboration = liveClaimsMerged || status?.state === "MERGED";
 				if (liveNeedsCorroboration && status?.state !== "MERGED") liveOk = false;
-				// F-7: a merged claim requires present, GitHub-corroborated
-				// provenance: recorded mergedAt must equal gh's mergedAt (gh
-				// must name one) and a passed merge attempt must carry a
-				// hex token matching gh's merge SHA (gh must name one).
-				// Absent gh fields excuse nothing.
-				if (liveOk && liveNeedsCorroboration) {
-					if (
-						ship.mergedAt === undefined ||
-						liveGhMergedMs === undefined ||
-						!Number.isFinite(liveGhMergedMs) ||
-						ship.mergedAt !== liveGhMergedMs
-					)
-						liveOk = false;
-					if (
-						liveOk &&
-						(liveGhSha === undefined ||
-							liveMergeAttempts.length === 0 ||
-							!liveMergeAttempts.some((a) => {
-								const t =
-									typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-								return t !== undefined && /^[0-9a-f]{7,64}$/i.test(t) && headsCompatible(t, liveGhSha);
-							}))
-					)
-						liveOk = false;
-				}
+				// F-10: one provenance rule for live and history: a merged
+				// claim requires GitHub MERGED (above); provenance that is
+				// present must corroborate when gh names the field, and
+				// absent recorded/gh fields are excused (the seal covers
+				// ship). The former strict block here required present gh
+				// mergedAt/mergeSha + recorded mergedAt + a matching token,
+				// making the gh-omission excuses below dead code and
+				// failing genuine legacy/older-gh entries. An author-less
+				// merged claim still fails: no bind-time author continuity.
+				if (liveOk && liveNeedsCorroboration && validatedLive.author === undefined)
+					liveOk = false;
 				// F-8: a merged claim needs corroborated provenance, not ref fields alone.
 				// F-9: public mergedAt/mergeSha are not origin proof (the seal
 				// is); absence in either record or gh is not fatal, only a
@@ -3588,26 +3661,12 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						return false;
 				}
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
-				// F-7: a merged claim (or a gh-MERGED PR) requires present
-				// corroboration: mergedAt equal to gh's and a passed merge
-				// attempt with a hex token matching gh's merge SHA. Absent
-				// gh fields excuse nothing.
-				if (claimsMerged || status?.state === "MERGED") {
-					if (
-						e.mergedAt === undefined ||
-						ghMergedMs === undefined ||
-						!Number.isFinite(ghMergedMs) ||
-						e.mergedAt !== ghMergedMs ||
-						ghSha === undefined ||
-						mergeAttempts.length === 0 ||
-						!mergeAttempts.some((a) => {
-							const t =
-								typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-							return t !== undefined && /^[0-9a-f]{7,64}$/i.test(t) && headsCompatible(t, ghSha);
-						})
-					)
-						return false;
-				}
+				// F-10: same rule as the live slot: present provenance must
+				// corroborate when gh names it (checks above/below); absent
+				// recorded or gh fields are excused, not fatal. An
+				// author-less merged claim fails (no author continuity).
+				if ((claimsMerged || status?.state === "MERGED") && h.pr.author === undefined)
+					return false;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
 					if (!attemptHeadOk(a.headSha, h.pr.head, status))

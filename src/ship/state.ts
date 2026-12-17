@@ -308,6 +308,35 @@ function writeRecordConfined(
 				return false;
 			const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`, "utf8");
 			const dir = dirname(statePath);
+			// F-12: sweep .tmp/.bak leaked by a crashed writer (crash after
+			// rename, before backup unlink): only names for this basename
+			// whose embedded pid is dead — a concurrent writer's live-pid
+			// temp/backup is never touched (F-9).
+			try {
+				const prefix = `.${basename(statePath)}.`;
+				for (const name of readdirSync(dir)) {
+					if (!name.startsWith(prefix)) continue;
+					const m = name.match(/^\.([^.]+(?:\.[^.]+)*)\.(\d+)\.[0-9a-f]+\.(?:bak|tmp)$/);
+					if (!m || m[1] !== basename(statePath)) continue;
+					const pid = Number(m[2]);
+					if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+					let alive = true;
+					try {
+						process.kill(pid, 0);
+					} catch (e) {
+						alive = (e as { code?: string }).code === "EPERM";
+					}
+					if (!alive) {
+						try {
+							unlinkSync(join(dir, name));
+						} catch {
+							/* already gone */
+						}
+					}
+				}
+			} catch {
+				/* sweep is best-effort */
+			}
 			const tmp = join(
 				dir,
 				`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
@@ -1125,11 +1154,14 @@ export function markShipMerged(
 					p.base !== ""
 				);
 			};
-			// F-7: only strict (hex-head) refs stamp a merge; legacy
-			// non-hex refs never verify at this layer either.
-			void isLegacyPrRef;
-			const prOk = isValidPrRef(pr);
-			const expOk = opts.expectedPr === undefined || isValidPrRef(opts.expectedPr);
+			// F-9: legacy non-hex (branch-style) refs stamp/repeat a merge
+			// idempotently too (GitHub verification ran in the CLI); strict
+			// refs unchanged. isLegacyPrRef above is that shape check.
+			const prOk = isValidPrRef(pr) || isLegacyPrRef(pr);
+			const expOk =
+				opts.expectedPr === undefined ||
+				isValidPrRef(opts.expectedPr) ||
+				isLegacyPrRef(opts.expectedPr);
 			if (!prOk || !expOk)
 				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
@@ -1156,7 +1188,12 @@ export function markShipMerged(
 				// attempt for the bound head, so recovery re-derives the evidence instead of
 				// trusting the phase. A recorded merge matches on exact equality or the
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
-				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
+				// F-9: a legacy non-hex recorded head matches its own exact
+				// stamp (headsCompatible requires hex on both sides).
+				if (
+					recorded &&
+					(headsCompatible(recorded.headSha, pr.head) || sameHead(recorded.headSha, pr.head))
+				) {
 					const priorMergedAt =
 						typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
 							? prior.mergedAt

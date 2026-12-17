@@ -521,6 +521,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// it (unnamed error) recovers by dropping it alone while
 					// author/mergedAt/mergeSha/fork fields survive. Author is
 					// never probed (statuses without it fail every caller).
+					// F-8: author/baseRefName are never probe-dropped (above).
 					const candidates = [
 						"mergeCommit",
 						"headRepository",
@@ -528,8 +529,6 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
-						"author",
-						"baseRefName",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {
@@ -557,7 +556,11 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// reduced set (triedProbes cleared for the new sweep);
 					// never fail while an untried candidate remains.
 					// F-6: permanent multi-culprit drops sacrifice least-critical fields first, never fork/merge/author before pipeline fields.
-					const drop = ["statusCheckRollup", "mergeable", "baseRefName", "mergedAt", "isCrossRepository", "headRepository", "mergeCommit", "author"].find((f) => candidates.includes(f));
+					// F-8: sacrifice only the newest fork/merge fields first;
+					// never author/baseRefName, and pipeline fields
+					// (statusCheckRollup/mergeable) only after them, so an
+					// exhausted fallback retains checks/mergeable/author.
+					const drop = ["mergeCommit", "headRepository", "isCrossRepository", "mergedAt", "mergeable", "statusCheckRollup"].find((f) => candidates.includes(f));
 					if (!drop) {
 						// F-6: every droppable field is exhausted: degrade first
 						// to an expanded legacy set preserving checks/mergeable/

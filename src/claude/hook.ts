@@ -689,12 +689,17 @@ export function savePlanRecord(
 			const anchorKey = anchorKeyForStateDir(stateDir);
 			// F-5: uniform strip-detection - in a key-present dir (captured key
 			// is a Buffer) ANY unverified prior prunes, seal present or stripped.
-			// F-20: also unverified when no key can verify it (key absent
-			// or corrupt): a planted prior's workRepos/late answers must
-			// not carry into the new record merely because its key file
-			// is gone. Only a verified prior carries.
+			// F-6: key-less legacy carry (src/host/omp.ts parity): with no
+			// anchor key (null) and no seal on the prior, !sealable — the
+			// prior carries and nothing is stamped (sealForRecordWithKey
+			// is undefined without a key), so pruning would only lose
+			// workRepos/repoMismatch/late answers for no sealing benefit.
+			// A present-but-invalid seal, or any unverified prior in a
+			// key-present/corrupt-key dir, still prunes.
 			const priorUnverified =
-				prior !== undefined && !verifyOriginSealWithKey(anchorKey, prior, stem);
+				prior !== undefined &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem) &&
+				(prior.originSeal !== undefined || anchorKey !== null);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
 				// F-5: merged is the FRESH record, not the prior - keep its own
