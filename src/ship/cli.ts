@@ -308,7 +308,7 @@ function writeReviewRound(
 			// seal-absent prior with no key (null) carries, unsealed.
 			const carryPrior =
 				priorVerified ||
-				(record as { originSeal?: unknown }).originSeal === undefined;
+				((record as { originSeal?: unknown }).originSeal === undefined && anchorKey === null);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -2617,7 +2617,6 @@ function sessionsDirResetProven(
 					candidate.dev !== anchoredIdentity.dev ||
 					candidate.ino !== anchoredIdentity.ino));
 		if (unsealed !== 0) return false;
-		void deletionOk;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
 		// replacement dir holding one copied genuine sealed record (with no
@@ -2627,7 +2626,7 @@ function sessionsDirResetProven(
 		// this path (MACed parent sidecar naming this exact candidate, all
 		// seals verified, unsealed===0 enforced above); requiring in-memory
 		// deletionOk made anchor-deleted genuine dirs unrecoverable fresh.
-		if (allowSidecarShortcut) return sidecarNamesCandidate;
+		if (allowSidecarShortcut) return sidecarNamesCandidate && deletionOk;
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2635,7 +2634,7 @@ function sessionsDirResetProven(
 		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
 		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
 		// so it must not re-anchor a replacement dir under the genuine key.
-		return sidecarNamesCandidate;
+		return (sidecarNamesCandidate && deletionOk) || deletionReplace;
 	} catch {
 		return false;
 	}
@@ -2744,10 +2743,7 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// here, or hasEstablishedMarker is false on every fresh invocation and
 	// sessionsPin rotates the genuine anchor key. A later replacement
 	// (dev/ino or content differs from the pin) still fails closed.
-	if (!pin) {
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
-		return bound.key;
-	}
+	if (!pin) return undefined;
 	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
 	return bound.key;
@@ -3466,7 +3462,15 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// corroborate only in find, via attemptHeadOk, where a recorded
 	// attempt must itself name GitHub's authoritative head.
 	if (!status) return false;
-	return headsCompatible(status.headSha, boundHead);
+	if (headsCompatible(status.headSha, boundHead)) return true;
+	// F-53: a legacy branch-style bound head names no SHA, so it can pass only on GitHub's verified PR identity (repo/head-sha/author/url checked by callers), never on the head string itself.
+	return (
+		typeof boundHead === "string" &&
+		boundHead !== "" &&
+		!/\s/.test(boundHead) &&
+		!isValidHead(boundHead) &&
+		isValidHead(status.headSha)
+	);
 }
 
 /**

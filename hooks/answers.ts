@@ -58,11 +58,9 @@ async function main(): Promise<void> {
 			// F-5/F-8: uniform strip-detection - unverified in a key-present dir
 			// (or present-invalid seal) prunes: prior clarifications/XML are not
 			// carried into a fresh seal; only answers to live questions are.
-			// F-7: only a present-but-invalid seal prunes. A seal-absent
-			// record is a legitimate legacy pre-seal record (in a key-less
-			// or key-present dir): its clarifications/result carry and it
-			// migrates to a fresh seal below instead of being destroyed.
-			// F-7: seal-absent in a key-present/corrupt-key dir prunes too.
+			// F-55: a seal-absent record in a key-present/corrupt-key dir is
+			// indistinguishable from a stripped seal and prunes; only a
+			// seal-absent record with no key (null) carries, unsealed.
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
 				anchorKey0 !== null;
@@ -94,14 +92,12 @@ async function main(): Promise<void> {
 				// F-8: key-present stripped = tampered (prunePrior above), not legacy.
 				const tampered = prunePrior;
 				if (!tampered) {
-					// Seal-absent legacy record: migrate to a fresh seal under
-					// the captured key (honestly unsealed only when no key).
-					const migratedSeal = sealForRecordWithKey(anchorKey, next, stem);
-					if (migratedSeal === undefined) {
-						const { originSeal: _seal, ...rest } = next;
-						return rest;
-					}
-					return { ...next, originSeal: migratedSeal };
+					// Seal-absent legacy record with no key: carries unsealed.
+					// (With a key this branch is unreachable: prunePrior above
+					// is true exactly then, so no fresh seal is ever stamped
+					// over an unverified prior.)
+					const { originSeal: _seal, ...rest } = next;
+					return rest;
 				}
 				// F-8: rebuild from a trusted template, never spread the
 				// tampered record: attacker-planted top-level fields
