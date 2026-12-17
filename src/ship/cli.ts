@@ -2621,7 +2621,7 @@ function sessionsDirResetProven(
 					anchoredIdentity == null ||
 					candidate.dev !== anchoredIdentity.dev ||
 					candidate.ino !== anchoredIdentity.ino));
-		if ((!deletionOk && !sidecarNamesCandidate) || unsealed !== 0) return false;
+		if (!deletionOk || unsealed !== 0) return false;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
 		// replacement dir holding one copied genuine sealed record (with no
@@ -2740,11 +2740,12 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
-	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
+	// Only a marker key generated and pinned by this process at genuine
+	// establishment counts. Never adopt/pin a pre-existing bound-valid
+	// marker key on first read: one planted before first genuine
+	// establishment (with a marker MACed under it) must not verify.
+	if (!pin || pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
-	// F-14: pin on first bound read in a fresh process (like the anchor key), so a genuinely established key verifies in sessionsPin; requiring an in-process generation pin rotated the genuine key on every fresh invocation.
-	if (!pin)
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3294,11 +3295,11 @@ function sessionsPin(): SessionsPin | undefined {
 				// key is established in place (marker written, key reused)
 				// instead of rotating the key and invalidating its seals;
 				// every other unestablished key rotates as before.
-				const legacyPreMarker =
-					fileIdentity(establishedMarkerPath(lexical)) === null &&
-					fileIdentity(establishedMarkerKeyPath(lexical)) === null &&
-					hasVerifyingSealedRecord(lexical);
-				if (!writeAnchorWithBootstrapKey(lexical, candidate, !legacyPreMarker)) {
+				// A verifying seal never pins an unestablished key: host
+				// writers seal under any present key, so a planted key
+				// acquires verifying seals before first genuine anchoring.
+				// Always rotate an unestablished matching-anchor key.
+				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
 					fd = undefined;
@@ -3523,17 +3524,6 @@ function attemptHeadOk(
 		typeof entryHead === "string" &&
 		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
 		headsCompatible(attemptHead, entryHead)
-	)
-		return true;
-	// Legacy branch-style attempt stamped before a GitHub head was supplied:
-	// corroborates only when GitHub verifies the entry head itself.
-	if (
-		typeof attemptHead === "string" &&
-		typeof entryHead === "string" &&
-		attemptHead !== "" &&
-		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
-		!/^[0-9a-f]{7,64}$/i.test(attemptHead) &&
-		headVerified(status, entryHead)
 	)
 		return true;
 	// Legacy entry head (e.g. a branch name): headVerified accepts it on
