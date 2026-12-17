@@ -252,6 +252,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 	// F-50: yield to the event loop during long scans so worktree-ownership
 	// heartbeat timers in this process are not starved past the stale window.
 	const yieldToLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
+	const redactState = { deadline: Date.now() + 10_000 }; // F-71: shared deadline holder, declared before overlapMerged so its inner loop can check it
 	const walk = (v: unknown): unknown => {
 		if (typeof v === "string") return redactSecrets(v, ...secrets);
 		if (Array.isArray(v)) return v.map(walk);
@@ -353,9 +354,20 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			let partIdx = 0;
 			for (const p of parts) {
 				partIdx += 1;
-				if (partIdx % 16 === 0) await yieldToLoop();
+				if (partIdx % 16 === 0) {
+					if (Date.now() > redactState.deadline) throw new Error("redact deadline exceeded in overlapMerged"); // F-71: fail closed via outer catch, never scan synchronously past the deadline
+					await yieldToLoop();
+				}
 				let k = Math.min(acc.length, p.length);
-				while (k > 0 && !acc.endsWith(p.slice(0, k))) k -= 1;
+				let overlapIter = 0;
+				while (k > 0 && !acc.endsWith(p.slice(0, k))) {
+					k -= 1;
+					overlapIter += 1;
+					if ((overlapIter & 63) === 0) {
+						if (Date.now() > redactState.deadline) throw new Error("redact deadline exceeded in overlapMerged");
+						await yieldToLoop();
+					}
+				}
 				acc += p.slice(k);
 			}
 			return acc;
@@ -378,7 +390,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// F-49: bounded synchronous scans -- oversized artefacts skip the
 		// expensive fragment/rotation tilings (exact + decoded checks
 		// still run), and a deadline stops a tiling mid-DP.
-		const redactDeadline = Date.now() + 10_000;
+		const redactDeadline = redactState.deadline; // F-71: same shared deadline overlapMerged checks
 		let scanBudgetExceeded = false;
 		// F-60: size alone never skips the fragment/rotation scans (a secret
 		// padded over 1 MiB must still be caught); the shared deadline above
@@ -408,6 +420,16 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			const dpLabelled = new Array<boolean>(s.length + 1).fill(false);
 			dp[0] = 0;
 			let partIdx = 0;
+			// F-71: op counter checked inside the per-part secret-length/binary-search/inner-length loops below -- a single large part paired with a long secret was scanned synchronously far past the deadline, starving heartbeat timers.
+			let scanOps = 0;
+			const scanOpExceeded = async (): Promise<boolean> => {
+				scanOps += 1;
+				if (scanOps % 256 === 0) {
+					if (Date.now() > redactDeadline) { scanBudgetExceeded = true; return true; }
+					await yieldToLoop();
+				}
+				return scanBudgetExceeded;
+			};
 			for (const part of parts) {
 				partIdx += 1;
 				if (partIdx % 16 === 0) {
@@ -438,12 +460,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				const labelled =
 					part.trim().length <= 3 || /^[^:=\s]{1,24}\s*[:=]\s*\S{1,3}$/.test(part.trim());
 				for (let i = 0; i < s.length; i += 1) {
+					if (await scanOpExceeded()) return true; // F-71: deadline/yield inside the secret-length loop, fail closed
 					if (!Number.isFinite(dpPrev[i])) continue;
 					// Longest prefix of s[i..] contained in this one part.
 					let lo = 1;
 					let hi = s.length - i;
 					let best = 0;
 					while (lo <= hi) {
+						if (await scanOpExceeded()) return true; // F-71: deadline/yield inside the binary-search loop
 						const mid = (lo + hi) >> 1;
 						if (part.includes(s.slice(i, i + mid))) {
 							best = mid;
@@ -451,6 +475,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						} else hi = mid - 1;
 					}
 					for (let len = 1; len <= best; len += 1) {
+						if (await scanOpExceeded()) return true; // F-71: deadline/yield inside the inner-length loop
 						// F-70: 1-char fragments count only from a labelled/short part (or after a labelled
 						// fragment); for <8-char secrets <4-char fragments likewise require labelled context,
 						// so scattered single characters in honest long strings cannot tile a short secret.

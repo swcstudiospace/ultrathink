@@ -1109,20 +1109,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let finishBaselineVerifiedAtPre = false;
 	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
 	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
+		// F-70: only the CURRENT round's artefact is restored to its HEAD/pre-write state -- the finish baseline fingerprinted prior rounds' artefacts as they existed at finish, so restoring/deleting every trex-loop-*.json could never match from round 2 onward (prior untracked artefacts were deleted around the digest). Current = highest round number present (rounds increase monotonically; ci-suites writes trex-loop-<round>.json after finish()). Plain digest first when it already matches the baseline (artefact not yet written).
+		const plain = await trexTreeDigest(input.cwd);
+		const baseline = trexFinishTreeDigestFor(input.cwd);
+		if (plain && baseline !== undefined && plain === baseline) return plain;
 		const dir = join(input.cwd, ".muse-review-artifacts");
 		let names: string[] = [];
-		try { names = readdirSync(dir).filter((n) => /^trex-loop-[^/]+\.json$/.test(n)); } catch { names = []; }
-		const saved = new Map<string, Buffer>();
-		for (const n of names) { try { const p = join(dir, n); const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) continue; saved.set(n, readFileNoFollow(p)); } catch { /* unreadable/symlink: nothing to restore; digest fails closed */ } }
+		try { names = readdirSync(dir).filter((n) => /^trex-loop-\d+\.json$/.test(n)); } catch { names = []; }
+		if (names.length === 0) return plain;
+		names.sort((a, b) => Number(/^trex-loop-(\d+)\.json$/.exec(a)?.[1] ?? 0) - Number(/^trex-loop-(\d+)\.json$/.exec(b)?.[1] ?? 0));
+		const n = names[names.length - 1] as string;
+		const p = join(dir, n);
+		let savedBuf: Buffer | undefined;
+		try { const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) return plain; savedBuf = readFileNoFollow(p); } catch { return plain; }
 		try {
-			for (const n of saved.keys()) {
-				const atHead = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${n}`], { cwd: input.cwd, timeoutMs });
-				const p = join(dir, n);
-				try { if (atHead.exitCode === 0) writeFileNoFollow(p, Buffer.from(atHead.stdout)); else { const st = lstatSync(p); if (st.isFile() && !st.isSymbolicLink()) rmSync(p, { force: true }); } } catch { /* best-effort restore; digest still compares */ }
-			}
+			const atHead = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${n}`], { cwd: input.cwd, timeoutMs });
+			try { if (atHead.exitCode === 0) writeFileNoFollow(p, Buffer.from(atHead.stdout)); else { const st = lstatSync(p); if (st.isFile() && !st.isSymbolicLink()) rmSync(p, { force: true }); } } catch { /* best-effort restore; digest still compares */ }
 			return await trexTreeDigest(input.cwd);
 		} finally {
-			for (const [n, buf] of saved) { try { const p = join(dir, n); const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) continue; writeFileNoFollow(p, buf); } catch { /* best-effort */ } }
+			if (savedBuf !== undefined) { try { const st = lstatSync(p); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(p, savedBuf); } catch { /* best-effort */ } }
 		}
 	};
 	const trexSafeToCollectPatch = async (

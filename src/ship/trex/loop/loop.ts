@@ -1008,6 +1008,12 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 	} catch {
 		/* absent */
 	}
+	// F-68: also delete the persistent (unattributed-evidence) keyring anchor -- deleting only the files left persistentRecordInvalid==true forever via the surviving anchor.
+	try {
+		deleteTrexPersistentKeyringAnchor(trexUnattributedEvidencePath(cwd));
+	} catch {
+		/* absent */
+	}
 	// F-69: finish-digest/digest-unavailable/fixer-window records are evidence, not quarantine state -- a clean settle must never erase them, else absence-as-safe at collection can pass for a later unverified window.
 	unrestoredTrexCwds.delete(cwd);
 	// F-69: fixerUnattributedSeen is evidence too -- never clear it on a clean settle.
@@ -1789,8 +1795,9 @@ function clearTrexPersistentUnattributedEvidence(cwd?: string): void {
 	}
 	const target = trexUnattributedCwd(cwd);
 	if (!target) return;
+	// F-68: delete primary + cache/data mirrors + keyring anchor (deleteTrexPersistent does all) -- deleting only the primary let mirrors resurrect the record via readTrexPersistentJson and the surviving anchor kept persistentRecordInvalid true forever.
 	try {
-		rmSync(trexUnattributedEvidencePath(target), { force: true });
+		deleteTrexPersistent(target, "unattributed");
 	} catch {
 		/* best-effort */
 	}
@@ -1798,18 +1805,33 @@ function clearTrexPersistentUnattributedEvidence(cwd?: string): void {
 function hasPersistentUnattributedEvidence(cwd?: string): boolean {
 	const target = trexUnattributedCwd(cwd);
 	if (!target) return false;
-	if (persistentRecordInvalid(trexUnattributedEvidencePath(target))) return true; // F-60 fail closed
 	const rec = readTrexPersistentJson(trexUnattributedEvidencePath(target));
-	if (!rec || rec.seen !== true) return false;
-	// F-61: evidence expires (same TTL as quarantine) and is cleared on a
-	// clean settle, so one unattributed pid cannot block later runs forever.
-	const atRaw = (rec as { at?: unknown }).at;
-	const at = typeof atRaw === "string" ? Date.parse(atRaw) : Number.NaN;
-	if (!Number.isFinite(at) || Date.now() - at > TREX_QUARANTINE_TTL_MS) {
-		clearTrexPersistentUnattributedEvidence(target);
-		return false;
+	if (rec && rec.seen === true) {
+		// F-61/F-68: a valid record expires on TTL (checked here, before any invalid short-circuit) and is fully cleared, so it cannot block later runs forever.
+		const atRaw = (rec as { at?: unknown }).at;
+		const at = typeof atRaw === "string" ? Date.parse(atRaw) : Number.NaN;
+		if (!Number.isFinite(at) || Date.now() - at > TREX_QUARANTINE_TTL_MS) {
+			clearTrexPersistentUnattributedEvidence(target);
+			return false;
+		}
+		return true;
 	}
-	return true;
+	if (persistentRecordInvalid(trexUnattributedEvidencePath(target))) {
+		// F-68: present-but-invalid fails closed, but only within TTL -- when every surviving copy is older than the TTL the evidence expires and is cleared (all copies + anchor) instead of blocking forever. Anchor-only (no surviving copy) has no timestamp and stays fail-closed.
+		let newestMtime: number | undefined;
+		for (const p of [trexUnattributedEvidencePath(target), trexPersistentMirrorPath(trexUnattributedEvidencePath(target)), trexPersistentDataMirrorPath(trexUnattributedEvidencePath(target))]) {
+			try {
+				const mt = lstatSync(p).mtimeMs;
+				if (newestMtime === undefined || mt > newestMtime) newestMtime = mt;
+			} catch { /* absent copy */ }
+		}
+		if (newestMtime !== undefined && Date.now() - newestMtime > TREX_QUARANTINE_TTL_MS) {
+			clearTrexPersistentUnattributedEvidence(target);
+			return false;
+		}
+		return true; // F-60 fail closed
+	}
+	return false;
 }
 /** F-47/F-51: the first fixer window's pid snapshot, for the exported
  * post-loop sweep the outer driver runs after its redact/write await. */
@@ -1840,12 +1862,39 @@ export function trexFinishDigestUnavailableFor(cwd: string): boolean {
 		return lastFinishDigestUnavailable.cwd === cwd || trexPersistentDigestUnavailableFor(cwd);
 	}
 }
+/** F-69/F-70: digest with only the current (highest-round) trex-loop artefact restored to its HEAD/pre-write state around the digest -- finish() fingerprinted prior rounds' artefacts as they existed then and the current round's artefact in its pre-write state, so restoring every artefact to HEAD (deleting untracked prior rounds) can never match and wedges the cwd. Plain digest is tried first (artefact not yet written / unchanged). */
+async function trexDigestWithCurrentArtefactRestoredToHead(cwd: string): Promise<string> {
+	const plain = await trexTreeDigest(cwd);
+	const finishDigest = trexFinishTreeDigestFor(cwd);
+	if (plain && finishDigest && plain === finishDigest) return plain;
+	const dir = join(cwd, ".muse-review-artifacts");
+	let names: string[] = [];
+	try { names = readdirSync(dir).filter((n) => /^trex-loop-\d+\.json$/.test(n)); } catch { return plain; }
+	if (names.length === 0) return plain;
+	names.sort((a, b) => Number(/^trex-loop-(\d+)\.json$/.exec(a)?.[1] ?? 0) - Number(/^trex-loop-(\d+)\.json$/.exec(b)?.[1] ?? 0));
+	const name = names[names.length - 1] as string;
+	const p = join(dir, name);
+	let saved: Buffer | undefined;
+	try {
+		const st = lstatSync(p);
+		if (st.isSymbolicLink() || !st.isFile()) return plain;
+		saved = readFileSync(p);
+	} catch { return plain; }
+	try {
+		const atHead = spawnSync("git", [...trexGitConfigOverrideArgs(cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${name}`], { cwd, timeout: 10_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+		if (atHead.status === 0 && typeof atHead.stdout === "string") writeFileNoFollow(p, Buffer.from(atHead.stdout));
+		else rmSync(p, { force: true });
+		return await trexTreeDigest(cwd);
+	} finally {
+		if (saved !== undefined) { try { writeFileNoFollow(p, saved); } catch { /* best-effort restore */ } }
+	}
+}
 /** F-70: re-check a durable quarantine against the tree -- a clean finish digest recorded in another process (or after late settlement) revalidates and clears the marker instead of wedging every later session until TTL. */
 export async function trexRevalidateQuarantine(cwd: string): Promise<boolean> {
 	if (!trexQuarantineMarkerExists(cwd) && !unrestoredTrexCwds.has(cwd)) return true;
 	const digest = trexFinishTreeDigestFor(cwd);
 	if (!digest || trexFinishDigestUnavailableFor(cwd)) return false;
-	const current = await trexTreeDigest(cwd);
+	const current = await trexDigestWithCurrentArtefactRestoredToHead(cwd);
 	if (!current || current !== digest) return false;
 	clearTrexQuarantineMarker(cwd);
 	return true;
@@ -5730,9 +5779,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				} catch { /* best-effort */ }
 			};
 			let deferredScheduled = false;
+			// F-67: timers the sanctioned ctx.runSandboxed runner itself schedules (sandbox.ts poll/timeout/immediates) are exempt -- only fixer-scheduled deferred work voids trust. Exemption requires depth>0 (inside the wrapped runner) AND a sandbox.ts stack frame, so fixer work merely concurrent with a sandbox run still flags.
+			let sandboxDepth = 0;
+			const isExemptSandboxTimer = (): boolean => {
+				if (sandboxDepth === 0) return false;
+				try { return new Error().stack?.includes("sandbox.ts") ?? false; } catch { return false; }
+			};
 			const wrapTimer = (orig: unknown): AnyFn =>
 				function (this: unknown, ...targs: unknown[]): unknown {
-					deferredScheduled = true;
+					if (!isExemptSandboxTimer()) deferredScheduled = true;
 					const h = (orig as (...a: unknown[]) => unknown).apply(globalThis, targs);
 					trackedTimers.add(h);
 					return h;
@@ -5740,13 +5795,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			patchMod(globalThis as unknown as Record<string, unknown>, "setTimeout", wrapTimer(globalThis.setTimeout));
 			patchMod(globalThis as unknown as Record<string, unknown>, "setInterval", wrapTimer(globalThis.setInterval));
 			patchMod(globalThis as unknown as Record<string, unknown>, "setImmediate", wrapTimer(globalThis.setImmediate));
-			patchMod(globalThis as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
+			patchMod(globalThis as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { if (!isExemptSandboxTimer()) deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn); // F-67: runner's own microtasks exempt like its timers
 			// F-70: patch node:timers module exports too -- a fixer using timers.setTimeout (captured module binding, not the global) must be tracked and cleared before restore, or its callback survives mediationRestore and fires during later driver awaits against the shared checkout.
 			for (const k of ["setTimeout", "setInterval", "setImmediate"]) { const tm = nodeTimers as unknown as Record<string, unknown>; if (typeof tm[k] === "function") patchMod(tm, k, wrapTimer(tm[k])); }
-			patchMod(nodeTimers as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
+			patchMod(nodeTimers as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { if (!isExemptSandboxTimer()) deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
-				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { sandboxDepth += 1; try { return await runner(command, options); } finally { sandboxDepth -= 1; } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
 				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
 				await new Promise<void>((r) => { trackedTimers.add(origImmediateForDrain(() => r(undefined)) as unknown); }); sweepUntrackedTimers();
 				// F-71: captured-reference/pre-opened-fd audit -- credential atime changes or new own fds pointing at credential/outside-cwd files void trust.
