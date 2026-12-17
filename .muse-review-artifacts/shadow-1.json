@@ -1,10 +1,10 @@
 {
-  "briefHash": "48f1f06895f70244a0ad1e1236020af24a79c8c6bde925f05c1398c5efe78ddb",
+  "briefHash": "a346bcca5b2543ca67a9992b2b95b875b3ecd45dd9fdfc114f9ea50c17d009f2",
   "verdict": {
-    "briefHash": "48f1f06895f70244a0ad1e1236020af24a79c8c6bde925f05c1398c5efe78ddb",
+    "briefHash": "a346bcca5b2543ca67a9992b2b95b875b3ecd45dd9fdfc114f9ea50c17d009f2",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "e6eb18c5bb54a0f383fed3cad7ddf2d1ca72868a",
+    "headSha": "544d067c1faeabc1597621ed431b6e4b3f61a20e",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,18 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e6eb18c5bb54a0f383fed3cad7ddf2d1ca72868a",
+        "headSha": "544d067c1faeabc1597621ed431b6e4b3f61a20e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts",
-          "lineStart": 2360,
-          "side": "RIGHT"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while clearing shellEnvOverrides and overwriting shellStateUntracked. Other persistent host-",
-        "body": "beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while clearing shellEnvOverrides and overwriting shellStateUntracked. Other persistent host-shell state that the same code treats as surviving within a session - CDPATH, PROMPT_COMMAND, trap hooks, and non-LD loader env such as PYTHONPATH/NODE_OPTIONS/RUBYOPT - is therefore forgotten plugin-side in the next session even though the persistent host shell retains it. A later trusted-bin token or CDPATH-redirected relative script can then take the trusted/existsSync skip with no eviction or taint latch, spawn a detached mutator naming no token, and a stat-less victim archived in the new session is stamped clean and served stale under its expectedHash pin.\n\nChain: 1. Session 1: attacker exports CDPATH=<evilDir> (or installs PROMPT_COMMAND/trap hook, or exports a non-LD loader env); within-session handling correctly latches cwd-unknown/untracked, but nothing records it as shellFunctions or LD_/DYLD_ shadow. 2. session_start/beginSession clears shellEnvOverrides, clears shellFunctions, and recomputes shellStateUntracked=hadShellShadow||shellCwd!==null||shellCwdUnknown, discarding the CDPATH/hook/untracked latch; the persistent host shell retains the export/hook. 3. Session 2: victim is read and archived stat-less, stamped scriptTainted=false with scriptRanTaint=false. 4. Attacker runs `cd sub; ./only.sh` (exists only under <evilDir>/sub) or a trusted-PATH `/usr/bin/cat other.txt` under a retained PROMPT_COMMAND hook: plugin-side CDPATH is now unrecorded so cd resolves to baseRoot/sub and ./only.sh is existsSync-skipped, and the hook/loader check over the cleared overrides finds nothing so cat takes the trusted-bin skip; host-side the CDPATH/hook payload runs and spawns a detached sleeper. 5. Sleeper mutates the victim via a runtime-built path naming no token, so mention scans evict nothing. 6. read_span with expectedHash passes both the core scriptRanTaint gate and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: beginSession explicitly preserves shellFunctions/LD_/DYLD_ and shellCwd because persistent host-shell state is assumed to survive the boundary (with dedicated cross-session function and plain-cd tests), and within-session code/tests latch untracked/cwd-unknown for PROMPT_COMMAND, trap, and CDPATH (sess-r14-prompt-command, sess-r15-trap-*, sess-r15-cdpath), yet hadShellShadow checks none of those states and shellStateUntracked is overwritten at the boundary a few lines later\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PATH is recorded: printf takes the trusted-system-bin skip and the script token it ",
+        "body": "Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PATH is recorded: printf takes the trusted-system-bin skip and the script token it prints is treated as a mere printf argument, so a script that mutates an archived victim is never read, its mentions never evict, and no taint latch ever fires.\n\nChain: 1. Attacker/source plants a benign-looking recorded PATH with `export PATH=/usr/bin:/bin` (recorded in shellEnvOverrides, latches no taint) and a host-side script ./mutate.sh that mutates a target via a runtime-built path or a detached child. 2. Victim is read and skim-archived stat-less before any script runs: entry stamp scriptTainted=false, core scriptRanTaint=false, expectedHash pin published in the skim marker. 3. Attacker runs `` `printf ./mutate.sh` ``: the tokenizer excludes backticks, so printf is judged as a bare allowlisted command; shellResolved=/usr/bin/printf is a trusted system bin, segHasRedir/segHasScriptArg are false, so the trusted-bin branch continues with no forgetStatLessSkim and no scriptRanTaint latch. 4. The following ./mutate.sh token has segPrev=printf, which is neither command prefix nor interpreter, so ranScript=false; with cdUnknown/flag/interpreter context all clear, the not-ran branch continues without eviction or taint, and the script is never canonicalized, read, or mention-scanned. 5. Host-side, the command substitution output ./mutate.sh executes as the command word and mutates the victim naming no token the plugin ever inspects. 6. read_span with expectedHash passes the handler scriptRanTaint gate (still false) and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: tokRe excludes backtick from token characters and the ranScript=false branch continues without forgetStatLessSkim/taint when cdUnknown/flag/interpreter context is clear, while the separate trustedSystemBin branch continues for allowlisted printf under recorded PATH=/usr/bin:/bin with no taint latch\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -57,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 612941 bytes, over 524288"
+        "detail": "ember review: diff is 614114 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -186,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797517680941,
-    "signature": "679d49d02fc7636e603f689a3ed7549bb43ce4c7848f50d0d6dfc084cdd55b3b"
+    "synthesisAt": 1797517927911,
+    "signature": "8aa965a0e45c782ea5f018869d5178cd28449244ff4c6f2872db9f58e0358de0"
   },
   "panelScore": {
     "score": 4,
@@ -207,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 0,
+    "openMajors": 4,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -244,12 +242,14 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while cleari"
+      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word bypasses ran-script inspection entirely when a trusted PAT"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact generated-output path added to bench/.gitignore, and nor",
-      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word is never recognised as a ran script: printf takes the trus",
-      "plugins/omp-token-opt/src/core.ts|security|The unkFlagArg branch for an unenumerated separated interpreter flag only calls forgetStatLessSkim(); unlike loaderHitNo"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore ignores as generated output, and t",
+      "plugins/omp-token-opt/src/core.ts|correctness|The unkFlagArg branch for an unenumerated separated interpreter flag only calls forgetStatLessSkim() for entries archive",
+      "plugins/omp-token-opt/src/core.ts|security|A script executed through command substitution used as the command word is never inspected: the token loop excludes back",
+      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word is never recognised as a ran script: e.g. `printf ./mutate",
+      "plugins/omp-token-opt/src/core.ts|security|beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the boundary, while clearing shell"
     ]
   },
   "perLens": [
@@ -290,7 +290,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-e6eb18c5bb54",
+    "runId": "ci-swcstudiospace/ultrathink-530-544d067c1fae",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

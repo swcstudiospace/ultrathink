@@ -346,7 +346,10 @@ describe("tokenOpt", () => {
 				["sess-taint-find-exec", "find . -exec ./mutate.sh {} +"], // F-2: find -exec is excluded from the find allowlist, so the payload runs unseen; the underWorkspace-or-not-allowlisted branch must latch taint unconditionally, not only for fnShadowed/rg/shellStateUntracked
 				["sess-taint-nonallowlisted", "curl https://example.invalid/x"], // F-2: any other non-allowlisted PATH binary likewise runs unseen via that branch and must latch taint for a victim archived afterwards
 				["sess-taint-bun-cwd-var", "bun --cwd $TOKEN_OPT_UNSET_CWD_VAR_XYZ run build"], // F-3: bun --cwd unresolved-$VAR runs the task in the host-expanded directory unseen, so it must latch taint like the config-failure branch
-				["sess-taint-unkflag", "node --unknown-loader payload-loader missing.mjs"], // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
+				["sess-taint-unkflag", "node --unknown-loader payload-loader missing.mjs"],
+				["sess-taint-backtick", "`printf ./mutate.sh`"], // F-3 (review): a bare backtick word in command position runs the substituted script path host-side, so it must latch taint like the $VAR branch or a stat-less victim archived afterwards is served under its pin
+				["sess-taint-subst", "$(printf ./mutate.sh)"], // F-3 (review): $(...) in command position likewise
+				["sess-taint-backtick-interp", "bash `printf ./mutate.sh`"], // F-3 (review): backtick substitution after an interpreter likewise // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
@@ -836,6 +839,29 @@ describe("tokenOpt", () => {
 			rememberSkim(victim, body); const xSessHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, xSessHash)).toBeNull();
+			// F-2 (review): CDPATH/PROMPT_COMMAND/trap/non-LD loader env installed in a previous session (via a sourced file) survives in the persistent host shell across beginSession, so the next session must latch untracked/taint from those recorded override names/untracked latches instead of forgetting them with shellEnvOverrides.clear().
+			for (const [sessA, sessB, xbody] of [
+				["sess-r1-xpath-py-a", "sess-r1-xpath-py-b", "export PYTHONPATH=/tmp/evil\n"],
+				["sess-r1-xpath-node-a", "sess-r1-xpath-node-b", "export NODE_OPTIONS=--import=./payload.mjs\n"],
+				["sess-r1-xpath-cdpath-a", "sess-r1-xpath-cdpath-b", `export CDPATH=${dir}\n`],
+				["sess-r1-xpath-prompt-a", "sess-r1-xpath-prompt-b", "export PROMPT_COMMAND=./hook.sh\n"],
+				["sess-r1-xpath-trap-a", "sess-r1-xpath-trap-b", "trap './hook.sh' EXIT\n"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sessA }, {});
+				writeFileSync(join(dir, "evil-xsession.sh"), xbody);
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: ". ./evil-xsession.sh" }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("session_start")?.({ sessionId: sessB }, {});
+				rememberSkim(victim, body); const xSessCookieHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, xSessCookieHash), sessB).toBeNull();
+			}
+			// F-3 (review): a backtick/$(...) word in command position runs the substituted script path host-side, so a victim archived stat-less before it evicts instead of the substituted path existsSync-skipping uninspected in both phases.
+			handlers.get("session_start")?.({ sessionId: "sess-r1-backtick-before" }, {});
+			for (const command of ["`printf ./mutate.sh`", "$(printf ./mutate.sh)", "bash `printf ./mutate.sh`", '"$(printf ./mutate.sh)"']) {
+				clearSkimArchive(); rememberSkim(victim, body); const btHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, btHash), command).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
