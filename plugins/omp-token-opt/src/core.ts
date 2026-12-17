@@ -2406,7 +2406,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		scriptRanTaint = hadScriptTaint;
 		if (hadScriptTaint) noteSkimScriptRan(); // F-3: re-latch skim-level taint after clearSkimArchive so a detached child surviving the session boundary cannot mutate a new-session stat-less victim served under its hash pin
 		shellEnvOverrides.clear();
-		hostProfileShadowCache.clear(); hostProfileShadowCacheKey = null; // F-23: the recorded-override snapshot is gone, so no cached rc scan may be served into the new session
+		hostProfileScanCache.clear(); // F-23/F-32: the recorded-override snapshot is gone, so no cached rc scan may be served into the new session
 		/* F-13: plugin-process HOME is not recorded as host provenance (see hostProfileFunctionShadow) */
 		shellEnvLoaderEvicted = false;
 		shellEnvEvicted = false;
