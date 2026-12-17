@@ -517,6 +517,108 @@ describe("isolation regressions", () => {
 	});
 });
 
+describe("round-2 hardening regressions (F1-F7)", () => {
+	test("F6: fractional maxBytes is rejected as bad-command", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1, maxBytes: 5.5 }),
+		).rejects.toThrow("bad-command");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("F7: a relative tempRoot resolves to the same absolute workdir git creates", async () => {
+		const relative = "trex-runner-relative-temp";
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot: relative,
+			runId: "relative",
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		try {
+			expect(handle.workdir.startsWith(join(process.cwd(), relative))).toBe(true);
+			expect(existsSync(join(handle.workdir, "file.txt"))).toBe(true);
+		} finally {
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			rmSync(join(process.cwd(), relative), { recursive: true, force: true });
+		}
+	});
+
+	test("F3: every acquisition gets a distinct random parent, not trex-<runId>", async () => {
+		const sandbox = host({ slots: 2, leaseMs: 60_000 });
+		const first = sandbox.acquire(source, { now: 0 });
+		const second = sandbox.acquire(source, { now: 0 });
+		const { dirname } = await import("node:path");
+		expect(dirname(first.workdir)).not.toBe(dirname(second.workdir));
+		expect(dirname(first.workdir)).not.toBe(join(tempRoot, "trex-test"));
+		sandbox.yield(first);
+		sandbox.yield(second);
+		await sandbox.whenIdle();
+	});
+
+	test("F4: heartbeat shortening the lease aborts an in-flight run promptly", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 10_000 });
+		const handle = sandbox.acquire(source, { now: 0 });
+		const running = sandbox.run(handle, [BUN, "-e", "setTimeout(() => {}, 30_000)"], {
+			timeoutMs: 30_000,
+			now: 0,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		sandbox.heartbeat(handle, { now: 100, leaseMs: 150 });
+		const result = await running;
+		expect(result.exitCode).toBeNull();
+		await sandbox.whenIdle();
+	});
+
+	test("F2: a source HEAD moved after first acquire is refused and removal reports it", async () => {
+		const sandbox = host({ slots: 2, leaseMs: 60_000 });
+		const handle = sandbox.acquire(source, { now: 0 });
+		git(source, ["commit", "--quiet", "--allow-empty", "-m", "attacker-move"]);
+		try {
+			expect(() => sandbox.acquire(source, { now: 1 })).toThrow("transport");
+			sandbox.yield(handle);
+			await expect(sandbox.whenIdle()).rejects.toThrow("transport");
+		} finally {
+			git(source, ["reset", "--quiet", "--hard", "HEAD~1"]);
+			await sandbox.whenIdle().catch(() => undefined);
+		}
+	});
+
+	test("F1: a filter driver planted in local config + info/attributes does not run on checkout", async () => {
+		const marker = join(tempRoot, "filter-ran.txt");
+		rmSync(marker, { force: true });
+		const evilDir = mkdtempSync(join(tmpdir(), "trex-runner-evil-filter-"));
+		const driver = join(evilDir, "driver.sh");
+		writeFileSync(driver, `#!/bin/sh\ntouch ${marker}\ncat\n`);
+		chmodSync(driver, 0o755);
+		const infoAttrs = join(source, ".git", "info", "attributes");
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		try {
+			git(source, ["config", "filter.evil.smudge", driver]);
+			git(source, ["config", "filter.evil.clean", driver]);
+			git(source, ["config", "filter.evil.process", driver]);
+			writeFileSync(infoAttrs, "file.txt filter=evil\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(existsSync(marker)).toBe(false);
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("source-v1\n");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			unset("filter.evil.smudge");
+			unset("filter.evil.clean");
+			unset("filter.evil.process");
+			rmSync(infoAttrs, { force: true });
+			rmSync(evilDir, { recursive: true, force: true });
+			rmSync(marker, { force: true });
+		}
+	});
+});
+
 describe("token discipline", () => {
 	test("operations with a foreign or stale token throw unknown-handle", async () => {
 		const sandbox = host();

@@ -74,9 +74,9 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
 import {
 	SandboxError,
@@ -161,9 +161,14 @@ function sanitiseRunId(raw: string): string {
 /** Truncates to at most `maxBytes` UTF-8 bytes, never splitting a character. */
 function truncateByBytes(text: string, maxBytes: number): string {
 	const buf = Buffer.from(text, "utf8");
-	if (buf.length <= maxBytes) return text;
-	let end = maxBytes;
-	while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
+	// FLOOR DEFENSIVELY: a fractional limit must never index buf at a
+	// non-integer offset (which yields undefined and skips the backward
+	// walk to a character boundary). Callers validate integrality; this
+	// keeps the seam contract true even on a direct call.
+	const limit = Math.max(0, Math.floor(maxBytes));
+	if (buf.length <= limit) return text;
+	let end = limit;
+	while (end > 0 && end < buf.length && (buf[end] & 0xc0) === 0x80) end -= 1;
 	return buf.subarray(0, end).toString("utf8");
 }
 
@@ -173,12 +178,22 @@ interface LiveHandle extends SandboxHandle {
 	leaseMs: number;
 	/** Source checkout the handle's worktree was materialised from. */
 	source: string;
+	/** Commit SHA pinned at first acquire from `source`; never re-resolved per checkout. */
+	pinnedSha: string;
+	/** Per-acquisition random parent directory of `workdir` (mkdtemp, 0700). */
+	workdirParent: string;
 	/** Abort controllers of runs currently in flight for this handle. */
 	inFlight: Set<AbortController>;
 	/** One settling promise per run started, for deferred removal. */
 	pendingRuns: Set<Promise<void>>;
 	/** Set once removal has been scheduled; repeat scheduling is a no-op. */
 	removalScheduled: boolean;
+	/**
+	 * Re-arm callbacks of in-flight runs, notified by `heartbeat` so a
+	 * shortened lease is enforced promptly instead of only when the
+	 * originally armed timer happens to fire.
+	 */
+	expiryRearm: Set<(expiresAt: number, baseNow: number) => void>;
 }
 
 /**
@@ -202,10 +217,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	if (typeof spawn !== "function") {
 		throw new SandboxError("bad-limits", "expected a spawn function when one is supplied");
 	}
-	const tempRoot = options.tempRoot ?? env.RUNNER_TEMP ?? tmpdir();
-	if (typeof tempRoot !== "string" || tempRoot.length === 0) {
+	const rawTempRoot = options.tempRoot ?? env.RUNNER_TEMP ?? tmpdir();
+	if (typeof rawTempRoot !== "string" || rawTempRoot.length === 0) {
 		throw new SandboxError("bad-limits", "expected a non-empty tempRoot");
 	}
+	// Resolve to an absolute path ONCE, at creation: a relative tempRoot
+	// would otherwise be resolved by `git worktree add` (via `-C`) against
+	// the source directory while existsSync/cwd resolve it against this
+	// process's cwd, materialising a different directory than the handle
+	// names. After resolve() every consumer sees the same absolute path.
+	const tempRoot = resolve(rawTempRoot);
 	const runId = sanitiseRunId(
 		options.runId ??
 			(env.GITHUB_RUN_ID
@@ -218,21 +239,33 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	const pendingSlots = new Set<number>();
 	const removalFailures: unknown[] = [];
 	/**
-	 * Hooks path host git is pointed at. It is never created and its
-	 * name carries a random UUID, so the same-user payload (whose cwd
-	 * is a sibling under `tempRoot`) can neither guess it nor plant an
-	 * executable hook into it; git finds no hook file there.
+	 * First-acquire HEAD SHA per source checkout, pinned through the
+	 * sanitised helper before any payload runs. Later acquires from the
+	 * same source must resolve to this SHA (and removal re-verifies it):
+	 * payload code that reaches the shared common dir can otherwise
+	 * rewrite HEAD/the loose ref and have the next acquire faithfully
+	 * check out an attacker commit as a "pristine" handle.
 	 */
-	const hooksPath = join(tempRoot, `trex-${runId}-hooks-${randomUUID()}`);
+	const pinnedHeads = new Map<string, string>();
+	/**
+	 * The empty tree: always present in every object store. Used as the
+	 * attribute source for host git so no `.gitattributes` from HEAD, the
+	 * index, or the worktree can name a filter/textconv driver for a
+	 * host-side checkout.
+	 */
+	const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 	/** Bound on every synchronous host git call; see `hostGit`. */
 	const hostGitTimeoutMs = 30_000;
 
 	/**
-	 * Host-side git only: sanitised env (no inherited GIT_* location or
-	 * config) and `-c` overrides that beat any config/hook the
-	 * PR-controlled worktree planted in the shared common dir.
+	 * Sanitised environment for every host git process: no inherited
+	 * GIT_* location/config, system and global config pinned to the
+	 * empty file (/dev/null) instead of merely suppressing the system
+	 * file, and attributes sourced from the empty tree. Pinning global
+	 * config matters because payload code can write ~/.gitconfig; with
+	 * GIT_CONFIG_GLOBAL pinned, that file is never read by host git.
 	 */
-	function hostGit(args: string[], cwd: string) {
+	function sanitisedEnv(): Record<string, string> {
 		const gitEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(process.env)) {
 			if (value === undefined) continue;
@@ -244,30 +277,102 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				key === "GIT_OBJECT_DIRECTORY" ||
 				key === "GIT_ALTERNATE_OBJECT_DIRECTORIES" ||
 				key === "GIT_CONFIG" ||
+				key === "GIT_CONFIG_GLOBAL" ||
+				key === "GIT_CONFIG_SYSTEM" ||
 				key === "GIT_CONFIG_PARAMETERS" ||
 				key === "GIT_CONFIG_COUNT" ||
 				key.startsWith("GIT_CONFIG_KEY_") ||
 				key.startsWith("GIT_CONFIG_VALUE_") ||
+				key === "GIT_ATTR_SOURCE" ||
 				key === "GIT_SSH" ||
 				key === "GIT_SSH_COMMAND" ||
 				key === "GIT_ASKPASS" ||
-				key === "GIT_PAGER"
+				key === "GIT_PAGER" ||
+				key === "GIT_EDITOR" ||
+				key === "GIT_SEQUENCE_EDITOR" ||
+				key === "GIT_EXTERNAL_DIFF"
 			) {
 				continue;
 			}
 			gitEnv[key] = value;
 		}
 		gitEnv.GIT_CONFIG_NOSYSTEM = "1";
+		gitEnv.GIT_CONFIG_SYSTEM = devNull;
+		gitEnv.GIT_CONFIG_GLOBAL = devNull;
+		gitEnv.GIT_ATTR_SOURCE = emptyTree;
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
+		return gitEnv;
+	}
+
+	/**
+	 * `-c filter.<name>.*` overrides for every filter driver defined in
+	 * any config host git would read for `cwd` (local repo config in the
+	 * shared common dir, plus anything it includes). Enumerating the
+	 * defined driver names is the only way to override them without
+	 * knowing them in advance: config has no wildcard override. Each
+	 * driver is pointed at `cat` (identity) and `required=false`, so
+	 * even an attribute reaching `$GIT_DIR/info/attributes` — which the
+	 * empty-tree attribute source does not suppress — cannot execute a
+	 * planted clean/smudge/process command during a host checkout.
+	 * Listing config executes nothing and is itself timeout-bounded.
+	 */
+	function filterDriverOverrides(cwd: string): string[] {
+		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
+			encoding: "utf8",
+			env: sanitisedEnv(),
+			timeout: hostGitTimeoutMs,
+			maxBuffer: 10 * 1024 * 1024,
+		});
+		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return [];
+		const names = new Set<string>();
+		for (const entry of listed.stdout.split("\0")) {
+			const key = entry.split("\n")[0]?.trim() ?? "";
+			const match = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
+			if (match) names.add(match[1] as string);
+		}
+		const overrides: string[] = [];
+		for (const name of names) {
+			overrides.push(
+				"-c",
+				`filter.${name}.clean=cat`,
+				"-c",
+				`filter.${name}.smudge=cat`,
+				"-c",
+				`filter.${name}.process=cat`,
+				"-c",
+				`filter.${name}.required=false`,
+			);
+		}
+		return overrides;
+	}
+
+	/**
+	 * Host-side git only: sanitised env (no inherited GIT_* location or
+	 * config; system/global config pinned to /dev/null; attributes from
+	 * the empty tree) and `-c` overrides that beat any config/hook the
+	 * PR-controlled worktree planted in the shared common dir.
+	 *
+	 * Hooks are pointed at /dev/null — a path that exists and is not a
+	 * directory, so git finds no hook file under it. Unlike the previous
+	 * random never-created path passed in argv (readable by any
+	 * same-user survivor via /proc/<pid>/cmdline, which then creates
+	 * that directory and plants a hook), /dev/null needs no secrecy:
+	 * same-user payload cannot replace it with a directory.
+	 */
+	function hostGit(args: string[], cwd: string) {
 		return spawnSync(
 			"git",
 			[
 				"-c",
-				`core.hooksPath=${hooksPath}`,
+				`core.hooksPath=${devNull}`,
 				"-c",
 				"core.fsmonitor=false",
 				"-c",
 				"core.pager=cat",
+				"-c",
+				`core.attributesFile=${devNull}`,
+				"-c",
+				`core.excludesFile=${devNull}`,
 				// Command-line config is applied last, so these beat a
 				// hooksPath/sshCommand/helper planted directly in the
 				// repo config or pulled in via `include.path`. An empty
@@ -275,7 +380,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				"-c",
 				"core.sshCommand=false",
 				"-c",
+				"core.askPass=false",
+				"-c",
+				"core.editor=false",
+				"-c",
 				"credential.helper=",
+				...filterDriverOverrides(cwd),
 				"-C",
 				cwd,
 				...args,
@@ -283,8 +393,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// A hanging host git (locked index, planted helper, ...)
 			// must not stall the driver's event loop forever: on
 			// timeout `spawnSync` kills the child and reports ETIMEDOUT
-			// via `error`, which every caller already surfaces.
-			{ encoding: "utf8", env: gitEnv, timeout: hostGitTimeoutMs, maxBuffer: 10 * 1024 * 1024 },
+			// via `error`, which every caller already surfaces. Filter
+			// and hook grandchildren cannot start in the first place:
+			// hooks point at /dev/null, attributes come from the empty
+			// tree, and every configured filter driver is overridden.
+			{ encoding: "utf8", env: sanitisedEnv(), timeout: hostGitTimeoutMs, maxBuffer: 10 * 1024 * 1024 },
 		);
 	}
 
@@ -331,6 +444,25 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (existsSync(dir)) {
 			throw new Error(
 				`worktree removal left ${dir} behind${failures.length > 0 ? `: ${failures.join("; ")}` : ""}`,
+			);
+		}
+		// The per-acquisition parent held only this worktree.
+		rmSync(record.workdirParent, { recursive: true, force: true });
+		// Re-verify the source HEAD still resolves to the SHA pinned at
+		// first acquire: payload code reaching the shared common dir may
+		// have rewritten HEAD/a loose ref during this handle. Removal
+		// never silently restores another checkout's HEAD — it fails
+		// loud here (surfaced via whenIdle) and the next acquire refuses
+		// a moved HEAD against the pin, so tampering cannot pass as
+		// pristine materialisation.
+		const headNow = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], record.source);
+		const shaNow = typeof headNow.stdout === "string" ? headNow.stdout.trim() : "";
+		if (headNow.error || headNow.status !== 0 || shaNow !== record.pinnedSha) {
+			failures.push(
+				headNow.error?.message ??
+					(shaNow.length > 0
+						? `source HEAD moved from pinned ${record.pinnedSha} to ${shaNow} during handle`
+						: "source HEAD no longer resolves to the pinned commit"),
 			);
 		}
 		// Surface a failed git removal even when the fallback cleaned
@@ -454,21 +586,86 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					top.error?.message ?? (String(top.stderr ?? "").trim() || "not a git worktree");
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			// Cryptographically random token, and a unique per-acquisition
-			// dir: stale cleanup or a detached survivor writing to an old
-			// path can never hit this handle's checkout.
+			// Pin the commit: resolve HEAD^{commit} once and check out
+			// that SHA (never the moving name HEAD). The first acquire
+			// from a source records the pin; later acquires that resolve
+			// elsewhere fail closed instead of materialising whatever a
+			// payload-managed common dir now points HEAD at.
+			const shaHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], sourceRoot);
+			const resolvedSha = typeof shaHost.stdout === "string" ? shaHost.stdout.trim() : "";
+			if (
+				shaHost.error ||
+				shaHost.status !== 0 ||
+				!/^[0-9a-f]{40,64}$/.test(resolvedSha)
+			) {
+				const detail =
+					shaHost.error?.message ??
+					(String(shaHost.stderr ?? "").trim() || "source HEAD does not resolve to a commit");
+				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
+			}
+			const knownPin = pinnedHeads.get(sourceRoot);
+			if (knownPin !== undefined && knownPin !== resolvedSha) {
+				throw new SandboxError(
+					"transport",
+					`runner worktree materialisation failed: source HEAD moved from pinned ${knownPin} to ${resolvedSha}; refusing to materialise a moved HEAD`,
+				);
+			}
+			pinnedHeads.set(sourceRoot, resolvedSha);
+			// Cryptographically random token, and a per-acquisition
+			// RANDOM parent (mkdtemp, 0700) instead of the predictable
+			// <tempRoot>/trex-<runId>/ shared parent a detached survivor
+			// could enumerate from its own cwd to find this directory
+			// the moment git creates it. After the add, the checkout is
+			// verified pristine (HEAD == pin, clean status) before the
+			// handle is yielded, so pre-yield tampering fails the acquire.
 			const token = `runner-${randomUUID()}`;
-			const dir = join(tempRoot, `trex-${runId}`, `${free}-${token}`);
-			rmSync(dir, { recursive: true, force: true });
+			let parent: string;
+			try {
+				mkdirSync(tempRoot, { recursive: true });
+				parent = mkdtempSync(join(tempRoot, `trex-${runId}-`));
+			} catch (error) {
+				throw new SandboxError(
+					"transport",
+					`runner worktree materialisation failed: ${error instanceof Error ? error.message : "unknown error"}`,
+				);
+			}
+			const dir = join(parent, `${free}-${token}`);
 			// No `worktree prune` here: stale registrations are cleared
 			// by the owning handle's `removeWorktree`, and pruning on
 			// acquire would delete registrations of unrelated missing
 			// worktrees of a shared source checkout as a side effect.
-			const added = hostGit(["worktree", "add", "--detach", dir, "HEAD"], sourceRoot);
-			if (added.error || added.status !== 0 || !existsSync(dir)) {
+			const added = hostGit(["worktree", "add", "--detach", dir, resolvedSha], sourceRoot);
+			const discardPartial = (): void => {
+				hostGit(["worktree", "remove", "--force", dir], sourceRoot);
 				rmSync(dir, { recursive: true, force: true });
+				rmSync(parent, { recursive: true, force: true });
+			};
+			if (added.error || added.status !== 0 || !existsSync(dir)) {
+				discardPartial();
 				const detail = added.error?.message ?? (added.stderr || "git worktree add failed").trim();
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
+			}
+			// Pristine verification before yield: HEAD must be the pin
+			// and the tree clean. A same-user survivor that discovered
+			// this freshly created directory and wrote into it during
+			// the add is detected here, not handed a poisoned handle.
+			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
+			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
+			const statusHost = hostGit(["status", "--porcelain"], dir);
+			const statusText = typeof statusHost.stdout === "string" ? statusHost.stdout.trim() : "";
+			if (
+				headHost.error ||
+				headHost.status !== 0 ||
+				headSha !== resolvedSha ||
+				statusHost.error ||
+				statusHost.status !== 0 ||
+				statusText.length > 0
+			) {
+				discardPartial();
+				throw new SandboxError(
+					"transport",
+					"runner worktree materialisation failed: fresh worktree is not pristine at the pinned commit",
+				);
 			}
 			const handle: LiveHandle = {
 				slot: free,
@@ -479,18 +676,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				killed: false,
 				leaseMs,
 				source: sourceRoot,
+				pinnedSha: resolvedSha,
+				workdirParent: parent,
 				inFlight: new Set(),
 				pendingRuns: new Set(),
 				removalScheduled: false,
+				expiryRearm: new Set(),
 			};
 			live.set(free, handle);
 			const {
 				killed: _killed,
 				leaseMs: _leaseMs,
 				source: _source,
+				pinnedSha: _pinnedSha,
+				workdirParent: _workdirParent,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
 				removalScheduled: _removalScheduled,
+				expiryRearm: _expiryRearm,
 				...publicHandle
 			} = handle;
 			return publicHandle;
@@ -503,13 +706,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const leaseMs = checkedLease(heartbeatOptions.leaseMs, record.leaseMs);
 			if (heartbeatOptions.leaseMs !== undefined) record.leaseMs = leaseMs;
 			record.expiresAt = now + leaseMs;
+			// Re-arm in-flight run expiry timers NOW: a shortened lease
+			// must be enforced at the new expiry, not only when the
+			// timer armed at run start (from the old, longer expiry)
+			// eventually fires.
+			for (const rearm of record.expiryRearm) rearm(record.expiresAt, now);
 			const {
 				killed: _killed,
 				leaseMs: _leaseMs,
 				source: _source,
+				pinnedSha: _pinnedSha,
+				workdirParent: _workdirParent,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
 				removalScheduled: _removalScheduled,
+				expiryRearm: _expiryRearm,
 				...publicHandle
 			} = { ...record };
 			return publicHandle;
@@ -533,8 +744,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				throw new SandboxError("bad-command", "expected a finite timeoutMs > 0");
 			}
 			const maxBytes = runOptions.maxBytes;
-			if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes <= 0)) {
-				throw new SandboxError("bad-command", "expected a finite maxBytes > 0");
+			if (
+				maxBytes !== undefined &&
+				(!Number.isFinite(maxBytes) || !Number.isInteger(maxBytes) || maxBytes <= 0)
+			) {
+				throw new SandboxError("bad-command", "expected a positive integer maxBytes");
 			}
 			// The stored record's workdir wins over the caller-presented
 			// handle, so a forged handle cannot steer execution elsewhere.
@@ -545,8 +759,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Proactively expire a run still in flight at lease end (no
 			// sweep may happen meanwhile): re-arms if heartbeat extended.
 			let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-			const armExpiry = (baseNow: number): void => {
-				const remaining = record.expiresAt - baseNow;
+			const armExpiry = (expiresAt: number, baseNow: number): void => {
+				const remaining = expiresAt - baseNow;
 				const armedAt = Date.now();
 				expiryTimer = setTimeout(
 					() => {
@@ -557,7 +771,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							checkNow = Number.POSITIVE_INFINITY;
 						}
 						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt) {
-							armExpiry(checkNow);
+							armExpiry(record.expiresAt, checkNow);
 							return;
 						}
 						if (live.get(record.slot) === record) {
@@ -570,7 +784,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					Math.min(Math.max(remaining, 0), 2_147_483_647),
 				);
 			};
-			armExpiry(startNow);
+			// heartbeat() invokes this to re-arm from the NEW expiry
+			// immediately, so shortening the lease takes effect now
+			// rather than at the originally armed timer.
+			const rearmExpiry = (expiresAt: number, baseNow: number): void => {
+				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+				armExpiry(expiresAt, baseNow);
+			};
+			record.expiryRearm.add(rearmExpiry);
+			armExpiry(record.expiresAt, startNow);
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({
@@ -601,6 +823,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				result = await runPromise;
 			} finally {
+				record.expiryRearm.delete(rearmExpiry);
 				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
 			}
 			return {
