@@ -302,9 +302,10 @@ function writeReviewRound(
 			// record when the key is provably ABSENT (null) - never on a
 			// corrupt key (undefined), so deleting/corrupting the key
 			// cannot launder a stripped record's provenance.
-			// F-8: a seal-absent legacy prior also carries in a key-present
-			// dir and migrates to a fresh seal below; only a corrupt key
-			// (undefined) or a present-but-invalid seal drops the prior.
+			// F-8: uniform with the host/state writers - a seal-absent prior
+			// in a key-present/corrupt-key dir is indistinguishable from a
+			// stripped seal and never carries into a fresh stamp; only a
+			// seal-absent prior with no key (null) carries, unsealed.
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
@@ -2740,12 +2741,14 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
-	// Only a marker key generated and pinned by this process at genuine
-	// establishment counts. Never adopt/pin a pre-existing bound-valid
-	// marker key on first read: one planted before first genuine
-	// establishment (with a marker MACed under it) must not verify.
-	if (!pin || pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
+	// Pin on FIRST bound read in this process (like readTrustedAnchorKey):
+	// a production-established marker key from a prior process must verify
+	// here, or hasEstablishedMarker is false on every fresh invocation and
+	// sessionsPin rotates the genuine anchor key. A later replacement
+	// (dev/ino or content differs from the pin) still fails closed.
+	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
 		return undefined;
+	if (!pin) productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3467,33 +3470,14 @@ function hasSymlinkComponent(resolved: string): boolean {
  * `sameHead` reset means expanded state never inherits the short head's review state.
  */
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
-	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
-	// GitHub's full head; callers store GitHub's full head (see stepBind).
-	// F-6: no non-hex fallback: a branch-style bound head ("feature-branch",
-	// "x", ...) names no GitHub head, so it must never pass head-change
-	// protection in bind/bound/mark-merged on PR identity alone. Legacy
-	// non-hex entries corroborate only in find, via attemptHeadOk, where a
-	// recorded attempt must name GitHub's authoritative head.
+	// Strict: both heads must be 7-64 hex and exact/prefix-compatible
+	// (headsCompatible requires hex on both sides). A legacy branch-style
+	// (non-hex) bound head names no GitHub head, so it must never pass
+	// bind/bound/mark-merged on PR identity alone; non-hex entries
+	// corroborate only in find, via attemptHeadOk, where a recorded
+	// attempt must itself name GitHub's authoritative head.
 	if (!status) return false;
-	if (headsCompatible(status.headSha, boundHead)) return true;
-	// F-5: a legacy branch-style (non-hex) bound/entry head names no SHA,
-	// so headsCompatible can never verify it; it verifies on GitHub's
-	// authoritative status head alone (status present with a valid hex
-	// head, bound head a non-empty whitespace-free string), as
-	// validatedPrRef/isLegacyPrRef already accept the ref shape. In find
-	// the recorded merge attempt must additionally name GitHub's head
-	// (attemptHeadOk), so a legacy entry cannot verify on its string alone
-	// there; bound/mark-merged verify the live PR identity on GitHub.
-	return (
-		typeof boundHead === "string" &&
-		boundHead !== "" &&
-		!/\s/.test(boundHead) &&
-		// F-4: the fallback is only for legacy NON-hex heads; a hex bound
-		// head that is not prefix-compatible above must never verify.
-		!/^[0-9a-f]+$/i.test(boundHead) &&
-		typeof status.headSha === "string" &&
-		/^[0-9a-f]{7,64}$/i.test(status.headSha)
-	);
+	return headsCompatible(status.headSha, boundHead);
 }
 
 /**
@@ -3514,33 +3498,29 @@ function attemptHeadOk(
 	// attempt/entry pair corroborates by headsCompatible; a legacy
 	// non-hex entry head corroborates only when the attempt names
 	// GitHub's authoritative head (prefix-compatible with status).
-	// F-12: attempt-vs-entry corroboration requires EXACT equality (both are
-	// stored heads; a shared 7-char prefix is a plantable collision). Prefix
-	// compatibility applies only below, stored-abbreviated vs GitHub's full
-	// status head. The headsCompatible guard keeps equal non-hex branch
-	// strings from corroborating (they name no GitHub head).
+	// Both corroboration paths require the attempt to name GitHub's
+	// authoritative head (prefix-compatible with status.headSha): a hex
+	// attempt/entry pair that merely matches each other but not GitHub's
+	// head is a forged mismatched head with a matching failed attempt and
+	// must never pass find. A hex entry additionally must itself be
+	// prefix-compatible with both the attempt and GitHub's head (the
+	// legacy abbreviated-entry migration form).
 	if (
-		typeof attemptHead === "string" &&
-		typeof entryHead === "string" &&
-		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
-		headsCompatible(attemptHead, entryHead)
+		typeof attemptHead !== "string" ||
+		typeof entryHead !== "string" ||
+		!status ||
+		!headsCompatible(attemptHead, status.headSha)
 	)
-		return true;
-	// Legacy entry head (e.g. a branch name): headVerified accepts it on
-	// GitHub's verified PR identity, so the attempt corroborates only by
-	// naming GitHub's authoritative head itself (prefix-compatible with
-	// status.headSha) - never by merely equalling the legacy entry string,
-	// and never requiring attempt === entry (a genuine merge attempt stores
-	// GitHub's full head, not the legacy branch name).
+		return false;
+	if (headsCompatible(entryHead, status.headSha))
+		return headsCompatible(attemptHead, entryHead);
+	// Legacy non-hex entry head (e.g. a branch name): it names no GitHub
+	// head itself, so it corroborates only via an attempt that names
+	// GitHub's head (checked above) - never by equalling the entry string.
 	return (
-		typeof attemptHead === "string" &&
-		typeof entryHead === "string" &&
-		attemptHead !== "" &&
 		entryHead !== "" &&
-		!/\s/.test(attemptHead) &&
 		!/\s/.test(entryHead) &&
-		headVerified(status, entryHead) &&
-		headsCompatible(attemptHead, status?.headSha)
+		!/^[0-9a-f]{7,64}$/i.test(entryHead)
 	);
 }
 
@@ -3659,6 +3639,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 		urlRepo === undefined ||
 		urlRepo.toLowerCase() !== pr.repo.toLowerCase() ||
+		!/^[0-9a-f]{7,64}$/i.test(pr.head) ||
 		!headVerified(status, pr.head)
 	)
 		return {

@@ -49,11 +49,10 @@ function stampRecord(
 	// F-8: never re-stamp over an unverified prior (present-but-invalid seal, or a
 	// stripped seal in a key-present dir): write honestly unsealed instead of
 	// sealing forged ship provenance.
-	// F-14: strip only on a present-but-unverified seal carried in the record
-	// being written; a seal-absent legacy prior in a key-present dir is
-	// resealed (migration) over the caller's fresh/cleaned patch - writers
-	// that carry prior content prune it before stamping (F-5), and the
-	// GitHub-verified bind/mark paths pass only cleaned provenance.
+	// F-14: never reseal over an unverified prior in a key-present dir,
+	// seal-absent (stripped) or present-but-invalid alike; the GitHub-
+	// verified bind/mark paths pass only cleaned provenance and are
+	// likewise written unsealed unless the bound prior verified above.
 	// F-8: uniform strip-detection - seal-absent with a key present at stamp
 	// time is tampered, exactly as a present-but-invalid seal is: never
 	// legacy-stamp carried provenance (workRepos/plan/result/ship) under a
@@ -66,8 +65,10 @@ function stampRecord(
 	// else is written honestly unsealed, never sealed over carried
 	// ship/workRepos/plan/result. (No-key writers strip below via the
 	// undefined seal, so legacy migration never launders provenance.)
-	// F-8: a seal-absent legacy prior migrates (reseals over the caller's
-	// cleaned patch); only a present-but-unverified seal strips.
+	// F-8: uniform with the host writers - a seal-absent prior in a
+	// key-present dir is indistinguishable from a stripped seal and
+	// never reseals here; only a prior verified under this captured key
+	// may be resealed (see the fail-closed block above).
 	if (
 		anchorKey !== null &&
 		anchorKey !== undefined &&
@@ -620,14 +621,28 @@ function updateShip(
 		() => {
 			const record = readRecord(statePath);
 			if (!record) return undefined;
-			const ship = build(record);
 			const capturedKey = anchorKeyForStateDir(dirname(dirname(statePath)));
 			const priorVerified = verifyOriginSealWithKey(
 				capturedKey,
 				record as unknown as Parameters<typeof verifyOriginSealWithKey>[1],
 				stemOfPath(statePath),
 			);
-			return writeRecord(statePath, { ...record, ship }, priorVerified, capturedKey)
+			// F-30: uniform with the host writers - an unverified prior in a
+			// key-present/corrupt-key dir (capturedKey !== null, seal present-
+			// but-invalid or seal-stripped alike) contributes no carried ship:
+			// build only from the caller's fresh patch over a ship-pruned
+			// record, and stampRecord writes it honestly unsealed. Only a
+			// verified prior, or a seal-absent prior with no key (null),
+			// carries its ship (honestly unsealed when no key can stamp).
+			const effectiveRecord =
+				!priorVerified && capturedKey !== null
+					? (() => {
+							const { ship: _ship, originSeal: _seal, ...rest } = record;
+							return rest;
+						})()
+					: record;
+			const ship = build(effectiveRecord);
+			return writeRecord(statePath, { ...effectiveRecord, ship }, priorVerified, capturedKey)
 				? ship
 				: undefined;
 		},
