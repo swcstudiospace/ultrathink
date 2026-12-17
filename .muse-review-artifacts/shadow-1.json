@@ -1,10 +1,10 @@
 {
-  "briefHash": "ec17b5ea69d8415e3ae0c82897df77859e1b0addfa8a1a028be9a2955886f13a",
+  "briefHash": "48f1f06895f70244a0ad1e1236020af24a79c8c6bde925f05c1398c5efe78ddb",
   "verdict": {
-    "briefHash": "ec17b5ea69d8415e3ae0c82897df77859e1b0addfa8a1a028be9a2955886f13a",
+    "briefHash": "48f1f06895f70244a0ad1e1236020af24a79c8c6bde925f05c1398c5efe78ddb",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "afbdccfbadd97f0277f5acd210d4314ae64eddec",
+    "headSha": "e6eb18c5bb54a0f383fed3cad7ddf2d1ca72868a",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "afbdccfbadd97f0277f5acd210d4314ae64eddec",
+        "headSha": "e6eb18c5bb54a0f383fed3cad7ddf2d1ca72868a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 2360,
+          "side": "RIGHT"
         },
-        "title": "beginSession unconditionally resets shellCwd to null and shellCwdUnknown to false, while preserving scriptRanTaint only for ran scripts and hadShellShadow (shellFunctions/LD_/DYLD_ loader state). A pl",
-        "body": "beginSession unconditionally resets shellCwd to null and shellCwdUnknown to false, while preserving scriptRanTaint only for ran scripts and hadShellShadow (shellFunctions/LD_/DYLD_ loader state). A plain cd in the previous session therefore leaves the persistent host shell in a directory the new session seeds as baseRoot with no unknown-cwd latch, so a relative script existing only in the host cwd is existsSync-skipped plugin-side with no taint latch and no stat-less eviction.\n\nChain: 1. Session 1: attacker runs `cd sub` (or a bare/flag-only cd/pushd that latches shellCwdUnknown). The cd is recorded as shellCwd=sub but latches neither scriptRanTaint nor hadShellShadow, and the persistent host shell stays in sub/. 2. session_start/beginSession clears shellCwd and shellCwdUnknown=false; scriptRanTaint/hadShellShadow are false so nothing is restored, but the host shell retains sub/. 3. Session 2: the victim is read and archived stat-less, stamped scriptTainted=false. 4. Attacker runs `./spawner.sh` which exists only in sub/: plugin-side segCwd seeds at baseRoot, existsSync fails, and the token is skipped uninspected with no noteSkimScriptRan/scriptRanTaint latch, while host bash runs sub/spawner.sh spawning a detached sleeper. 5. Sleeper mutates the victim via a runtime-built path naming no token, so mention scans evict nothing. 6. read_span with expectedHash passes both the core scriptRanTaint gate and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: beginSession explicitly preserves scriptRanTaint via hadShellShadow and re-latches noteSkimScriptRan for function/LD_ shadow state surviving the boundary (with a dedicated cross-session function test), proving persistent host-shell state is assumed to survive beginSession, while shellCwd/shellCwdUnknown are reset unconditionally a few lines later and the nonexistent-token existsSync-skip path latches no taint\" is not driver-verifiable and does not lift the ceiling",
+        "title": "beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while clearing shellEnvOverrides and overwriting shellStateUntracked. Other persistent host-",
+        "body": "beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while clearing shellEnvOverrides and overwriting shellStateUntracked. Other persistent host-shell state that the same code treats as surviving within a session - CDPATH, PROMPT_COMMAND, trap hooks, and non-LD loader env such as PYTHONPATH/NODE_OPTIONS/RUBYOPT - is therefore forgotten plugin-side in the next session even though the persistent host shell retains it. A later trusted-bin token or CDPATH-redirected relative script can then take the trusted/existsSync skip with no eviction or taint latch, spawn a detached mutator naming no token, and a stat-less victim archived in the new session is stamped clean and served stale under its expectedHash pin.\n\nChain: 1. Session 1: attacker exports CDPATH=<evilDir> (or installs PROMPT_COMMAND/trap hook, or exports a non-LD loader env); within-session handling correctly latches cwd-unknown/untracked, but nothing records it as shellFunctions or LD_/DYLD_ shadow. 2. session_start/beginSession clears shellEnvOverrides, clears shellFunctions, and recomputes shellStateUntracked=hadShellShadow||shellCwd!==null||shellCwdUnknown, discarding the CDPATH/hook/untracked latch; the persistent host shell retains the export/hook. 3. Session 2: victim is read and archived stat-less, stamped scriptTainted=false with scriptRanTaint=false. 4. Attacker runs `cd sub; ./only.sh` (exists only under <evilDir>/sub) or a trusted-PATH `/usr/bin/cat other.txt` under a retained PROMPT_COMMAND hook: plugin-side CDPATH is now unrecorded so cd resolves to baseRoot/sub and ./only.sh is existsSync-skipped, and the hook/loader check over the cleared overrides finds nothing so cat takes the trusted-bin skip; host-side the CDPATH/hook payload runs and spawns a detached sleeper. 5. Sleeper mutates the victim via a runtime-built path naming no token, so mention scans evict nothing. 6. read_span with expectedHash passes both the core scriptRanTaint gate and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: beginSession explicitly preserves shellFunctions/LD_/DYLD_ and shellCwd because persistent host-shell state is assumed to survive the boundary (with dedicated cross-session function and plain-cd tests), and within-session code/tests latch untracked/cwd-unknown for PROMPT_COMMAND, trap, and CDPATH (sess-r14-prompt-command, sess-r15-trap-*, sess-r15-cdpath), yet hadShellShadow checks none of those states and shellStateUntracked is overwritten at the boundary a few lines later\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +57,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 612325 bytes, over 524288"
+        "detail": "ember review: diff is 612941 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +186,8 @@
         }
       ]
     },
-    "synthesisAt": 1797517337913,
-    "signature": "d539edb2066f06de3f032a6984448da0be57eabcb1f4fb21885af4d2fd3a5264"
+    "synthesisAt": 1797517680941,
+    "signature": "679d49d02fc7636e603f689a3ed7549bb43ce4c7848f50d0d6dfc084cdd55b3b"
   },
   "panelScore": {
     "score": 4,
@@ -205,10 +207,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 3,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -236,20 +238,18 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|beginSession unconditionally resets shellCwd to null and shellCwdUnknown to false, while preserving scriptRanTaint only "
+      "plugins/omp-token-opt/src/core.ts|security|beginSession preserves only shellFunctions/LD_/DYLD_ shadow state and shellCwd across the session boundary, while cleari"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact generated-output path listed in bench/.gitignore, defeat",
-      "plugins/omp-token-opt/src/core.ts|security|The shell PATH unresolved tilde check requires a slash, end, or colon immediately after the tilde, so it misses ~user en",
-      "plugins/omp-token-opt/src/core.ts|security|The unkFlagArg branch (unenumerated separated interpreter flag whose argument may be a host-side loader specifier) fails",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession preserves script taint for recorded shell functions/LD loaders from the previous session but unconditionall",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession unconditionally sets shellCwd=null and shellCwdUnknown=false and resets shellStateUntracked to hadShellShad"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact generated-output path added to bench/.gitignore, and nor",
+      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution output used as the command word is never recognised as a ran script: printf takes the trus",
+      "plugins/omp-token-opt/src/core.ts|security|The unkFlagArg branch for an unenumerated separated interpreter flag only calls forgetStatLessSkim(); unlike loaderHitNo"
     ]
   },
   "perLens": [
@@ -290,7 +290,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-afbdccfbadd9",
+    "runId": "ci-swcstudiospace/ultrathink-530-e6eb18c5bb54",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

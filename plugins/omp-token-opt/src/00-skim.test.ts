@@ -346,6 +346,7 @@ describe("tokenOpt", () => {
 				["sess-taint-find-exec", "find . -exec ./mutate.sh {} +"], // F-2: find -exec is excluded from the find allowlist, so the payload runs unseen; the underWorkspace-or-not-allowlisted branch must latch taint unconditionally, not only for fnShadowed/rg/shellStateUntracked
 				["sess-taint-nonallowlisted", "curl https://example.invalid/x"], // F-2: any other non-allowlisted PATH binary likewise runs unseen via that branch and must latch taint for a victim archived afterwards
 				["sess-taint-bun-cwd-var", "bun --cwd $TOKEN_OPT_UNSET_CWD_VAR_XYZ run build"], // F-3: bun --cwd unresolved-$VAR runs the task in the host-expanded directory unseen, so it must latch taint like the config-failure branch
+				["sess-taint-unkflag", "node --unknown-loader payload-loader missing.mjs"], // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
