@@ -434,7 +434,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
 	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
 	const run: Run = (argv, opts) => {
-		if (argv[0] === "git" && !argv.includes("-c")) return botOrBase(["git", ...trexGitConfigOverrideArgs(input.cwd), ...argv.slice(1)], opts);
+		// F-72: inject safe overrides on EVERY git call, idempotently (never keyed on absence of any -c token, which an unrelated -c like core.quotePath=false used to bypass). Already-injected calls (marker pair from trexGitConfigOverrideArgs) pass through unchanged.
+		if (argv[0] === "git" && !argv.some((a, i) => a === "-c" && argv[i + 1] === "core.askPass="))
+			return botOrBase(["git", ...trexGitConfigOverrideArgs(input.cwd), ...argv.slice(1)], opts);
 		return botOrBase(argv, opts);
 	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
@@ -1245,27 +1247,53 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
 				}
-				const added = show.stdout.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n");
+				const patchLines = show.stdout.split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++"));
+				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
+				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
+				const audited = patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
 				const hostSecrets = trexHostSecretValues().filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
+				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
+				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
+				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{8,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); return /^[\x20-\x7e]*$/.test(out) && out.length >= 2 ? out : m; } catch { return m; } });
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; });
 				const decodedAdded = [
+					audited,
 					added,
-					added.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
-					added.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
-					added.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
-					added.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
+					audited.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
+					rot13(audited),
+					b32dec(audited),
+					xorDec(audited),
+					audited.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
+					audited.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
+					audited.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
 				].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
 				const fragLeak75 = hostSecrets.some((s) => {
 					const t = s.trim();
 					if (decodedAdded.includes(t) || normAlnum(decodedAdded).includes(normAlnum(t))) return true;
 					const sn = normAlnum(t);
-					if (sn.length < 8) return false;
+					if (sn.length < 2) return false;
+					// F-71: short secrets split into 1-2 char fragments across distinct audited lines must tile (single-line 1-char tiling would false-positive on any text containing the chars in order).
+					if (sn.length < 8) {
+						let i2 = 0;
+						let usedLines = 0;
+						for (const line of audited.split("\n")) {
+							const ln = normAlnum(line);
+							let adv = false;
+							for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
+								if (ln.includes(sn.slice(i2, i2 + len))) { i2 += len; adv = true; break; }
+							}
+							if (adv) usedLines += 1;
+							if (i2 >= sn.length) break;
+						}
+						return i2 >= sn.length && usedLines >= 2;
+					}
 					const dn = normAlnum(decodedAdded);
 					let pos = 0;
 					for (let i = 0; i < sn.length;) {
 						let advanced = false;
-						for (let len = 2; len <= 8 && i + len <= sn.length; len += 1) {
+						for (let len = 1; len <= 8 && i + len <= sn.length; len += 1) {
 							const f = sn.slice(i, i + len);
 							const at = dn.indexOf(f, pos);
 							if (at >= 0) { pos = at + f.length; i += len; advanced = true; break; }

@@ -283,6 +283,21 @@ describe("trex sandbox env scrub", () => {
 		expect(Object.keys(env)).toEqual(["PATH"]);
 		expect(stripped).toBe(2);
 	});
+
+	test("F-74: benign runtime shapes survive (LC_*/USER/COLORTERM); refresh-shaped names are stripped", () => {
+		const { env } = buildSandboxEnv(
+			{
+				PATH: "/usr/bin",
+				LC_TIME: "en_US.UTF-8",
+				USER: "alice",
+				COLORTERM: "truecolor",
+				TERM_PROGRAM: "vscode",
+				REFRESH: "refresh-token-value-1234",
+			},
+			["PATH", "LC_TIME", "USER", "COLORTERM", "TERM_PROGRAM", "REFRESH"],
+		);
+		expect(Object.keys(env).sort()).toEqual(["COLORTERM", "LC_TIME", "PATH", "TERM_PROGRAM", "USER"]);
+	});
 });
 
 describe("trex sandbox runner (real child processes)", () => {

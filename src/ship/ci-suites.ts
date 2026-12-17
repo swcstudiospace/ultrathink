@@ -426,8 +426,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				// into arbitrarily long filler strings must still tile.
 				// F-64: short secrets (<8) split into 2-3 char fragments in long filler must tile too; small fragments count from any part for every length (deadline + >=2-fragment rule bound false positives).
 				// F-57: per-part snapshot (one part advances dp at most one fragment) and small fragments only from short labelled parts.
-				const dpPrev = dp; // F-73: live DP (no per-part snapshot) so many fragments from ONE string can tile
-				const dpLabPrev = dpLabelled;
+				const dpPrev = [...dp]; // F-70: per-part snapshot -- a part advances the DP by at most one fragment, so fragments come from distinct parts in traversal order
+				const dpLabPrev = [...dpLabelled];
 				// F-61: 1-3 char fragments count only from a pure fragment
 				// part (<=3 chars) or a short labelled part ("token=ab");
 				// arbitrary <=28-char strings/keys ("main", "true") must
@@ -450,6 +450,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					for (let len = 1; len <= best; len += 1) {
 						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
 						// F-71: 1-3 char fragments count from ANY part at every secret length -- a labelled<=28-char gate is bypassed by padding the fragment into long filler or appending filler after it. The >=2-fragment rule, distinct-parts snapshot and shared deadline bound false positives.
+						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- arbitrary 1-char substrings of honest strings must not tile a secret char-by-char.
+						if (len === 1 && !labelled && !dpLabPrev[i]) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}

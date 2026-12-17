@@ -182,7 +182,38 @@ function isCredentialEnvValue(value: string, name?: string): boolean {
 		redactSecrets(value) !== value
 	)
 		return true;
-	if (/\s/.test(trimmed)) return true;
+	// F-74: recognisably benign runtime shapes under their own names survive (LC_* locales, USER/LOGNAME, COLORTERM/TERM_PROGRAM, and space-bearing PATH lists under path names) instead of failing closed as whitespace/symbol/letters-only credentials.
+	if (
+		name !== undefined &&
+		((/^LC_[A-Za-z]+$/.test(name) || name === "LANG" || name === "LANGUAGE") &&
+			/^[A-Za-z]{2,3}(_[A-Za-z]{2,4})?(\.[A-Za-z0-9]+(-[A-Za-z0-9]+)?)?$/.test(trimmed))
+	)
+		return false;
+	if (
+		name !== undefined &&
+		(name === "USER" || name === "LOGNAME") &&
+		/^[A-Za-z][A-Za-z0-9._-]*$/.test(trimmed)
+	)
+		return false;
+	if (
+		name !== undefined &&
+		(name === "COLORTERM" || name === "TERM_PROGRAM") &&
+		/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)
+	)
+		return false;
+	if (/\s/.test(trimmed)) {
+		const spacedPathName =
+			name !== undefined &&
+			(name === "PATH" || name === "HOME" || name === "TMPDIR" || name === "SHELL" || /(?:^|_)(PATH|HOME|DIR|ROOT|BIN|PREFIX)$/i.test(name));
+		if (
+			spacedPathName &&
+			!/[@\n]/.test(trimmed) &&
+			!/^[^\s/:@,;]+:[^\s/@,;]+@/.test(trimmed) &&
+			/^(\/|\.\.?\/)[^:\n]*(:(\/|\.\.?\/)[^:\n]*)*$/.test(trimmed)
+		)
+			return false;
+		return true;
+	}
 	const pathishName =
 		name !== undefined &&
 		(name === "PATH" ||

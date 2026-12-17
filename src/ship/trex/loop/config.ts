@@ -373,7 +373,10 @@ export function isCredentialEnvName(name: string): boolean {
 		/(^|[_-])b64([_-]|$)/i.test(n) ||
 		/base64/i.test(n) ||
 		/(^|[_-])username([_-]|$)/i.test(n) ||
-		n === "AUTH"
+		n === "AUTH" ||
+		// F-74: refresh-token-shaped names (bare REFRESH, REFRESH_TOKEN variants) carry long-lived credentials without any listed substring above.
+		/refresh/i.test(n) ||
+		/(^|[_-])signing([_-]|$)/i.test(n)
 	);
 }
 /** F-45: a required artifact must never be a CI-workflow, VCS, credential, or harness path -- writable binds there would persist PR writes into the collected patch. */

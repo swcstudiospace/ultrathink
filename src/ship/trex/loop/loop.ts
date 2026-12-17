@@ -783,6 +783,10 @@ function deleteTrexKeyringAnchor(cwd: string): void {
 	const id = keyctlRun(["search", "@u", "user", trexQuarantineKeyringDesc(cwd)]);
 	if (id) keyctlRun(["del", id.trim()]);
 }
+/** F-73: mirror journal in the cache dir -- deleting the primary journal (and every marker/secret copy) still leaves this anchor. */
+function trexQuarantineMirrorJournalPath(): string {
+	return join(dirname(trexQuarantineCachePath("")), "trex-quarantine-journal.jsonl");
+}
 /** F-64: keyring/journal presence (outside PR-sandbox reach) corroborates quarantine even when every secret copy was deleted -- surviving anchors quarantine with no secret, without trusting shaped files alone. */
 function hasTrexQuarantineAnchor(cwd: string): boolean {
 	try {
@@ -795,8 +799,9 @@ function hasTrexQuarantineAnchor(cwd: string): boolean {
 			}
 		}
 	} catch { /* absent */ }
+	// F-73: check the primary journal AND its cache-dir mirror -- deleting one journal still leaves the other anchor.
+	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
 	try {
-		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
 		const jst = lstatSync(journal);
 		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 		if (!jst.isSymbolicLink() && jst.isFile() && jst.size <= 4 * 1024 * 1024 && (euid === undefined || jst.uid === euid) && (jst.mode & 0o777) === 0o600) {
@@ -810,6 +815,7 @@ function hasTrexQuarantineAnchor(cwd: string): boolean {
 			}
 		}
 	} catch { /* absent */ }
+	}
 	return false;
 }
 export function writeTrexQuarantineMarker(cwd: string): void {
@@ -929,6 +935,13 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		} catch {
 			/* best-effort journal anchor */
 		}
+		// F-73: mirror the same journal line into the cache dir so deleting the primary journal alone cannot clear quarantine.
+		try {
+			const mj = trexQuarantineMirrorJournalPath();
+			mkdirSync(dirname(mj), { recursive: true, mode: 0o700 });
+			const mfd = openSync(mj, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
+			try { writeSync(mfd, `${JSON.stringify({ cwdHash, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`); } finally { closeSync(mfd); }
+		} catch { /* best-effort mirror journal anchor */ }
 		try {
 			if (lstatSync(join(cwd, ".git")).isDirectory()) {
 				const cfgPath = join(cwd, ".git", "config");
@@ -1580,6 +1593,37 @@ export function trexPersistentLayerIntactFor(cwd: string): boolean {
 		return false;
 	}
 }
+/** F-69: genesis anchor -- written at first mint (keyring + append-only journal line) so a later total deletion of secret copies/records is distinguishable from never-ran: genesis survives in the journal even when every secret copy and record is deleted. */
+function trexLayerGenesisDesc(cwd: string): string {
+	return `ultrathink-trextend-genesis-${trexQuarantineCwdHash(cwd)}`;
+}
+function trexLayerGenesisSeen(cwd: string): boolean {
+	try {
+		const p = keyctlRun(["print", "user", trexLayerGenesisDesc(cwd)]);
+		if (p && p.trim().length > 0) return true;
+	} catch { /* absent */ }
+	try {
+		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+		const st = lstatSync(journal);
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (!st.isSymbolicLink() && st.isFile() && st.size <= 4 * 1024 * 1024 && (euid === undefined || st.uid === euid) && (st.mode & 0o777) === 0o600) {
+			const h = trexQuarantineCwdHash(cwd);
+			return readFileSync(journal, "utf8").split("\n").some((l) => {
+				try { const e = JSON.parse(l) as { cwdHash?: unknown; genesis?: unknown }; return e.cwdHash === h && e.genesis === true; } catch { return false; }
+			});
+		}
+	} catch { /* absent */ }
+	return false;
+}
+function writeTrexLayerGenesis(cwd: string): void {
+	try { keyctlRun(["add", "user", trexLayerGenesisDesc(cwd), "1", "@u"]); } catch { /* best-effort */ }
+	try {
+		const journal = join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl");
+		mkdirSync(dirname(journal), { recursive: true, mode: 0o700 });
+		const fd = openSync(journal, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND, 0o600);
+		try { writeSync(fd, `${JSON.stringify({ cwdHash: trexQuarantineCwdHash(cwd), genesis: true, at: new Date().toISOString() })}\n`); } finally { closeSync(fd); }
+	} catch { /* best-effort */ }
+}
 /** F-68: create the corroborated persistent secret on the genuinely never-ran path (all copies absent) so absence-as-clean can be verified; any surviving-but-partial/divergent copy stays fail-closed. Callers must already have proven no fixer window/digest-unavailable record exists. */
 export function trexEnsurePersistentLayerFor(cwd: string): boolean {
 	try {
@@ -1593,7 +1637,10 @@ export function trexEnsurePersistentLayerFor(cwd: string): boolean {
 		if (hasTrexQuarantineAnchor(cwd)) return false;
 		for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"])
 			if (persistentRecordInvalid(trexPersistentPath(cwd, kind))) return false;
+		// F-69: a surviving genesis anchor with no secret copies means the layer existed and was deleted -- never re-mint as never-ran.
+		if (trexLayerGenesisSeen(cwd)) return false;
 		if (!trexPersistentSecret(true)) return false;
+		writeTrexLayerGenesis(cwd);
 		return trexPersistentLayerIntactFor(cwd);
 	} catch {
 		return false;
@@ -2115,7 +2162,7 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	}
 	hashHookDir("git-surface:hooks:common", join(commonDir, "hooks"));
 	if (commonDir !== gitDir) hashHookDir("git-surface:hooks:worktree", join(gitDir, "hooks"));
-	const progRe = /^(core\.(fsmonitor|pager|sshcommand|gitproxy)|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|pager\..+)$/i;
+	const progRe = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|alternaterefscommand)|gpg(\..*)?\.program|credential(\..*)?\.helper|protocol\..*\.ext|alias\..+|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|pager\..+)$/i; // F-67: core.askPass/gpg.program targets are program surfaces too -- fingerprint their target bytes
 	const seenProg = new Set<string>();
 	for (const e of entries) {
 		if (!progRe.test(e.key)) continue;
@@ -5376,23 +5423,36 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (obj[key] !== fn) { mediationViolated = `mediation patch not installed for ${key}`; return; } // F-70: verify installation, never swallow silently
 				mediationRestore.push(() => { try { obj[key] = orig; } catch { /* restored */ } });
 			};
+			const fixerCwdEarly = (() => { try { return realpathSync(input.cwd); } catch { return input.cwd; } })().replace(/\\/g, "/");
 			const credPath = (p: unknown): boolean => {
 				if (typeof p !== "string" && !(p instanceof URL)) return false;
 				let s = String(p).replace(/^file:\/\//, "");
 				try { s = decodeURIComponent(s); } catch { /* keep raw */ }
 				const home = homedir().replace(/\\/g, "/");
 				const cands = [s.replace(/\\/g, "/"), s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.replace(/\\/g, "/")];
-				return cands.some((n) => (/(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n) || /(?:^|\/)\.config\/git\/config$/.test(n) || (n.startsWith(home) && (/(?:^|\/)\.(ssh|aws|gnupg|kube|docker)(?:\/|$)/.test(n) || /(?:^|\/)\.config\/gh(?:\/|$)/.test(n) || /(?:^|\/)(?:\.netrc|\.npmrc|\.pypirc)$/.test(n))))); // F-71/F-72: .git/config extraheader and global gitconfig are credential/driver surface anywhere
+				// F-68: any homedir path, any XDG state dir, tmpdir outside cwd, and /proc/<pid>/environ (the pre-scrub env) are credential surface -- not only the listed subdirs.
+				const xdgDirs = [savedEnv.XDG_CONFIG_HOME, savedEnv.XDG_DATA_HOME, savedEnv.XDG_CACHE_HOME, savedEnv.XDG_STATE_HOME].filter((v): v is string => typeof v === "string" && v.length > 0).map((v) => v.replace(/\\/g, "/"));
+				return cands.some((n) => (/(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n) || /(?:^|\/)\.config\/git\/config$/.test(n) || /(?:^|\/)trex-quarantine-journal\.jsonl$/.test(n) || /(?:^|\/)\.loop-persistent-secret/.test(n) || /^\/proc\/\d+\/environ$/.test(n) || /^\/proc\/self\/environ$/.test(n) || n.startsWith(home) || xdgDirs.some((d) => n.startsWith(d)) || (n.startsWith(tmpdir().replace(/\\/g, "/")) && !n.startsWith(fixerCwdEarly)))); // F-71/F-72: .git/config extraheader and global gitconfig are credential/driver surface anywhere
+			};
+			const outsideCwdPath = (p: unknown): boolean => {
+				if (typeof p !== "string" && !(p instanceof URL)) return false;
+				let s = String(p).replace(/^file:\/\//, "");
+				try { s = decodeURIComponent(s); } catch { /* raw */ }
+				const home = homedir().replace(/\\/g, "/");
+				const abs = (s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.startsWith("/") ? s : `${fixerCwdEarly}/${s}`).replace(/\\/g, "/");
+				if (abs === fixerCwdEarly || abs.startsWith(`${fixerCwdEarly}/`)) return false;
+				if (abs === "/dev/null" || abs.startsWith("/dev/std") || abs.startsWith("/usr/") || abs.startsWith(`${dirname(process.execPath).replace(/\\/g, "/")}/`)) return false;
+				return abs.startsWith("/");
 			};
 			const guardFs = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (credPath(args[0])) {
+					if (credPath(args[0]) || outsideCwdPath(args[0])) {
 						mediationViolated = "fixer attempted to read host credential files during session";
 						throw new Error(mediationViolated);
 					}
 					return (orig as (...a: unknown[]) => unknown).apply(this, args);
 				} as AnyFn;
-			for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) {
+			for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir", "existsSync", "statSync", "lstatSync", "readlinkSync", "accessSync"]) {
 				const m = nodeFs as unknown as Record<string, unknown>;
 				if (typeof m[k] === "function") patchMod(m, k, guardFs(m[k] as AnyFn));
 			}
@@ -5427,12 +5487,38 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (typeof m[k] === "function") patchMod(m, k, guardWrite(m[k] as AnyFn));
 			}
 			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn));
+			// F-68: fd-based reads/writes bypass path guards when the fd was opened before patching -- check the fd's /proc/self/fd target at call time.
+			{
+				const fdOutside = (fd: unknown): boolean => {
+					if (typeof fd !== "number" || !Number.isInteger(fd) || fd < 0) return false;
+					try {
+						const target = readlinkSync(`/proc/self/fd/${fd}`).replace(/\\/g, "/");
+						if (target.startsWith("pipe:") || target.startsWith("socket:") || target.startsWith("anon_inode:") || target === "/dev/null" || target.startsWith("/dev/std")) return false;
+						const t = target.replace(/ \(deleted\)$/, "");
+						return !(t === fixerCwdEarly || t.startsWith(`${fixerCwdEarly}/`) || t.startsWith("/usr/"));
+					} catch { return false; }
+				};
+				const guardFd = (orig: AnyFn): AnyFn =>
+					function (this: unknown, ...args: unknown[]): unknown {
+						if (fdOutside(args[0])) {
+							mediationViolated = "fixer attempted fd-based host file access during session";
+							throw new Error(mediationViolated);
+						}
+						return (orig as (...a: unknown[]) => unknown).apply(this, args);
+					} as AnyFn;
+				const fm = nodeFs as unknown as Record<string, unknown>;
+				for (const k of ["readSync", "writeSync", "read", "write"]) if (typeof fm[k] === "function") patchMod(fm, k, guardFd(fm[k] as AnyFn));
+				// F-68: the Function constructor is an unpatched code-generation surface (dynamic import of unpatched module state) -- refuse it during the session.
+				const guardFunction = (() => { mediationViolated = "fixer attempted Function-constructor code generation during session"; throw new Error(mediationViolated); }) as unknown as AnyFn;
+				patchMod(globalThis as unknown as Record<string, unknown>, "Function", guardFunction);
+			}
 			// F-70: Bun APIs are an unpatched egress/read surface in-process -- guard them when present.
 			{
 				const bun = (globalThis as unknown as { Bun?: Record<string, unknown> }).Bun;
 				if (bun) {
-					for (const n of ["spawn", "spawnSync"]) if (typeof bun[n] === "function") patchMod(bun, n, guardNet(`Bun.${n}`));
-					if (typeof bun.file === "function") patchMod(bun, "file", guardFs(bun.file as AnyFn));
+					for (const n of ["spawn", "spawnSync", "$"]) if (typeof bun[n] === "function") patchMod(bun, n, guardNet(`Bun.${n}`));
+					// F-68: Bun.file returns a handle whose later reads bypass path guards -- refuse during the session instead of returning a usable handle.
+					if (typeof bun.file === "function") patchMod(bun, "file", guardNet("Bun.file"));
 					if (typeof bun.write === "function") patchMod(bun, "write", guardWrite(bun.write as AnyFn));
 				}
 			}
