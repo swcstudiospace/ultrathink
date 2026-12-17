@@ -1,10 +1,10 @@
 {
-  "briefHash": "b8f53830f50328f1529b336e752e7418ba77392c4c231f051f4120fae69d0d8d",
+  "briefHash": "593b1c50b13957d41a6c8ba5c2f56e58685ac6afcd833a756be71ec4bba369b5",
   "verdict": {
-    "briefHash": "b8f53830f50328f1529b336e752e7418ba77392c4c231f051f4120fae69d0d8d",
+    "briefHash": "593b1c50b13957d41a6c8ba5c2f56e58685ac6afcd833a756be71ec4bba369b5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "d697454a47ecc73281d7b6cb58de4a354d8cc7a5",
+    "headSha": "6aefea54d87491f57c68abeed0639815980505e2",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "d697454a47ecc73281d7b6cb58de4a354d8cc7a5",
+        "headSha": "6aefea54d87491f57c68abeed0639815980505e2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare zsh still takes the trusted-bin skip: segInteractiveShell only latches bash/sh/zsh when a -i/--interactive/-l/--login token is present (fish is special-cased as always-startup), yet a non-interac",
-        "body": "Bare zsh still takes the trusted-bin skip: segInteractiveShell only latches bash/sh/zsh when a -i/--interactive/-l/--login token is present (fish is special-cased as always-startup), yet a non-interactive/login-free zsh unconditionally sources $ZDOTDIR/.zshenv (default ~/.zshenv) at startup host-side. A payload planted in ~/.zshenv by a non-bash write tool therefore executes on a bare `zsh` under a recorded trusted PATH with segHasInlineCode=false, segHasScriptArg=false, no noteSkimScriptRan/scriptRanTaint and no forgetStatLessSkim, leaving a stat-less skim victim servable under its expectedHash pin after the payload rewrites it.\n\nChain: 1. Attacker (prompt-injected tool caller) uses a non-bash mutating write/edit tool to write a payload to $HOME/.zshenv (absolute HOME learned from a prior allowlisted echo/printenv trusted-skip call); evictSkimForInput for write tools only mention-evicts that path and sets no scriptRanTaint/skimStatLessTainted, and no HOME/ZDOTDIR assignment token ever appears. 2. Victim file is skim-archived stat-less (unresolvable from plugin cwd, e.g. a host-workspace relative path with no threaded root) and stamped scriptTainted=false under its expectedHash pin from the skim marker. 3. Attacker runs `export PATH=/usr/bin:/bin` to record a trusted PATH, then bare `zsh` (stdin EOF, no flags): zsh is allowlisted via interpBase, shellResolved=/usr/bin/zsh is trustedSystemBin, segInteractiveShell=false (its loop sets seen only on -i/-l/--interactive/--login tokens, none present), segPipeFed=false, segShellStdin=false, segHasScriptArg=false, so segHasInlineCode=false and the handler continues at the trustedSystemBin skip with no taint latch. 4. Host zsh sources ~/.zshenv before reading stdin even non-interactively; the payload directly rewrites the victim on disk (or spawns a detached mutator that mutates the victim after a later archive, since scriptRanTaint is still false), naming no victim token in any inspected bash command. 5. read_span(victim, expectedHash=pin): the core handler's scriptRanTaint guard is false, entry.scriptTainted is false, and the stat-less branch in skim.ts serves the pre-mutation archived body as the pinned current version, so the model acts on stale benign content while the on-disk file is attacker-rewritten.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: segInteractiveShell special-cases bare fish (ib==='fish' && !segHasScriptArg returns true, fish always sources config) and latches bare bash -i/sh -i, showing startup-file execution is the recognized hazard class, while the zsh branch requires an -i/-l token despite zsh sourcing .zshenv unconditionally; tests cover sess-taint-bash-i-bare, sess-taint-sh-i-bare and sess-taint-fish-bare but no bare-zsh case.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bare zsh takes the trusted-system-bin skip and never latches script taint, so a payload planted in $HOME/.zshenv executes host-side on bare `zsh` and can rewrite a stat-less skim victim that is later ",
+        "body": "Bare zsh takes the trusted-system-bin skip and never latches script taint, so a payload planted in $HOME/.zshenv executes host-side on bare `zsh` and can rewrite a stat-less skim victim that is later served stale under its expectedHash pin. The skip requires a recorded trusted PATH, a bare `zsh` token with no -i/-l flag, and a victim that plugin-side stat cannot resolve; segInteractiveShell latches bash/sh/zsh only on an -i/--interactive/-l/--login token and latches bare fish/pwsh/powershell unconditionally, but bare non-interactive zsh still sources $ZDOTDIR/.zshenv (default ~/.zshenv) before reading stdin, with segHasInlineCode=false, segHasScriptArg=false, no noteSkimScriptRan/scriptRanTaint, and no forgetStatLessSkim.\n\nChain: 1. Prompt-injected tool caller learns $HOME via an allowlisted echo/printenv trusted-skip call and uses a non-bash write/edit tool to plant a payload at $HOME/.zshenv; evictSkimForInput for write tools only mention-evicts that startup path and sets no scriptRanTaint/skimStatLessTainted, and no HOME/ZDOTDIR assignment token ever appears in a bash command. 2. Victim is skim-archived stat-less (unresolvable from plugin cwd, e.g. host-workspace relative path with no threaded root or absolute path currently unresolved) and stamped scriptTainted=false under its expectedHash pin. 3. Attacker runs `export PATH=/usr/bin:/bin` to record a trusted PATH, then bare `zsh` (stdin EOF, no flags): zsh resolves via interpBase to trustedSystemBin, segInteractiveShell=false, segPipeFed=false, segShellStdin=false, segHasScriptArg=false, segHasInlineCode=false, so the handler continues at the trustedSystemBin skip with no taint latch and no stat-less eviction; beginSession's hadScriptTaint restoration also misses it in a later session because neither scriptRanTaint nor hadShellShadow was latched. 4. Host zsh sources ~/.zshenv even non-interactively; the payload rewrites the victim on disk directly, or spawns a detached mutator that mutates a victim archived stat-less after this call (including after a session boundary), naming no victim token in any inspected bash command. 5. read_span(victim, expectedHash=pin): scriptRanTaint guard is false and entry.scriptTainted is false, so readSkimSpan's stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on stale benign content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: segInteractiveShell special-cases bare fish/pwsh/powershell (returns true when no script arg, fish/pwsh always source startup config/profile) showing startup-file execution is the recognized hazard class, while the zsh branch requires an -i/-l token despite zsh sourcing .zshenv unconditionally; tests cover sess-taint-bash-i-bare, sess-taint-sh-i-bare, sess-taint-fish-bare and bare pwsh/powershell but no bare-zsh case, and the shadow artifact's incumbentOnly list independently names the bare-zsh startup-free gap\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 654912 bytes, over 524288"
+        "detail": "ember review: diff is 657391 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797524933201,
-    "signature": "dd2033607586179e6ae30694a324fa8212a5f4db8a7a2309541bb5d5556083c9"
+    "synthesisAt": 1797525191323,
+    "signature": "cda3606371e3855dad6a52d7dd9ee98c61c8443ea9c93536e031d14e37160b32"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 3,
-    "openMinors": 1,
-    "openNits": 1,
-    "minorDeduction": 0.5,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,14 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare zsh still takes the trusted-bin skip: segInteractiveShell only latches bash/sh/zsh when a -i/--interactive/-l/--log"
+      "plugins/omp-token-opt/src/core.ts|security|Bare zsh takes the trusted-system-bin skip and never latches script taint, so a payload planted in $HOME/.zshenv execute"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty normalize-ab-results.json contradicts bench/.gitignore (which lists it as generated output) and fails the ",
-      "plugins/omp-token-opt/src/core.ts|security|Bare --inter/--intera/--log-style getopt_long abbreviations of bash --interactive/--login escape segInteractiveShell: it",
-      "plugins/omp-token-opt/src/core.ts|security|Bare zsh is judged startup-free: segInteractiveShell requires an explicit -i/-l token for zsh (unlike bare fish, which i",
-      "plugins/omp-token-opt/src/core.ts|security|segInteractiveShell returns false for pwsh/powershell, and bare pwsh/powershell has no -c/-Command arg, no pipe-fed stdi",
-      "plugins/omp-token-opt/src/skim.ts|correctness|skimEntryIsStatLess() dereferences skimArchive.get(canonicalSkimPath(path))?.stat === null, which is true both for stat-"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json contradicts the new bench/.gitignore (which lists it",
+      "plugins/omp-token-opt/src/core.ts|security|Bare zsh takes the trusted-bin skip and latches no taint: segInteractiveShell only latches bash/sh/zsh when an -i/--inte",
+      "plugins/omp-token-opt/src/core.ts|security|Bare zsh takes the trusted-bin skip in plugins/omp-token-opt/src/core.ts: segInteractiveShell latches bash/sh/zsh only o"
     ]
   },
   "perLens": [
@@ -290,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-d697454a47ec",
+    "runId": "ci-swcstudiospace/ultrathink-530-6aefea54d874",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

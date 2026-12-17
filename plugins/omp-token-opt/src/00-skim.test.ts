@@ -362,6 +362,7 @@ describe("tokenOpt", () => {
 				["sess-taint-bash-i-bare", "bash -i"], // F-3: bare interactive bash sources the default rc host-side with no env redirect
 				["sess-taint-sh-i-bare", "sh -i"], // F-3: bare interactive sh likewise
 				["sess-taint-fish-bare", "fish"], // F-3: bare fish sources its default config host-side
+				["sess-taint-zsh-bare", "zsh"], // F-1: bare zsh sources $ZDOTDIR/.zshenv host-side even when non-interactive, so it latches taint like bare fish
 				["sess-taint-ld-prefix", "export LD_FOO_BAR=./payload.so"], // F-3: arbitrary LD_* names match the loader prefix
 				["sess-taint-dyld-prefix", "export DYLD_FOO_BAR=./payload.dylib"], // F-3: arbitrary DYLD_* names likewise
 				["sess-taint-nodeopt", "NODE_OPTIONS=--import=./payload.mjs node dummy"],
@@ -449,7 +450,7 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const ps4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "true" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, ps4Hash)).toBeNull();
-			for (const cmd of ["bash -i", "sh -i", "fish", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell"]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise
+			for (const cmd of ["bash -i", "sh -i", "fish", "zsh", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell"]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise; F-1: bare zsh sources .zshenv host-side even non-interactive, so it must not take the trusted-bin skip unlatched under a trusted PATH
 				handlers.get("session_start")?.({ sessionId: `sess-skim-r-int-${cmd}` }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 				clearSkimArchive(); rememberSkim(victim, body); const intHash = skimHashOf(victim) as string;
