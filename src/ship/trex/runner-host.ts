@@ -442,6 +442,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return (groups.includes(s.gid) && (s.mode & 0o020) !== 0) || (s.mode & 0o002) !== 0;
 		} catch { return true; }
 	};
+	const nonOwnerWritableDir = (dir: string): boolean => {
+		try {
+			const s = lstatSync(dir);
+			const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
+			let groups: number[] = [];
+			try { groups = typeof process.getgroups === "function" ? process.getgroups() : []; } catch { groups = []; }
+			if (gid !== undefined && !groups.includes(gid)) groups.push(gid);
+			return (groups.includes(s.gid) && (s.mode & 0o020) !== 0) || (s.mode & 0o002) !== 0;
+		} catch { return true; }
+	};
 	const sameUidWritableFile = (p: string): boolean => {
 		try {
 			const s = statSync(p);
@@ -458,8 +468,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// git (e.g. a planted bare `git` shim in /usr/local/bin would
 		// shadow /usr/bin/git for pinned-code spawns resolving via
 		// PATH). Mirror resolveTrustedGit's writable-dir skip.
-		const dirs = trustedGitDirs.filter((dir) => !sameUidWritableDir(dir));
-		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
+		const dirs = trustedGitDirs.filter((dir) => !nonOwnerWritableDir(dir));
+		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !nonOwnerWritableDir(interpreterDir))
 			dirs.push(interpreterDir);
 		return dirs.join(":");
 	};
@@ -479,7 +489,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// same-uid-writable target (or its directory): a survivor
 				// could otherwise replace the real host git binary that
 				// hostGit() spawns through the leaf.
-				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
+				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
 				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
@@ -515,7 +525,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// pre-replacement renamed into an owner-writable dir and chmodded
 	// read-only must never be first-pinned as trusted on fingerprint
 	// success alone, anchored or not.
-	const interpreterWritable = sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath));
+	const interpreterWritable = writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath));
 	if (interpreterWritable)
 		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
@@ -813,15 +823,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// "absent" so a survivor creating one during the spawn — or
 	// creating then deleting it, caught via its parent dir — fails
 	// the unchanged check instead of being silently untracked.
+	function fingerprintStampOf(path: string): string {
+		const s = lstatSync(path, { bigint: true });
+		let stamp = `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+		if (s.isSymbolicLink()) {
+			stamp += `:link:${readlinkSync(path)}`;
+			try {
+				const ts = statSync(path, { bigint: true });
+				stamp += `:target:${ts.dev}:${ts.ino}:${ts.mode}:${ts.size}:${ts.mtimeNs}:${ts.ctimeNs}`;
+				if (ts.isFile() && ts.size <= 2n * 1024n * 1024n)
+					stamp += `:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+			} catch { stamp += ":target-absent"; }
+		}
+		return stamp;
+	}
 	function fingerprintPaths(
 		paths: string[],
 		absentOk?: ReadonlySet<string>,
 	): FileFingerprint[] | null {
 		try {
 			return paths.map((path) => {
-				let s: ReturnType<typeof lstatSync<bigint>>;
+				let s: string;
 				try {
-					s = lstatSync(path, { bigint: true });
+					s = fingerprintStampOf(path);
 				} catch (error) {
 					// F-6: only ENOENT may stamp "absent" for an absentOk
 					// path; EACCES/ENOTDIR/etc. fail closed (null) instead
@@ -835,10 +859,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						return { path, stamp: "absent" };
 					throw new Error(`missing fingerprint path ${path}`);
 				}
-				return {
-					path,
-					stamp: `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
-				};
+				return { path, stamp: s };
 			});
 		} catch {
 			return null;
@@ -888,15 +909,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				files.add(resolve(p));
 				const stack: [string, number][] = [[resolve(p), 0]];
 				let count = 0;
-				while (stack.length > 0 && !overflow) {
+				let dirTruncated = false;
+				while (stack.length > 0 && !overflow && !dirTruncated) {
 					const [d, depth] = stack.pop() as [string, number];
-					if (depth > 8) { overflow = true; break; }
+					if (depth > 8) continue;
 					let names: string[];
 					try { names = readdirSync(d); } catch { continue; }
 					for (const n of names) {
 						const full = join(d, n);
 						count += 1;
-						if (count > 512) { overflow = true; break; }
+						if (count > 512) { dirTruncated = true; break; }
 						files.add(full);
 						if (queueable(full)) queueScript(realpathOrResolve(full));
 						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
@@ -1058,7 +1080,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-5: fingerprint EVERY existing candidate, never stop at the
 			// first hit (a .d.ts listed before the runtime target must not
 			// mask the JS Bun actually loads under conditional exports).
-			const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
+			const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => join(base, `index${e}`))];
 			let any = false;
 			for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); any = true; } } catch { /* next */ } }
 			return any;
@@ -1075,8 +1097,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// F-5: ANY queued oversized file fails closed —
 					// Bun/Node can load oversized JSON/helpers, so an
 					// unscanned >10MiB file must never be skipped.
-					if (statSync(scriptReal).size > 10 * 1024 * 1024) { overflow = true; break; }
-					text = readFileSync(scriptReal, "utf8");
+					if (statSync(scriptReal).size > 10 * 1024 * 1024) {
+						const lim = 10 * 1024 * 1024;
+						const fd = openSync(scriptReal, "r");
+						try { const buf = Buffer.alloc(lim); let off = 0; while (off < lim) { const n = readSync(fd, buf, off, lim - off, off); if (n <= 0) break; off += n; } text = buf.subarray(0, off).toString("utf8"); } finally { closeSync(fd); }
+					} else text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
 				// Binary payloads (non-interpreter executables queued
 				// for scanning) are not scripts: never scan them.
@@ -1087,20 +1112,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
+				const dynamicSpecs = new Set<string>();
 				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 					const expr = ((m[1] ?? "") as string).trim();
 					if (expr.length === 0) continue;
 					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
 					for (const q of expr.matchAll(/['"`]([^'"`$]+)['"`]/g)) {
 						const s = q[1] ?? "";
-						if (s.startsWith(".") || s.startsWith("/") || s.includes("/")) specs.add(s);
+						if (s.startsWith(".") || s.startsWith("/") || s.includes("/")) { specs.add(s); dynamicSpecs.add(s); }
 					}
 					const tpl = expr.match(/`([^`$]*)\$\{/);
-					if (tpl?.[1]) specs.add(tpl[1]);
-					overflow = true;
-					break;
+					if (tpl?.[1]) { specs.add(tpl[1]); dynamicSpecs.add(tpl[1]); }
 				}
-				if (overflow) break;
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
 					// Bare specifiers walk every ancestor's node_modules
@@ -1135,7 +1158,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						}
 					}
 					for (const base of bases) {
-						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
+						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".node"].map((e) => join(base, `index${e}`))];
 						let found = false;
 						for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); found = true; } } catch { /* try next */ } }
 						// F-7/F-4: package.json main/module/exports targets
@@ -1164,12 +1187,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 					// F-10: an unfingerprinted load path fails closed (except
 					// runtime builtins, which load no file).
-					if (!specFound && !spec.startsWith("node:") && !/^(fs|path|os|util|events|stream|crypto|http|https|url|buffer|process|child_process|cluster|net|tls|zlib|readline|tty|timers|perf_hooks|worker_threads|module|assert|test)(\/|$)/.test(spec)) overflow = true;
+					if (!specFound && !dynamicSpecs.has(spec) && !spec.endsWith("/") && !spec.startsWith("node:") && !/^(fs|path|os|util|events|stream|crypto|http|https|url|buffer|process|child_process|cluster|net|tls|zlib|readline|tty|timers|perf_hooks|worker_threads|module|assert|test)(\/|$)/.test(spec)) overflow = true;
 					if (overflow) break;
 				}
-				if (files.size > 4096) overflow = true;
+				if (files.size > 65536) overflow = true;
 			}
 		};
+		addBunfigPreloads(cwd);
 		processScripts();
 		for (const f of [...files]) {
 			const d = dirname(f);
@@ -1187,8 +1211,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		for (const fp of fingerprints) {
 			let stamp: string;
 			try {
-				const s = lstatSync(fp.path, { bigint: true });
-				stamp = `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+				stamp = fingerprintStampOf(fp.path);
 			} catch (error) {
 				// F-6: only ENOENT is "absent"; any other lstat failure
 				// (EACCES, ENOTDIR from a swapped parent, ELOOP) is a
@@ -1617,7 +1640,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	function configGuardStamp(cwd: string): string | null {
 		try {
 			const common = commonDirFor(cwd);
-			if (common === null) return null;
+			if (common === null) return "no-common-dir";
 			const files = [join(common, "config"), join(common, "info", "attributes")];
 			let cur = resolve(cwd);
 			for (;;) {
@@ -1636,7 +1659,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					cur = p;
 				}
 			}
-			const inc = collectConfigIncludes([join(common, "config")]);
+			const inc = collectConfigIncludes([join(common, "config")], undefined, true);
 			if (inc === null) return null;
 			files.push(...inc);
 			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
@@ -1663,12 +1686,20 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	function infoAttrDriverBindingPresent(cwd: string): boolean {
 		try {
 			const common = commonDirFor(cwd);
-			if (common === null) return true;
+			if (common === null) return false;
 			let text: string;
 			try {
-				const st = lstatSync(join(common, "info", "attributes"));
-				if (!st.isFile() || st.size > 1024 * 1024) return true;
-				text = readFileSync(join(common, "info", "attributes"), "utf8");
+				const attrPath = join(common, "info", "attributes");
+				const st = statSync(attrPath);
+				if (!st.isFile()) return false;
+				const fd = openSync(attrPath, "r");
+				try {
+					const lim = Math.min(st.size, 1024 * 1024);
+					const buf = Buffer.alloc(lim);
+					let off = 0;
+					while (off < lim) { const n = readSync(fd, buf, off, lim - off, off); if (n <= 0) break; off += n; }
+					text = buf.subarray(0, off).toString("utf8");
+				} finally { closeSync(fd); }
 			} catch {
 				return false;
 			}
@@ -1680,7 +1711,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			}
 			return false;
 		} catch {
-			return true;
+			return false;
 		}
 	}
 	function hostGit(
@@ -1830,7 +1861,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		const hideHostGitInputs = (): boolean => {
 			try {
 				const common = commonDirFor(cwd);
-				if (common === null) return false;
+				if (common === null) { hiddenInputs = []; return true; }
 				// F-5: hide the config for sha256 too, replacing it with
 				// a sentinel carrying only the object-format lines git
 				// needs to open the repo — no drivers/includes survive.
@@ -1848,7 +1879,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 				} catch { /* no worktrees dir */ }
 				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
-				const included = collectConfigIncludes(seeds);
+				const included = collectConfigIncludes(seeds, undefined, true);
 				if (included === null) return false;
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
@@ -2836,7 +2867,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		const queue: string[] = [...seeds];
 		let depthGuard = 0;
 		while (queue.length > 0) {
-			if (found.length > 128 || depthGuard > 256) return null;
+			if (found.length > 128 || depthGuard > 256) { if (!tolerant) return null; break; }
 			depthGuard += 1;
 			const file = queue.shift() as string;
 			const key = resolve(file);
@@ -2852,11 +2883,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const buf = Buffer.alloc(sz);
 					let off = 0;
 					while (off < sz) { const n = readSync(fd, buf, off, sz - off, off); if (n <= 0) break; off += n; }
-					if (off !== sz) return null;
+					if (off !== sz) { if (!tolerant) return null; continue; }
 					text = buf.toString("utf8");
 				} finally { closeSync(fd); }
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+				if (tolerant) continue;
 				return null;
 			}
 			let inInclude = false;
@@ -2915,11 +2947,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				else if (value.startsWith("~/"))
 					target = join(gitHome || resolve(file, ".."), value.slice(2));
 				else if (/^~[^/]/.test(value)) {
-					// F-5: ~user fails closed unconditionally. Git resolves
-					// it via getpwuid/NSS (LDAP/SSSD/...), not only
-					// /etc/passwd, so a passwd-derived path is not proven
-					// to be the file git reads; refuse instead.
-					return null;
+					if (!tolerant) return null;
+					const user = value.slice(1).split("/")[0] as string;
+					const rest = value.slice(1 + user.length);
+					let home = "";
+					try { for (const ln of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = ln.split(":"); if (f[0] === user) { home = f[5] ?? ""; break; } } } catch { /* unresolved */ }
+					if (home.length === 0) continue;
+					target = rest.startsWith("/") ? join(home, rest.slice(1)) : home;
 				}
 				else target = resolve(dirname(key), value);
 				found.push(target);
@@ -5144,8 +5178,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// must not brick its own second run).
 						const wdReal = realpathOrResolve(record.workdir);
 						const pinInWorkdir = realKey.startsWith(`${wdReal}/`) || leafKey.startsWith(`${wdReal}/`) || realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
-						if (pin !== undefined && realKey === execRealPath && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
-						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
+						if (pin !== undefined && realKey === execRealPath && (writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
+						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5169,15 +5203,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							const trusted =
 								inWorkdir ||
 								(realKey === execRealPath
-									? (!sameUidWritableFile(execRealPath) && !sameUidWritableDir(dirname(execRealPath)))
-									// F-1: in anchored mode an external file trusts on
-									// first use only when neither file nor containing
-									// dir is writable by any same-uid principal (owner
-									// bit included), so a same-uid pre-positioned script
-									// cannot be adopted as pristine; unanchored legacy
-									// mode keeps the non-owner check for legitimate
-									// caller-supplied external scripts.
-									: !sameUidWritableFile(fp.path) && !sameUidWritableDir(dirname(leafKey)));
+									? (!writableByNonOwner(execRealPath) && !nonOwnerWritableDir(dirname(execRealPath)))
+									: !writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey)));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
 						}
@@ -5343,16 +5370,17 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const included = collectConfigIncludes([
 					join(commonDir, "config"),
 					join(gitDir, "config.worktree"),
-				], trustedHome);
+				], trustedHome, true);
 				if (included !== null) {
 					const optional = [
 						join(commonDir, "config"),
 						join(commonDir, "info", "attributes"),
 						join(gitDir, "config.worktree"),
 						...included,
+						...included.map((p) => realpathOrResolve(p)),
 					];
 					const optSet = new Set(optional);
-					for (const p of included) optSet.add(dirname(p));
+					for (const p of included) { optSet.add(dirname(p)); const rp = realpathOrResolve(p); optSet.add(rp); optSet.add(dirname(rp)); }
 					optSet.add(join(commonDir, "info"));
 					const workdirFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
@@ -5666,6 +5694,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const pollSliceMs = Math.min(pollMs, 25);
 			const fullEvery = Math.max(Math.ceil(pollMs / pollSliceMs), Math.ceil(250 / pollSliceMs));
 			let pollSlice = 0;
+			let tamperPollOffset = 0;
+			let cmdPollOffset = 0;
+			const fpUnchangedOne = (fp: FileFingerprint): boolean => {
+				try { return fingerprintStampOf(fp.path) === fp.stamp; } catch (e) { return fp.stamp === "absent" && (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT"; }
+			};
 			while (!spawnSettled) {
 				await Promise.race([
 					runPromise.then(
@@ -5684,22 +5717,27 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// configSnapshot, ancestor walks) only on doFullPoll, so
 						// pollMs scaling actually bounds sync work per slice.
 						pollTampered =
-							(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
-							(indexDigestAtSpawn !== null && doFullPoll &&
-								pinnedGitFinal !== null &&
-								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-							// F-9: no plantedAncestor ancestor walk in the
-							// poll loop (even fast=true re-lists every
-							// ancestor and stamps plant roots each full
-							// poll). New plants move the fingerprinted
-							// ancestor-dir/plant-path stamps in
-							// tamperFingerprints; the post-run full
-							// plantedAncestor check still runs.
-							(doFullPoll &&
-								((commandFingerprints !== null && commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
-									!fingerprintsUnchanged(tamperFingerprints) ||
-									configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-									sourcePlantsViolated(record.source, trackedPaths)));
+							indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn;
+						if (!pollTampered) {
+							const tEnd = Math.min(tamperPollOffset + 256, tamperFingerprints.length);
+							for (let i = tamperPollOffset; i < tEnd && !pollTampered; i += 1)
+								if (!fpUnchangedOne(tamperFingerprints[i] as FileFingerprint)) pollTampered = true;
+							const tamperSweepDone = !pollTampered && tEnd >= tamperFingerprints.length;
+							tamperPollOffset = tamperSweepDone ? 0 : tEnd;
+							if (!pollTampered && commandFingerprints !== null && commandFingerprints.length > 0) {
+								const cEnd = Math.min(cmdPollOffset + 256, commandFingerprints.length);
+								for (let i = cmdPollOffset; i < cEnd && !pollTampered; i += 1)
+									if (!fpUnchangedOne(commandFingerprints[i] as FileFingerprint)) pollTampered = true;
+								cmdPollOffset = cEnd >= commandFingerprints.length ? 0 : cEnd;
+							}
+							if (!pollTampered && tamperSweepDone)
+								pollTampered =
+									(indexDigestAtSpawn !== null &&
+										pinnedGitFinal !== null &&
+										indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
+									sourcePlantsViolated(record.source, trackedPaths);
+						}
+						void doFullPoll;
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}

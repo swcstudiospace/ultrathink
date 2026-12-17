@@ -1819,6 +1819,67 @@ describe("review round-10 fixes (F-3/F-5)", () => {
 	});
 });
 
+describe("CI uplift round-3 fixes (F-1..F-8)", () => {
+	test("F-3/F-8: owner-writable external script and native.node are pinned; native swap between runs refuses", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-ext-"));
+		try {
+			writeFileSync(join(ext, "main.ts"), "try { require('./native'); } catch { console.log('caught'); }\n");
+			writeFileSync(join(ext, "native.node"), "fake-native-v1");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(first.exitCode).toBe(0);
+			writeFileSync(join(ext, "native.node"), "fake-native-v2-swapped");
+			await expect(sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+
+	test("F-2: dynamic import and a >512-entry directory argument do not refuse the run", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-dyn-"));
+		try {
+			writeFileSync(join(ext, "dyn.ts"), "const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n");
+			writeFileSync(join(ext, "helper.js"), "export const x = 42;\n");
+			const bigDir = join(ext, "big");
+			mkdirSync(bigDir);
+			for (let i = 0; i < 600; i += 1) writeFileSync(join(bigDir, `f${i}.txt`), "x");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const dyn = await sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(dyn.exitCode).toBe(0);
+			expect(dyn.stdout).toContain("42");
+			const dirRun = await sandbox.run(handle, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 });
+			expect(dirRun.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+
+	test("F-7: bunfig preload beside the worktree cwd is fingerprinted; external preload swap refuses", async () => {
+		const root = mkdtempSync(join(tmpdir(), "trex-bunfig-"));
+		try {
+			const repo = join(root, "repo");
+			mkdirSync(repo);
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			const preload = join(root, "preload.ts");
+			writeFileSync(preload, "console.log('preload-v1');\n");
+			writeFileSync(join(repo, "bunfig.toml"), `preload = ["${preload}"]\n`);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "bunfig fixture"]);
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			const first = await sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 1 });
+			expect(first.exitCode).toBe(0);
+			writeFileSync(preload, "console.log('preload-v2-swapped');\n");
+			await expect(sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
+});
+
 describe("review round-11 fixes (F-1..F-7)", () => {
 	test("F-1: source leaf deleted before first acquire still runs", async () => {
 		const repo = mkdtempSync(join(tmpdir(), "trex-runner-absent-source-"));
