@@ -329,8 +329,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
 		// F-8: required-pin coverage is unconditional -- an empty/comment-only pin set fails closed in the hooks and never spawns bun; shipped pins must cover every required file (complete |-delimited entries) and hash-match.
-		// Comment-only pins may ship (coverage enforced only when populated, see below); any present pin must hash-match.
-		expect(hookText, `${hook} coverage is gated on a non-empty pin set (comment-only ships without bricking)`).toContain('if [ -n "$_seen" ]');
+		// F-12: required-pin coverage is unconditional -- an empty/comment-only/truncated pin set fails closed in the hooks and never spawns bun.
+		expect(hookText, `${hook} must not gate pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
+		expect(pinLines.length, "F-12 shipped pins must be populated").toBeGreaterThan(0);
 		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
@@ -351,7 +352,6 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 				const [hash, path] = line.split(/\s+/);
 				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
 			}
-		}
 		}
 	}
 });
