@@ -360,7 +360,37 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// F-3: never resolve git/bun through a verbatim inherited PATH (the
 	// driver env may already be poisoned by earlier payload steps).
 	// Pin to the trusted interpreter's own directory plus system dirs.
-	const trustedPath = [dirname(process.execPath), "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"].filter((p) => p.length > 0).join(":");
+	const trustedGitDirs = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+	const interpreterDir = dirname(process.execPath);
+	const sameUidWritableDir = (dir: string): boolean => {
+		try {
+			const s = lstatSync(dir);
+			const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+			return uid !== undefined && s.uid === uid && (s.mode & 0o200) !== 0;
+		} catch {
+			return false;
+		}
+	};
+	const trustedPathDirs = [...trustedGitDirs];
+	if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
+		trustedPathDirs.push(interpreterDir);
+	const trustedPath = trustedPathDirs.join(":");
+	// F-5: resolve host git by absolute trusted path (system dirs only,
+	// never a same-uid-writable interpreter dir such as ~/.bun/bin where
+	// a payload shim could be planted and receive sanitisedEnv secrets).
+	const trustedGitPath = ((): string => {
+		for (const dir of trustedGitDirs) {
+			const cand = join(dir, "git");
+			try {
+				const s = lstatSync(cand);
+				const ts = s.isSymbolicLink() ? lstatSync(realpathSync(cand)) : s;
+				if (ts.isFile() && (ts.mode & 0o111) !== 0) return cand;
+			} catch {
+				continue;
+			}
+		}
+		return join(trustedGitDirs[trustedGitDirs.length - 1] as string, "git");
+	})();
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -399,7 +429,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				key === "GIT_PAGER" ||
 				key === "GIT_EDITOR" ||
 				key === "GIT_SEQUENCE_EDITOR" ||
-				key === "GIT_EXTERNAL_DIFF"
+				key === "GIT_EXTERNAL_DIFF" ||
+				// F-2: loader controls execute in the dynamic loader before
+				// any -c neutralisation, as in trustedRunEnv's drop.
+				key.startsWith("LD_") ||
+				key.startsWith("DYLD_")
 			) {
 				continue;
 			}
@@ -706,7 +740,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const out = join(scratch, "out");
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
 			const res = spawnSync(
-				"git",
+				trustedGitPath,
 				withValues
 					? ["-C", cwd, "config", "-z", "--list"]
 					: ["-C", cwd, "config", "-z", "--list", "--name-only"],
@@ -1046,7 +1080,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 		}
 		const gitArgs = [
-			"git",
+			trustedGitPath,
 			[
 				"--no-replace-objects",
 				"-c",
@@ -1487,7 +1521,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// multi-GB blob/tree is refused without streaming it to disk.
 		try {
 			const check = spawnSync(
-				"git",
+				trustedGitPath,
 				["--no-replace-objects", "-C", cwd, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
 				{ env: sanitisedEnv(emptyTreeForCwd(cwd)), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
 			);
@@ -1525,7 +1559,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// --batch emits raw contents (pretty-printing via
 			// `cat-file <type>` would reformat trees/commits so their
 			// bytes could not be rehashed against the OID at all).
-			const res = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
+			const res = spawnSync(trustedGitPath, ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
 				env: sanitisedEnv(emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				input: `${oid}\n`,
@@ -2034,13 +2068,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Existed-at-acquire above tempRoot is tolerated; a plant appearing
 			// during the handle refuses regardless of tracked status (a planter
 			// can init+commit a repo to self-satisfy isTrackedAncestorPlant).
-			// F-1: existed-at-acquire alone is NOT safe — files above
-			// tempRoot must be tracked-and-intact; node_modules dirs
+			// F-6: no tracked exemption above tempRoot — git-init+commit
+			// self-satisfies it; like sourcePlantsViolated above the
+			// source root, any such plant refuses. node_modules dirs
 			// must match their pinned content stamp.
 			if (known !== undefined && known.has(canon)) {
 				if (basename(canon) === "node_modules")
 					return plantPins.get(canon) === undefined || plantPins.get(canon) !== plantStamp(path);
-				return !isTrackedAncestorPlant(path);
+				return true;
 			}
 			if (known !== undefined) return !known.has(canon);
 			// F-4: no tracked exemption without an acquire baseline.
@@ -2222,7 +2257,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const full = join(dir, relPath);
 			const st = lstatSync(full);
 			if (st.isSymbolicLink() || !st.isFile()) return null;
-			const preStamp = `${st.dev}:${st.ino}:${st.mode}:${st.size}:${st.mtimeNs ?? st.mtimeMs}:${st.ctimeNs ?? st.ctimeMs}`;
+			// F-1: pre-read stamp captured in bigint form before open;
+			// the post-read check compares against this, never a fresh
+			// re-lstat taken after a possible swap.
+			const preBig = lstatSync(full, { bigint: true });
+			const preStamp = `${preBig.dev}:${preBig.ino}:${preBig.mode}:${preBig.size}:${preBig.mtimeNs}:${preBig.ctimeNs}`;
 			const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 			const fd = openSync(full, flags);
 			try {
@@ -2243,8 +2282,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				assertSafeParents(dir, relPath);
 				const post = lstatSync(full, { bigint: true });
 				const postStamp = `${post.dev}:${post.ino}:${post.mode}:${post.size}:${post.mtimeNs}:${post.ctimeNs}`;
-				const preBig = (() => { try { const s = lstatSync(full, { bigint: true }); return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` === postStamp ? postStamp : preStamp; } catch { return "x"; } })();
-				if (preBig !== postStamp) return null;
+				if (preStamp !== postStamp) return null;
 				const fileReal2 = realpathSync(full);
 				if (fileReal2 !== rootReal && !fileReal2.startsWith(`${rootReal}/`)) return null;
 				return hash.digest("hex");
@@ -2679,7 +2717,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (!isSafeTreePath(entry.path)) throw new Error(`unsafe path in pinned tree: ${entry.path}`);
 			const reason = unsupportedAttrReason(attrs.get(entry.path) as AttrMap);
 			if (reason !== null) {
-				throw new FilterAttrError(
+				// F-4: only filter drivers map to FilterAttrError/filter;
+				// text/eol/working-tree-encoding refusals stay transport.
+				if (reason === "filter-driver")
+					throw new FilterAttrError(
+						`pinned tree requires ${reason} attribute handling for ${entry.path}; refusing to materialise wrong bytes`,
+					);
+				throw new Error(
 					`pinned tree requires ${reason} attribute handling for ${entry.path}; refusing to materialise wrong bytes`,
 				);
 			}

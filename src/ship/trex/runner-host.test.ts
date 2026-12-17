@@ -926,11 +926,17 @@ describe("review round fixes (F1-F8)", () => {
 		mkdirSync(dir, { recursive: true });
 		const saved = existsSync(loose) ? readFileSync(loose) : null;
 		try {
+			// F-3: loose objects are mode 0444; chmod before tampering so
+			// a non-root owner does not get EACCES instead of the refusal.
+			if (existsSync(loose)) chmodSync(loose, 0o644);
 			writeFileSync(loose, deflateSync(Buffer.from("blob 9\0tampered\n")));
 			expect(() => host().acquire(source, { now: 0 })).toThrow("transport");
 		} finally {
-			if (saved !== null) writeFileSync(loose, saved);
-			else rmSync(loose, { force: true });
+			if (saved !== null) {
+				chmodSync(loose, 0o644);
+				writeFileSync(loose, saved);
+				chmodSync(loose, 0o444);
+			} else rmSync(loose, { force: true });
 		}
 	});
 	test("F6: ancestor tempRoot/node_modules fails pristine on run", async () => {
