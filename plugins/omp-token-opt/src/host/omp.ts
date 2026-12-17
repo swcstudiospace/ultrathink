@@ -33,7 +33,7 @@ interface ToolResultLike {
 	toolName?: string;
 	cwd?: unknown;
 	isError?: boolean;
-	input?: { command?: unknown; path?: unknown };
+	input?: { command?: unknown; path?: unknown; url?: unknown; query?: unknown };
 	content?: TextBlock[];
 }
 

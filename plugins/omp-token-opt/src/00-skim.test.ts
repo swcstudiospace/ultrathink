@@ -285,6 +285,11 @@ describe("tokenOpt", () => {
 				["sess-taint-tilde", "~/mutate.sh"],
 				["sess-taint-module", "python3 -m nonexistent_module_xyz"],
 				["sess-taint-cdunknown", "cd /nonexistent_xyz_dir; ./mutate.sh"],
+				["sess-taint-rubyopt", "RUBYOPT=-r./payload.rb ruby dummy"],
+				["sess-taint-nodeopt", "NODE_OPTIONS=--import=./payload.mjs node dummy"],
+				["sess-taint-envsplit-i", "env -i -S ./payload.sh"],
+				["sess-taint-envsplit-u", "env -u FOO -S ./payload.sh"],
+				["sess-taint-envsplit-attached", "env -i -S./payload.sh"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });

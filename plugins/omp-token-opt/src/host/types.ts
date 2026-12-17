@@ -59,7 +59,7 @@ export interface ToolResultEvent {
 	/** Working directory of the call that produced this result; absent means the process directory. */
 	cwd?: string;
 	isError?: boolean;
-	input?: { command?: unknown; path?: unknown };
+	input?: { command?: unknown; path?: unknown; url?: unknown; query?: unknown };
 	/** The text blocks of the result, in order. Empty when the result has none. Non-text parts stay with the host. */
 	texts: readonly string[];
 }
