@@ -1,10 +1,10 @@
 {
-  "briefHash": "874c6e56a24bd391a8f3a630a361bdacc9793726580c1b4df8e1aa9f1023ce1c",
+  "briefHash": "eac4e952ed1af124e8df0ef110dcda1facc64c54c470322c187f9e3859d2f11a",
   "verdict": {
-    "briefHash": "874c6e56a24bd391a8f3a630a361bdacc9793726580c1b4df8e1aa9f1023ce1c",
+    "briefHash": "eac4e952ed1af124e8df0ef110dcda1facc64c54c470322c187f9e3859d2f11a",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "f581f46ba5d9f49bb3387495eceb83d913c3546a",
+    "headSha": "e8a80f32eff7e12da08446c8732006aa8c650863",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f581f46ba5d9f49bb3387495eceb83d913c3546a",
+        "headSha": "e8a80f32eff7e12da08446c8732006aa8c650863",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, -C and --init-command, so no script-taint is latched and a stat-less skim victim",
-        "body": "Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, -C and --init-command, so no script-taint is latched and a stat-less skim victim mutated by a detached child of that code is later served stale under its expectedHash pin.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under its expectedHash pin while unresolved; scriptRanTaint/skimStatLessTainted are clear. 2. Attacker runs fish --command=<code> (or fish --command <code> with no following main token), where <code> spawns a detached mutator that overwrites the victim. 3. Plugin: segInterpBase=fish, but inlineHit for fish matches only -C clusters and --i/--in/--init*/--init-command prefixes, INTERP_FLAG_ARGS[fish] lists -c/-C/--init-command prefixes without --command, flagArgHit enumerates only those fish forms, and the attached-flag latch likewise omits --command=/--command:/--comm* spellings; the dash token is skipped and the separated code token is not a loader flag-arg, so neither scriptRanTaint nor skimStatLessTainted fires. 4. Host fish executes the --command code before/regardless of any following file token, and its detached child mutates the victim with no mention token. 5. A victim archived before is never evicted/stamped, one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched (clearSkimArchive also resets skim-level taint), so a detached mutator surviving into the next session still faces a clean stamp. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: fish latches cover -c, -C and --init-command in inlineHit, INTERP_FLAG_ARGS, flagArgHit and the attached latch, while pwsh/powershell --command/-Command prefix forms are enumerated in the same blocks and fish --command is omitted from all of them\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-side and leave a detached mutator alive across the session boundary. The new evict",
+        "body": "Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-side and leave a detached mutator alive across the session boundary. The new evictSkimForInput pre-phase is supposed to record digests/taint before execution, but its fish coverage is split across inlineHit, INTERP_FLAG_ARGS, flagArgHit and the attached-flag latch with inconsistent prefix sets. A spelling that misses the pre-phase inline/flag-arg latch (e.g. a separated long form consumed as a generic flag argument, or an abbreviated/attached form enumerated in only one latch) runs fish inline code host-side with no scriptRanTaint/skimStatLessTainted latch. That code spawns a detached child that rewrites a stat-less victim archived before or after the call. beginSession then clears the archive and resets skim-level taint, restoring only taint that was latched, so the surviving detached mutator faces a clean stamp in the next session. read_span with the victim expectedHash then passes the handler taint check (scriptRanTaint false, skimEntryIsStatLess branch in skim.ts serves only under pin while unresolved, skimStat null) and serves the pre-mutation archived body as the pinned current version.\n\nChain: 1. Victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under expectedHash while unresolved; scriptRanTaint/skimStatLessTainted clear. 2. Attacker runs fish with a --command spelling that executes inline code but is missed by at least the pre-phase inlineHit/flagArgHit/attached latch for that spelling, spawning a detached mutator that overwrites the victim with no mention token. 3. Plugin records no taint in pre or post phase for that spelling, so entries archived before are never evicted/stamped and entries archived after are stamped scriptTainted=false. 4. Session boundary clears archive/skims taint reset; beginSession restores no taint because none was latched, detached child survives. 5. read_span(expectedHash): handler check scriptRanTaint && skimEntryIsStatLess passes (false), entry hash matches pin, skimStat is null in stat-less branch, so pre-mutation body is served as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: fish --command/--comman forms are enumerated inconsistently across INTERP_FLAG_ARGS, inlineHit fish regex, flagArgHit fish clause and attached-flag latch, and skim.ts stat-less branch serves under expectedHash pin when skimStat is null and scriptTainted is false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 640731 bytes, over 524288"
+        "detail": "ember review: diff is 641380 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797522508699,
-    "signature": "eeadb8d9f8ee165623f419d32ab89fcc1a268fe339f770e3781bc9ea614e6a2a"
+    "synthesisAt": 1797522763478,
+    "signature": "b9492cd1126055392f37b7746c1de7028731eaed7a3c959e6428db6286adbb2c"
   },
   "panelScore": {
     "score": 4,
@@ -205,16 +205,14 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 3,
     "rubricVersion": "v2",
-    "openBlockers": 1,
+    "openBlockers": 0,
     "openMajors": 1,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
-    "caps": [
-      "1 open blocker(s): capped at 2/5"
-    ],
+    "caps": [],
     "missingStages": [
       "opengrep"
     ],
@@ -238,19 +236,18 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, "
+      "plugins/omp-token-opt/src/core.ts|security|Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-si"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json is added at the exact path bench/.gitignore lists as generated output, whi",
-      "plugins/omp-token-opt/src/core.ts|security|Bun string-flag arguments are never latched in the new evictSkimForInput: inlineHit only breaks its scan window on a clu",
-      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command is missing from every latch covering -c/-C/--init-command: INTERP_FLAG_ARGS for fish, inlineHit",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matching is only half-enumerated: the attached latch covers -File abbreviations and -EncodedCommand/-C"
+      ".muse-review-artifacts/shadow-1.json|correctness|Review-artifact committed with stale headSha f581f46b / pr 530 panel results while current head is e8a80f32; artifact re",
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty tracked placeholder is committed at bench/normalize-ab-results.json, the exact path bench/.gitignore lists as gene",
+      "plugins/omp-token-opt/src/core.ts|security|A pipe-fed trusted interpreter under a recorded trusted PATH executes stdin code host-side but takes the trusted-bin ski"
     ]
   },
   "perLens": [
@@ -291,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-f581f46ba5d9",
+    "runId": "ci-swcstudiospace/ultrathink-530-e8a80f32eff7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
