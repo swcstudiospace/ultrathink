@@ -794,8 +794,8 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(weak.applied).toEqual([]);
 		expect(weak.ignored[0]?.reason).toBe("reason too short");
 		// F-2: bot logins are never allowlisted by the caller (muse-ci
-		// builds the allowlist owner-only), so no bot comment surface —
-		// verdict, standalone or buried — can mint a disposition.
+		// builds the allowlist owner-only), so no bot comment surface -
+		// verdict, standalone or buried - can mint a disposition.
 		const botLedger = seeded();
 		const bot = applyDispositionMarkers(
 			botLedger,
