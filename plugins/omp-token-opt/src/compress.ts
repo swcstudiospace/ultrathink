@@ -226,6 +226,8 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 	let depth = 0;
 	let i = 0;
 	let coverage = 0;
+	// Lone surrogates outside escapes are dropped by balanceInfo and excluded from its retainedInput count, so coverage is a retained count (raw covered index minus lone drops), never a raw index that counts them.
+	let loneDropped = 0;
 	let escapeEnd = -1;
 	const isIntroCp = (c: number): boolean =>
 		c === 0x1b || c === 0x9b || c === 0x9d || c === 0x90 || c === 0x98 || c === 0x9e || c === 0x9f;
@@ -236,6 +238,7 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
 		// F-8/F-7: lone surrogates outside escapes are not copied by balanceInfo, so they neither count toward copied coverage nor advance it (they are omitted, not covered).
 		if (!inEsc && len === 1 && cp >= 0xd800 && cp <= 0xdfff) {
+			loneDropped += 1;
 			i += len;
 			continue;
 		}
@@ -247,7 +250,7 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		else if (!inEsc && cp === 0x2069) depth -= 1;
 		copied += len;
 		i += len;
-		coverage = i;
+		coverage = i - loneDropped;
 	}
 	if (depth === 0) {
 		// Escape-aware stray-PDI extension: PDIs inside an escape payload (or after an introducer at the stop point) are payload, not stray balance PDIs, and never extend coverage.
@@ -258,10 +261,10 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 				escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + 1);
 				break;
 			}
-			// Lone surrogates are dropped by balanceInfo (excluded from retainedInput), so they must not advance coverage here either (F-6).
-			if (cp >= 0xd800 && cp <= 0xdfff) { i += 1; continue; } if (cp !== 0x2069) break;
+			// Lone surrogates are dropped by balanceInfo (excluded from retainedInput), so they must not advance coverage here either (F-6); a following stray PDI covers only itself, not the lone drops skipped before it.
+			if (cp >= 0xd800 && cp <= 0xdfff) { loneDropped += 1; i += 1; continue; } if (cp !== 0x2069) break;
 			i += 1;
-			coverage = i;
+			coverage = i - loneDropped;
 		}
 	}
 	return coverage;

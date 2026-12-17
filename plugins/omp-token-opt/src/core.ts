@@ -381,6 +381,8 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
+	// A stale threaded index (shifted by an intervening recut) must not fall back to bumping the closest marker when some marker already claims at least the prior (e.g. recutMarkedOmitted add-back): that would represent the prior twice and can inflate omitted past the original length.
+	if (!gm && ms.some((m) => Number(m[1]) >= prior)) return s;
 	const ci = closestMarkerIndex(s);
 	const target = gm ?? (ci >= 0 ? ms[ci] : undefined) ?? ms[ms.length - 1];
 	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
@@ -1025,6 +1027,8 @@ function joinedTailSlice(texts: string[], tailLen: number): string {
  */
 /** Bounded tail-escape window (F-1): per-call work stays O(window), never O(total length). */
 const TAIL_ESCAPE_WINDOW = 16_384;
+/** Total backward budget for resolving a spanning introducer past the window (F-1): constant-bounded per call, never a scan/materialization to offset 0 on multi-megabyte single-line text. */
+const TAIL_ESCAPE_SCAN_MAX = 131_072;
 
 /**
  * Virtual tail start advanced past any escape/C1 sequence spanning the cut (F-1/F-3), bounded:
@@ -1049,23 +1053,35 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	// lookahead past the cut, advancing the tail past its terminator.
 	let scanStart = windowStart;
 	let scanFrom = lastLf + 1;
-	if (lastLf === -1) {
-		// F-1: no LF in the window (and it does not reach offset 0) must not drop a plain tail: extend the scan backwards in bounded chunks to the last LF before the window (or offset 0) and judge any spanning introducer there; a plain run resolves to no spanning introducer and keeps its tail.
-		if (windowStart > 0) {
-			let prevLf = -1;
-			for (let e = windowStart; e > 0; ) {
-				const cs = Math.max(0, e - TAIL_ESCAPE_WINDOW);
-				const idx = joinedSlice(texts, cs, e).lastIndexOf("\n");
-				if (idx >= 0) { prevLf = cs + idx; break; }
-				e = cs;
-			}
-			scanStart = prevLf + 1;
+	let resyncScan = false;
+	if (lastLf === -1 && windowStart > 0) {
+		// F-1: search back for an LF only within a constant budget (never to offset 0 on unbounded text, and never materializing from there); if none is found, resync at the first introducer inside the bounded region (every scanner aborts at an introducer, so alignment there matches the full scan), else the tail is inconclusive and dropped.
+		const budgetStart = Math.max(0, tailStart - TAIL_ESCAPE_SCAN_MAX);
+		let prevLf = -1;
+		for (let e = windowStart; e > budgetStart; ) {
+			const cs = Math.max(budgetStart, e - TAIL_ESCAPE_WINDOW);
+			const idx = joinedSlice(texts, cs, e).lastIndexOf("\n");
+			if (idx >= 0) { prevLf = cs + idx; break; }
+			e = cs;
 		}
+		if (prevLf >= 0) { scanStart = prevLf + 1; scanFrom = 0; }
+		else { scanStart = budgetStart; resyncScan = true; }
+	} else if (lastLf === -1) {
+		scanStart = 0;
 		scanFrom = 0;
 	}
 	const extEnd = Math.min(length, tailStart + TAIL_ESCAPE_WINDOW);
 	const ext = joinedSlice(texts, scanStart, extEnd);
 	const cutInExt = tailStart - scanStart;
+	if (resyncScan) {
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		const first = ESCAPE_INTRO_RE.exec(ext);
+		if (!first || first.index >= cutInExt) {
+			ESCAPE_INTRO_RE.lastIndex = 0;
+			return scanStart > 0 ? length : tailStart;
+		}
+		scanFrom = first.index;
+	}
 	ESCAPE_INTRO_RE.lastIndex = scanFrom;
 	let m: RegExpExecArray | null;
 	while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {
@@ -1886,15 +1902,35 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// their tail and a pre-window sequence resolves past the cut.
 			let scanStart = windowStart;
 			let scanFrom = lastLf + 1;
-			if (lastLf === -1) {
-				// F-1: no LF in the window (and it does not reach offset 0) must not drop a plain tail: extend the scan to the last LF before the window (or offset 0) and judge any spanning introducer there (same rule as escapeAdjustedTailStart).
-				if (windowStart > 0) scanStart = text.lastIndexOf("\n", windowStart - 1) + 1;
+			let resyncScan = false;
+			if (lastLf === -1 && windowStart > 0) {
+				// F-1: bounded backward LF search within a constant budget only (never lastIndexOf/materialization to offset 0 on unbounded text); with no LF in budget, resync at the first introducer in the bounded region, else drop the tail as inconclusive.
+				const budgetStart = Math.max(0, tailStart - TAIL_ESCAPE_SCAN_MAX);
+				let prevLf = -1;
+				for (let e = windowStart; e > budgetStart; ) {
+					const cs = Math.max(budgetStart, e - TAIL_ESCAPE_WINDOW);
+					const idx = text.slice(cs, e).lastIndexOf("\n");
+					if (idx >= 0) { prevLf = cs + idx; break; }
+					e = cs;
+				}
+				if (prevLf >= 0) { scanStart = prevLf + 1; scanFrom = 0; }
+				else { scanStart = budgetStart; resyncScan = true; }
+			} else if (lastLf === -1) {
+				scanStart = 0;
 				scanFrom = 0;
 			}
 			if (!dropTail) {
 				const extEnd = Math.min(text.length, tailStart + TAIL_ESCAPE_WINDOW);
 				const ext = text.slice(scanStart, extEnd);
 				const cutInExt = tailStart - scanStart;
+				if (resyncScan) {
+					ESCAPE_INTRO_RE.lastIndex = 0;
+					const first = ESCAPE_INTRO_RE.exec(ext);
+					if (!first || first.index >= cutInExt) {
+						if (scanStart > 0) dropTail = true;
+						scanFrom = cutInExt;
+					} else scanFrom = first.index;
+				}
 				ESCAPE_INTRO_RE.lastIndex = scanFrom;
 				let m: RegExpExecArray | null;
 				while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {

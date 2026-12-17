@@ -43,8 +43,8 @@ export const scriptTextCache = new Map<string, { fp: string; text: string; canon
 
 export function cachedCanonicalSkimPath(token: string): string {
 	const hit = skimTokenCanonCache.get(token);
-	// F-7: a cached canonical path is stale after an external symlink retarget, so re-resolve whenever the token currently exists on disk; the cache only serves paths that do not resolve (where the resolved spelling is deterministic).
-	if (hit !== undefined && !existsSync(resolve(token))) return hit;
+	// F-7: a cached canonical path is stale after an external symlink retarget, so re-resolve whenever the token currently exists on disk. For a token that does not resolve, the cache is only valid when it is the plain resolved spelling: a cached realpath target from when the token existed must not survive deletion + parent-symlink retarget, or lookups canonicalize to the old target instead of the fresh canonicalSkimPath result.
+	if (hit !== undefined && !existsSync(resolve(token)) && hit === resolve(token)) return hit;
 	const c = canonicalSkimPath(token);
 	if (skimTokenCanonCache.size >= 1024 && !skimTokenCanonCache.has(token)) skimTokenCanonCache.delete(skimTokenCanonCache.keys().next().value as string);
 	skimTokenCanonCache.set(token, c);
@@ -236,6 +236,7 @@ export function forgetSkimMentioned(text: string): void {
 		canonical.add(cachedCanonicalSkimPath(t));
 		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
+	const removed = new Set<string>();
 	for (const p of [...skimArchive.keys()]) {
 		// F-8: basename eviction matches a delimited token's basename (set lookup), never a bare substring over the scan text, so mentioning a basename inside an unrelated word cannot cheaply force a re-archive/re-hash cycle.
 		const base = p.slice(p.lastIndexOf("/") + 1);
@@ -248,11 +249,15 @@ export function forgetSkimMentioned(text: string): void {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 			skimPinCache.delete(p);
+			removed.add(p);
 		}
 	}
 	for (const p of [...skimMemo.keys()]) {
-		if (scanText.includes(p) || canonical.has(p)) skimMemo.delete(p);
+		if (scanText.includes(p) || canonical.has(p)) { skimMemo.delete(p); removed.add(p); }
 	}
+	// Invalidate cached canonical tokens and script-inspection entries for evicted paths (as forgetSkim does), or a stale token mapping / script mention set is re-applied to a newly archived entry.
+	for (const p of removed) scriptTextCache.delete(p);
+	invalidateCanonTokensFor(removed);
 	if (scanOverflow) forgetStatLessSkim();
 }
 
@@ -284,15 +289,20 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<string>, overflow: boolean): void {
 	// F-7: an overflowed script scan cannot prove any entry fresh — decoy tokens ahead of a victim path must not let a stat-pinned entry survive to be re-served after a same-size/mtime-preserved edit. Fail closed with a full clear (archive, memo, pins, script cache).
 	if (overflow) { clearSkimArchive(); return; }
+	const removed = new Set<string>();
 	for (const p of [...skimArchive.keys()]) {
 		const base = p.slice(p.lastIndexOf("/") + 1);
 		if (canonical.has(p) || (base.length > 0 && basenames.has(base))) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
 			skimPinCache.delete(p);
+			removed.add(p);
 		}
 	}
-	for (const p of [...skimMemo.keys()]) if (canonical.has(p)) skimMemo.delete(p);
+	for (const p of [...skimMemo.keys()]) if (canonical.has(p)) { skimMemo.delete(p); removed.add(p); }
+	// Invalidate cached canonical tokens and script-inspection entries for evicted paths (as forgetSkim does), or a stale token mapping / script mention set is re-applied to a newly archived entry.
+	for (const p of removed) scriptTextCache.delete(p);
+	invalidateCanonTokensFor(removed);
 }
 
 /** Inclusive 1-based lines from the archive, or null if this session never skimmed the path (or the archived version no longer matches `expectedHash`). */

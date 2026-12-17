@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { balanceDirectionalIsolates, balanceInfo, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, balanceInfo, copiedPrefixCoverage, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -16,6 +16,12 @@ describe("shrinkToolText", () => {
 		const info = balanceInfo(text, 5);
 		expect(info.retainedOut).toBe("aaaaa");
 		expect(info.retainedInput).toBe(6);
+	});
+
+	test("copiedPrefixCoverage excludes lone surrogates before a stray PDI and before copied points (F-4)", () => {
+		const text = "aaaaa\ud800\u2069bbbbb";
+		expect(copiedPrefixCoverage(text, 5)).toBe(6);
+		expect(copiedPrefixCoverage("aa\ud800bb", 3)).toBe(3);
 	});
 
 	test("reduces a 20k repeated-log blob", () => {

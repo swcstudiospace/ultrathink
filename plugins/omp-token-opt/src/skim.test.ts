@@ -1,12 +1,16 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import {
+	cachedCanonicalSkimPath,
+	canonicalSkimPath,
 	clearSkimArchive,
+	forgetSkimByMentionSets,
 	forgetSkimMentioned,
 	readSkimSpan as rawReadSkimSpan,
 	rememberSkim as rawRememberSkim,
+	scriptTextCache,
 	skimArchiveSize,
 	skimHashOf,
 	skimSource,
@@ -138,6 +142,56 @@ describe("skimSource", () => {
 		forgetSkimMentioned("cat ./src/alias.ts");
 		expect(readSkimSpan("src/alias.ts", 1, 1)).toBeNull();
 		clearSkimArchive();
+	});
+
+	test("cached canonical path does not serve a retargeted parent symlink target for a missing token (F-2)", () => {
+		clearSkimArchive();
+		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-link-"));
+		try {
+			const a = join(dir, "a");
+			const b = join(dir, "b");
+			mkdirSync(a);
+			mkdirSync(b);
+			writeFileSync(join(a, "x.ts"), "export const a = 1;\n");
+			const link = join(dir, "link");
+			symlinkSync(a, link, "dir");
+			const tok = join(link, "x.ts");
+			const first = cachedCanonicalSkimPath(tok);
+			expect(first).toBe(canonicalSkimPath(tok));
+			rmSync(join(a, "x.ts"));
+			rmSync(link);
+			symlinkSync(b, link, "dir");
+			expect(cachedCanonicalSkimPath(tok)).toBe(canonicalSkimPath(tok));
+			expect(cachedCanonicalSkimPath(tok)).not.toBe(first);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			clearSkimArchive();
+		}
+	});
+
+	test("mention evictions invalidate script cache entries (F-3)", () => {
+		clearSkimArchive();
+		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-script-"));
+		try {
+			const p = join(dir, "victim.ts");
+			const body = "export const v = 1;\nbody\n";
+			writeFileSync(p, body);
+			rawRememberSkim(p, body);
+			const key = canonicalSkimPath(p);
+			const seed = { fp: "1", text: "x", canonical: new Set<string>(), basenames: new Set<string>(), overflow: false };
+			scriptTextCache.set(key, seed);
+			forgetSkimMentioned(`cat ${p}`);
+			expect(scriptTextCache.has(key)).toBe(false);
+			expect(skimHashOf(p)).toBeNull();
+			rawRememberSkim(p, body);
+			scriptTextCache.set(key, seed);
+			forgetSkimByMentionSets(new Set([key]), new Set(), false);
+			expect(scriptTextCache.has(key)).toBe(false);
+			expect(skimHashOf(p)).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			clearSkimArchive();
+		}
 	});
 
 	test("rememberSkim retention collapses to the caller bound (F-7)", () => {
