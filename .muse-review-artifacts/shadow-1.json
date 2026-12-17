@@ -1,29 +1,171 @@
 {
-  "briefHash": "cd6b926f1b4c4d911d8f2b33a63010f237c19cb816411556b2373bada86a41fd",
+  "briefHash": "044d97cab6eadce18ec5f685a363cd3690cc0ecbf55293ce60bc24a438599f5a",
   "verdict": {
-    "briefHash": "cd6b926f1b4c4d911d8f2b33a63010f237c19cb816411556b2373bada86a41fd",
+    "briefHash": "044d97cab6eadce18ec5f685a363cd3690cc0ecbf55293ce60bc24a438599f5a",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "d06f017df8e84628330d0b24b28020933b5bafbc",
+    "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 6,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent, ai-security): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
-        "incumbent",
-        "ai-security"
+        "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "hooks/integrity.sha256 ships zero pin entries (comments only) and both hooks gate required-pin coverage on a non-empty _seen, so hash checking is inert as shipped; trusted_one accepts current-user own",
+        "body": "hooks/integrity.sha256 ships zero pin entries (comments only) and both hooks gate required-pin coverage on a non-empty _seen, so hash checking is inert as shipped; trusted_one accepts current-user ownership/mode, so a same-user overwrite preserving owner/mode of src/core.ts or src/host/muse-cli.ts passes the hook source check and is spawned by bun.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Process-substitution patch delivery through a pipe evades the patch scan in targetsPluginSource: the <( / <<< test in the segsQ/segP patch blocks only examines the patch segment after splitting on | a",
+        "body": "Process-substitution patch delivery through a pipe evades the patch scan in targetsPluginSource: the <( / <<< test in the segsQ/segP patch blocks only examines the patch segment after splitting on | and ;, and the stdin producer lookup takes the first non-flag token after cat/head in the previous segment. For 'cat <(cat /tmp/evil.patch) | git apply -' shellWordsQuoteAware yields [cat, cat, /tmp/evil.patch], so prodQ is 'cat', the scan reads a file named cat and misses the +++ b/hooks/muse-pre-tool target in /tmp/evil.patch; patch is not an interpreter and gitPlantedConfigExecution does not flag it.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "writesToQ same-command overwrite invalidation omits the ed writer: its wb list includes ex/vim/nvim/vi but not ed, and no dests branch collects ed's in-place file operand, although ed is treated as a ",
+        "body": "writesToQ same-command overwrite invalidation omits the ed writer: its wb list includes ex/vim/nvim/vi but not ed, and no dests branch collects ed's in-place file operand, although ed is treated as a writer in destCtx/destToksF9 elsewhere in core.ts. A same-command 'printf ... | ed /tmp/p.patch && git apply /tmp/p.patch' therefore reads the benign on-disk patch at scan time, ed overwrites it, and git apply then applies the evil patch.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "writesToQ compares writer destinations by exact equality (absQ(d) === target) with no directory joining for cp/mv/install/ln, including their -t/--target-directory forms (only tar extract roots and --",
+        "body": "writesToQ compares writer destinations by exact equality (absQ(d) === target) with no directory joining for cp/mv/install/ln, including their -t/--target-directory forms (only tar extract roots and --output-dir/-P dirs get prefix checks). 'cp /tmp/evil/p.patch /tmp/ && git apply /tmp/p.patch' (or cp -t /tmp) overwrites the scanned patch file via basename preservation but absQ('/tmp') !== '/tmp/p.patch', so the patch scan is not invalidated.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "bun install is a security/test mismatch: plugin-source.test.ts round11 expects targetsPluginSource('bash', {command:'bun install'}, '/tmp') to be true, but RUNTIME_SUBCOMMANDS.bun includes install and",
+        "body": "bun install is a security/test mismatch: plugin-source.test.ts round11 expects targetsPluginSource('bash', {command:'bun install'}, '/tmp') to be true, but RUNTIME_SUBCOMMANDS.bun includes install and the generic interpreter path treats it as a benign subcommand with no package.json/lifecycle-script probe (unlike the npm install probe), so it returns false and a planted bun project's install scripts pass unchecked on a cannot-ask host when rtk fails.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugin-source.test.ts round24 expects 'D=$(cat dirfile); cp /tmp/bun $D/bun' with cwd '/' to be false, but the F-9 unresolved-destination fallback in the command token scan flags any write-context tok",
+        "body": "plugin-source.test.ts round24 expects 'D=$(cat dirfile); cp /tmp/bun $D/bun' with cwd '/' to be false, but the F-9 unresolved-destination fallback in the command token scan flags any write-context token whose expanded basename is bun/rtk while expansion still contains $; here expTok is '$(cat dirfile)/bun' with lastT 'bun', so it returns true. The added test cannot pass as written (false-positive regression).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "isScriptExecution misses bash launch prefixes coproc and function-definition bodies: `coproc python3 /tmp/p.py` and `f(){ python3 /tmp/p.py; }; f` have python3 not in command position, hasWrapperOnlyP",
+        "body": "isScriptExecution misses bash launch prefixes coproc and function-definition bodies: `coproc python3 /tmp/p.py` and `f(){ python3 /tmp/p.py; }; f` have python3 not in command position, hasWrapperOnlyPrefix rejects them, and the first token (coproc/f) is not flagged as an interpreter, script path, or dynamic command.\n\nChain: 1. Prompt-injected agent issues Bash `coproc python3 -c '<fetch-and-exec>'` or `f(){ python3 /tmp/stage2.py; }; f` (staged earlier to /tmp, a benign destination whose Write was not flagged). 2. targetsPluginSource/isScriptExecution returns false for these spellings. 3. On OMP (askOnToolInputRewrite:false by default in omp.ts), rewriteWithRtk failing (missing rtk/exit 3) is non-dangerous; scriptLike re-check also returns false, so core returns undefined and the omp binding falls through. 4. OMP executes the original unchecked, giving arbitrary code execution that a plain `python3 /tmp/stage2.py` would have blocked as dangerous on a cannot-ask host.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: src/host/omp.ts defaults askOnToolInputRewrite:false and core.ts toolCall returns undefined on non-dangerous rtk failure when scriptLike (targetsPluginSource) is false\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "11f4e05f07392f86059e768e1b366bcfb3ac1a30",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/hooks/integrity.sha256"
+        },
+        "title": "Shipped hooks/integrity.sha256 is comment-only; both hooks gate required-pin coverage on non-empty _seen (`if [ -n \"$_seen\" ]`), so no hash check is enforced as shipped. trusted_one/trusted_meta accep",
+        "body": "Shipped hooks/integrity.sha256 is comment-only; both hooks gate required-pin coverage on non-empty _seen (`if [ -n \"$_seen\" ]`), so no hash check is enforced as shipped. trusted_one/trusted_meta accept root-or-current-user ownership, which a same-user overwrite preserves.\n\nChain: 1. Attacker gains tool-mediated code execution via a targetsPluginSource evasion (e.g. coproc/function-body script execution on a cannot-ask host, or any patch/writer spelling the scan misses). 2. The running script overwrites src/core.ts, src/host/muse-cli.ts, or hooks/muse-pre-tool as the same user, preserving ownership/mode. 3. Empty integrity pins mean _seen is empty, coverage/hash checks are skipped, and trusted_one passes on current-user ownership. 4. Next Muse PreToolUse/UserPromptSubmit event spawns the forged source via bun (or executes the forged hook via /bin/sh from the manifest) before the real core approval logic runs, letting it forge permissionDecision/updatedInput and persistently suppress asks.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal in diff: hooks/muse-pre-tool and hooks/muse-prompt gate coverage on [ -n \"$_seen\" ] and trusted_one accepts current-user ownership, while integrity.sha256 contains only comments\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
@@ -32,8 +174,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review: ember review reply is not JSON"
+        "status": "ran",
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -42,8 +184,8 @@
       },
       {
         "stage": "security",
-        "status": "failed",
-        "detail": "0 trio findings"
+        "status": "ran",
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -57,13 +199,13 @@
       },
       {
         "stage": "ai-security",
-        "status": "failed",
-        "detail": "the AI security pass did not return JSON"
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -162,34 +304,31 @@
         }
       ]
     },
-    "synthesisAt": 1797484526793,
-    "signature": "1f9255b004943d9c162722272a108b82d419abd766830f10eeb4b17e0aaa66d6"
+    "synthesisAt": 1797484928002,
+    "signature": "19b5a964ed5db724aa6095855c055b62472d2700074eae821683a068e988f2a5"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent, ai-security): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
-      "incumbent",
-      "ai-security"
+      "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -212,20 +351,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped hooks/integrity.sha256 is comment-only; both hooks gate required-pin coverage on non-empty _seen (`if [ -n \"$_se",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution misses bash launch prefixes coproc and function-definition bodies: `coproc python3 /tmp/p.py` and `f()",
+      "|correctness|Process-substitution patch delivery through a pipe evades the patch scan in targetsPluginSource: the <( / <<< test in th",
+      "|correctness|bun install is a security/test mismatch: plugin-source.test.ts round11 expects targetsPluginSource('bash', {command:'bun",
+      "|correctness|hooks/integrity.sha256 ships zero pin entries (comments only) and both hooks gate required-pin coverage on a non-empty _",
+      "|correctness|plugin-source.test.ts round24 expects 'D=$(cat dirfile); cp /tmp/bun $D/bun' with cwd '/' to be false, but the F-9 unres",
+      "|correctness|writesToQ compares writer destinations by exact equality (absQ(d) === target) with no directory joining for cp/mv/instal",
+      "|correctness|writesToQ same-command overwrite invalidation omits the ed writer: its wb list includes ex/vim/nvim/vi but not ed, and n"
+    ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 ships comment-only with no pin entries, while both hooks fail closed on empty _seen ('[ -n \"$_see",
-      "plugins/omp-token-opt/src/core.ts|security|Empty integrity pins brick Muse hooks but the OMP on-cannot-ask path combined with rtk-failure pass-through lets a same-",
-      "plugins/omp-token-opt/src/core.ts|security|Patch scans do not handle herestring stdin, e.g. 'git apply <<<\"$(cat /tmp/evil.patch)\"' (likewise bare 'patch <<<...'):",
-      "plugins/omp-token-opt/src/core.ts|security|Process-substitution patch delivery chained with substitutionFragments/evaluateSubstitutions gap: <( is handled in some ",
-      "plugins/omp-token-opt/src/core.ts|security|Redirection destination collection in writesToQ relies on shellWordsQuoteAware tokens plus regex >>?\\s*([^\\s;|&]+); dest",
-      "plugins/omp-token-opt/src/core.ts|security|writesToQ same-command overwrite invalidation still omits positional/in-place writers: its wb list gained xxd/truncate/s",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Integrity assertions across the new tests contradict each other and the shipped hooks, so they cannot all pass: muse.tes"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped integrity file contains no pin entries (comments only) and both hooks gate required-pin coverage on a non-empty ",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Manifest awk parser only counts/flags hook objects whose captured event string exactly equals 'PreToolUse'/'UserPromptSu",
+      "plugins/omp-token-opt/src/core.ts|security|On a cannot-ask (OMP) host with rtk absent/failing, script execution via the expect interpreter passes through unchecked",
+      "plugins/omp-token-opt/src/core.ts|security|Patch-stdin producer extraction returns the flag value as the filename for separate-value head forms: `head -n 100 /tmp/",
+      "plugins/omp-token-opt/src/core.ts|security|Same-command patch overwrite via ed (omitted from writesToQ writer list) chained with the shipped comment-only integrity",
+      "plugins/omp-token-opt/src/core.ts|security|globPathResolvesUnderPluginRoot requires an anchored glob segment (literal+glob) before a sensitive suffix, so a pattern",
+      "plugins/omp-token-opt/src/core.ts|security|writesToQ same-command overwrite invalidation does not derive the actual output file for directory destinations: it push"
     ]
   },
   "perLens": [
@@ -238,9 +386,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 6,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -252,9 +400,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -266,7 +414,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-d06f017df8e8",
+    "runId": "ci-swcstudiospace/ultrathink-531-11f4e05f0739",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
