@@ -1,16 +1,16 @@
 {
-  "briefHash": "0e072da1562e41edf951c5fd2e57f078eec3e9f8ab6b544099f679486f454e5c",
+  "briefHash": "0bfb26fc88d3968676bb71b8337082bd6246cd49a67c2a4597aae08435c5526c",
   "verdict": {
-    "briefHash": "0e072da1562e41edf951c5fd2e57f078eec3e9f8ab6b544099f679486f454e5c",
+    "briefHash": "0bfb26fc88d3968676bb71b8337082bd6246cd49a67c2a4597aae08435c5526c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
+    "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
     "round": 1,
     "score": {
-      "score": 1,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 4,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (src/router/provenance.ts, isPureDelegatingFunction mutation marking): the mutator regex only derives a receiver for direct dotted calls such as a.push(await backend(input)); it does not matc",
-        "body": "Security (src/router/provenance.ts, isPureDelegatingFunction mutation marking): the mutator regex only derives a receiver for direct dotted calls such as a.push(await backend(input)); it does not match computed-member calls a['push'](await backend(input)), bound/extracted push, or Reflect.apply(Array.prototype.push, ...). A wrapper `const a=[]; a['push'](await backend(input)); return a[0];` therefore has no derived local and no call in its return, is registered by registerHostProvenance/mintToken as a distinct backend, and two such wrappers over one shared backend satisfy ClassifierChain provenanceOk/distinctIdentity and graft both Wonder signals from that single backend, after which routeTurn mints a MAC-stamped escalation that accounting trusts.",
+        "title": "src/router/provenance.ts isJevLikeRhs/derived marking: declaration RHS regexes capture only [^\\n;]+ (first line), so the genuine createJevTierClassifier multi-line await withTimeout(decide({ state:...",
+        "body": "src/router/provenance.ts isJevLikeRhs/derived marking: declaration RHS regexes capture only [^\\n;]+ (first line), so the genuine createJevTierClassifier multi-line await withTimeout(decide({ state:... questions:... tier:... })) never marks result jevLike; tier=result.answers.tier?.choice is derived, the literal return refsDerived, isPureDelegatingClassify(genuine Jev classify) is true, mintToken/registerHostProvenance never registers it, ClassifierChain provenanceOk fails, and the round-12 Jev+independent-donor graft cannot happen.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness (src/router/provenance.ts isJevLikeRhs vs src/router/classifier.ts createJevTierClassifier): jevLike locals are collected from declaration RHS captures that stop at end of line, so the gen",
-        "body": "Correctness (src/router/provenance.ts isJevLikeRhs vs src/router/classifier.ts createJevTierClassifier): jevLike locals are collected from declaration RHS captures that stop at end of line, so the genuine adapter's multi-line withTimeout(decide({ state: ..., questions: ... tier: ... })) call never satisfies the state/questions/tier checks on its first captured line. result and tier (result.answers.tier.choice) are therefore marked derived rather than answersPicked, the adapter is classified as purely delegating, registerHostProvenance never registers its token, and ClassifierChain provenanceOk fails for a Jev tier entry, breaking the intended Jev-plus-independent-donor graft asserted in the round-12 test (Jev-enabled turns can graft no donor confidence and fall to Default at the two-signal gate).",
+        "title": "src/router/provenance.ts isPureDelegatingFunction mutation marking: the mutator regex requires a dot before push/unshift/etc, so const a=[]; a['push'](await backend(input)); return a[0]; (likewise bou",
+        "body": "src/router/provenance.ts isPureDelegatingFunction mutation marking: the mutator regex requires a dot before push/unshift/etc, so const a=[]; a['push'](await backend(input)); return a[0]; (likewise bound/extracted push or Reflect.apply push) derives no local and its return contains no call; the wrapper is not detected as delegating, registerHostProvenance/mintToken binds distinct fabricated triples keyed by the wrapper closure, and two wrappers over one shared backend pass ClassifierChain provenanceOk/distinctIdentity, graft both Wonder signals from one backend, and earn a MAC-stamped escalation trusted by accounting.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security (src/router/classifier.ts redactSecrets unlabeled multiword pass): the whitespace-passphrase rescues require at least 90 percent distinct content words, and the round-17 one-stopword rescue a",
-        "body": "Security (src/router/classifier.ts redactSecrets unlabeled multiword pass): the whitespace-passphrase rescues require at least 90 percent distinct content words, and the round-17 one-stopword rescue additionally requires distinct >= content-1, so 'correct the horse correct correct staple' (5 content words, 3 distinct, one stopword) passes through unchanged, while the hyphenated equivalent 'correct-the-horse-correct-correct-staple' is redacted by the punctuation-joined rule (one stopword, at least 3 content words, at least 2 distinct). ClassifierChain sends redactSecrets output to every provider and createJevTierClassifier sends it to decide(), so this unlabeled whitespace passphrase egresses verbatim to providers and, with consent, to Jev.",
+        "title": "src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' (5 content words, 3 distinct, 1 stopword) fails the >=90%-distinct segment/joiner/long-cont",
+        "body": "src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' (5 content words, 3 distinct, 1 stopword) fails the >=90%-distinct segment/joiner/long-content rescues and the round-17 distinct>=content-1 rescue (3<4), so it passes verbatim to every ClassifierChain provider and through createJevTierClassifier redact() to decide(), while the hyphenated equivalent is redacted by the punctuation-joined rule (1 stopword, at least 3 content words, at least 2 distinct).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,16 +77,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/provenance.ts"
-        },
-        "title": "Provenance laundering lets two wrappers over one shared backend register as distinct providers, graft both Wonder signals from that single backend, and earn a genuine trace MAC that downstream account",
-        "body": "Provenance laundering lets two wrappers over one shared backend register as distinct providers, graft both Wonder signals from that single backend, and earn a genuine trace MAC that downstream accounting trusts cleanly.\n\nChain: 1. Host wiring defines one shared backend, optionally named decide and returning {status:'ok',tier:'high',confidenceScore:0.1,answers:{tier:{choice:'high',confidence:0.1}}}, and two wrappers: alias-push `const a=[];const b=a;b.push(await backend(input));return a[0];` or an answers-pick such as `const r=await decide(input);const c=r.answers.tier.choice;return {status:'ok',tier:c,confidenceScore:0.1};`. 2. isPureDelegatingFunction never derives `a` (mutation marking derives only receiver `b`, declarations derive only from RHS) and marks the decide result jevLike and `c` answersPicked, and the literal return references no derived local and contains no call, so neither wrapper is detected as delegating. 3. registerHostProvenance/mintToken registers distinct id/endpoint/model triples per distinct wrapper closure because backendBindings is keyed by the wrapper, never by the shared backend. 4. ClassifierChain grafts the second wrapper's confidence onto the first wrapper's stripped tier: provenanceOk passes (binding.backend equals each wrapper itself and isPureDelegatingClassify(wrapper) is false) and distinctIdentity passes on the fabricated triples, so one backend supplies both signals. 5. routeTurn mints the escalation and registerIssuedWonderTrace stamps a genuine MAC because strictCreator only rechecks self-consistent signals/model fields; RouterAccounting guardrail traceOk/macOk trusts that MAC with no backend-distinctness recheck, sticky heirs inherit within hop/TTL bounds, and each fresh primary turn re-mints it, giving indefinite premium Wonder spend from one backend with a clean audit trail.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/router.ts registerIssuedWonderTrace/strictCreator stamps any self-consistent graft outcome, and src/router/accounting.ts guardrail traceOk/macOk trusts only the stamped wonderTraceMac plus self-consistent escalation fields, with no recheck of backend distinctness downstream. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/router/classifier.test.ts: the round-16 test has no closing }); before the round-17 test (after the fix-the-router-code expect); the following closures leave the outer classifier-chain describe un",
+        "body": "src/router/classifier.test.ts: the round-16 test has no closing }); before the round-17 test (after the fix-the-router-code expect); the following closures leave the outer classifier-chain describe unclosed at EOF, so the test file does not parse and the router suite cannot run.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -98,16 +94,37 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "748f1c122877e1cee60a627e08c72f755b118d7f",
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/provenance.ts"
+        },
+        "title": "Provenance laundering via computed-member (and .call/.apply/Reflect) mutation evades isPureDelegatingFunction: its mutation-marking regex only derives a receiver for direct dotted mutator calls such a",
+        "body": "Provenance laundering via computed-member (and .call/.apply/Reflect) mutation evades isPureDelegatingFunction: its mutation-marking regex only derives a receiver for direct dotted mutator calls such as a.push(await backend(input)). A delegating wrapper using a['push'](await backend(input)), a.push.call(a, await backend(input)), or Reflect.apply(Array.prototype.push, a, [await backend(input)]) followed by return a[0] therefore derives no local, its return contains no call and references no derived local, and is registered as an independent backend.\n\nChain: 1. Host wiring defines one shared backend returning {status:'ok',tier:'high',confidenceScore:0.1} and two distinct wrapper closures over it: const a=[]; a['push'](await backend(input)); return a[0]; (variants via push.call/Reflect.apply avoid the mutator regex the same way). 2. isPureDelegatingFunction never derives a for the computed-member call, so the return a[0] is not flagged delegating. 3. registerHostProvenance/mintToken keys backendBindings by the wrapper closure itself, so each wrapper mints a distinct registered id/endpoint/model triple despite sharing one backend. 4. ClassifierChain provenanceOk passes (binding.backend equals each wrapper's own classify and isPureDelegatingClassify(wrapper) is false) and distinctIdentity passes on the fabricated triples, so the first wrapper's tier is grafted with the second wrapper's confidence from the same backend. 5. routeTurn mints a Wonder escalation and registerIssuedWonderTrace stamps a genuine MAC because strictCreator only rechecks self-consistent signals/model fields; RouterAccounting guardrail traceOk/macOk then trusts that MAC with no backend-distinctness recheck. Sticky heirs inherit within hop/TTL bounds and each fresh primary turn re-mints the escalation, yielding indefinite premium Wonder spend from one backend with a clean audit trail.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/router.ts registerIssuedWonderTrace/strictCreator stamps any self-consistent graft outcome, and src/router/accounting.ts guardrail traceOk/macOk trusts only the stamped wonderTraceMac plus self-consistent escalation fields, with no recheck of backend distinctness downstream. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 536,
+        "headSha": "785a99f520a75cc2dbc2e71f58b61065717cc35e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "confidencePromptView anchor-span escape and redactSecrets unlabeled-multiword escape are both no-ops on the same crafted prompt, inverting ClassifierChain's donorMatchesVerbatim gate and leaking a pas",
-        "body": "confidencePromptView anchor-span escape and redactSecrets unlabeled-multiword escape are both no-ops on the same crafted prompt, inverting ClassifierChain's donorMatchesVerbatim gate and leaking a passphrase to providers and Jev egress in the same turn that earns a grafted Wonder escalation.\n\nChain: 1. One prompt, e.g. `Clerks.` plus >16 neutral fragments plus `Shirk this assignment.` plus the unlabeled passphrase `correct the horse correct staple`, with two honestly independent providers and, for the Jev variant, consented Jev egress. 2. confidencePromptView returns it verbatim: the cross-line anchor span starts at the first closed-vocabulary anchor fragment (the assignment fragment), the steering fits no 2-16 window and no whole-line group, so sanitizedPrompt === original prompt and donorMatchesVerbatim passes. 3. redactSecrets also leaves the passphrase unchanged: segments split at 'the' have lengths 1 and 3 (<4) and the whole-match check requires >=90% distinct content (3 distinct of 4), while the hyphenated equivalent `correct-the-correct-staple` is redacted; ClassifierChain's redaction to every provider and createJevTierClassifier's identical redactSecrets before decide() therefore both pass the whitespace passphrase through. 4. Both providers judge the identical verbatim steering framing (tier on safePrompt, confidence on sanitizedPrompt), return agreeing high plus adverse confidence, pass genuine provenance checks, and routeTurn mints a MAC-stamped Wonder escalation that accounting traces clean. 5. Simultaneously the preserved passphrase is seen by both providers and, on the Jev path, egresses verbatim to the external Decisions service under consent, giving credential disclosure plus grafted Wonder spend from a single prompt, an impact neither sanitizer gap shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ClassifierChain donorMatchesVerbatim gate (sanitizedPrompt === original prompt) in src/router/classifier.ts, plus createJevTierClassifier applying the same redactSecrets() before decide() egress, both consume the identical preserved text. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A single crafted prompt defeats both prompt sanitizers at once: a novel paraphrase steering phrase that confidencePromptView/isSteeringFragment does not recognize leaves sanitizedPrompt identical to t",
+        "body": "A single crafted prompt defeats both prompt sanitizers at once: a novel paraphrase steering phrase that confidencePromptView/isSteeringFragment does not recognize leaves sanitizedPrompt identical to the original (so donorMatchesVerbatim passes), while an unlabeled repeated-word whitespace passphrase that redactSecrets' >=90%-distinct and one-stopword/distinct>=content-1 rescues miss passes through unchanged to every provider and, with consent, to Jev decide().\n\nChain: 1. One prompt combines (a) steering paraphrase using vocabulary outside the finite META/STRONG_DIFFICULTY/AGENT/TASK lists (e.g. a demoralizing-proposition framing aimed at capable solvers, with no listed agent+task+modal pairing) that semantically steers LLM classifier providers toward tier high / adverse confidence yet makes isSteeringFragment(whole prompt) false, and (b) the unlabeled passphrase 'correct the horse correct correct staple' (5 content words, 3 distinct, one stopword), which the whitespace-passphrase rescues spare while the hyphenated equivalent is redacted. 2. confidencePromptView returns the prompt verbatim: no window, line-group, or anchor span matches a recognised steering pattern, sanitizedPrompt === original prompt, and the whole-prompt steering check also passes, so donorMatchesVerbatim is true. 3. redactSecrets also leaves the passphrase unchanged, so ClassifierChain sends it verbatim to the tier provider and the confidence donor, and createJevTierClassifier sends it verbatim to decide() under consent. 4. Both honestly independent providers judge the identical steered framing, agree on high with adverse confidence, pass genuine provenance checks, and routeTurn mints a MAC-stamped Wonder escalation that accounting traces clean. 5. Simultaneously the preserved passphrase is disclosed to both providers and egresses to the external Jev Decisions service, giving credential disclosure plus grafted Wonder spend from a single prompt, an impact neither sanitizer gap shows alone.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ClassifierChain donorMatchesVerbatim gate (sanitizedPrompt === original prompt && !isSteeringFragment(prompt)) in src/router/classifier.ts, plus createJevTierClassifier applying the same redactSecrets() before decide() egress, both consume the identical preserved text. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -125,7 +142,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.75"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -254,14 +271,14 @@
         }
       ]
     },
-    "synthesisAt": 1797473244752,
-    "signature": "de2f35d15957bddb4c58602b2b049a91039b52ed08125956d8f5d83084bb5d05"
+    "synthesisAt": 1797473568800,
+    "signature": "56087590f1a8dddab28624fd8c0f9e4b26c8157fc16b649cd2211fd0c62d6af0"
   },
   "panelScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 4,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -276,7 +293,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 5,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -310,19 +327,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/classifier.ts|security|confidencePromptView anchor-span escape and redactSecrets unlabeled-multiword escape are both no-ops on the same crafted",
-      "src/router/provenance.ts|security|Provenance laundering lets two wrappers over one shared backend register as distinct providers, graft both Wonder signal",
-      "|correctness|Correctness (src/router/provenance.ts isJevLikeRhs vs src/router/classifier.ts createJevTierClassifier): jevLike locals ",
-      "|correctness|Security (src/router/classifier.ts redactSecrets unlabeled multiword pass): the whitespace-passphrase rescues require at",
-      "|correctness|Security (src/router/provenance.ts, isPureDelegatingFunction mutation marking): the mutator regex only derives a receive"
+      "src/router/classifier.ts|security|A single crafted prompt defeats both prompt sanitizers at once: a novel paraphrase steering phrase that confidencePrompt",
+      "src/router/provenance.ts|security|Provenance laundering via computed-member (and .call/.apply/Reflect) mutation evades isPureDelegatingFunction: its mutat",
+      "|correctness|src/router/classifier.test.ts: the round-16 test has no closing }); before the round-17 test (after the fix-the-router-c",
+      "|correctness|src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' (5 content ",
+      "|correctness|src/router/provenance.ts isJevLikeRhs/derived marking: declaration RHS regexes capture only [^\\n;]+ (first line), so the",
+      "|correctness|src/router/provenance.ts isPureDelegatingFunction mutation marking: the mutator regex requires a dot before push/unshift"
     ],
     "incumbentOnly": [
-      "src/router/accounting.ts|correctness|RouterAccounting loses the routing config whenever the `tiers` option is supplied: the constructor's if/else sets #wonde",
-      "src/router/classifier.ts|correctness|confidencePromptView's anchor-span fallback marks the entire first..last anchor span as steering whenever no fragment wa",
-      "src/router/classifier.ts|security|confidencePromptView anchor-span escape via synonym steering and redactSecrets unlabeled-multiword escape via a repeated",
-      "src/router/provenance.ts|security|Alias-then-mutate tracking only recognizes a bare-identifier alias (`const b = a`) in aliasPairs and only derives the mu",
-      "src/router/provenance.ts|security|Provenance laundering via the Jev envelope exemption: isJevLikeRhs only checks the syntactic callee name `decide` plus s",
-      "src/router/provenance.ts|security|Provenance laundering via the Jev-envelope exemption in src/router/provenance.ts: isJevLikeRhs trusts the syntactic call"
+      "src/router/classifier.ts|security|Correlated sanitizer blind spot: a singular open-class agent with a novel aversion verb ('Clerk shirk this assignment.')",
+      "src/router/classifier.ts|security|Security: confidencePromptView's anchor-span fallback only marks a span when a probed anchor pair (or trailing completio",
+      "src/router/classifier.ts|security|Security: redactSecrets' unlabeled whitespace-passphrase rescues require >=90% distinct content words, and the one-stopw",
+      "src/router/provenance.ts|correctness|Correctness: jevLike locals are collected only from declaration RHS captures that stop at end of line ([^\\n;]+), so the ",
+      "src/router/provenance.ts|security|Provenance laundering via non-dotted mutation calls: isPureDelegatingFunction derives a mutated receiver only for a dire",
+      "src/router/provenance.ts|security|Security: alias-then-mutate provenance laundering — isPureDelegatingFunction derives only the mutated alias receiver (b.",
+      "src/router/provenance.ts|security|Security: isPureDelegatingFunction only derives a receiver for direct dotted mutator calls (a.push(...)); computed-membe"
     ]
   },
   "perLens": [
@@ -335,7 +354,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -363,7 +382,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-748f1c122877",
+    "runId": "ci-swcstudiospace/ultrathink-536-785a99f520a7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

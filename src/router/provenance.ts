@@ -120,17 +120,33 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			if (t < 0) return false;
 			return rest.slice(t).search(/\bchoice\b|\[\s*['"]choice['"]\s*\]/) >= 0;
 		};
-		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
-			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
+		// F-2: RHS capture must span lines while brackets are open: the
+		// genuine adapter's `withTimeout(decide({ state: ..., questions:
+		// ..., tier: ... }))` puts state/questions/tier on later lines, so
+		// a first-line capture never satisfies isJevLikeRhs.
+		const extractRhs = (s: string, start: number): string => {
+			let depth = 0;
+			let i = start;
+			while (i < s.length) {
+				const c = s[i] as string;
+				if (c === "(" || c === "[" || c === "{") depth += 1;
+				else if (c === ")" || c === "]" || c === "}") { if (depth === 0) break; depth -= 1; }
+				else if ((c === ";" || c === "\n") && depth === 0) break;
+				i += 1;
+			}
+			return s.slice(start, i);
+		};
+		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+			if (isJevLikeRhs(extractRhs(body, (decl.index ?? 0) + decl[0].length).trim())) jevLike.add(decl[1] as string);
 		}
-		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
-			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*/g)) {
+			if (isJevLikeRhs(extractRhs(body, (decl.index ?? 0) + decl[0].length).trim())) jevLike.add(decl[1] as string);
 		}
 		// F-1: reassignment from a non-Jev RHS revokes Jev-likeness from a
 		// prior shape (last assignment wins), so a backend result bound
 		// over a Jev-shaped name cannot launder its `.answers` pick.
-		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
-			if (!isJevLikeRhs((decl[2] as string).trim())) jevLike.delete(decl[1] as string);
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*/g)) {
+			if (!isJevLikeRhs(extractRhs(body, (decl.index ?? 0) + decl[0].length).trim())) jevLike.delete(decl[1] as string);
 		}
 		const stripAnswersChains = (s: string): string => s
 			.replace(/\((?:[^()]|\([^()]*\))*\)\s*(?:\?\.\s*[\w$]+|\.[\w$]+|\[[^\]]+\])+/g, (chain) => {
@@ -227,7 +243,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				const m = stmt.trim().match(/^(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)(?:\s*:\s*[^=\n]+?)?\s*=(?![=>])\s*(?:await\s+)?\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*$/);
 				if (m) addPair(m[1] as string, m[2] as string);
 			}
-			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)?\s*(?:[;\n]|$)/g)) {
+			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(*\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)*\s*(?:[,;\n]|$)/g)) {
 				addPair(decl[1] as string, decl[2] as string);
 			}
 			// F-2: container-routed alias — `const b=[a][0]`, `const b={arr:a}.arr`,
@@ -242,12 +258,64 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 					return uniq.length === 1 ? uniq[0] : undefined;
 				}
 				if (pureChain(s) && !callRe.test(s)) return valueIds[0];
+				// F-5: sole-value-id RHS of any other call-free shape
+				// (`a || a`, `cond ? a : a` with one repeated id, `!a`):
+				// lhs derives from that sole identifier.
+				if (!callRe.test(s)) {
+					const uniq = [...new Set(valueIds.filter((w) => !["await", "typeof", "void", "new", "in", "of", "true", "false", "null", "undefined"].includes(w)))];
+					return uniq.length === 1 ? uniq[0] : undefined;
+				}
 				return undefined;
 			};
 			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
 				const aliased = containerAlias(decl[2] as string);
 				if (aliased) addPair(decl[1] as string, aliased);
 			}
+			// F-5: destructured alias (`const [b] = [a]`, `const {p: b} = o`)
+			// and for-of alias (`for (const b of [a])`) pair each bound
+			// name with the RHS sole value identifier.
+			for (const m of body.matchAll(/(?:(?:const|let|var)\s*|(?<![\w$]))([[{])/g)) {
+				const start = (m.index ?? 0) + m[0].length - 1;
+				const bal = balancedInner(body, start);
+				if (!bal) continue;
+				const after = body.slice(bal[1] + 1);
+				const eq = after.match(/^\s*=(?![=>])\s*/);
+				if (!eq) continue;
+				const aliased = containerAlias(extractRhs(body, bal[1] + 1 + eq[0].length));
+				if (!aliased) continue;
+				for (const n of boundNames(body.slice(start, bal[1] + 1))) addPair(n, aliased);
+			}
+			for (const m of body.matchAll(/\bfor\b[\s\S]{0,24}?\(/g)) {
+				const open = (m.index ?? 0) + m[0].length - 1;
+				let depth = 0;
+				let endParen = -1;
+				for (let i = open; i < body.length; i++) {
+					if (body[i] === "(") depth += 1;
+					else if (body[i] === ")") { depth -= 1; if (depth === 0) { endParen = i; break; } }
+				}
+				if (endParen < 0) continue;
+				const hm = body.slice(open + 1, endParen).match(/^\s*(?:(?:const|let|var)\s+)?(\{[\s\S]*\}|\[[\s\S]*\]|[A-Za-z_$][\w$]*)\s+(?:of|in)\s+([\s\S]*)$/);
+				if (!hm) continue;
+				const aliased = containerAlias(hm[2] as string);
+				if (!aliased) continue;
+				const pat = hm[1] as string;
+				for (const n of pat.startsWith("{") || pat.startsWith("[") ? boundNames(pat) : [pat]) addPair(n, aliased);
+			}
+		}
+		// F-5: every locally bound name (declarations, assignment targets,
+		// destructuring/for bindings) — the blanket alias fallback below
+		// derives these when a tainted mutation targets any one of them,
+		// since any could be the aliased container the return reads.
+		const boundLocals = new Set<string>();
+		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) boundLocals.add(decl[1] as string);
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)(?:\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*=(?![=>])/g)) boundLocals.add(decl[1] as string);
+		for (const m of body.matchAll(/(?:(?:const|let|var)\s*|(?<![\w$]))([[{])/g)) {
+			const start = (m.index ?? 0) + m[0].length - 1;
+			const bal = balancedInner(body, start);
+			if (!bal) continue;
+			const after = body.slice(bal[1] + 1);
+			if (!/^\s*=(?![=>])/.test(after) && !/^\s+(?:of|in)\b/.test(after)) continue;
+			for (const n of boundNames(body.slice(start, bal[1] + 1))) boundLocals.add(n);
 		}
 		for (let iter = 0; iter < 25; iter++) {
 			const beforeCount = derived.size + answersPicked.size;
@@ -315,13 +383,25 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			else if (rhsTainted(rhs) && !answersPicked.has(decl[1] as string)) derived.add(decl[1] as string);
 		}
 		// F-1: mutation stores derive the receiver base:
-		// `const a=[]; a.push(await backend(x)); return a[0]`.
+		// `const a=[]; a.push(await backend(x)); return a[0]`, including
+		// computed-member `a['push'](await backend(x))` and a mutator
+		// name held in a local (`const m = 'push'; a[m](...)`).
+		let taintedMutation = false;
+		const mutatorVars = [...body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*['"`]\s*(?:push|unshift|splice|add|set|append|insert)\s*['"`]/g)].map((m) => m[1] as string);
+		const dynMutRe = mutatorVars.length > 0 ? new RegExp(`^\\s*([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:\\?\\.\\s*)?\\[\\s*(?:${mutatorVars.join("|")})\\s*\\]\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`) : undefined;
 		for (const stmt of body.split(";")) {
-			const mut = stmt.match(/^\s*([A-Za-z_$][\w$]*)(?:\s*\.\s*[\w$]+|\s*\[[^\]]+\])*\.\s*(?:push|unshift|splice|add|set|append|insert)\s*\(([\s\S]*)$/);
+			const mut = stmt.match(/^\s*([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:(?:\?\.\s*|\.\s*)(?:push|unshift|splice|add|set|append|insert)|(?:\?\.\s*)?\[\s*['"`]\s*(?:push|unshift|splice|add|set|append|insert)\s*['"`]\s*\])\s*(?:\?\.\s*)?\(([\s\S]*)$/) ?? (dynMutRe ? stmt.match(dynMutRe) : null);
 			if (!mut) continue;
 			const args = mut[2] as string;
 			const argDerived = (args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-			if (argDerived || callRe.test(args)) derived.add(mut[1] as string);
+			if (argDerived || callRe.test(args)) { derived.add(mut[1] as string); taintedMutation = true; }
+		}
+		// F-5: alias-then-mutate via any binding shape: a tainted
+		// mutation may target an alias of any bound local, so derive
+		// every bound local (answers picks still spare at the return
+		// check) — returning any of them is delegation.
+		if (taintedMutation) {
+			for (const n of boundLocals) { if (!jevLike.has(n)) derived.add(n); }
 		}
 		// F-3/F-4 (round-17): alias fixpoint — `const b = a; b.push(await
 		// backend(x))` derives b by mutation; a (same object) derives too,

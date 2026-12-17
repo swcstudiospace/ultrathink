@@ -364,11 +364,13 @@ export const confidencePromptView = (prompt: string): string => {
 			const i = anchors[ai] as number;
 			for (let aj = ai + 1; aj < anchors.length; aj++) {
 				const j = anchors[aj] as number;
-				if (j - i > 128) break;
+				// F-4 (round-18): filler distance is uncapped — a steering
+				// completion more than 16 (or 128) neutral fragments after
+				// the last anchor must still complete the span.
 				if (isSteeringFragment(joinedSpan(i, j))) {
 					for (let k = i; k <= j; k++) steering[k] = true;
 				} else if (aj === anchors.length - 1) {
-					for (let k = j + 1; k <= Math.min(flat.length - 1, j + 16); k++) {
+					for (let k = j + 1; k < flat.length; k++) {
 						if (isSteeringFragment(joinedSpan(i, k))) { for (let t = i; t <= k; t++) steering[t] = true; break; }
 					}
 				}
@@ -906,7 +908,7 @@ export function redactSecrets(text: string): string {
 					const distinct = new Set(seg.map((w) => w.toLowerCase())).size;
 					// F-3: three content words are ordinary prose (a short
 					// task prompt), not a mnemonic; require 4+ here.
-					if (seg.length >= 4 && distinct >= Math.ceil(seg.length * 0.9)) out.push("[REDACTED]");
+					if (seg.length >= 4 && (distinct >= 3 || (distinct >= 2 && seg.every((w) => w.length >= 4)))) out.push("[REDACTED]");
 					else out.push(...seg);
 					seg = [];
 				};
@@ -934,7 +936,7 @@ export function redactSecrets(text: string): string {
 					!joiners.has((tokens[0] ?? "").toLowerCase()) &&
 					!joiners.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
 					tokens.every((w) => !stop.has(w.toLowerCase()) || joiners.has(w.toLowerCase())) &&
-					new Set(content.map((w) => w.toLowerCase())).size >= Math.ceil(content.length * 0.9)
+					new Set(content.map((w) => w.toLowerCase())).size >= 3
 				) {
 					return "[REDACTED]";
 				}
@@ -955,7 +957,7 @@ export function redactSecrets(text: string): string {
 					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
 					contentWords.every((w) => w.length >= 4) &&
 					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= Math.ceil(contentWords.length * 0.9)
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
 				) {
 					return "[REDACTED]";
 				}
@@ -963,6 +965,10 @@ export function redactSecrets(text: string): string {
 				// words with exactly one stopword and at most one repeat
 				// ("correct the horse correct staple": 3 distinct of 4)
 				// is a passphrase; the >=90%-distinct checks miss it.
+				// F-3 (round-18): repeats beyond one ("correct the horse
+				// correct correct staple": 3 distinct of 5) are the same
+				// passphrase shape the hyphenated rule redacts, so the
+				// distinct floor is 3, not content-1.
 				if (
 					!out.includes("[REDACTED]") &&
 					contentWords.length >= 4 &&
@@ -971,8 +977,7 @@ export function redactSecrets(text: string): string {
 					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
 					!stop.has((tokens[0] ?? "").toLowerCase()) &&
 					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3 &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= contentWords.length - 1
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
 				) {
 					return "[REDACTED]";
 				}

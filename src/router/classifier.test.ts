@@ -671,6 +671,20 @@ describe("classifier chain", () => {
 		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: steered })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
+	test("round-18: computed-mutation and missed-alias delegation, repeated one-stopword passphrase, >16-fragment trailing steering", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const computedWrap = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; a["push"](await backend(input)); return a[0] as ClassifierOutcome; };
+		const missedAliasWrap = eval("(async (input) => { const a = []; const b = a || a; b.push(await backend(input)); return a[0]; })") as TierClassifier["classify"];
+		for (const shape of [computedWrap, missedAliasWrap]) {
+			expect(await new ClassifierChain([mk("one", shape), mk("two", shape)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		expect(redactSecrets("correct the horse correct correct staple")).toBe("[REDACTED]");
+		expect(redactSecrets("correct horse correct correct staple")).toBe("[REDACTED]");
+		const really = Array.from({ length: 20 }, () => "Really.").join(" ");
+		expect(confidencePromptView(`Editors. This assignment.\n${really}\nDodge.\nplain question`)).toBe("plain question");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });
