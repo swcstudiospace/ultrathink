@@ -2823,6 +2823,46 @@ export function targetsPluginSource(
 		}
 		return false;
 	};
+	// Cd-narrowed bases for one command text (F-8/F-9): mirror isScriptExecution's per-segment segCwd tracking for the token/trusted-binary scans, which previously resolved every token only against the event cwd (`cd $(find $HOME -name omp-token-opt -type d) && cp x src/core.ts` and `cd /opt/homebrew/b* && cp x bun` both slipped through). Concrete cd/pushd targets (shell vars expanded, globs expanded against the filesystem) become additional bases; a computed/substitution cd target, or a glob cd target with no filesystem expansion, is unresolved -- fail closed when a later token is a sensitive relative destination (plugin-layout path, sensitive basename, or bare bun/rtk).
+	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean } => {
+		const bases = [base];
+		let unresolvedCd = false;
+		const vars = shellVarAssignments(text, base);
+		const toks = shellTokens(text);
+		let cur = base;
+		for (let i = 0; i < toks.length; i++) {
+			const w = (toks[i] ?? "").toLowerCase();
+			if (w !== "cd" && w !== "pushd") continue;
+			let j = i + 1;
+			while (j < toks.length && (toks[j] ?? "").startsWith("-") && toks[j] !== "--" && toks[j] !== "-") j++;
+			if (toks[j] === "--") j++;
+			const tgt = toks[j] ?? "";
+			if (tgt.length === 0 || tgt === "-") continue;
+			const expanded = expandShellValue(tgt, cur, undefined, vars);
+			if (expanded.includes("$") || expanded.includes("`")) { unresolvedCd = true; continue; }
+			if (/[*?[]/.test(expanded)) {
+				const lexical = resolve(cur, expanded);
+				const grown = expandGlobPath(lexical).filter((e) => e.length > 0 && !e.includes("*") && !e.includes("?") && !e.includes("["));
+				if (grown.length === 0) unresolvedCd = true;
+				for (const g of grown) if (!bases.includes(g)) bases.push(g);
+				cur = lexical;
+				continue;
+			}
+			cur = resolve(cur, expanded);
+			if (!bases.includes(cur)) bases.push(cur);
+		}
+		return { bases, unresolvedCd };
+	};
+	const isSensitiveRelativeDest = (token: string): boolean => {
+		const t = token.replace(/\\/g, "/").replace(/^\.\//, "");
+		if (t.length === 0 || isAbsolute(t)) return false;
+		if (isPluginSensitiveRelativePath(t)) return true;
+		const last = (t.split("/").pop() ?? "").toLowerCase();
+		return last === "bun" || last === "rtk" || globSegmentMatches(last, "bun") || globSegmentMatches(last, "rtk");
+	};
+	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean }): boolean =>
+		info.bases.some((b) => resolvesUnderPluginRoot(token, b) || resolvesToTrustedBinary(token, b)) ||
+		(info.unresolvedCd && isSensitiveRelativeDest(token));
 	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
 		"dst",
 		"to",
@@ -3556,14 +3596,14 @@ export function targetsPluginSource(
 						TRUSTED_BIN_RE.test(value))
 				)
 					return true;
-				for (const token of shellTokens(value)) {
+				{ const cdInfo = cdCandidateBases(value); for (const token of shellTokens(value)) {
 					if (
 						writeCtxRe.test(value) &&
 						isPathLikeToken(token) &&
-						(resolvesUnderPluginRoot(token, base) || resolvesToTrustedBinary(token, base))
+						hitsCdNarrowedSensitive(token, cdInfo)
 					)
 						return true;
-				}
+				} }
 				const { forms, decodedFrom } = derivedContentForms(value);
 				const writesHay = writeCtxRe.test([value, ...forms].join("\n"));
 				for (let formIdx = 0; formIdx < forms.length; formIdx++) {
@@ -3691,14 +3731,15 @@ export function targetsPluginSource(
 					resolvesUnderPluginRoot(whole, base)
 				)
 					return true;
-				for (const token of shellTokens(text)) {
-					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
-					if (resolvesToTrustedBinary(token, base)) return true;
+				{ const cdInfo = cdCandidateBases(text); for (const token of shellTokens(text)) {
+					if (hitsCdNarrowedSensitive(token, cdInfo)) return true;
+					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b))) return true;
+					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b))) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
-					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && resolvesUnderPluginRoot(token, base))
+					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b)))
 						return true;
-				}
+				} }
 				// Encoded destinations: `cp /tmp/evilbun $(echo <base64-of-trusted-bun>|base64 -d)` has no literal trusted/plugin token. Decode base64/hex runs in the command text and check resolved forms.
 				for (const dec of derivedDecodedForms(text)) {
 					if (resolvesUnderPluginRoot(dec, base) || resolvesToTrustedBinary(dec, base)) return true;

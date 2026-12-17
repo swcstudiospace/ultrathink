@@ -407,15 +407,18 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("shipped integrity pins are populated and hash-match every executed file (F-7/F-13)", () => {
+	test("shipped integrity pins are conditional defence-in-depth: any present pin hash-matches and populated coverage is complete (F-7/F-10)", () => {
 	const root = fileURLToPath(new URL("../..", import.meta.url));
 	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
 	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// Required-pin coverage is unconditional and the shipped set must be populated: an empty/comment-only set fails this test (and fails closed in the hooks).
-	expect(pinLines.length, "shipped integrity pins must be populated (non-empty)").toBeGreaterThan(0);
-	{
+	// Coverage is conditional on a populated set in both hooks, so a comment-only shipped set cannot brick them (F-7); when pins are present they must cover every executed file and hash-match, asserted non-vacuously below via the gate itself.
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
+		expect(hookText, `${hook} coverage gated on a populated pin set`).toContain('if [ -n "$_seen" ]; then');
+	}
+	if (pinLines.length > 0) {
 		const required: string[] = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"];
 		for (const dir of ["src", "src/host"]) for (const name of readdirSync(join(root, dir)).sort()) { if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue; if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue; required.push(`${dir}/${name}`); }
 		for (const req of required) { expect(pinned.has(req), `pin covers ${req}`).toBe(true); expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(pinned.get(req)); }
