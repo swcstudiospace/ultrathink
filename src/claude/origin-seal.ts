@@ -149,6 +149,8 @@ export function macEqual(a: unknown, b: string): boolean {
 /** The record fields the origin seal reads: the session's edited repos and its plan's labelled repo. */
 export interface OriginFields {
 	workRepos?: unknown;
+	/** F-7: clarifications are MAC-covered too, so editing planted answers in a sealed file breaks verification. */
+	clarifications?: unknown;
 	plan?: { task?: { repo?: unknown } } | null;
 	/** F-4: the ship section is MAC-covered too, so editing ship.pr/history/rounds in a genuinely sealed file breaks verification instead of laundering forged provenance through public GitHub data. */
 	ship?: unknown;
@@ -193,9 +195,14 @@ export function canonicalOrigins(origins: string[]): string[] {
 	return [...new Set(origins.filter((r) => isValidRepo(r)).map((r) => r.toLowerCase()))].sort();
 }
 
-/** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. F-4: the canonical ship projection is a MAC input too, so editing only ship.pr/history/rounds in a sealed file breaks the seal. */
-export function originSealInput(stem: string, origins: string[], ship?: unknown): string {
-	return JSON.stringify([stem, canonicalOrigins(origins), canonicalShip(ship)]);
+/** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. F-4: the canonical ship projection is a MAC input too, so editing only ship.pr/history/rounds in a sealed file breaks the seal. F-7: clarifications are MAC-covered too, so editing planted answers in a sealed file breaks the seal. */
+export function originSealInput(
+	stem: string,
+	origins: string[],
+	ship?: unknown,
+	clarifications?: unknown,
+): string {
+	return JSON.stringify([stem, canonicalOrigins(origins), canonicalShip(ship), canonicalShip(clarifications)]);
 }
 
 /** The seal over a record's effective origins and ship section under an explicit key (the test seeder's path; production goes through stampOriginSeal/verifyOriginSeal). */
@@ -205,7 +212,9 @@ export function computeOriginSeal(
 	record: OriginFields | undefined,
 ): string {
 	return createHmac("sha256", key)
-		.update(originSealInput(stem, effectiveOrigins(record), record?.ship))
+		.update(
+			originSealInput(stem, effectiveOrigins(record), record?.ship, record?.clarifications),
+		)
 		.digest("hex");
 }
 

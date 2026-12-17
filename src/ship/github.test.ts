@@ -342,6 +342,33 @@ describe("createGithub", () => {
 		});
 	});
 
+	test("prStatus unnamed rejection of mergeCommit alone keeps author/base/fork fields (F-8)", () => {
+		const { run } = fakeRun((argv) => {
+			if (argv.join(",").includes("mergeCommit"))
+				return { exitCode: 1, stderr: "unknown field in --json value" };
+			return {
+				stdout: JSON.stringify({
+					state: "MERGED",
+					headRefOid: "abc1234",
+					url: PR_JSON.url,
+					author: { login: "dev" },
+					baseRefName: "main",
+					mergedAt: "2026-01-01T00:00:00Z",
+					headRepository: { nameWithOwner: "o/r" },
+					isCrossRepository: false,
+				}),
+			};
+		});
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
+			state: "MERGED",
+			author: "dev",
+			base: "main",
+			mergedAt: "2026-01-01T00:00:00Z",
+			headRepo: "o/r",
+			isCrossRepository: false,
+		});
+	});
+
 	const prView = (state: string) => ({
 		stdout: JSON.stringify({
 			state,

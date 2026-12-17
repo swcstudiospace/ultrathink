@@ -11,6 +11,7 @@ import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { isChildInvocation } from "../src/claude/complete.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
 import { defaultStateDir, HOOK_LOCK, updateSession } from "../src/claude/state.ts";
+import { stemOfPath, verifyOriginSeal, withOriginSeal } from "../src/claude/origin-seal.ts";
 import { parseEnvelope } from "../src/host/envelope.ts";
 import {
 	applyAnswers,
@@ -55,7 +56,15 @@ async function main(): Promise<void> {
 			const currentXml = existsSync(xmlPath) ? readFileSync(xmlPath, "utf8") : record.result.xml;
 			const xml = injectClarificationsXml(currentXml, applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
-			return { ...record, result: { ...record.result, xml }, clarifications: applied.list };
+			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
+			// F-7: clarifications are MAC-covered, so re-stamp over the new
+			// answers only when the prior seal verifies; otherwise write unsealed.
+			const stem = stemOfPath(recordPath);
+			if (!verifyOriginSeal(record, stem, stateDir)) {
+				const { originSeal: _seal, ...rest } = next;
+				return rest;
+			}
+			return withOriginSeal(next, stem, stateDir);
 		},
 		HOOK_LOCK,
 	); // a hook entrypoint in its own process: wait up to 15 s, then the logged unlocked fallback

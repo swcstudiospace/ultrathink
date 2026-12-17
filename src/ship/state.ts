@@ -1095,13 +1095,15 @@ export function markShipMerged(
 						// from a partial write (then mergedAt stays undefined).
 						return { outcome: "already-merged", mergedAt: priorMergedAt };
 					}
-					const mergedAt = opts.mergedAt ?? priorMergedAt;
+					// F-5: persist only GitHub-named values: never fall back to the
+					// prior unverified mergedAt when GitHub omitted it.
+					const mergedAt = opts.mergedAt;
 					// F-7: a corrective stamp records only the fresh single merge attempt,
 					// exactly like the non-corrective path: preserving prior attempts would
 					// carry attacker-invented passed review/merge attempts (and, via
 					// priorForHead, history) under the GitHub-verified merged stamp.
-					const effectiveSha =
-						opts.mergeSha ?? (recordedSha && isValidHead(recordedSha) ? recordedSha : undefined);
+					// F-5: persist only the GitHub-named SHA, never the prior recorded one.
+					const effectiveSha = opts.mergeSha;
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,

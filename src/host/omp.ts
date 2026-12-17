@@ -1450,7 +1450,9 @@ export function recordEditAttribution(
 				// planted. Prune to only the repo this edit observed (dropping
 				// ship and the unverified plan label) before stamping.
 				if (!verified && sealable) {
-					const { ship: _ship, repoMismatch: _mismatch, ...kept } = record;
+					// F-6: drop unverified prior clarifications too, or planted answers seal.
+					const { ship: _ship, repoMismatch: _mismatch, clarifications: _clarifications, ...kept } =
+						record;
 					let pruned = { ...kept, workRepos: [edited] };
 					if (pruned.plan?.task?.repo !== undefined) {
 						const { repo: _repo, ...task } = pruned.plan.task;
@@ -1492,7 +1494,9 @@ export function recordEditAttribution(
 			// label stripped below; unauthenticated prior content must not
 			// drive mismatch warnings in the newly sealed record.
 			if (!verified && sealable) {
-				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = next;
+				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
+				const { ship: _dropped, repoMismatch: _mismatch, clarifications: _clarifications, ...rest } =
+					next;
 				next = rest;
 			}
 			// F-7: an unverified prior's plan label is likewise not observed
@@ -1502,23 +1506,9 @@ export function recordEditAttribution(
 				const { repo: _repo, ...task } = next.plan.task;
 				next = { ...next, plan: { ...next.plan, task } };
 			}
-			// F-7: recheck at stamp time - a key created after the entry snapshot
-			// must not seal carried unverified ship/workRepos/plan label that
-			// the gating above (keyed on the snapshot) let through. Prune to
-			// only the repo this edit observed, as the self-heal branch does.
-			if (
-				!verified &&
-				!sealable &&
-				sealForRecordWithKey(anchorKey, record, stem) !== undefined &&
-				!verifyOriginSealWithKey(anchorKey, record, stem)
-			) {
-				const { ship: _ship, repoMismatch: _repoMismatch, ...kept } = next;
-				next = { ...kept, workRepos: [edited] };
-				if (next.plan?.task?.repo !== undefined) {
-					const { repo: _repo, ...task } = next.plan.task;
-					next = { ...next, plan: { ...next.plan, task } };
-				}
-			}
+			// F-9: the former stamp-time recheck was dead code (!sealable yet the
+			// same sealForRecordWithKey call succeeding); the snapshot gating
+			// above under the single captured anchorKey is the prune.
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).
 			const seal = sealForRecordWithKey(anchorKey, next, stem);

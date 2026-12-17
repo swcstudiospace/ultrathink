@@ -3116,6 +3116,15 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const mergeAttempts = attempts.filter(
 					(a) => a?.step === "merge" && a?.outcome === "passed",
 				);
+				// F-4: a merged claim (phase merged, mergedAt, or a passed merge
+				// attempt) requires GitHub MERGED plus full corroboration below;
+				// a merged-phase entry omitting mergedAt or a passed merge SHA
+				// token (or with a tokenless passed attempt) never verifies.
+				const claimsMerged =
+					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
+				if (claimsMerged && status?.state !== "MERGED") return false;
+				if (e.phase === "merged" && (e.mergedAt === undefined || mergeAttempts.length === 0))
+					return false;
 				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
 				// or merge attempts; absence of merge provenance is not a
 				// failure (author continuity + verifyEntry above are the gate).
@@ -3148,7 +3157,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
 						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
-					}
+					} else if (claimsMerged) return false;
 				}
 				return true;
 			};

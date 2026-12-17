@@ -694,8 +694,27 @@ export function savePlanRecord(
 					sealForRecordWithKey(anchorKey, prior, stem) !== undefined);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
-				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = merged;
-				merged = rest;
+				// F-9: also drop workRepos and prior-origin clarifications (the
+				// fresh plan's own label is observed this flight and stays).
+				const {
+					ship: _dropped,
+					repoMismatch: _mismatch,
+					workRepos: _workRepos,
+					clarifications: _allClarifications,
+					...rest
+				} = merged;
+				const priorKeys = new Set(
+					(prior?.clarifications ?? []).map(
+						(c) => `${normalizeQuestion(c.question)}\0${c.answer ?? ""}`,
+					),
+				);
+				const keptClarifications = (_allClarifications ?? []).filter(
+					(c) => !priorKeys.has(`${normalizeQuestion(c.question)}\0${c.answer ?? ""}`),
+				);
+				merged = {
+					...rest,
+					...(keptClarifications.length > 0 ? { clarifications: keptClarifications } : {}),
+				};
 			}
 			// F-4: never overlay an unverified prior's late answers onto the
 			// record that is about to be seal-stamped; they drop with the
@@ -726,25 +745,9 @@ export function savePlanRecord(
 			// stay bindable and a replan re-stamps. carryRepoAttribution is a
 			// CARRY, not an observation: post-replan the seal attests "edited
 			// under some earlier plan of this session", the intended weaker claim.
-			// F-6: recheck at stamp time - a key created after the snapshot above
-			// (e.g. by operator anchoring) must not seal carried prior provenance
-			// that was unverified when read. When a stamp will now land and the
-			// prior still does not verify, drop the carried ship/workRepos/
-			// mismatch; the fresh record's own plan and late answers stay.
-			const priorUnverifiedAtStamp =
-				prior !== undefined &&
-				sealForRecordWithKey(anchorKey, prior, stem) !== undefined &&
-				!verifyOriginSealWithKey(anchorKey, prior, stem);
-			if (priorUnverifiedAtStamp && !priorUnverified) {
-				const {
-					ship: _ship,
-					workRepos: _workRepos,
-					repoMismatch: _repoMismatch,
-					originSeal: _originSeal,
-					...kept
-				} = merged;
-				merged = kept;
-			}
+			// F-9: the former stamp-time recheck was dead code (a subset of
+			// priorUnverified under the same captured anchorKey); the live
+			// priorUnverified prune above under that single key read is the gate.
 			const stamp = sealForRecordWithKey(anchorKey, merged, stem);
 			merged =
 				stamp === undefined

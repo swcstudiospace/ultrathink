@@ -69,6 +69,23 @@ describe("origin seal stamp / verify", () => {
 			expect(
 				verifyOriginSeal({ ...stamped, plan: { task: { repo: "evil/repo" } } }, "s", dir),
 			).toBe(false);
+			// F-7: editing clarifications in a sealed record breaks the seal.
+			const withClar = withOriginSeal(
+				{ ...record, clarifications: [{ question: "q?", answer: "a", source: "user" }] },
+				"s",
+				dir,
+			);
+			expect(verifyOriginSeal(withClar, "s", dir)).toBe(true);
+			expect(
+				verifyOriginSeal(
+					{
+						...withClar,
+						clarifications: [{ question: "q?", answer: "planted", source: "user" }],
+					},
+					"s",
+					dir,
+				),
+			).toBe(false);
 			// F-4: editing only ship in a genuinely sealed record breaks the seal.
 			expect(
 				verifyOriginSeal(

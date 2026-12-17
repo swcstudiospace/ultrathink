@@ -485,18 +485,14 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						.filter((n) => fields.includes(n!)),
 				);
 				if (named.size === 0) {
-					// Unnamed rejection: drop one field per retry, lowest-value
-					// first, so a gh rejecting only one newer field (e.g.
-					// baseRefName) succeeds within the budget without needlessly
-					// losing mergeCommit/mergedAt/author (whose loss makes
-					// stepMarkMerged stamp a local-now mergedAt, no merge SHA,
-					// and drops author continuity). Those three drop last.
-					// Fork-proof fields drop LAST: losing headRepository/
-					// isCrossRepository makes forkUnproven fail closed on an
-					// otherwise-supported gh, so an unnamed rejection of e.g.
-					// mergeCommit/author/baseRefName must be reached (and drop
-					// that field) before the fork fields are ever sacrificed.
-					const dropPriority = [
+					// F-8: unnamed rejection - probe dropping exactly ONE field
+					// from the full set per candidate, so the actual culprit
+					// (mergeCommit/author/fork field on an older gh) is dropped
+					// alone and innocent author/base/mergedAt survive, instead of
+					// cumulative drops in fixed order losing required fields first.
+					// Only if no single drop succeeds (multiple culprits) fall
+					// back to cumulative drops.
+					const candidates = [
 						"statusCheckRollup",
 						"mergeable",
 						"baseRefName",
@@ -505,8 +501,22 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"mergeCommit",
 						"isCrossRepository",
 						"headRepository",
-					];
-					const drop = dropPriority.find((f) => fields.includes(f));
+					].filter((f) => fields.includes(f));
+					let probed = false;
+					for (const cand of candidates) {
+						const trial = fields.filter((f) => f !== cand);
+						if (!trial.includes("state") || !trial.includes("headRefOid") || !trial.includes("url"))
+							continue;
+						const probe = view(trial.join(","));
+						if (probe.exitCode === 0) {
+							fields = trial;
+							r = probe;
+							probed = true;
+							break;
+						}
+					}
+					if (probed) break;
+					const drop = candidates[0];
 					if (!drop) return undefined;
 					named.add(drop);
 				}
