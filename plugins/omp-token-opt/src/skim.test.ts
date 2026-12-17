@@ -166,6 +166,15 @@ describe("skimSource", () => {
 		}
 	});
 
+	test("an invalid skim workspace root does not re-point relative resolution (F-2)", () => {
+		clearSkimArchive();
+		const before = canonicalSkimPath("src/victim.ts");
+		setSkimWorkspaceRoot(join(tmpdir(), "token-opt-no-such-dir-9f3"));
+		setSkimWorkspaceRoot("relative/nope");
+		expect(canonicalSkimPath("src/victim.ts")).toBe(before);
+		clearSkimArchive();
+	});
+
 	test("alias spellings share one entry and alias mentions evict it (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("./src/alias.ts", "export const a = 1;\nbody\n");
