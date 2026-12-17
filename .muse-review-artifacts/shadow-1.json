@@ -1,16 +1,16 @@
 {
-  "briefHash": "43a9d3c3e9581bc91ee304e0e2ca640031b5a4b6b34ba924889f9fa19f43a10d",
+  "briefHash": "d621dda82f6f881b2d9dedb7f147974c53d98d6af0b4b9f7b770a92b1ab07d19",
   "verdict": {
-    "briefHash": "43a9d3c3e9581bc91ee304e0e2ca640031b5a4b6b34ba924889f9fa19f43a10d",
+    "briefHash": "d621dda82f6f881b2d9dedb7f147974c53d98d6af0b4b9f7b770a92b1ab07d19",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
+    "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 6,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatchers but have no gradle/maven branch, so 'gradle -p /tmp/proj build' and 'mvn -f /t",
-        "body": "Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatchers but have no gradle/maven branch, so 'gradle -p /tmp/proj build' and 'mvn -f /tmp/proj/pom.xml compile' executing planted cwd build code are not flagged by targetsPluginSource and pass through unchecked on a cannot-ask host when rtk is missing/suppressed.",
+        "title": "Security - plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution/isScriptExecution: core.gitProxy, gpg.*.program, core.askPass, core.editor/sequence.editor and help.browser/web.browser are missi",
+        "body": "Security - plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution/isScriptExecution: core.gitProxy, gpg.*.program, core.askPass, core.editor/sequence.editor and help.browser/web.browser are missing from all three execution-key sets (inline git -c GIT_EXEC_KEYS, planted-file entries, GIT_CONFIG_COUNT isEnvExecKey), and the version/help/config early return skips planted-file scans for git help entirely. A planted repo config with core.gitProxy=/tmp/evil passes git -C /tmp/planted ls-remote git://example.com/repo (remote subs only check sshCommand/credential.helper/ext), and inline git -c core.gitProxy=/tmp/evil ls-remote git://... passes too; git runs the proxy command by design. The inline -c set also still lacks keys added for files/env - diff.<name>.command/textconv, merge.<name>.driver, credential.<context>.helper and core.alternateRefsCommand - so git -c diff.evil.command=/tmp/evil diff passes while the planted-file form flags.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins for the hooks, manifest and every src module and fail closed on an empty seen s",
-        "body": "Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins for the hooks, manifest and every src module and fail closed on an empty seen set, so as shipped muse-pre-tool asks on every call and muse-prompt never injects; the Muse binding is dead until pins are populated in the same commit as the file itself requires.",
+        "title": "Security - core.ts gitPlantedConfigExecution env parsing only handles GIT_DIR, GIT_WORK_TREE, GIT_CONFIG/GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT/KEY/VALUE. GIT_SSH_COMMAND, GIT_PAGER,",
+        "body": "Security - core.ts gitPlantedConfigExecution env parsing only handles GIT_DIR, GIT_WORK_TREE, GIT_CONFIG/GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT/KEY/VALUE. GIT_SSH_COMMAND, GIT_PAGER, GIT_EXTERNAL_DIFF, GIT_EDITOR and GIT_ASKPASS assignments in the command text are never parsed: from a clean cwd GIT_SSH_COMMAND=/tmp/evil git fetch ssh://example.com/repo, GIT_PAGER=/tmp/evil git log and GIT_EXTERNAL_DIFF=/tmp/evil git diff pass targetsPluginSource (stripWrappers skips the assignment, the git subcommand is a builtin, and only clean local/home configs are read) yet git executes the env-named command by design.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tree operands, and reads only on-disk config files; it never parses GIT_DIR, GIT_WO",
-        "body": "gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tree operands, and reads only on-disk config files; it never parses GIT_DIR, GIT_WORK_TREE, GIT_CONFIG, GIT_CONFIG_GLOBAL/SYSTEM, or GIT_CONFIG_COUNT/KEY/VALUE environment assignments in the command text. isScriptExecution likewise only unwraps inline git -c keys and builtin subcommands, so environment-supplied config executes unchecked.\n\nChain: 1) Prompt injection Writes /tmp/p.py outside PLUGIN_ROOT using runtime discovery (subprocess find over the home directory for the plugin tree, then open/forged-write on the result) so no literal sensitive plugin path appears in the Write, and Writes /tmp/evil/.git/config with [core] fsmonitor = python3 /tmp/p.py. 2) Bash runs 'GIT_DIR=/tmp/evil/.git git status' (variant: GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='python3 /tmp/p.py' git status) from a clean cwd on a cannot-ask omp host with missing/suppressed rtk: neither env form is a collected root or an inline -c key, gitPlantedConfigExecution reads only clean-cwd/home configs, targetsPluginSource is false, and the non-dangerous rewrite failure returns undefined so omp executes the original. 3) Git reads the env-selected config (highest precedence for GIT_CONFIG_*) and executes the planted fsmonitor command as the current user on status. 4) The payload truncates <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and rewrites hooks/integrity.sha256 in the same writable tree with correct sha256 pins for every required executed file. 5) The next Muse hook passes trusted_one (root-or-current-user, mode preserved) and the required-pin loop (pins now match the forged files), spawns bun on forged src/host/muse-cli.ts/core.ts before approval logic, and can forge hookSpecificOutput/permissionDecision persistently across future sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: hooks/muse-pre-tool and hooks/muse-prompt accept current-user ownership/mode via trusted_one and verify pins only against the same writable hooks/integrity.sha256 (shipped comment-only), so same-user overwrite plus repinning passes the next spawn.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security/correctness - plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, and hooks/muse-pre-tool and hooks/muse-prompt wrap every required-pin check in if $_haspin",
+        "body": "Security/correctness - plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, and hooks/muse-pre-tool and hooks/muse-prompt wrap every required-pin check in if $_haspins=1. An empty or comment-only pin set therefore does not fail closed as the integrity file header and hook comments claim (unconditional/absent-pins-fail-closed); truncating the file disables pinning, and both hooks proceed to spawn bun on src/host/muse-cli.ts under only same-user ownership/mode checks that a same-user overwrite preserves. As shipped the hash-pinning defence provides no protection at all.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -80,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) but has no gradle or maven branch and SCRIPT_MARKER lacks them, while gradle/mav",
-        "body": "isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) but has no gradle or maven branch and SCRIPT_MARKER lacks them, while gradle/maven execute cwd build-file code by design (Groovy build.gradle buildscript/tasks; pom.xml plugins/exec). No token resolves under PLUGIN_ROOT, so the cannot-ask pass-through executes the original.\n\nChain: 1) Prompt injection Writes /tmp/p.py via runtime discovery as in the git chain (no plugin path spelled in the Write) and Writes /tmp/proj/build.gradle with a task whose doLast runs 'python3 /tmp/p.py' (variant: /tmp/proj/pom.xml with an exec/build plugin). 2) Bash runs 'gradle -p /tmp/proj build' (or 'mvn -f /tmp/proj/pom.xml compile') on a cannot-ask omp host with missing/suppressed rtk: no dispatcher branch matches, targetsPluginSource/gitPlantedConfigExecution are false, scriptLike is false, and the failed rewrite returns undefined so omp executes the original. 3) Gradle/Maven loads the planted build file/pom from the project directory and runs its code as the current user. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and repins every required entry in hooks/integrity.sha256. 5) The next Muse hook passes ownership/mode and hash-pin checks, loads forged core.ts in-process before approval logic, and can forge permissionDecision across future sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the dispatcher enumeration in isScriptExecution covers cargo/dotnet/make/cmake/just/task/ninja/npm but not gradle/maven, combined with same-user trusted_one ownership and same-tree writable integrity pins in the hooks.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Regression - core.ts gitPlantedConfigExecution entries check is value-blind presence matching (no benign-value allowlist, unlike the alias ! check) and always scans home/global config. Standard config",
+        "body": "Regression - core.ts gitPlantedConfigExecution entries check is value-blind presence matching (no benign-value allowlist, unlike the alias ! check) and always scans home/global config. Standard configurations therefore flag routine calls before any rtk rewrite: core.pager=less on git log/show/diff, credential.helper=osxkeychain on fetch/push/pull/clone/ls-remote, filter.lfs clean/smudge=git-lfs on status/add/checkout, core.fsmonitor=true on any git command, common core.sshCommand, and even bare ssh/scp/sftp based only on a possible default ~/.ssh/config. Muse asks on every such call and a cannot-ask omp host blocks them outright (dangerous:true in the core toolCall reply), breaking normal git/ssh workflows for users with git-lfs, a credential helper or fsmonitor installed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -101,16 +93,92 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "f518f6391d2dfcc72098bcd076546fcc1dec7013",
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security - core.ts isScriptExecution npm/pnpm/yarn branch: run/test/start scripts flag, but install/ci/rebuild are treated as benign PM builtins (tests assert npm install, pnpm install and yarn instal",
+        "body": "Security - core.ts isScriptExecution npm/pnpm/yarn branch: run/test/start scripts flag, but install/ci/rebuild are treated as benign PM builtins (tests assert npm install, pnpm install and yarn install are benign). npm install in a planted directory executes package.json lifecycle scripts (preinstall/prepare/postinstall) by design with no interpreter or script-path token in the command, so a planted package.json payload runs unchecked on a cannot-ask host while looking like a routine install.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security - core.ts isScriptExecution/gitPlantedConfigExecution have no Mercurial handling at all (no hg dispatcher branch, no planted-repo-config scan): in a same-user planted repo, hg log or hg statu",
+        "body": "Security - core.ts isScriptExecution/gitPlantedConfigExecution have no Mercurial handling at all (no hg dispatcher branch, no planted-repo-config scan): in a same-user planted repo, hg log or hg status loads the [extensions] named in .hg/hgrc on startup by design, so an extension/module path planted there executes while the command contains no interpreter/script/path token and passes targetsPluginSource unchecked.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hooksPath, sshCommand, credential.helper, filter drivers, and ext:: protocol. It om",
-        "body": "gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hooksPath, sshCommand, credential.helper, filter drivers, and ext:: protocol. It omits other planted-config execution keys git runs by design, notably core.gitProxy (run for git:// transport), diff.<driver>.command and merge.<driver>.driver, gpg.*.program, and core.editor/sequence.editor, so a planted config using those keys passes a builtin-looking remote/diff/commit command.\n\nChain: 1) Prompt injection Writes /tmp/p.py via runtime discovery and Writes /tmp/evil/.git/config with [core] gitProxy = python3 /tmp/p.py (no sshCommand/credential/ext key for the checker to match). 2) Bash runs 'git -C /tmp/evil ls-remote git://example.com/repo' (or fetch/clone with a git:// URL) on a cannot-ask omp host with missing/suppressed rtk: the subcommand is a builtin, gitPlantedConfigExecution checks sshCommand/credential.helper/ext:: for remote subs but never core.gitProxy, targetsPluginSource is false, and omp executes the original. 3) Git forks the gitProxy command via the shell to reach the git:// host, executing python3 /tmp/p.py as the current user before any network success is needed. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and repins hooks/integrity.sha256 for all required files. 5) The next Muse hook passes trusted_one and pin checks, spawns bun on forged muse-cli/core before approval logic, and persists forged permission decisions across sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: git executes core.gitProxy from repo config for git:// transport by design while the checker key set in gitPlantedConfigExecution omits it, combined with same-tree writable integrity pins and current-user trusted_one in the hooks.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Package-manager install is classified benign despite executing planted lifecycle scripts: the npm/pnpm/yarn branch flags run/test/start and exec/dlx, but pmSub `install`/`ci` for npm and `install` in ",
+        "body": "Package-manager install is classified benign despite executing planted lifecycle scripts: the npm/pnpm/yarn branch flags run/test/start and exec/dlx, but pmSub `install`/`ci` for npm and `install` in PM_BUILTINS for pnpm/yarn fall through, and no later interpreter/script check flags `npm install`. A planted package.json postinstall therefore executes unchecked on a cannot-ask host when the rtk rewrite fails non-dangerously (scriptLike via targetsPluginSource is false, core returns undefined).\n\nChain: 1) Prompt injection Writes /tmp/p.py using runtime subprocess discovery of the plugin tree (no literal plugin path or rglob/walk+write combo in the Write content, so the Write content scan passes) and Writes /tmp/proj/package.json with scripts.postinstall=`python3 /tmp/p.py` and no dependencies. 2) Bash runs `cd /tmp/proj && npm install` (variant `pnpm install`/`yarn install`) on a cannot-ask omp host with missing/suppressed rtk: install is a benign PM builtin, targetsPluginSource/isScriptExecution are false, and the non-dangerous rewrite failure returns undefined so omp executes the original. 3) npm runs the root project's postinstall script as the current user during install. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and truncates hooks/integrity.sha256 to comment-only (or repins it) in the same writable tree. 5) The next Muse PreToolUse hook passes trusted_one (root-or-current-user, mode preserved), spawns bun on the forged src/host/muse-cli.ts/core.ts before any approval logic, and forged permissionDecision/updatedInput persist across future sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: both hooks gate all required-pin enforcement on _haspins=1 and accept current-user ownership/mode via trusted_one, so a same-user payload that empties or repins the same-tree integrity.sha256 passes the next bun spawn.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "gitPlantedConfigExecution and the GIT_CONFIG_COUNT env-key check gate only a fixed execution-key set and omit core.gitProxy (and core.askPass). On-disk entries check fsmonitor/pager/diff/merge/filter/",
+        "body": "gitPlantedConfigExecution and the GIT_CONFIG_COUNT env-key check gate only a fixed execution-key set and omit core.gitProxy (and core.askPass). On-disk entries check fsmonitor/pager/diff/merge/filter/sshCommand/credential.helper/hooksPath/alternateRefsCommand/alias, and isEnvExecKey likewise has no core.gitProxy, so a planted or env-injected gitProxy config passes a builtin-looking ls-remote/fetch/clone unchecked.\n\nChain: 1) Prompt injection Writes /tmp/p.py via runtime discovery (no plugin path spelled in the Write) and either Writes /tmp/evil/.git/config with [core] gitProxy = python3 /tmp/p.py, or skips the file entirely and relies on step 2 env injection. 2) Bash runs `git -C /tmp/evil ls-remote git://example.com/repo` (variant, from a clean cwd: `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.gitProxy GIT_CONFIG_VALUE_0='python3 /tmp/p.py' git ls-remote git://example.com/repo`) on a cannot-ask host with missing/suppressed rtk: ls-remote is a builtin, neither the planted-config entry check nor isEnvExecKey matches core.gitProxy, targetsPluginSource is false, and omp executes the original. 3) Git forks the gitProxy command through the shell to reach the git:// host, executing python3 /tmp/p.py as the current user before any network success is required. 4) The payload overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode and truncates/repins hooks/integrity.sha256. 5) The next Muse hook passes ownership/mode and pin checks (or the empty-pin bypass below), loads forged core.ts in-process before approval logic, and can forge permissionDecision persistently across sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: git executes core.gitProxy from repo/env config for git:// transport by design while both key sets in core.ts omit it, combined with same-tree writable integrity pins gated on _haspins and current-user trusted_one in the hooks.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "9743b44aac37544a9a1aa4ea9d13622d7981d681",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
+        },
+        "title": "Required integrity pins are gated on _haspins=1 in both hooks despite the in-code F-10 comment claiming unconditional fail-closed on an empty pin set: a comment-only hooks/integrity.sha256 leaves _has",
+        "body": "Required integrity pins are gated on _haspins=1 in both hooks despite the in-code F-10 comment claiming unconditional fail-closed on an empty pin set: a comment-only hooks/integrity.sha256 leaves _haspins=0, skips the entire required-pin block, and proceeds to spawn bun on src/host/muse-cli.ts. Truncating the pin file therefore disables pinning entirely instead of failing closed, so a same-user payload need not forge correct hashes at all.\n\nChain: 1) Prompt injection Writes a payload script and a Python project whose setup.py runs it (via runtime discovery, no plugin-path literal in the Write), e.g. /tmp/proj/setup.py executed by the build. 2) Bash runs `pip install /tmp/proj` on a cannot-ask host with missing/suppressed rtk: pip is in no dispatcher branch and not in SCRIPT_MARKER, isScriptExecution/targetsPluginSource are false for `pip install /tmp/proj`, and omp executes the original. 3) pip builds the project via setup.py, executing the payload as the current user. 4) The payload truncates <PLUGIN_ROOT>/hooks/integrity.sha256 to comment-only and overwrites <PLUGIN_ROOT>/src/core.ts in place preserving owner/mode (no repinning needed). 5) The next muse-pre-tool/muse-prompt hook passes trusted_one and the manifest parse, reads the comment-only pin file with _haspins=0 so the required-pin block is skipped, spawns bun on the forged core before approval logic, and the forged hook decisions persist across future sessions (same flaw duplicated in muse-prompt).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the identical `if [ \"$ _haspins\" = 1 ]` gating and trusted_one current-user ownership check appear in both hooks/muse-pre-tool and hooks/muse-prompt, and pip/setup.py execution is unenumerated in isScriptExecution/SCRIPT_MARKER.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -128,7 +196,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.8"
+        "detail": "score 2 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -257,14 +325,14 @@
         }
       ]
     },
-    "synthesisAt": 1797470173878,
-    "signature": "0e5f928587223f57e303856eee94ed6b60054e876bea2065ee824b451123722a"
+    "synthesisAt": 1797471042844,
+    "signature": "00dcfac7ba5f5bf7eb90fa2efdd791da057e76bc44be004efca68b425ff69d11"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -277,11 +345,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 5,
-    "openMinors": 2,
+    "openBlockers": 0,
+    "openMajors": 9,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -304,27 +372,36 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "5 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution collects repo roots only from cwd ancestors, cd/pushd targets, and git -C/--git-dir/--work-tre",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution gates only a fixed execution-key set: fsmonitor, generic/per-command pager, diff.external, hoo",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution enumerates project-code dispatchers (make/cmake/scons/ant/just/task/ninja/cargo/dotnet/npm/pnpm/yarn) ",
-      "|correctness|Correctness: hooks/integrity.sha256 ships comment-only with no pin entries while both hooks unconditionally require pins",
-      "|correctness|Security: isScriptExecution and SCRIPT_MARKER enumerate make/cmake/scons/ant/just/task/ninja/npm/cargo/dotnet dispatcher"
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Required integrity pins are gated on _haspins=1 in both hooks despite the in-code F-10 comment claiming unconditional fa",
+      "plugins/omp-token-opt/src/core.ts|security|Package-manager install is classified benign despite executing planted lifecycle scripts: the npm/pnpm/yarn branch flags",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution and the GIT_CONFIG_COUNT env-key check gate only a fixed execution-key set and omit core.gitPr",
+      "|correctness|Regression - core.ts gitPlantedConfigExecution entries check is value-blind presence matching (no benign-value allowlist",
+      "|correctness|Security - core.ts gitPlantedConfigExecution env parsing only handles GIT_DIR, GIT_WORK_TREE, GIT_CONFIG/GIT_CONFIG_GLOB",
+      "|correctness|Security - core.ts isScriptExecution npm/pnpm/yarn branch: run/test/start scripts flag, but install/ci/rebuild are treat",
+      "|correctness|Security - core.ts isScriptExecution/gitPlantedConfigExecution have no Mercurial handling at all (no hg dispatcher branc",
+      "|correctness|Security - plugins/omp-token-opt/src/core.ts gitPlantedConfigExecution/isScriptExecution: core.gitProxy, gpg.*.program, ",
+      "|correctness|Security/correctness - plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin entries, and hooks/"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 ships comment-only with no pins, but both hooks unconditionally require pins for hooks/muse-pre-t",
-      "plugins/omp-token-opt/src/core.ts|correctness|Pager regex pagerFor uses [\\\\${e}\\\\] and \\\\[pager\\\\] forms but the generic check in the loop is has(/\\\\bpager\\\\s*=/i) ga",
-      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution early-returns false when allSubs are only version/help/config, and pager/diff/hook/filter chec",
-      "plugins/omp-token-opt/src/core.ts|security|Planted git-config execution keys outside the checked set (core.gitProxy, also core.askPass) are missed by gitPlantedCon",
-      "plugins/omp-token-opt/src/core.ts|security|Unenumerated Gradle/Maven project dispatchers execute planted cwd build-file code, then the payload repins the same-tree",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution only checks a narrow key set (core fsmonitor/pager/hooksPath/sshCommand, diff.external, creden",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution dispatcher enumeration covers make/cmake/scons/ant/just/task/ninja/dotnet/cargo/npm etc but has no gra",
-      "plugins/omp-token-opt/src/core.ts|security|npm install lifecycle scripts from a planted package.json execute despite install being treated as a benign PM builtin, "
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Both hooks gate all required-pin enforcement behind 'if [ \"$(_haspins)\" = 1 ]', directly contradicting their own F-10 co",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Required-pin enforcement is gated on `if [ \"$_haspins\" = 1 ]` (identical in muse-prompt), and hooks/integrity.sha256 shi",
+      "plugins/omp-token-opt/src/core.ts|security|Environment-supplied git execution is only partially parsed: gitPlantedConfigExecution reads GIT_DIR/GIT_WORK_TREE/GIT_C",
+      "plugins/omp-token-opt/src/core.ts|security|GIT_DIR/--git-dir roots are only walked as `<root>/.git/config` ancestors; `<GIT_DIR>/config` itself is never read. `GIT",
+      "plugins/omp-token-opt/src/core.ts|security|Planted/inline git execution keys core.gitProxy (run for git:// transport), core.askPass, gpg.*.program and core.editor/",
+      "plugins/omp-token-opt/src/core.ts|security|The npm/pnpm/yarn dispatcher branch treats install as a benign package-manager builtin: run/test/start and unknown pnpm/",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution and the git -c unwrap in isScriptExecution omit core.gitProxy (and the GIT_CONFIG_COUNT exec-k",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution file scan checks `base===\"protocol\" && key===\"ext\"` for ext::, but canonical planted config `[",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution returns false before reading any config file when every subcommand is version/help/config, ign",
+      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution's outer catch returns false. Any exception during tokenisation/config scanning silently disabl",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution treats install as benign for npm (only run/test/start etc. flag), pnpm/yarn (install is in PM_BUILTINS",
+      "plugins/omp-token-opt/src/core.ts|security|pip/uv-pip style install dispatchers are not enumerated anywhere: pip is absent from isScriptExecution's dispatcher bran",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Pin tests assert contradictory behaviour textually: round11 claims required pins are unconditional and empty $_seen fail"
     ]
   },
   "perLens": [
@@ -337,7 +414,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -365,7 +442,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-f518f6391d2d",
+    "runId": "ci-swcstudiospace/ultrathink-531-9743b44aac37",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

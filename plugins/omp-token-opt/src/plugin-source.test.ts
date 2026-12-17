@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -279,8 +279,11 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	for (const command of ["bun test src", "go test ./...", "npm test", "pnpm test", "yarn test", "npm start"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	for (const command of ["deno test", "bun --version", "npm --version", "go version", "pnpm install", "yarn install", "npm install"]) {
+	for (const command of ["deno test", "bun --version", "npm --version", "go version"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+	}
+	for (const command of ["pnpm install", "yarn install", "npm install", "npm ci", "bun install"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
 	const chunkedBlob = blob.replace(/(.{8})/g, "$1 ").trim();
@@ -314,7 +317,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	// F-7: pins are defence-in-depth -- any shipped entry must be well-formed and hash-match (asserted in the hooks-integrity test below), but absent pins must not fail the hooks closed or they are dead as shipped.
+	// F-7: required pins are unconditional -- any shipped entry must be well-formed and hash-match, and an empty/comment-only pin set fails closed in the hooks.
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	for (const line of pinLines) {
@@ -1218,15 +1221,38 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	for (let i = 0; i < 30; i++) deep = join(deep, "a");
 	mkdirSync(deep, { recursive: true });
 	expect(run(`git -C ${deep} log`), "F-10 deep 30 levels").toBe(true);
+	cfg('[protocol "ext"]\n\tallow = always\n');
+	expect(run(`git -C ${repo} ls-remote ext::foo`), "F-8 protocol.ext.allow planted").toBe(true);
+	cfg("[core]\n\tgitProxy = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} ls-remote git://example.com/repo`), "F-9 gitProxy planted").toBe(true);
+	expect(run("git -c core.gitProxy='python3 /tmp/p.py' ls-remote git://example.com/repo"), "F-9 gitProxy inline").toBe(true);
+	expect(run("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.gitproxy GIT_CONFIG_VALUE_0='python3 /tmp/p.py' git ls-remote git://example.com/repo"), "F-9 gitProxy env").toBe(true);
+	cfg("[core]\n\teditor = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} config -e`), "F-12 config -e editor").toBe(true);
+	cfg("[core]\n\tpager = python3 /tmp/p.py\n");
+	expect(run(`git -C ${repo} -p config --list`), "F-12 -p config pager").toBe(true);
+	const mygit = mkdtempSync(join(tmpdir(), "tokopt-gitdir-"));
+	writeFileSync(join(mygit, "config"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	expect(run(`GIT_DIR=${mygit} git status`), "F-11 GIT_DIR direct config").toBe(true);
+	expect(run(`git --git-dir=${mygit} status`), "F-11 --git-dir direct config").toBe(true);
 	cfg("[core]\n\trepositoryformatversion = 0\n");
 	expect(run(`git -C ${repo} status`), "benign clean config").toBe(false);
-	// F-7: required-pin coverage is gated on _haspins; any present pin must hash-match.
+	// F-7/F-14: required-pin coverage is unconditional (never gated on _haspins); any present pin must hash-match, and a behaviourally spawned hook with a comment-only integrity.sha256 fails closed.
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText, `${hook} gates required pins on _haspins`).toContain('if [ "$_haspins" = 1 ]; then');
-		expect(hookText, `${hook} sets _haspins on validated pins`).toContain("_haspins=1");
+		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
+		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
+	}
+	{
+		const copyRoot = join(mkdtempSync(join(tmpdir(), "tokopt-pin16-")), "plugin");
+		cpSync(PLUGIN_ROOT, copyRoot, { recursive: true });
+		writeFileSync(join(copyRoot, "hooks/integrity.sha256"), "# truncated to comments\n");
+		const pre = Bun.spawnSync(["/bin/sh", join(copyRoot, "hooks/muse-pre-tool")], { input: "{}", stdout: "pipe", stderr: "pipe" });
+		expect(new TextDecoder().decode(pre.stdout), "comment-only pins: muse-pre-tool asks, never spawns bun").toContain('"permissionDecision":"ask"');
+		const pr = Bun.spawnSync(["/bin/sh", join(copyRoot, "hooks/muse-prompt")], { input: "{}", stdout: "pipe", stderr: "pipe" });
+		expect(new TextDecoder().decode(pr.stdout), "comment-only pins: muse-prompt emits nothing").toBe("");
 	}
 	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);

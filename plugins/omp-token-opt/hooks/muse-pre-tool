@@ -239,7 +239,6 @@ fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }
 _seen=""
-_haspins=0
 while read -r _h _p _r; do
 	case "$_h" in ''|'#'*) continue ;; esac
 	[ -z "$_r" ] || { printf '%s' "$ask"; exit 0; }
@@ -250,10 +249,8 @@ while read -r _h _p _r; do
 	_got=$(_hash256 "$root/$_p") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p"
-	_haspins=1
 done < "$root/hooks/integrity.sha256"
-if [ "$_haspins" = 1 ]; then
-# Required pins (F-12): shipped integrity.sha256 may carry no pins yet; coverage is enforced whenever pins are populated; populate pins in the same commit as source changes (external exec step supplies hashes).
+# Required pins are unconditional: an empty/comment-only pin set leaves $_seen empty and fails closed below, so truncating integrity.sha256 cannot disable pinning.
 _ok=0
 # F-10: required-pin checks are unconditional: an empty/comment-only pin set (e.g. after truncating this file) leaves $_seen empty and fails closed here, so pinning cannot be disabled that way.
 case "$_seen" in *"|hooks/muse-pre-tool"*) _ok=$((_ok+1)) ;; *) printf '%s' "$ask"; exit 0 ;; esac
@@ -265,7 +262,6 @@ for _r in "$root"/src/*.ts "$root"/src/host/*.ts; do
 	case "$_seen" in *"|$_rel"*) _ok=$((_ok+1)) ;; *) printf '%s' "$ask"; exit 0 ;; esac
 done
 [ "$_ok" -gt 3 ] || { printf '%s' "$ask"; exit 0; }
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

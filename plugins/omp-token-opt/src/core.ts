@@ -1077,7 +1077,6 @@ export function targetsPluginSource(
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
 	const RUNTIME_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
 		bun: new Set([
-			"install",
 			"add",
 			"remove",
 			"update",
@@ -1591,7 +1590,7 @@ export function targetsPluginSource(
 		}
 		// git -c alias.NAME=<value> NAME: a `!`-prefixed alias value is a shell command git runs on invocation (`git -c alias.pwn='!python3 setup' pwn`); unwrapping it here is required or the payload executes unchecked on a cannot-ask host.
 		const GIT_EXEC_KEYS: ReadonlySet<string> = new Set([
-			"core.fsmonitor", "core.pager", "core.hookspath", "core.sshcommand",
+			"core.fsmonitor", "core.pager", "core.hookspath", "core.sshcommand", "core.gitproxy", "core.askpass", "core.editor", "sequence.editor",
 			"diff.external", "protocol.ext.allow", "credential.helper", "merge.tool", "diff.tool",
 		]);
 		for (let k = 0; k < toks.length; k++) {
@@ -1604,6 +1603,7 @@ export function targetsPluginSource(
 				if (cfgEq > 0 && GIT_EXEC_KEYS.has(cfgTok.slice(0, cfgEq).trim().toLowerCase()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				if (/^pager\./i.test(cfgTok) && cfgEq > 0 && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				if (/^filter\./i.test(cfgTok) && /\.(?:clean|smudge|process)\s*=/i.test(cfgTok) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
+				if (/^gpg\..+\.program$/i.test(cfgTok.slice(0, cfgEq).trim()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -2121,6 +2121,7 @@ export function targetsPluginSource(
 						}
 						if (t.length > 0) { pmSub = t.toLowerCase(); break; }
 					}
+					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") return true;
 					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
@@ -3521,6 +3522,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		if (gitIdxs.length === 0) return false;
 		// Env roots (F-10): GIT_DIR/GIT_WORK_TREE point git at another repo, GIT_CONFIG* name alternate config files, and GIT_CONFIG_COUNT/KEY_/VALUE_ inject config directly -- all execute regardless of the extracted subcommand, so scan before the version/help/config early return below.
 		const extraRoots: string[] = [];
+		const gitDirs: string[] = [];
 		const envFiles: string[] = [];
 		{
 			const envVal = (name: string): string[] => {
@@ -3532,12 +3534,13 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				}
 				return vals;
 			};
-			for (const v of [...envVal("GIT_DIR"), ...envVal("GIT_WORK_TREE")]) extraRoots.push(resolve(cwd, v));
+			for (const v of envVal("GIT_DIR")) { const r = resolve(cwd, v); extraRoots.push(r); gitDirs.push(r); }
+			for (const v of envVal("GIT_WORK_TREE")) extraRoots.push(resolve(cwd, v));
 			for (const v of [...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")]) envFiles.push(resolve(cwd, v));
 			const countM = /\bGIT_CONFIG_COUNT=(\d+)/.exec(text);
 			if (countM) {
 				const isEnvExecKey = (k: string, v: string): boolean =>
-					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.alternaterefscommand" || k === "diff.external" || k === "credential.helper" ||
+					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.gitproxy" || k === "core.askpass" || k === "core.editor" || k === "sequence.editor" || /^gpg\..+\.program$/.test(k) || k === "core.alternaterefscommand" || k === "diff.external" || k === "credential.helper" ||
 					/^diff\..+\.(?:command|textconv)$/.test(k) || /^merge\..+\.driver$/.test(k) || /^credential\..+\.helper$/.test(k) || /^filter\..+\.(?:clean|smudge|process)$/.test(k) ||
 					k.startsWith("pager.") || (k.startsWith("alias.") && v.trimStart().startsWith("!"));
 				const n = Number.parseInt(countM[1] ?? "0", 10);
@@ -3587,11 +3590,11 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					if (t === "-c" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { k++; continue; }
 					if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
 						const v = toks[k + 1] ?? "";
-						if (v.length > 0) extraRoots.push(resolve(curDir, v));
+						if (v.length > 0) { const r = resolve(curDir, v); extraRoots.push(r); if (t === "--git-dir") gitDirs.push(r); }
 						k++;
 						continue;
 					}
-					if (t.startsWith("--git-dir=")) extraRoots.push(resolve(curDir, raw.slice("--git-dir=".length)));
+					if (t.startsWith("--git-dir=")) { const r = resolve(curDir, raw.slice("--git-dir=".length)); extraRoots.push(r); gitDirs.push(r); }
 					else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(curDir, raw.slice("--work-tree=".length)));
 					else if (t.startsWith("-C") && t.length > 2 && !t.startsWith("--")) extraRoots.push(resolve(curDir, raw.slice(2).replace(/^=/, "")));
 					if (t.startsWith("-")) continue;
@@ -3599,8 +3602,9 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				}
 			}
 		}
-		if (allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help" || s === "config")) return false;
+		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0) return false;
 		const files: string[] = [...envFiles];
+		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }
 		for (const rootDir of [cwd, ...extraRoots]) {
 			let dir = rootDir;
 			for (let d = 0; d < 256; d++) {
@@ -3690,13 +3694,15 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				if ((base === "core" && key === "sshcommand") && anySub(remote)) return true;
 				if (anySub(remote) && (((base === "credential") && key === "helper") || key === "credential.helper" || /^credential\..+\.helper$/.test(key))) return true;
 				if (anySub(filtery) && (((base === "filter" && sub.length > 0) && (key === "clean" || key === "smudge" || key === "process")) || /^filter\..+\.(?:clean|smudge|process)$/.test(key))) return true;
+				if (((base === "core" && (key === "gitproxy" || key === "askpass" || key === "editor")) || key === "core.gitproxy" || key === "core.askpass" || key === "core.editor" || (base === "sequence" && key === "editor") || key === "sequence.editor" || (base === "gpg" && key === "program") || /^gpg\..+\.program$/.test(key))) return true;
+				if (anySub(remote) && (((base === "protocol" && sub === "ext" && key === "allow") || key === "protocol.ext.allow") && (value.toLowerCase().includes("always") || text.includes("ext::")))) return true;
 				if (anySub(remote) && base === "protocol" && key === "ext" && (value.includes("ext::") || text.includes("ext::"))) return true;
 				return false;
 			})) return true;
 		}
 		return false;
 	} catch {
-		return false;
+		return true;
 	}
 }
 
