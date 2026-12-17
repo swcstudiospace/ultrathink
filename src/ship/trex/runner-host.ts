@@ -72,7 +72,7 @@
  * TREX stays advisory: this adapter changes where TREX executes, never
  * what its verdict does.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -182,6 +182,8 @@ interface LiveHandle extends SandboxHandle {
 	pinnedSha: string;
 	/** Per-acquisition random parent directory of `workdir` (mkdtemp, 0700). */
 	workdirParent: string;
+	/** False until the first `run` re-verifies pristine state (see F3 gate there). */
+	hasRun: boolean;
 	/** Abort controllers of runs currently in flight for this handle. */
 	inFlight: Set<AbortController>;
 	/** One settling promise per run started, for deferred removal. */
@@ -240,13 +242,35 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	const removalFailures: unknown[] = [];
 	/**
 	 * First-acquire HEAD SHA per source checkout, pinned through the
-	 * sanitised helper before any payload runs. Later acquires from the
-	 * same source must resolve to this SHA (and removal re-verifies it):
-	 * payload code that reaches the shared common dir can otherwise
-	 * rewrite HEAD/the loose ref and have the next acquire faithfully
-	 * check out an attacker commit as a "pristine" handle.
+	 * sanitised helper before any payload runs. While any handle (or
+	 * pending removal) for the source is live, later acquires from the
+	 * same source must resolve to this SHA (and removal re-verifies
+	 * it): payload code that reaches the shared common dir can
+	 * otherwise rewrite HEAD/the loose ref and have the next acquire
+	 * faithfully check out an attacker commit as a "pristine" handle.
+	 * The pin is enforced only while the source is busy: once the last
+	 * handle for a source has been removed — with any moved HEAD
+	 * already reported loudly via `whenIdle` — the pin is re-baselined
+	 * to the then-current HEAD (in `removeWorktree`, and defensively
+	 * in `acquire` when no handle for the source is live). HEAD only
+	 * legitimately advances between ladder steps (e.g. the driver
+	 * commits in the source checkout), and a pin that is never
+	 * re-baselined would refuse every future acquire from that source
+	 * until process restart: a payload rewriting HEAD would DoS the
+	 * trusted source permanently instead of failing only its own
+	 * handle's removal. Tampering is still reported, never silent.
 	 */
 	const pinnedHeads = new Map<string, string>();
+	/** True while another handle (live or being removed) owns `source`. */
+	function sourceBusy(source: string, except?: LiveHandle): boolean {
+		for (const record of live.values()) {
+			if (record !== except && record.source === source) return true;
+		}
+		for (const record of pendingRemovals.values()) {
+			if (record !== except && record.source === source) return true;
+		}
+		return false;
+	}
 	/**
 	 * The empty tree: always present in every object store. Used as the
 	 * attribute source for host git so no `.gitattributes` from HEAD, the
@@ -305,45 +329,114 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 
 	/**
-	 * `-c filter.<name>.*` overrides for every filter driver defined in
-	 * any config host git would read for `cwd` (local repo config in the
-	 * shared common dir, plus anything it includes). Enumerating the
-	 * defined driver names is the only way to override them without
-	 * knowing them in advance: config has no wildcard override. Each
-	 * driver is pointed at `cat` (identity) and `required=false`, so
-	 * even an attribute reaching `$GIT_DIR/info/attributes` — which the
-	 * empty-tree attribute source does not suppress — cannot execute a
-	 * planted clean/smudge/process command during a host checkout.
-	 * Listing config executes nothing and is itself timeout-bounded.
+	 * Driver names defined in any config host git would read for `cwd`
+	 * (local repo config in the shared common dir, plus anything it
+	 * includes): filter drivers (`filter.<name>.*`), diff drivers
+	 * (`diff.<name>.textconv|command|binary` — textconv commands run on
+	 * host diff-like operations when an attribute names the driver, so
+	 * they need neutralising exactly like smudge/clean), and merge
+	 * drivers (`merge.<name>.driver`). Returns null when listing
+	 * fails: proceeding without overrides would leave planted drivers
+	 * armed, so callers fail closed instead. Listing config executes
+	 * nothing and is itself timeout-bounded.
 	 */
-	function filterDriverOverrides(cwd: string): string[] {
+	interface DriverNames {
+		filters: string[];
+		diffs: string[];
+		merges: string[];
+	}
+	function listDriverNames(cwd: string): DriverNames | null {
 		const listed = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
 			encoding: "utf8",
 			env: sanitisedEnv(),
 			timeout: hostGitTimeoutMs,
 			maxBuffer: 10 * 1024 * 1024,
 		});
-		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return [];
-		const names = new Set<string>();
+		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return null;
+		const filters = new Set<string>();
+		const diffs = new Set<string>();
+		const merges = new Set<string>();
 		for (const entry of listed.stdout.split("\0")) {
 			const key = entry.split("\n")[0]?.trim() ?? "";
-			const match = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
-			if (match) names.add(match[1] as string);
+			const filter = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
+			if (filter) filters.add(filter[1] as string);
+			const diff = /^diff\.(.+)\.(textconv|command|binary)$/i.exec(key);
+			if (diff) diffs.add(diff[1] as string);
+			const merge = /^merge\.(.+)\.driver$/i.exec(key);
+			if (merge) merges.add(merge[1] as string);
 		}
-		const overrides: string[] = [];
-		for (const name of names) {
-			overrides.push(
-				"-c",
-				`filter.${name}.clean=cat`,
-				"-c",
-				`filter.${name}.smudge=cat`,
-				"-c",
-				`filter.${name}.process=cat`,
-				"-c",
-				`filter.${name}.required=false`,
-			);
+		return {
+			filters: [...filters].sort(),
+			diffs: [...diffs].sort(),
+			merges: [...merges].sort(),
+		};
+	}
+	function driverSnapshotOf(names: DriverNames): string {
+		return `f:${names.filters.join(",")}|d:${names.diffs.join(",")}|m:${names.merges.join(",")}`;
+	}
+	/** One-shot driver-name snapshot for `cwd`, or null when listing fails. */
+	function driverSnapshot(cwd: string): string | null {
+		const names = listDriverNames(cwd);
+		return names === null ? null : driverSnapshotOf(names);
+	}
+	/**
+	 * `-c` overrides neutralising every enumerated driver. Enumerating
+	 * the defined names is the only way to override them without
+	 * knowing them in advance: config has no wildcard override. Filter
+	 * drivers are pointed at `cat` (identity) with `required=false`,
+	 * diff textconv at `cat` and any custom diff command at `false`,
+	 * merge drivers at `true`, so even an attribute reaching
+	 * `$GIT_DIR/info/attributes` — which the empty-tree attribute
+	 * source does not suppress — cannot execute a planted command
+	 * during a host operation.
+	 *
+	 * Enumeration is inherently racy against a same-user survivor
+	 * planting a driver after the listing: the listing is therefore
+	 * taken twice and must agree (bounded retries), and null —
+	 * "configuration unstable or unreadable" — makes `hostGit` refuse
+	 * the operation rather than run it with a possibly incomplete
+	 * override set. The residual window is only the gap between the
+	 * agreeing second listing and the git exec that follows it;
+	 * `acquire` additionally re-snapshots around `worktree add` and
+	 * discards the acquisition if the driver set changed during the
+	 * checkout itself.
+	 */
+	function driverOverrides(cwd: string): string[] | null {
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			const first = listDriverNames(cwd);
+			if (first === null) return null;
+			const second = listDriverNames(cwd);
+			if (second === null) return null;
+			if (driverSnapshotOf(first) !== driverSnapshotOf(second)) continue;
+			const overrides: string[] = [];
+			for (const name of second.filters) {
+				overrides.push(
+					"-c",
+					`filter.${name}.clean=cat`,
+					"-c",
+					`filter.${name}.smudge=cat`,
+					"-c",
+					`filter.${name}.process=cat`,
+					"-c",
+					`filter.${name}.required=false`,
+				);
+			}
+			for (const name of second.diffs) {
+				overrides.push(
+					"-c",
+					`diff.${name}.textconv=cat`,
+					"-c",
+					`diff.${name}.command=false`,
+					"-c",
+					`diff.${name}.binary=false`,
+				);
+			}
+			for (const name of second.merges) {
+				overrides.push("-c", `merge.${name}.driver=true`);
+			}
+			return overrides;
 		}
-		return overrides;
+		return null;
 	}
 
 	/**
@@ -359,7 +452,25 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * that directory and plants a hook), /dev/null needs no secrecy:
 	 * same-user payload cannot replace it with a directory.
 	 */
-	function hostGit(args: string[], cwd: string) {
+	function hostGit(args: string[], cwd: string): SpawnSyncReturns<string> {
+		const overrides = driverOverrides(cwd);
+		if (overrides === null) {
+			// Driver configuration is unstable (changed between the two
+			// listings) or unreadable: refuse the operation instead of
+			// running it with a possibly incomplete override set, which
+			// could leave a just-planted filter/textconv driver armed.
+			return {
+				pid: 0,
+				output: [null, null, null],
+				stdout: "",
+				stderr: "",
+				status: null,
+				signal: null,
+				error: new Error(
+					"git driver configuration changed while enumerating drivers; refusing host git operation",
+				),
+			};
+		}
 		return spawnSync(
 			"git",
 			[
@@ -385,7 +496,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				"core.editor=false",
 				"-c",
 				"credential.helper=",
-				...filterDriverOverrides(cwd),
+				"-c",
+				"diff.external=false",
+				...overrides,
 				"-C",
 				cwd,
 				...args,
@@ -403,6 +516,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 10 * 1024 * 1024,
 			},
+		);
+	}
+
+	/**
+	 * Pristine check for a fresh (or about-to-first-run) worktree:
+	 * HEAD is `sha` and the tree is clean. `update-index --refresh`
+	 * runs first (its exit ignored) so a same-size/same-mtime rewrite
+	 * cannot hide behind the stat cache. Same-user TOCTOU remains in
+	 * principle — see the first-run re-verification in `run`.
+	 */
+	function verifyPristine(dir: string, sha: string): boolean {
+		hostGit(["update-index", "-q", "--refresh"], dir);
+		const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
+		const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
+		const statusHost = hostGit(["status", "--porcelain"], dir);
+		const statusText = typeof statusHost.stdout === "string" ? statusHost.stdout.trim() : "";
+		return !(
+			headHost.error ||
+			headHost.status !== 0 ||
+			headSha !== sha ||
+			statusHost.error ||
+			statusHost.status !== 0 ||
+			statusText.length > 0
 		);
 	}
 
@@ -469,6 +605,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						? `source HEAD moved from pinned ${record.pinnedSha} to ${shaNow} during handle`
 						: "source HEAD no longer resolves to the pinned commit"),
 			);
+			// The move is still reported above via whenIdle, but do not
+			// leave the stale pin armed forever: once no other handle
+			// for this source is live, re-baseline to the current HEAD
+			// (or drop the pin if HEAD no longer resolves) so future
+			// acquires are not permanently refused.
+			if (!sourceBusy(record.source, record)) {
+				if (/^[0-9a-f]{40,64}$/.test(shaNow)) pinnedHeads.set(record.source, shaNow);
+				else pinnedHeads.delete(record.source);
+			}
 		}
 		// Surface a failed git removal even when the fallback cleaned
 		// the directory up, so the leak/registration loss is reported.
@@ -605,12 +750,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const knownPin = pinnedHeads.get(sourceRoot);
-			if (knownPin !== undefined && knownPin !== resolvedSha) {
+			if (knownPin !== undefined && knownPin !== resolvedSha && sourceBusy(sourceRoot)) {
 				throw new SandboxError(
 					"transport",
 					`runner worktree materialisation failed: source HEAD moved from pinned ${knownPin} to ${resolvedSha}; refusing to materialise a moved HEAD`,
 				);
 			}
+			// Idle source (no live/pending handle): re-baseline the pin
+			// to the current HEAD instead of refusing every future
+			// acquire until restart. Any move observed at removal was
+			// already reported via whenIdle; HEAD legitimately advances
+			// between ladder steps.
+			pinnedHeads.set(sourceRoot, resolvedSha);
 			pinnedHeads.set(sourceRoot, resolvedSha);
 			// Cryptographically random token, and a per-acquisition
 			// RANDOM parent (mkdtemp, 0700) instead of the predictable
@@ -635,33 +786,40 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// by the owning handle's `removeWorktree`, and pruning on
 			// acquire would delete registrations of unrelated missing
 			// worktrees of a shared source checkout as a side effect.
+			const driversBefore = driverSnapshot(sourceRoot);
 			const added = hostGit(["worktree", "add", "--detach", dir, resolvedSha], sourceRoot);
 			const discardPartial = (): void => {
-				hostGit(["worktree", "remove", "--force", dir], sourceRoot);
-				rmSync(dir, { recursive: true, force: true });
+				// `worktree add` may have failed before registering (or
+				// remove may fail): prune whenever removal did not
+				// verifiably succeed, so no stale registration leaks.
+				let removed = false;
+				if (existsSync(dir)) {
+					const attempt = hostGit(["worktree", "remove", "--force", dir], sourceRoot);
+					removed = !attempt.error && attempt.status === 0;
+				}
+				if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 				rmSync(parent, { recursive: true, force: true });
+				if (!removed) hostGit(["worktree", "prune", "--expire", "now"], sourceRoot);
 			};
 			if (added.error || added.status !== 0 || !existsSync(dir)) {
 				discardPartial();
 				const detail = added.error?.message ?? (added.stderr || "git worktree add failed").trim();
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			// Pristine verification before yield: HEAD must be the pin
-			// and the tree clean. A same-user survivor that discovered
-			// this freshly created directory and wrote into it during
-			// the add is detected here, not handed a poisoned handle.
-			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
-			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
-			const statusHost = hostGit(["status", "--porcelain"], dir);
-			const statusText = typeof statusHost.stdout === "string" ? statusHost.stdout.trim() : "";
-			if (
-				headHost.error ||
-				headHost.status !== 0 ||
-				headSha !== resolvedSha ||
-				statusHost.error ||
-				statusHost.status !== 0 ||
-				statusText.length > 0
-			) {
+			// A driver planted during the checkout (after the override
+			// enumeration inside hostGit) invalidates this acquisition.
+			const driversAfter = driverSnapshot(sourceRoot);
+			if (driversBefore !== null && driversAfter !== null && driversAfter !== driversBefore) {
+				discardPartial();
+				throw new SandboxError(
+					"transport",
+					"runner worktree materialisation failed: git driver configuration changed during worktree add",
+				);
+			}
+			// Pristine verification before yield (see verifyPristine).
+			// `run` re-verifies immediately before the first spawn to
+			// narrow the remaining same-user TOCTOU window.
+			if (!verifyPristine(dir, resolvedSha)) {
 				discardPartial();
 				throw new SandboxError(
 					"transport",
@@ -679,6 +837,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				source: sourceRoot,
 				pinnedSha: resolvedSha,
 				workdirParent: parent,
+				hasRun: false,
 				inFlight: new Set(),
 				pendingRuns: new Set(),
 				removalScheduled: false,
@@ -755,21 +914,47 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// handle, so a forged handle cannot steer execution elsewhere.
 			const startNow = resolveCheckedNow(runOptions.now, "run");
 			const record = liveValid(handle, startNow);
+			// F3 gate: re-verify pristine state immediately before the
+			// first spawn in this handle. The acquire-time check cannot
+			// close the same-user survivor window between yield and
+			// first run; this narrows it to the check-to-spawn gap
+			// (residual same-user TOCTOU remains, as documented).
+			if (!record.hasRun) {
+				record.hasRun = true;
+				if (!verifyPristine(record.workdir, record.pinnedSha)) {
+					live.delete(record.slot);
+					releaseRecord(record, true);
+					throw new SandboxError(
+						"transport",
+						"runner worktree is no longer pristine at the pinned commit; refusing to run in a tampered checkout",
+					);
+				}
+			}
 			const controller = new AbortController();
 			record.inFlight.add(controller);
 			// Proactively expire a run still in flight at lease end (no
 			// sweep may happen meanwhile): re-arms if heartbeat extended.
+			// F4: only durations cross between clocks. The timer delay
+			// is the virtual remaining lease; on firing, checkNow comes
+			// from ONE clock — the caller's function clock re-read, or
+			// (numeric/static now) baseNow + wall elapsed since arming.
+			// Virtual and wall epochs are never max()-mixed.
 			let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 			const armExpiry = (expiresAt: number, baseNow: number): void => {
 				const remaining = expiresAt - baseNow;
-				const armedAt = Date.now();
+				const armedAtWall = Date.now();
+				const clockIsFunction = typeof runOptions.now === "function";
 				expiryTimer = setTimeout(
 					() => {
-						let checkNow = baseNow + (Date.now() - armedAt);
-						try {
-							checkNow = Math.max(checkNow, resolveCheckedNow(runOptions.now, "run"));
-						} catch {
-							checkNow = Number.POSITIVE_INFINITY;
+						let checkNow: number;
+						if (clockIsFunction) {
+							try {
+								checkNow = resolveCheckedNow(runOptions.now, "run");
+							} catch {
+								checkNow = Number.POSITIVE_INFINITY;
+							}
+						} else {
+							checkNow = baseNow + (Date.now() - armedAtWall);
 						}
 						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt) {
 							armExpiry(record.expiresAt, checkNow);
