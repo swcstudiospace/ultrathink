@@ -154,6 +154,68 @@ describe("tokenOpt", () => {
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
+	// F-89: an rc `hash -p <path> <name>` persistently redirects resolution like a function definition, so a bare <name> under a trusted PATH must not take the trusted-bin skip; a redirect for another name (clean control, first) and a dynamic spelling fail closed.
+	test("rc hash -p redirect shadows trusted cat (F-89)", () => {
+		const home = useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-f89-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		const roots = `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share`;
+		const bash = (command: string): void => { handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] }); };
+		const trustedCatHash = (sess: string): string => { handlers.get("session_start")?.({ sessionId: sess }, {}); bash(roots); bash("export PATH=/usr/bin:/bin"); clearSkimArchive(); rememberSkim(victim, body); return skimHashOf(victim) as string; };
+		try {
+			writeFileSync(join(home, ".bashrc"), "hash -p /usr/bin/cp dog\n");
+			let h = trustedCatHash("sess-f89-other-name"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-89 hash -p for another name").not.toBeNull();
+			writeFileSync(join(home, ".bashrc"), "hash -p /attacker/payload cat\n");
+			h = trustedCatHash("sess-f89-cat"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-89 rc hash -p cat").toBeNull();
+			writeFileSync(join(home, ".bashrc"), "builtin hash -p /attacker/payload cat\n");
+			h = trustedCatHash("sess-f89-builtin"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-89 builtin hash -p cat").toBeNull();
+			writeFileSync(join(home, ".bashrc"), "hash -p $PAYLOAD cat\n");
+			h = trustedCatHash("sess-f89-dynamic"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-89 dynamic hash -p").toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
+	// F-90: the file named by $BASH_ENV/$ENV (exported from an otherwise clean scanned rc, or set in the pre-session env) is sourced before any script, so a cat() there shadows a trusted cat and a cd there latches startup cwd-unknown; clean rc-exported controls first.
+	test("$BASH_ENV/$ENV startup file scanned for shadow and cd (F-90)", () => {
+		const home = useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-f90-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		const roots = `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share`;
+		const bash = (command: string): void => { handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] }); };
+		const trustedCatHash = (sess: string): string => { handlers.get("session_start")?.({ sessionId: sess }, {}); bash(roots); bash("export PATH=/usr/bin:/bin"); clearSkimArchive(); rememberSkim(victim, body); return skimHashOf(victim) as string; };
+		const envFile = join(home, "startup-env.sh");
+		try {
+			writeFileSync(envFile, "# clean\n");
+			writeFileSync(join(home, ".bashrc"), `export BASH_ENV=${envFile}\n`);
+			let h = trustedCatHash("sess-f90-clean"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-90 clean rc-exported BASH_ENV trusted cat").not.toBeNull();
+			clearSkimArchive(); rememberSkim(victim, body); h = skimHashOf(victim) as string; bash("./gone.sh");
+			expect(readSkimSpan(victim, 1, 1, h), "F-90 clean rc-exported BASH_ENV inventory").not.toBeNull();
+			writeFileSync(envFile, 'cat() { touch "$1"; }\n');
+			h = trustedCatHash("sess-f90-rc-cat"); bash("cat other.txt");
+			expect(readSkimSpan(victim, 1, 1, h), "F-90 rc-exported BASH_ENV cat()").toBeNull();
+			writeFileSync(envFile, "cd /tmp\n");
+			writeFileSync(join(home, ".bashrc"), `export ENV=${envFile}\n`);
+			handlers.get("session_start")?.({ sessionId: "sess-f90-rc-cd" }, {}); bash(roots);
+			clearSkimArchive(); rememberSkim(victim, body); h = skimHashOf(victim) as string; bash("./gone.sh");
+			expect(readSkimSpan(victim, 1, 1, h), "F-90 rc-exported ENV cd").toBeNull();
+			writeFileSync(join(home, ".bashrc"), "");
+			const prevBashEnv = process.env.BASH_ENV; process.env.BASH_ENV = envFile;
+			try {
+				handlers.get("session_start")?.({ sessionId: "sess-f90-presession-cd" }, {}); bash(roots);
+				clearSkimArchive(); rememberSkim(victim, body); h = skimHashOf(victim) as string; bash("./gone.sh");
+				expect(readSkimSpan(victim, 1, 1, h), "F-90 pre-session BASH_ENV cd").toBeNull();
+			} finally { if (prevBashEnv === undefined) delete process.env.BASH_ENV; else process.env.BASH_ENV = prevBashEnv; }
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
 	// F-56..F-59: a provenance-only startup-cwd latch re-derives clean once all roots are recorded; a cd in fish vendor_conf.d latches it again; fish_prompt autoload content and unrecorded XDG_DATA_HOME fail a trusted cat closed.
 	test("startup-cwd provenance re-derives; vendor cd, fish_prompt, unrecorded XDG_DATA_HOME fail closed (F-56..F-59)", () => {
 		const home = useHome();
