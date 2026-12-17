@@ -149,6 +149,9 @@ describe("tokenOpt", () => {
 				"pwsh -File=./payload.ps1 dummy",
 				"pwsh -File:./payload.ps1 dummy",
 				"pwsh -File ./payload.ps1 dummy",
+				"pwsh -Fi=./payload.ps1 dummy",
+				'echo "$(./mutate.sh)"',
+				"echo \"`./mutate.sh`\"",
 				"php --define auto_prepend_file=./payload.php missing.php",
 				"php --php-ini ./payload.ini missing.php",
 				"php --def=auto_prepend_file=./payload.php missing.php",
@@ -383,6 +386,9 @@ describe("tokenOpt", () => {
 			["sess-taint-php-def-sep", "php --def auto_prepend_file=./payload.php missing.php"], // F-4: separated abbreviation likewise
 			["sess-taint-subst-arg-backtick", "echo `./mutate.sh`"], // F-5: a substitution in argument position always executes host-side, so it latches taint like command-position forms
 			["sess-taint-subst-arg-dollar", "echo $(./mutate.sh)"], // F-5: $(...) argument-position form likewise // F-4: combined cluster ending in a takes the separated arg-file like -a, so the latch must key on the cluster spell­ing, not only segPrev === "-a"
+			["sess-taint-pwsh-fi-attached", "pwsh -Fi=./payload.ps1 dummy"], // F-1: PowerShell prefix-matches -File, so -Fi= carries the script in the dash token like exact -File=
+			["sess-taint-pwsh-fi-sep", "pwsh -Fi ./payload.ps1"], // F-1: separated prefix form likewise
+			["sess-taint-subst-arg-dq", 'echo "$(./mutate.sh)"'], // F-2: double-quoted substitution in argument position executes host-side, so it latches taint like the unquoted form
 			] as const) {
 				writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n"); writeFileSync(join(dir, "commands.txt"), "./mutate.sh\n");
 				handlers.get("session_start")?.({ sessionId: sess }, {});

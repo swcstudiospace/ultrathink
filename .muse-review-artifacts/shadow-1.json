@@ -1,10 +1,10 @@
 {
-  "briefHash": "0f450cd4bc09c3ee60a2b92fc50210004037db08313455c6aa69792c183f35ad",
+  "briefHash": "fbecea615a8ea6462c1ec3fd34bedc2c70b71568c82cfc6e9c668c5bbdf39c3f",
   "verdict": {
-    "briefHash": "0f450cd4bc09c3ee60a2b92fc50210004037db08313455c6aa69792c183f35ad",
+    "briefHash": "fbecea615a8ea6462c1ec3fd34bedc2c70b71568c82cfc6e9c668c5bbdf39c3f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "6ccf588af0973fd1b4631e439af5097fb0415dd0",
+    "headSha": "e79cd9a41bbe488e8a5235e0f40dbdd67d0b07b1",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "6ccf588af0973fd1b4631e439af5097fb0415dd0",
+        "headSha": "e79cd9a41bbe488e8a5235e0f40dbdd67d0b07b1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PHP prefix-matched --define execution evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches php --define/--php-ini o",
-        "body": "PHP prefix-matched --define execution evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches php --define/--php-ini only on exact spellings (attached /^--(?:define|php-ini)=/, separated flagArgHit list, and INTERP_FLAG_ARGS), while host PHP php_getopt_long accepts unambiguous long-option prefixes.\n\nChain: 1. Preconditions: export PATH=/usr/bin:/bin records a trusted PATH; victim /ws/src/victim.ts is skim-archived stat-less (host-only path, expectedHash published, scriptTainted=false) or is archived after step 3; attacker plants payload.php that builds the victim path at runtime, naming no inspected token. 2. Attacker runs: php --defin=auto_prepend_file=./payload.php missing.php. 3. Plugin: the php token is interpreter-allowlisted with a script arg so it falls through; the --defin=... token is a dash token, the attached latch requires exact --define=/--php-ini= so it misses, it is not consumed as a separated flag argument (no unkFlagArg latch, which requires segPrev without '='), and it is skipped by tok.startsWith('-'), so payload.php is never read or mention-scanned; missing.php is existsSync-skipped with no taint latch. Mention scan canonicalizes the whole --defin=auto_prepend_file=./payload.php token literally (basename payload.php), matching neither victim key nor basename victim.ts, so nothing evicts. 4. Host PHP prefix-matches --defin to --define, sets auto_prepend_file, and executes payload.php before the missing main; it overwrites the victim via a runtime-built path or a detached child. 5. scriptRanTaint/skimStatLessTainted are never set (every latch keys on the exact spelling), so an entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, and skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: three separate exact-spelling sites (attached --define/--php-ini regex, separated flagArgHit enumeration, INTERP_FLAG_ARGS php set) all miss unambiguous prefixes, while the generic unkFlagArg fail-closed only covers separated unknown flags and is defeated by the attached '=' form\" is not driver-verifiable and does not lift the ceiling",
+        "title": "PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches pws",
+        "body": "PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived before or after the run is served stale under its hash pin. core.ts latches pwsh/powershell -File only on the exact spelling (attached /^-{1,2}file[=:]|^--file[=:]?/ regex and the INTERP_FLAG_ARGS pwsh set containing only -File/-file), while PowerShell parameter binding accepts unambiguous prefixes such as -f/-fi/-fil.\n\nChain: 1. Preconditions: victim /ws/src/victim.ts is skim-archived stat-less (expectedHash published, scriptTainted=false) or is archived after step 3; attacker plants payload.ps1 that builds the victim path at runtime and names no inspected token. 2. Attacker runs: pwsh -fi=./payload.ps1 dummy. 3. Plugin: pwsh is interpreter-allowlisted with segInterpBase=pwsh; the -fi=./payload.ps1 token fails the attached latch (requires exact -{1,2}file or --file), is not a separated flag argument (generic unkFlagArg requires segPrev without '='), and is skipped as a dash token, so payload.ps1 is never read or mention-scanned; dummy is existsSync-skipped with no taint latch. Mention scan canonicalizes the whole -fi=./payload.ps1 token literally, matching neither the victim key nor basename victim.ts, so nothing evicts. 4. Host pwsh prefix-binds -fi to -File and executes payload.ps1 before dummy; it overwrites the victim via a runtime-built path or a detached child. 5. scriptRanTaint/skimStatLessTainted are never set (every latch keys on the exact -File spelling), so an entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false, including across a session boundary via beginSession's taint restore. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, and skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json incumbentOnly separately lists 'PowerShell prefix-matches parameter names, so an unambiguous abbreviation of -File in attached form executes its script' distinct from the panel PHP finding, and core.ts has three exact-spelling sites (attached -File regex, INTERP_FLAG_ARGS pwsh set, flagArgHit /^-{1,2}file$/i) all requiring full 'file', while generic unkFlagArg fail-closed only covers separated unknown flags without '='\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 636650 bytes, over 524288"
+        "detail": "ember review: diff is 635125 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797520393282,
-    "signature": "9db771deff84001ce59515f942ee6c3a8f16461a0387db47b22b63fb019a5713"
+    "synthesisAt": 1797520796338,
+    "signature": "52433a7f935c36f524aab5e2f82a97af5714c9d0ab5e4181ea1ce3e03f6c09ad"
   },
   "panelScore": {
     "score": 4,
@@ -208,10 +208,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 3,
+    "openMajors": 6,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,17 +242,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|PHP prefix-matched --define execution evades every skim-taint latch, so a stat-less victim archived before or after the "
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matched -File execution in attached form evades every skim-taint latch, so a stat-less victim archived"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty normalize-ab-results.json is tracked at the exact path the new bench/.gitignore lists, so the ignore is defeated (",
-      "plugins/omp-token-opt/src/core.ts|security|A backtick command substitution in argument position after an allowlisted non-interpreter executes host-side with no evi",
-      "plugins/omp-token-opt/src/core.ts|security|A backtick/$(...) substitution in argument position always executes host-side, but the substitution guard only fails clo",
-      "plugins/omp-token-opt/src/core.ts|security|GNU env accepts unambiguous getopt_long abbreviations of --split-string, but the handler-top inlineHit regex requires ex",
-      "plugins/omp-token-opt/src/core.ts|security|GNU xargs accepts unambiguous getopt_long abbreviations of --arg-file, but the attached latch requires /^--arg(?:-file)?",
-      "plugins/omp-token-opt/src/core.ts|security|PHP long options are prefix-matched, but the attached latch requires exact /^--(?:define|php-ini)=/; php --def=auto_prep",
-      "plugins/omp-token-opt/src/core.ts|security|PHP prefix-matches long options, so an unambiguous abbreviation of --define/--php-ini in attached form with no main scri",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matches parameter names, so an unambiguous abbreviation of -File in attached form executes its script "
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|bench/normalize-ab-results.json is tracked as an empty file at the exact path the new bench/.gitignore lists as generate",
+      "plugins/omp-token-opt/src/core.ts|security|Bash long-option prefix matching is not handled for --rcfile/--init-file: the attached latch requires exact --rcfile=/--",
+      "plugins/omp-token-opt/src/core.ts|security|Fish startup options are missing from every inline-code latch: INTERP_FLAG_ARGS for fish contains only -c, the inlineHit",
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell parameter-name prefix matching is not handled for pwsh/powershell -File (or -EncodedCommand): the attached-fo",
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matches parameter names, but the attached -File latch requires the exact file spelling, so pwsh -Fi=./",
+      "plugins/omp-token-opt/src/core.ts|security|The argument-position substitution latch only checks whether the segment prefix before the current token ends with a bac"
     ]
   },
   "perLens": [
@@ -293,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-6ccf588af097",
+    "runId": "ci-swcstudiospace/ultrathink-530-e79cd9a41bbe",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
