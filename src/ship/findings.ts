@@ -749,10 +749,10 @@ function linesOutsideFences(body: string): string[] {
  * waived/false-positive marker resolves it.
  */
 /** Default verdict-comment marker; comments carrying it are the bot's own output, never disposition sources. */
-export const VERDICT_COMMENT_MARKER = "<!-- muse-code-review-verdict -->";
+const VERDICT_COMMENT_MARKER = "<!-- muse-code-review-verdict -->";
 
 /** A waiving reason must say something: at least 10 chars across at least two words ("accepted risk" qualifies; a single word does not). */
-export function isSufficientDispositionReason(reason: string): boolean {
+function isSufficientDispositionReason(reason: string): boolean {
 	const trimmed = reason.trim();
 	return trimmed.length >= 10 && trimmed.split(/\s+/).filter(Boolean).length >= 2;
 }
