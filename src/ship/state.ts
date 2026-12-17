@@ -1097,9 +1097,11 @@ export function markShipMerged(
 					const shaMismatch =
 						opts.mergeSha !== undefined &&
 						(recordedSha?.toLowerCase() ?? undefined) !== opts.mergeSha.toLowerCase();
+					const bothOmitted = opts.mergedAt === undefined && opts.mergeSha === undefined;
 					const needsRepair =
 						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) ||
-						shaMismatch;
+						shaMismatch ||
+						(bothOmitted && (priorMergedAt !== undefined || recordedToken !== undefined));
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
@@ -1108,14 +1110,14 @@ export function markShipMerged(
 					// F-5/F-6: persist the GitHub-named value when present; when gh
 					// omitted it (opts undefined), keep the prior recorded mergedAt
 					// instead of erasing genuine provenance with a tokenless stamp.
-					const mergedAt = opts.mergedAt ?? priorMergedAt;
+					const mergedAt = bothOmitted ? undefined : (opts.mergedAt ?? priorMergedAt);
 					// F-7: a corrective stamp records only the fresh single merge attempt,
 					// exactly like the non-corrective path: preserving prior attempts would
 					// carry attacker-invented passed review/merge attempts (and, via
 					// priorForHead, history) under the GitHub-verified merged stamp.
 					// F-5/F-6: persist the GitHub-named SHA when present; when gh
 					// omitted it, keep the prior recorded SHA rather than erasing it.
-					const effectiveSha = opts.mergeSha ?? recordedSha;
+					const effectiveSha = bothOmitted ? undefined : (opts.mergeSha ?? recordedSha);
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,

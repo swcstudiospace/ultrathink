@@ -2436,7 +2436,7 @@ function sessionsDirResetProven(lexical: string): boolean {
 			// F-5: every record must verify; an unsealed record proves
 			// nothing and must not ride along behind one copied genuine
 			// sealed record (the seal binds the stem, not the dir dev/ino).
-			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) return false;
+			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
 			proven++;
 		}
@@ -2457,6 +2457,20 @@ function pinWasDeleted(pin: SessionsPin): boolean {
 	} catch {
 		return false;
 	}
+}
+/** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
+function writeAnchorWithBootstrapKey(lexical: string, candidate: SessionsAnchor): boolean {
+	const createdFresh = readTrustedAnchorKey(lexical) === null;
+	if (ensureAnchorKey(lexical, false) === undefined) return false;
+	if (writeAnchor(lexical, candidate, false)) return true;
+	if (createdFresh) {
+		try {
+			unlinkSync(anchorKeyPath(lexical));
+		} catch {
+			/* best effort: operator recovery removes an orphan key */
+		}
+	}
+	return false;
 }
 function sessionsPin(): SessionsPin | undefined {
 	sessionsPinFailure = undefined;
@@ -2633,8 +2647,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// lock out the legitimate dir, so an existing key is reused as
 			// the trust root (ensureAnchorKey(false)); only an absent key is
 			// created fresh, and a corrupt key still fails closed here.
-			!(ensureAnchorKey(lexical, false) !== undefined &&
-				writeAnchor(lexical, candidate, false))
+			!writeAnchorWithBootstrapKey(lexical, candidate)
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;

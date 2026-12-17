@@ -1448,7 +1448,10 @@ export function recordEditAttribution(
 			// originSeal) in a key-present dir is not sealable: it keeps its
 			// plan/result/decisions and is sealed as-is on this edit, instead
 			// of being pruned to only the edited repo and written unsealed.
-			const sealable = !verified && record.originSeal !== undefined;
+			const sealable =
+				!verified &&
+				(record.originSeal !== undefined ||
+					sealForRecordWithKey(anchorKey, record, stem) !== undefined);
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
