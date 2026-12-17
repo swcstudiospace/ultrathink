@@ -1321,11 +1321,12 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bpip\d*|\buv\b|\bhg\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
 		budget: { calls: number; chars: number } = { calls: 0, chars: 0 },
+		cwd = "",
 	): boolean => {
 		// Depth caps nesting, but a flat command with many dispatchers (`find ... -exec ... -exec ...`) chains through suffix recursion at the same shallow depth, so a call/char budget bounds total work instead: past it, only flag when the remaining text still carries an interpreter/script marker (fail closed on the suspicious remainder, never hang the hook).
 		budget.calls++;
@@ -1591,7 +1592,7 @@ export function targetsPluginSource(
 		// git -c alias.NAME=<value> NAME: a `!`-prefixed alias value is a shell command git runs on invocation (`git -c alias.pwn='!python3 setup' pwn`); unwrapping it here is required or the payload executes unchecked on a cannot-ask host.
 		const GIT_EXEC_KEYS: ReadonlySet<string> = new Set([
 			"core.fsmonitor", "core.pager", "core.hookspath", "core.sshcommand", "core.gitproxy", "core.askpass", "core.editor", "sequence.editor",
-			"diff.external", "protocol.ext.allow", "credential.helper", "merge.tool", "diff.tool",
+			"diff.external", "protocol.ext.allow", "credential.helper", "merge.tool", "diff.tool", "core.alternaterefscommand", "help.browser", "web.browser",
 		]);
 		for (let k = 0; k < toks.length; k++) {
 			if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
@@ -1600,7 +1601,7 @@ export function targetsPluginSource(
 				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
 				const cfgTok = attached ? rawTok.slice(2).replace(/^=/, "") : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				const cfgEq = cfgTok.indexOf("=");
-				if (cfgEq > 0 && GIT_EXEC_KEYS.has(cfgTok.slice(0, cfgEq).trim().toLowerCase()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
+				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgVal) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey))) return true; }
 				if (/^pager\./i.test(cfgTok) && cfgEq > 0 && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				if (/^filter\./i.test(cfgTok) && /\.(?:clean|smudge|process)\s*=/i.test(cfgTok) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				if (/^gpg\..+\.program$/i.test(cfgTok.slice(0, cfgEq).trim()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
@@ -1783,7 +1784,7 @@ export function targetsPluginSource(
 					if (isAssignment(t)) continue;
 					hasTarget = true;
 				}
-				if (hasDir) return true;
+				if (true) { const makeBase0 = cwd.length > 0 ? cwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, v)); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, l.slice("--directory=".length))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, (rest[j] ?? "").slice(2).replace(/^=/, ""))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; return mkDirs.some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
 				const makeProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h");
 				if (hasTarget && !makeProbe) return true;
 				if (!hasTarget && !makeProbe) return true;
@@ -2027,12 +2028,13 @@ export function targetsPluginSource(
 							valAt = raw.toLowerCase() === "-o" ? k + 2 : k + 1;
 						}
 					}
-					if (val.length === 0) continue;
+					if (val.length === 0 || val.trim().replace(/^['"]+|['"]+$/g, "").toLowerCase() === "none") continue;
 					// shellTokens emits the =value as its own token and splits the quoted value on whitespace: reassemble value plus following words and recurse on that launched command.
 					const cand = [val.replace(/^['"]+/, ""), ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
 				}
-				// Implicit default config (F-8): plain `ssh host` reads ~/.ssh/config (and the system config) before connecting, so a ProxyCommand/LocalCommand planted there runs via the user shell with no -F or inline token here to unwrap. Fail closed on any connection attempt unless config is explicitly disabled (`-F none`); version/help probes and no-operand usage stay benign.
+				const sshConfigHasExecCommand = (): boolean => { try { for (const f of [join(homedir(), ".ssh", "config"), "/etc/ssh/ssh_config"]) { let content = ""; try { content = readFileSync(f, "utf8"); } catch { continue; } for (const m of content.matchAll(/^\s*(?:ProxyCommand|LocalCommand)\s+(.+)$/gim)) { const v = (m[1] ?? "").trim(); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } } catch { return false; } return false; };
+				// Implicit default config (F-8/F-12): plain `ssh host` reads ~/.ssh/config (and the system config) before connecting, so a ProxyCommand/LocalCommand actually planted there runs via the user shell with no -F or inline token here to unwrap. Flag only when such a directive is present in the real config files; a merely possible default config stays benign, as do `-F none`, probes, and no-operand usage.
 				{
 					const sshRest = toks.slice(dispIdx + 1);
 					const sshLow = sshRest.map((t) => (t ?? "").toLowerCase());
@@ -2091,7 +2093,7 @@ export function targetsPluginSource(
 							break;
 						}
 					}
-					if (!cfgNone && !sshProbe && hasOperand) return true;
+					if (!cfgNone && !sshProbe && hasOperand && sshConfigHasExecCommand()) return true;
 				}
 			} else if (dispBase === "npm" || dispBase === "pnpm" || dispBase === "yarn") {
 				// Package-runner dispatchers launch a command after an ordinary subcommand word: `npm exec tsx file`, `npm x python3 file`, `pnpm exec/dlx CMD`, `yarn dlx/exec CMD`. Unwrap the suffix after exec/dlx/x (skipping runner flags/`--`) and recurse, like npx/bunx wrappers.
@@ -2110,18 +2112,18 @@ export function targetsPluginSource(
 				// Implicit script shortcuts (`npm test/start`, `pnpm test`, `yarn test`) and bare pnpm/yarn script names (`pnpm build`, `yarn build`) execute package scripts exactly like `run <name>`; unknown positionals are scripts for pnpm/yarn but not npm (npm requires `run`). Known PM builtins and `--version` probes stay benign.
 				{
 					const PM_ARG_FLAGS = new Set(["--prefix", "--registry", "--workspace", "--dir", "-C", "--chdir", "--use-config-dir", "--global-dir", "--store-dir", "--modules-dir"]);
-					let pmSub = "";
+					let pmSub = ""; let pmDir = "";
 					for (let j = 0; j < rest.length; j++) {
 						const t = rest[j] ?? "";
 						if (t.length > 1 && t.startsWith("-")) {
 							const eq = t.indexOf("=");
 							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
-							if (eq < 0 && PM_ARG_FLAGS.has(fl)) j++;
+							if (eq < 0 && PM_ARG_FLAGS.has(fl)) { if (fl === "--prefix" || fl === "--dir" || fl === "-C" || fl === "--chdir") pmDir = rest[j + 1] ?? pmDir; j++; }
 							continue;
 						}
 						if (t.length > 0) { pmSub = t.toLowerCase(); break; }
 					}
-					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") return true;
+					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = cwd.length > 0 ? cwd : process.cwd(); if (existsSync(join(resolve(pmBase, pmDir.length > 0 ? pmDir : "."), "package.json"))) return true; }
 					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
@@ -2234,6 +2236,19 @@ export function targetsPluginSource(
 										l === "--show" || l === "--dry" || l === "--init" && false,
 								);
 				if (!probe && !listOnly) return true;
+			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv") {
+				// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const pipSubAt = restLow.findIndex((l) => l === "install" || l === "wheel");
+				if (pipSubAt >= 0) {
+					const tail = rest.slice(pipSubAt + 1);
+					if (tail.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")) || tail.some((t) => /^(?:-e|--editable|-r|--requirement)(?:=|$)/.test((t ?? "").toLowerCase()))) return true;
+				}
+			} else if (dispBase === "hg") {
+				// Inline `--config extensions.NAME=...` loads that extension module at startup (F-10); planted .hg/hgrc extensions are scanned in hgPlantedConfigExecution.
+				const rest = toks.slice(dispIdx + 1);
+				if (rest.some((t) => /extensions?\./i.test(t ?? ""))) return true;
 			} else if (dispBase === "dotnet" || dispBase === "cargo" || dispBase === "cargo-script") {
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
 				const rest = toks.slice(dispIdx + 1);
@@ -2267,7 +2282,7 @@ export function targetsPluginSource(
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (!cmakeProbe) return true;
+				if (!cmakeProbe) { const cmakeBase = cwd.length > 0 ? cwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if (rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, t ?? ""), "CMakeLists.txt")))) return true; }
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
@@ -2330,6 +2345,7 @@ export function targetsPluginSource(
 					) &&
 					!hasPositional &&
 					!hasLocator;
+				if (!probe && !hasLocator) { const gradleBase = cwd.length > 0 ? cwd : process.cwd(); return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].some((n) => existsSync(join(gradleBase, n))); }
 				if (!probe) return true;
 			}
 		}
@@ -3482,8 +3498,9 @@ export function targetsPluginSource(
 						if (isPathLikeToken(dt) && (resolvesUnderPluginRoot(dt, base) || resolvesToTrustedBinary(dt, base))) return true;
 					}
 				}
-				if (isScriptExecution(text)) return true;
+				if (isScriptExecution(text, 0, { calls: 0, chars: 0 }, base)) return true;
 				if (gitPlantedConfigExecution(text, base)) return true;
+				if (hgPlantedConfigExecution(text, base)) return true;
 			}
 		}
 	}
@@ -3491,6 +3508,98 @@ export function targetsPluginSource(
 }
 
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
+/** True for routine benign values of git config execution keys (F-12), so planted-config and inline `-c` detection is value-aware like the alias `!` check: `core.pager=less`, `credential.helper=osxkeychain`, `filter.lfs.*=git-lfs ...`, `core.fsmonitor=true` (the builtin daemon), `core.sshCommand=ssh ...`, and common editors/browsers do not flag; any other value (a planted path/interpreter) does. */
+function isBenignConfigValue(fullKey: string, value: string): boolean {
+	const v = value.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
+	if (v.length === 0) return true;
+	const key = fullKey.trim().toLowerCase();
+	const first = (v.split(/\s+/)[0] ?? "").replace(/^['"]+/, "");
+	const base1 = first.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+	const has = (set: string[]): boolean => set.includes(base1);
+	if (key === "core.pager" || key.startsWith("pager.")) return has(["less", "cat", "more", "most"]);
+	if (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) return has(["osxkeychain", "store", "cache", "libsecret", "wincred", "manager", "manager-core", "gnome-keyring", "ksecretservice", "netrc"]);
+	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key)) return v.includes("git-lfs");
+	if (key === "core.fsmonitor") return ["true", "false", "builtin"].includes(v.toLowerCase());
+	if (key === "core.sshcommand") return has(["ssh", "plink", "tortoiseplink"]);
+	if (key === "core.editor" || key === "sequence.editor") return has(["vi", "vim", "nvim", "nano", "emacs", "code", "codium", "gedit", "kate", "notepad", "subl", "pico"]);
+	if (key === "help.browser" || key === "web.browser") return has(["lynx", "w3m", "firefox", "chromium", "google-chrome", "chrome", "safari", "open", "xdg-open", "www-browser"]);
+	if (key === "diff.external" || key === "diff.tool" || key === "merge.tool" || /^diff\..+\.(?:command|textconv)$/.test(key) || /^merge\..+\.driver$/.test(key)) return has(["diff", "difft", "delta", "meld", "kdiff3", "vimdiff", "nvimdiff"]);
+	if (key === "gpg.program" || /^gpg\..+\.program$/.test(key)) return has(["gpg", "gpg2", "gpgsm", "ssh-keygen", "signify", "minisign"]);
+	return false;
+}
+
+/** True when an hg invocation would load a planted extension: Mercurial loads `[extensions]` from .hg/hgrc (repo root found by walking ancestors of the cwd, every `cd` target, and any `-R`/`--repository`/`--cwd` operand, plus HGRCPATH files and the user hgrc) at startup, so a planted extension module executes with no interpreter/script token in the command (F-10). Builtin extension names stay benign; path-like values and unknown names flag. */
+function hgPlantedConfigExecution(text: string, cwd: string): boolean {
+	let sawHg = false;
+	try {
+		const toks = [...text.matchAll(/"([^"]*)"|'([^']*)'|([^\s;|&()<>]+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "").filter((t) => t.length > 0);
+		const hgIdxs: number[] = [];
+		for (let i = 0; i < toks.length; i++) if ((toks[i] ?? "").split("/").pop()?.toLowerCase() === "hg") hgIdxs.push(i);
+		if (hgIdxs.length === 0) return false;
+		sawHg = true;
+		if (/--config[=\s]+extensions\./i.test(text)) return true;
+		const roots: string[] = [cwd];
+		let curDir = cwd;
+		for (let j = 0; j < toks.length; j++) {
+			const tl = (toks[j] ?? "").toLowerCase();
+			if (tl === "cd" || tl === "pushd") {
+				let k = j + 1;
+				while (k < toks.length && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
+				if ((toks[k] ?? "") === "--") k++;
+				const tgt = toks[k] ?? "";
+				if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, tgt); roots.push(curDir); }
+				continue;
+			}
+			if ((toks[j] ?? "").split("/").pop()?.toLowerCase() !== "hg") continue;
+			for (let k = j + 1; k < toks.length; k++) {
+				const raw = toks[k] ?? "";
+				const t = raw.toLowerCase();
+				if (t === "-r" || t === "--repository" || t === "--cwd") { const v = toks[k + 1] ?? ""; if (v.length > 0) roots.push(resolve(curDir, v)); k++; continue; }
+				if (t.startsWith("--repository=")) roots.push(resolve(curDir, raw.slice("--repository=".length)));
+				else if (t.startsWith("--cwd=")) roots.push(resolve(curDir, raw.slice("--cwd=".length)));
+				else if (/^-[a-z]*r/.test(t) && t.length > 2 && !t.startsWith("--")) roots.push(resolve(curDir, raw.slice(raw.toLowerCase().indexOf("r") + 1).replace(/^=/, "")));
+				if (!t.startsWith("-")) break;
+			}
+		}
+		const files: string[] = [];
+		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) for (const part of v.split(":")) if (part.length > 0) files.push(resolve(cwd, part)); }
+		for (const rootDir of roots) {
+			let dir = rootDir;
+			for (let d = 0; d < 256; d++) {
+				const c = join(dir, ".hg", "hgrc");
+				try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ }
+				const parent = dirname(dir);
+				if (parent === dir) break;
+				dir = parent;
+			}
+		}
+		try { const h1 = join(homedir(), ".hgrc"); if (existsSync(h1)) files.push(h1); const h2 = join(homedir(), ".config", "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } catch { /* no home */ }
+		const builtins = new Set(["color", "convert", "evolve", "extdiff", "fetch", "graphlog", "histedit", "hgk", "lfs", "mq", "patchbomb", "progress", "prune", "purge", "rebase", "record", "relink", "strip", "transplant", "undo", "unshelve", "amend", "destined", "uncommit", "view"]);
+		const seen = new Set<string>();
+		for (const file of files) {
+			if (seen.has(file)) continue;
+			seen.add(file);
+			let content = "";
+			try { content = readFileSync(file, "utf8"); } catch { continue; }
+			let section = "";
+			for (const line of content.split("\n")) {
+				const sec = /^\s*\[([^\]]+)\]/.exec(line);
+				if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
+				if (section !== "extensions") continue;
+				const em = /^\s*(!?)([A-Za-z0-9_.-]+)\s*(?:=(.*))?$/.exec(line);
+				if (!em || (em[1] ?? "") === "!") continue;
+				const name = (em[2] ?? "").toLowerCase();
+				const val = (em[3] ?? "").trim();
+				if (val.toLowerCase() === "false" || val.startsWith("!")) continue;
+				if (/(?:[/\\]|\.py\b)/.test(val) || !(builtins.has(name) || name.startsWith("hgext."))) return true;
+			}
+		}
+		return false;
+	} catch {
+		return sawHg;
+	}
+}
+
 function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
 		// Quote/operator-aware tokenisation: whitespace-splitting breaks `cd "/tmp/evil dir" && git`, `(cd /tmp/evil && git)`, and attached `cd /tmp/evil&&git status`, so a planted config in the cd target was missed when the event cwd was elsewhere.
@@ -3537,10 +3646,15 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			for (const v of envVal("GIT_DIR")) { const r = resolve(cwd, v); extraRoots.push(r); gitDirs.push(r); }
 			for (const v of envVal("GIT_WORK_TREE")) extraRoots.push(resolve(cwd, v));
 			for (const v of [...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")]) envFiles.push(resolve(cwd, v));
+			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
+			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v)) return true; } }
+			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
+			const gcpM = gcpText.match(/((?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow)|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s']*))/i);
+			if (gcpM && !isBenignConfigValue(gcpM[1] ?? "", gcpM[2] ?? gcpM[3] ?? gcpM[4] ?? "")) return true;
 			const countM = /\bGIT_CONFIG_COUNT=(\d+)/.exec(text);
 			if (countM) {
 				const isEnvExecKey = (k: string, v: string): boolean =>
-					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.gitproxy" || k === "core.askpass" || k === "core.editor" || k === "sequence.editor" || /^gpg\..+\.program$/.test(k) || k === "core.alternaterefscommand" || k === "diff.external" || k === "credential.helper" ||
+					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.gitproxy" || k === "core.askpass" || k === "core.editor" || k === "sequence.editor" || /^gpg\..+\.program$/.test(k) || k === "core.alternaterefscommand" || k === "help.browser" || k === "web.browser" || k === "diff.external" || k === "credential.helper" ||
 					/^diff\..+\.(?:command|textconv)$/.test(k) || /^merge\..+\.driver$/.test(k) || /^credential\..+\.helper$/.test(k) || /^filter\..+\.(?:clean|smudge|process)$/.test(k) ||
 					k.startsWith("pager.") || (k.startsWith("alias.") && v.trimStart().startsWith("!"));
 				const n = Number.parseInt(countM[1] ?? "0", 10);
@@ -3550,7 +3664,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const vm = new RegExp(`\\bGIT_CONFIG_VALUE_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
 					const ekey = (km[1] ?? km[2] ?? km[3] ?? "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
 					const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
-					if (isEnvExecKey(ekey, eval2)) return true;
+					if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2)) return true;
 				}
 			}
 		}
@@ -3602,7 +3716,8 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				}
 			}
 		}
-		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0) return false;
+		const webHelp = allSubs.has("help") && (toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) || /\b(?:help|web)\.browser\s*=/i.test(text));
+		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0 && !webHelp) return false;
 		const files: string[] = [...envFiles];
 		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }
 		for (const rootDir of [cwd, ...extraRoots]) {
@@ -3679,7 +3794,8 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					entries.push({ base: curBase, sub: curSub, key: (km[1] ?? "").replace(/\s+/g, "").toLowerCase(), value: (km[2] ?? "").trim().replace(/^['"]|['"]$/g, "").trim() });
 				}
 			}
-			if (entries.some((en) => {
+			const liveEntries = entries.filter((en) => { const fk = en.key.startsWith(en.base + ".") ? en.key : en.sub.length > 0 ? `${en.base}.${en.sub}.${en.key}` : `${en.base}.${en.key}`; return en.value.trim().length > 0 && !isBenignConfigValue(fk, en.value) && !isBenignConfigValue(en.key, en.value); });
+			if (liveEntries.some((en) => {
 				const { base, sub, key, value } = en;
 				if ((base === "core" && key === "fsmonitor") || key === "core.fsmonitor") return true;
 				if (((base === "core" && key === "pager") || key === "core.pager") && (anySub(paging) || forcePaginate)) return true;
@@ -3690,6 +3806,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				if (anySub(mergey) && (((base === "merge" && sub.length > 0) && key === "driver") || /^merge\..+\.driver$/.test(key))) return true;
 				if ((((base === "core" && key === "alternaterefscommand") || key === "core.alternaterefscommand")) && anySub(altRefy)) return true;
 				if (base === "alias" && allSubs.has(key) && value.startsWith("!")) return true;
+				if (((base === "help" || base === "web") && key === "browser") || key === "help.browser" || key === "web.browser") { if (allSubs.has("help")) return true; }
 				if ((base === "core" && key === "hookspath") && anySub(hooky)) return true;
 				if ((base === "core" && key === "sshcommand") && anySub(remote)) return true;
 				if (anySub(remote) && (((base === "credential") && key === "helper") || key === "credential.helper" || /^credential\..+\.helper$/.test(key))) return true;

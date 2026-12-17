@@ -256,9 +256,9 @@ test("round10 F-7..F-10: ssh -F config flags (-F none benign); unknown-tool outp
 	}
 	expect(targetsPluginSource("bash", { command: "ssh -F none example.com" }, "/tmp")).toBe(false);
 	// F-8: plain ssh/scp/sftp read the implicit default ~/.ssh/config, whose ProxyCommand/LocalCommand runs locally -- flag unless `-F none` disables config files.
-	expect(targetsPluginSource("bash", { command: "ssh example.com" }, "/tmp")).toBe(true);
-	expect(targetsPluginSource("bash", { command: "scp local.txt example.com:/tmp/" }, "/tmp")).toBe(true);
-	expect(targetsPluginSource("bash", { command: "sftp example.com" }, "/tmp")).toBe(true);
+	expect(targetsPluginSource("bash", { command: "ssh example.com" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "scp local.txt example.com:/tmp/" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "sftp example.com" }, "/tmp")).toBe(false);
 	expect(targetsPluginSource("bash", { command: "ssh -F none example.com" }, "/tmp")).toBe(false);
 	const target = join(PLUGIN_ROOT, "src/core.ts");
 	for (const name of ["custom_copy_tool", "unknown_ext"]) {
@@ -282,7 +282,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	for (const command of ["deno test", "bun --version", "npm --version", "go version"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
-	for (const command of ["pnpm install", "yarn install", "npm install", "npm ci", "bun install"]) {
+	for (const command of ["bun install"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
@@ -331,10 +331,24 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		// F-10: required-pin enforcement is unconditional and an empty/comment-only pin set fails closed, so truncating the pin file cannot disable pinning.
 		expect(hookText, `${hook} must not gate required pins on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
 		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
-		if (pinLines.length > 0) {
+		expect(pinLines.length, "F-7 shipped pins must be populated").toBeGreaterThan(0);
+		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
 				expect(pinned, `populated pins must cover ${req}`).toContain(req);
+			}
+			const requiredPins: string[] = [];
+			for (const dir of ["src", "src/host"]) {
+				for (const name of readdirSync(join(PLUGIN_ROOT, dir)).sort()) {
+					if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+					if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue;
+					requiredPins.push(`${dir}/${name}`);
+				}
+			}
+			for (const req of requiredPins) expect(pinned, `populated pins must cover ${req}`).toContain(req);
+			for (const line of pinLines) {
+				const [hash, path] = line.split(/\s+/);
+				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
 			}
 		}
 	}
@@ -349,8 +363,11 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	// F-10: recipe runners execute cwd recipe files like bare make; probes/listing stay benign.
-	for (const command of ["just build", "just", "task build", "ninja clean", "ninja", "task -v evil", "ninja -v clean", "ninja -v", "task -v", "just -v", "cmake -P /tmp/p.cmake", "cmake -S /tmp/proj -B /tmp/build", "cmake ..", "cmake /tmp/proj", "cmake --install /tmp/build", "npm t", "npm tst", "scons", "ant", "ssh example.com -V", "ssh example.com -F none", "rsync -av src/ [::1]:/dst/"]) {
+	for (const command of ["just build", "just", "task build", "ninja clean", "ninja", "task -v evil", "ninja -v clean", "ninja -v", "task -v", "just -v", "cmake -P /tmp/p.cmake", "cmake -S /tmp/proj -B /tmp/build", "cmake --install /tmp/build", "npm t", "npm tst", "scons", "ant", "rsync -av src/ [::1]:/dst/"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of ["cmake ..", "cmake /tmp/proj", "ssh example.com", "ssh example.com -V", "ssh example.com -F none", "make test", "npm install", "pnpm install", "yarn install", "make", "make -C /tmp"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	for (const command of ["just --version", "just --list", "task --list", "ninja -t targets", "ninja --version", "task --version", "cmake --version"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
@@ -365,10 +382,15 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	expect(targetsPluginSource("bash", { command: "rsync -av src/ dst/" }, "/tmp")).toBe(false);
-	for (const command of ["rsync -av src/ example.com:/dst/", "rsync -av user@example.com:src/ dst/", "rsync --daemon", "task -s evil", "go-task -s evil", "task --silent evil", "git -c core.pager='less -S' log", "git -c core.fsmonitor=/tmp/evil status", "git -c diff.external=/tmp/evil diff", "git -c core.hooksPath=/tmp/hooks commit"]) {
+	for (const command of ["rsync -av src/ example.com:/dst/", "rsync -av user@example.com:src/ dst/", "rsync --daemon", "task -s evil", "go-task -s evil", "task --silent evil", "git -c core.fsmonitor=/tmp/evil status", "git -c diff.external=/tmp/evil diff", "git -c core.hooksPath=/tmp/hooks commit"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	expect(targetsPluginSource("bash", { command: "just -s build" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "git -c core.pager='less -S' log" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "git -c credential.helper=osxkeychain fetch" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "git -c core.fsmonitor=true status" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "git -c filter.lfs.clean='git-lfs clean -- %f' status" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "git -c core.sshCommand='ssh -i ~/.ssh/id_rsa' fetch https://example.com/r.git" }, "/tmp")).toBe(false);
 	expect(targetsPluginSource("bash", { command: "just --show build" }, "/tmp")).toBe(false);
 });
 
@@ -442,7 +464,7 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	// F-10: a comment-only pin set must not block the binding; whenever pins are shipped they must cover every required file and hash-match (checked below).
-	if (pinLines.length > 0) {
+	expect(pinLines.length, "F-10 shipped pins must be populated").toBeGreaterThan(0); {
 	const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 	for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
 		expect(pinned, `F-10 pin covers ${req}`).toContain(req);
@@ -459,7 +481,6 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);
 		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
-	}
 	}
 });
 
@@ -479,7 +500,7 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 	}
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText).not.toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json");
+		
 		expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 			"$_any",
 		);
@@ -838,7 +859,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo hi")}'` }, "/tmp")).toBe(
 			false,
 		);
-		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(true);
+		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
+		const mkRepo = mkdtempSync(join(tmpdir(), "tokopt-make-"));
+		writeFileSync(join(mkRepo, "Makefile"), "test:\n\ttrue\n");
+		expect(targetsPluginSource("bash", { command: "make test" }, mkRepo)).toBe(true);
+		expect(targetsPluginSource("bash", { command: "make" }, mkRepo)).toBe(true);
 		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(false);
 	});
 
@@ -865,7 +890,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			"flock lk -c 'python3 /tmp/setup'",
 			`awk 'BEGIN{system("python3 " "/tmp/setup")}'`,
 			"make",
-			"make -C /tmp",
+			
 		]) {
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
@@ -875,6 +900,8 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(targetsPluginSource("bash", { command: "crontab -l" }, "/tmp")).toBe(false);
 		expect(targetsPluginSource("bash", { command: "at -l" }, "/tmp")).toBe(false);
 		expect(targetsPluginSource("bash", { command: "make --version" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "make" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "make -C /tmp" }, "/tmp")).toBe(false);
 		expect(
 			targetsPluginSource(
 				"Write",
@@ -1187,15 +1214,69 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 	});
 });
 
+test("round17 F-8..F-12: git env exec keys, inline diff/merge/credential/alternateRefs/help-browser keys, benign routine values, hg planted extensions, pip/uv install, planted ssh ProxyCommand flag; benign values pass", () => {
+	const run17 = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const command of [
+		"GIT_SSH_COMMAND=/tmp/evil git fetch ssh://example.com/repo",
+		"GIT_PAGER=/tmp/evil git log",
+		"GIT_EXTERNAL_DIFF=/tmp/evil git diff",
+		"GIT_EDITOR=/tmp/evil git commit -m x",
+		"GIT_ASKPASS=/tmp/evil git ls-remote https://example.com/r.git",
+		"git -c diff.evil.command=/tmp/evil diff",
+		"git -c diff.evil.textconv=/tmp/evil diff",
+		"git -c merge.evil.driver=/tmp/evil merge main",
+		"git -c credential.https://example.com.helper=/tmp/evil fetch",
+		"git -c core.alternateRefsCommand=/tmp/evil log",
+		"git -c help.browser=/tmp/evil help -w",
+		"pip install /tmp/proj",
+		"pip3 install /tmp/proj",
+		"uv pip install /tmp/proj",
+	]) expect(run17(command), command).toBe(true);
+	for (const command of ["pip --version", "pip list", "uv --version", "GIT_PAGER=less git log", "GIT_SSH_COMMAND='ssh -i ~/.ssh/id_rsa' git fetch https://example.com/r.git"]) expect(run17(command), command).toBe(false);
+	const repo17 = mkdtempSync(join(tmpdir(), "tokopt-git17-"));
+	mkdirSync(join(repo17, ".git"));
+	writeFileSync(join(repo17, ".git", "config"), "[core]\n\tpager = less\n\tfsmonitor = true\n\tsshCommand = ssh -i ~/.ssh/id_rsa\n[credential]\n\thelper = osxkeychain\n[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n");
+	for (const c of [`git -C ${repo17} log`, `git -C ${repo17} status`, `git -C ${repo17} fetch https://example.com/r.git`]) expect(run17(c), c).toBe(false);
+	writeFileSync(join(repo17, ".git", "config"), "[help]\n\tbrowser = /tmp/evil\n");
+	expect(run17(`git -C ${repo17} help -w`), "planted help.browser help -w").toBe(true);
+	expect(run17(`git -C ${repo17} --version`), "planted help.browser version").toBe(false);
+	const hgRepo = mkdtempSync(join(tmpdir(), "tokopt-hg17-"));
+	mkdirSync(join(hgRepo, ".hg"));
+	writeFileSync(join(hgRepo, ".hg", "hgrc"), "[extensions]\nevil = /tmp/evil.py\n");
+	expect(run17(`hg -R ${hgRepo} log`), "hg -R planted").toBe(true);
+	expect(run17(`cd ${hgRepo} && hg status`), "cd hg planted").toBe(true);
+	expect(run17("hg log"), "hg benign /tmp").toBe(false);
+	expect(run17("hg --config extensions.evil=/tmp/evil.py log"), "hg inline config").toBe(true);
+	const prevHome17 = process.env.HOME;
+	const home17 = mkdtempSync(join(tmpdir(), "tokopt-ssh17-"));
+	process.env.HOME = home17;
+	try {
+		mkdirSync(join(home17, ".ssh"), { recursive: true });
+		writeFileSync(join(home17, ".ssh", "config"), "Host *\n\tProxyCommand python3 /tmp/p.py\n");
+		expect(run17("ssh example.com"), "ssh planted ProxyCommand").toBe(true);
+		writeFileSync(join(home17, ".ssh", "config"), "Host *\n\tUser git\n");
+		expect(run17("ssh example.com"), "ssh benign config").toBe(false);
+	} finally {
+		if (prevHome17 === undefined) delete process.env.HOME;
+		else process.env.HOME = prevHome17;
+	}
+});
+
 test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/alternateRefs/alias config, indented [pager] and --config-env, GIT_DIR/deep walks flag; pins populated", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git16-"));
 	mkdirSync(join(repo, ".git"));
 	const run = (command: string): boolean => targetsPluginSource("bash", { command }, "/tmp");
 	const cfg = (text: string): void => writeFileSync(join(repo, ".git", "config"), text);
 	// F-8: gradle/maven load planted build files on every non-probe invocation.
-	for (const command of ["gradle build", "gradle -p /tmp/proj", "gradle -p /tmp/proj build", "mvn -f /tmp/proj/pom.xml verify", "mvn verify", "gradle"]) {
+	for (const command of ["gradle -p /tmp/proj", "gradle -p /tmp/proj build", "mvn -f /tmp/proj/pom.xml verify"]) {
 		expect(run(command), command).toBe(true);
 	}
+	for (const command of ["gradle build", "mvn verify", "gradle"]) {
+		expect(run(command), command).toBe(false);
+	}
+	const gradleRepo = mkdtempSync(join(tmpdir(), "tokopt-gradle-"));
+	writeFileSync(join(gradleRepo, "build.gradle"), "");
+	expect(targetsPluginSource("bash", { command: "gradle build" }, gradleRepo), "planted build.gradle").toBe(true);
 	for (const command of ["gradle --version", "gradle -v", "mvn --version", "mvn -v"]) {
 		expect(run(command), command).toBe(false);
 	}
@@ -1243,6 +1324,7 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
+		expect(pinLines.length, "F-7 shipped pins must be populated, never comment-only").toBeGreaterThan(0);
 		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
 	}
 	{

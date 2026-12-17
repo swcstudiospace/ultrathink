@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
@@ -406,7 +407,19 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {
+	test("shipped integrity pins are populated and hash-match every executed file (F-7/F-13)", () => {
+	const root = fileURLToPath(new URL("../..", import.meta.url));
+	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
+	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
+	expect(pinLines.length).toBeGreaterThan(0);
+	const pinned = new Map<string, string>();
+	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
+	const required: string[] = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"];
+	for (const dir of ["src", "src/host"]) for (const name of readdirSync(join(root, dir)).sort()) { if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue; if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue; required.push(`${dir}/${name}`); }
+	for (const req of required) { expect(pinned.has(req), `pin covers ${req}`).toBe(true); expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(pinned.get(req)); }
+});
+
+test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const run = spawnSync(
 				"sh",
@@ -422,7 +435,7 @@ describe("muse binding", () => {
 				},
 			);
 			expect(run.status).toBe(0);
-			expect(run.stdout).not.toContain("askOnOriginal");
+			expect(run.stdout).not.toContain('"tool_name":"Read"');
 		}
 	});
 
