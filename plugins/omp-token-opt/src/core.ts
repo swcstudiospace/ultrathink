@@ -29,6 +29,8 @@ import {
 	forgetSkimMentioned,
 	forgetSkimByMentionSets,
 	skimMentionSets,
+	cachedScriptMentions,
+	rememberScriptMentions,
 	forgetStatLessSkim,
 	readSkimSpan,
 	rememberSkim,
@@ -379,14 +381,14 @@ function markerSplitPlausible(s: string, idx: number, len: number): boolean {
 	const t = s.slice(idx + len).length;
 	if (h === 0 || t === 0) return true;
 	const total = h + t;
-	const slack = Math.min(Math.max(64, total * 0.25), total * 0.34 + 64);
+	const slack = Math.min(Math.max(64, total * 0.12), total * 0.2 + 64);
 	return Math.abs(h - total * 0.6) <= slack && Math.abs(t - total * 0.4) <= slack;
 }
 /** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (balanceInfo accounting, synthetic PDIs/re-openers excluded), however the marker split or any forged content marker looks, or -1. */
 function markedOmittedFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	// F-1: uniqueness, as in genuineMarkedOmittedFor - first-match over attacker text launders a forged claim.
-	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markerSplitPlausible(s, m.index, m[0].length) && (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))));
+	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
 	return matching.length === 1 ? Number((matching[0] as RegExpExecArray)[1]) : -1;
 }
 /** Trusted omitted for caller-generated marked text of known original length (F-1/F-5), derived only from provenance lengths with balanceInfo retained accounting: never trust any in-text marker claim, so a forged marker cannot move the prior. Falls back to originalLength - retainedCopied (synthetic parts and the marker itself excluded) when no claim matches. */
@@ -394,7 +396,7 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	if (typeof s !== "string" || !Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const markers = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
 	// F-1: a forged marker retained in the head can be tuned to match exact/range recomputation; first-match would launder it and suppress the genuine marker. Trust a claim only when exactly one marker in s matches (exact or range); ambiguity fails closed to -1.
-	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))));
+	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
 	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
@@ -405,7 +407,7 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
 	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
-	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))));
+	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
 	return matching.length === 1 ? (matching[0] as RegExpExecArray).index : -1;
 }
 /** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
@@ -439,8 +441,7 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		}
 		return out + s.slice(prev);
 	};
-	const exact = ms.find((m) => Number(m[1]) === prior);
-	if (exact) return neutralizeExcept(exact);
+	// F-2: no exact-claim keep on a provenance miss — a forged marker carrying the prior value is neutralized like every other unverified marker, and the known-prior disclosure below is appended as the sole marker.
 	return `${neutralizeExcept(null)}\n… omitted ${prior} chars …\n`;
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
@@ -569,7 +570,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				prevTokEnd = tokMatch.index + tok.length;
 				if (!ranScript) continue;
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
-				if (tok.length > 1024) { clearSkimArchive(); continue; }
+				// F-4: an over-long script token is judged only after canonicalization/existsSync below; a nonexistent long token must not wipe the archive.
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
 				// F-3: dedupe by canonical path, not raw spelling, so aliases (x.sh, ./x.sh, /abs/x.sh, a/../x.sh) open/read/scan once per call; the cross-call cache below covers later bash calls.
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
@@ -579,6 +580,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) continue;
+				if (tok.length > 1024) { forgetSkim(canonTok); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -588,8 +590,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						if (st.size > scriptReadBudget) {
-							clearSkimArchive();
-							break outer;
+							// F-5: an oversize script evicts only its own entry; stat-pinned unrelated entries revalidate at span time.
+							forgetSkim(canonTok);
 						} else {
 							const buf = Buffer.alloc(Math.min(st.size, scriptReadBudget));
 							let filled = 0;
@@ -599,11 +601,12 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 								filled += n;
 							}
 							scriptReadBudget -= filled;
-							if (filled < st.size) { clearSkimArchive(); break outer; }
+							if (filled < st.size) { forgetSkim(canonTok); throw new Error("short script read"); }
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
-							void scriptFp;
-							const mentions = skimMentionSets(scriptText);
+							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
+							const mentions = cachedScriptMentions(canonTok, scriptFp) ?? skimMentionSets(scriptText);
+							rememberScriptMentions(canonTok, scriptFp, scriptText, mentions);
 							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
 							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
 							forgetStatLessSkim();
@@ -612,8 +615,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 						closeSync(fd);
 					}
 				} catch {
-					// Unreadable script: its targets cannot be inspected, so evict everything it might have written (F-4).
-					clearSkimArchive();
+					// Unreadable script (F-5): evict only that script's own entry; unrelated stat-pinned entries revalidate at span time.
+					forgetSkim(canonTok);
 				}
 			}
 		}
@@ -1650,7 +1653,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 			: matches.filter(plausible);
 	// F-2/F-8: with a known prior and no provenance, several plausible markers are ambiguous — recompute (neutralize + fresh cut + prior bump below) instead of letting the closest-to-60/40 (attacker-tunable) marker govern.
 	const candidates2 =
-		priorOmitted === -1 && genuineMarkerIndex < 0
+		(priorOmitted === -1 || priorOmitted === undefined) && genuineMarkerIndex < 0
 			? []
 			: genuineMarkerIndex < 0 && candidates.length > 1
 				? []
@@ -2449,7 +2452,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 */
 	function finalizeChecked(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		// F-2: neutralize marker shapes delimited by CR/U+2028/etc. before the first normalize folds them to LF, where they would become well-formed forged markers invisible to the LF-only provenance search. Genuine markers are LF-delimited by construction and unaffected.
-		let cur = text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars … ${post}`));
+		let cur = text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`));
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
@@ -2616,7 +2619,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
 		// F-5: neutralize marker-shaped lines delimited by bare CR/U+2028/U+2029/NEL/VT/FF before normalize folds them to LF, where the LF-only genuine search below can no longer tell a forged boundary from a generated one.
-		const boundedInfo = preCapRaw(text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars … ${post}`)), cap);
+		const boundedInfo = preCapRaw(text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`)), cap);
 		const preNorm = boundedInfo.text;
 		let normalized = normalizeCheckedOutput(preNorm).text;
 		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker even when the stripped text then fits cap.

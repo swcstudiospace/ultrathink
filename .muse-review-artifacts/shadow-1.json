@@ -1,19 +1,19 @@
 {
-  "briefHash": "4f33147ef21eefefec0e4bed606e8a33614cb53e86b0aea08fb271e8cf216f37",
+  "briefHash": "dceeef5f41e7d16cc59065e1c21b756d676bafe9077b49075f50eb513908ed40",
   "verdict": {
-    "briefHash": "4f33147ef21eefefec0e4bed606e8a33614cb53e86b0aea08fb271e8cf216f37",
+    "briefHash": "dceeef5f41e7d16cc59065e1c21b756d676bafe9077b49075f50eb513908ed40",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+    "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 8,
-      "openMinors": 3,
+      "openMajors": 5,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts finalizeChecked/sanitizeFlagOff pre-normalize neutralization requires non-LF delimiters on both sides of the omitted marker; a mixed-delimiter forged marker (LF on one side, CR or U+2028 on th",
-        "body": "core.ts finalizeChecked/sanitizeFlagOff pre-normalize neutralization requires non-LF delimiters on both sides of the omitted marker; a mixed-delimiter forged marker (LF on one side, CR or U+2028 on the other) evades it and is folded by normalization into a well-formed LF marker that downstream bump/recut provenance can trust, and repairGraphemeBoundaries only matches LF markers so the mixed form survives its neutralization too.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json, fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/test-run-ansi.json are added as empty (e69de29b) invalid JSON while bench/.gitign",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json, fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/test-run-ansi.json are added as empty (e69de29b) invalid JSON while bench/.gitignore lists the same paths as generated/uncommitted; tracked files are unaffected by .gitignore, so fixture scanners that do not special-case them will fail JSON.parse and the committed artifacts contradict the ignore intent.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts bumpMarkerByPrior: when the threaded genuine index is stale by more than one char (CRLF/TAB/strip shifts in normalize exceed the index/index+1 tolerance) the sole-marker fallthrough edits any ",
-        "body": "core.ts bumpMarkerByPrior: when the threaded genuine index is stale by more than one char (CRLF/TAB/strip shifts in normalize exceed the index/index+1 tolerance) the sole-marker fallthrough edits any sole marker whose claim is at most prior with no split or arithmetic verification, legitimizing a sole forged marker at an attacker boundary; with multiple markers it instead appends a duplicate marker at the end while leaving the genuine and forged markers intact.",
+        "title": "Pure-collapse marker accounting diverges in compress.ts shrinkToolText (claim = text.length - collapsed.length, raw lengths) vs core.ts segmentCopiedRetained/markedSplitRangeAccepts (balanceInfo retai",
+        "body": "Pure-collapse marker accounting diverges in compress.ts shrinkToolText (claim = text.length - collapsed.length, raw lengths) vs core.ts segmentCopiedRetained/markedSplitRangeAccepts (balanceInfo retainedInput excludes lone surrogates): a collapsed retained line containing a lone surrogate makes the genuine claim below the recomputed omitted range, genuineMarkedOmittedFor returns -1, and the genuine marker is neutralized/lost downstream instead of disclosing the collapse omission.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts genuineMarkedOmittedFor/genuineMarkerIndexFor treat a sole arithmetic match as provenance despite markerSplitPlausible allowing roughly 35-85 percent splits and markedSplitRangeAccepts having ",
-        "body": "core.ts genuineMarkedOmittedFor/genuineMarkerIndexFor treat a sole arithmetic match as provenance despite markerSplitPlausible allowing roughly 35-85 percent splits and markedSplitRangeAccepts having width from synthetic PDI/opener ambiguity; a padding-tuned forged marker can be the sole match when the genuine marker fails verification or is absent, and its index is then threaded into bumpMarkerByPrior/recutMarkedOmitted/repairGraphemeBoundaries.",
+        "title": "core.ts bumpMarkerByPrior only honours a threaded genuineMarkerIndex at index/index+1, but finalizeChecked reuses that pre-normalize index after normalizeCheckedOutput (CRLF folding, TAB expansion, is",
+        "body": "core.ts bumpMarkerByPrior only honours a threaded genuineMarkerIndex at index/index+1, but finalizeChecked reuses that pre-normalize index after normalizeCheckedOutput (CRLF folding, TAB expansion, isolate stripping shift it by >1); on a miss it neutralizes the genuine marker and appends a prior-only marker at the end, understating omission whenever the genuine claim exceeds the threaded prior.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts recutMarkedOmitted: with no provenance a single plausible forged marker governs the cut for prior -1/undefined and for prior>=0 sole-candidate cases, because the ambiguity neutralization only ",
-        "body": "core.ts recutMarkedOmitted: with no provenance a single plausible forged marker governs the cut for prior -1/undefined and for prior>=0 sole-candidate cases, because the ambiguity neutralization only fires for more than one candidate; a tuned forged marker in raw/skim/read_span text therefore slices at the forged boundary, while the multiple-candidate path with prior undefined neutralizes the genuine marker and recomputes omission from already-truncated text, understating it.",
+        "title": "core.ts evictSkimForInput clears the entire skim archive, including stat-pinned entries that revalidate on disk at span time, for a >1024-char script token before any existsSync check, for >1024 scann",
+        "body": "core.ts evictSkimForInput clears the entire skim archive, including stat-pinned entries that revalidate on disk at span time, for a >1024-char script token before any existsSync check, for >1024 scanned tokens, for >=8 distinct scripts, and on any unreadable/non-regular/oversize script (catch -> clearSkimArchive); a nonexistent long .sh token or one large legitimate script therefore wipes read_span availability for unrelated files instead of evicting only affected/stat-less entries.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts emissionInfoFromBounded tail accounting uses balanceInfo retainedInput/copiedPrefixCoverage, which credits stray PDIs dropped from the emitted tail as retained, unlike compress.ts headTail whi",
-        "body": "core.ts emissionInfoFromBounded tail accounting uses balanceInfo retainedInput/copiedPrefixCoverage, which credits stray PDIs dropped from the emitted tail as retained, unlike compress.ts headTail which uses retainedOut; the genuine claim then understates omission by the stray-PDI count and can fall outside core.ts segmentRetainedRange recomputation from the emitted text.",
+        "title": "plugins/omp-token-opt/src/skim.ts scriptTextCache is never populated or read by production code (core.ts computes scriptFp then voids it and always rescans via skimMentionSets), despite comments claim",
+        "body": "plugins/omp-token-opt/src/skim.ts scriptTextCache is never populated or read by production code (core.ts computes scriptFp then voids it and always rescans via skimMentionSets), despite comments claiming a cross-call cache; every bash call re-reads/re-scans up to 8 scripts, so the claimed cache bound does not exist.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Pure-collapse verification divergence: shrinkToolText collapse marker claim is original minus collapsed length, but core.ts segmentCopiedRetained excludes lone surrogates via retainedInput, so when co",
-        "body": "Pure-collapse verification divergence: shrinkToolText collapse marker claim is original minus collapsed length, but core.ts segmentCopiedRetained excludes lone surrogates via retainedInput, so when collapsed retained text contains lone surrogates the claim is below the accepted range, genuineMarkedOmittedFor returns -1, and flag-off sanitize/finalize neutralizes the genuine marker and loses the collapse omission.",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "In plugins/omp-token-opt/src/core.ts, bumpMarkerByPrior legitimizes an exact-claim forged marker when provenance is stale. TAB expansion, CRLF folding, or normalize stripping shifts the threaded genui",
+        "body": "In plugins/omp-token-opt/src/core.ts, bumpMarkerByPrior legitimizes an exact-claim forged marker when provenance is stale. TAB expansion, CRLF folding, or normalize stripping shifts the threaded genuineMarkerIndex by more than the index/index+1 tolerance; the provenance miss then falls through to ms.find(claim === prior) and neutralizeExcept(exact), which keeps the first marker whose claim equals the known prior and neutralizes the genuine marker. The prior is computable by an attacker who crafts plain-ASCII oversize output (original length minus genuine retained length), so a forged marker tuned to that value, at a plausible 60/40 split, survives as the sole well-formed marker. Downstream genuineMarkedOmittedFor/genuineMarkerIndexFor and recutMarkedOmitted then thread the forged index/claim as provenance.\n\nChain: 1) Attacker oversize tool output embeds a forged LF omitted-marker in retained head/tail, padded so its claim equals the genuine prior omission and its split satisfies markerSplitPlausible/markedSplitRangeAccepts. 2) Normalize (CRLF/TAB/strip in head before the genuine marker) shifts the genuine index by >1, so bumpMarkerByPrior misses provenance. 3) bumpMarkerByPrior exact-claim fallback keeps the forged marker verbatim ('keep only an exact-prior disclosure') and neutralizes the genuine marker with a trailing space. 4) Recut/finalize threads the forged marker as genuine provenance and slices at the forged boundary. 5) The FAIL window between forge and genuine tail is dropped and the attacker PASS tail is emitted under a single well-formed token-opt marker whose claim frames the forged cut as genuine truncation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: bumpMarkerByPrior provenance-miss exact-claim fallback and neutralizeExcept in plugins/omp-token-opt/src/core.ts combined with normalizeCheckedOutput index shifts and genuineMarkedOmittedFor sole-match arithmetic; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core.ts evictSkimForInput clears the entire skim archive for a ran script token longer than 1024 chars before any exists check, and for directory, unreadable, or over SKIM_SCAN_MAX scripts; a nonexist",
-        "body": "core.ts evictSkimForInput clears the entire skim archive for a ran script token longer than 1024 chars before any exists check, and for directory, unreadable, or over SKIM_SCAN_MAX scripts; a nonexistent long script token or a large legitimate script therefore wipes read_span availability instead of only evicting affected entries.",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "In plugins/omp-token-opt/src/core.ts and plugins/omp-token-opt/src/compress.ts, two accounting divergences invalidate the genuine marker while leaving a tuned forged marker verifiable: (a) emission/he",
+        "body": "In plugins/omp-token-opt/src/core.ts and plugins/omp-token-opt/src/compress.ts, two accounting divergences invalidate the genuine marker while leaving a tuned forged marker verifiable: (a) emission/headTail claim uses retainedOut (stray PDIs dropped by balance count as omitted) whereas core segmentCopiedRetained/segmentRetainedRange recompute retained from balanceInfo.retainedInput (stray PDIs credited as retained), so a tail with many stray U+2069 pushes the genuine claim above the accepted range; (b) shrinkToolText pure-collapse claim is original minus collapsed length including lone surrogates, whereas segmentCopiedRetained excludes lone surrogates via retainedInput, pushing the genuine claim below the accepted range. A forged marker whose claim is computed with the core recomputation accounting (plain ASCII plus PDIs/lone surrogates is deterministic) is then the sole match in genuineMarkedOmittedFor/genuineMarkerIndexFor.\n\nChain: 1) Attacker oversize output contains stray PDIs in the retained tail (or duplicate lines whose collapsed retained text contains lone surrogates) plus a forged marker at a 60/40-plausible split tuned to markedSplitOmitted/markedSplitRangeAccepts under segmentCopiedRetained accounting. 2) Genuine headTail/emission or collapse retains both markers; the genuine claim, computed under retainedOut/collapsed-length accounting, falls outside markedSplitRangeAccepts against segmented recomputation by the stray-PDI/lone-surrogate count. 3) genuineMarkedOmittedFor/genuineMarkerIndexFor therefore return the forged marker as the unique matching provenance (or -1 for the genuine marker). 4) Provenance-threaded recut/bump/finalize slices at the forged boundary and incorporates the prior via bumpMarkerByPrior. 5) The FAIL window between forge and genuine tail is dropped; the PASS tail ships under a single well-formed marker with an understated claim.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts headTail retainedOut and shrinkToolText collapse claim versus core.ts segmentCopiedRetained/segmentRetainedRange retainedInput accounting, combined with genuineMarkedOmittedFor/genuineMarkerIndexFor sole-match rule in plugins/omp-token-opt/src/core.ts; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,12 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Bench artifacts normalize-ab-results.json and fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/test-run-ansi.json are committed as empty invalid JSON files even though bench/.gitignore ",
-        "body": "Bench artifacts normalize-ab-results.json and fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/test-run-ansi.json are committed as empty invalid JSON files even though bench/.gitignore lists them as generated uncommitted outputs; tracked empty fixtures remain a hazard for any fixture scanner that does not special-case them.",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "In plugins/omp-token-opt/src/core.ts, the pre-normalize neutralization in finalizeChecked and sanitizeFlagOff requires a non-LF delimiter on both sides of a marker-shaped line, and repairGraphemeBound",
+        "body": "In plugins/omp-token-opt/src/core.ts, the pre-normalize neutralization in finalizeChecked and sanitizeFlagOff requires a non-LF delimiter on both sides of a marker-shaped line, and repairGraphemeBoundaries only recognizes LF-delimited markers. A mixed-delimiter forge (LF on one side, CR, U+2028/U+2029, NEL, VT or FF on the other) evades neutralization on one path, normalize folds the non-LF side to LF producing a second well-formed LF marker, and repair neutralization misses it for the same reason. With prior -1/undefined, recutMarkedOmitted can then select the forge (sole candidate, or closest-to-60/40) and recompute omission from already-truncated text, understating it.\n\nChain: 1) Attacker oversize output contains a mixed LF/CR or LF/U+2028 forged marker beside the genuine marker, claim- and split-tuned to markerSplitPlausible/markedSplitRangeAccepts. 2) Both-sides-non-LF pre-normalize regex in finalizeChecked/sanitizeFlagOff misses it; normalizeCheckedOutput folds the non-LF delimiter to LF, yielding a well-formed LF forge. 3) repairGraphemeBoundaries LF-only neutralization also misses the folded forge if grapheme repair runs. 4) genuineMarkedOmittedFor ambiguity fails closed (-1) or trusts the forge alone after genuine-claim invalidation; recutMarkedOmitted prior=-1 selects by closest-to-60/40 with no ambiguity guard. 5) Recut slices at the forged boundary, recomputes omission from truncated text, drops the FAIL window, and emits the PASS tail as a genuine token-opt result.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: finalizeChecked/sanitizeFlagOff both-sides-non-LF neutralization regex combined with normalizeCheckedOutput CR/U+2028-to-LF folding, repairGraphemeBoundaries LF-only matching, and recutMarkedOmitted prior=-1 closest-to-60/40 selection in plugins/omp-token-opt/src/core.ts; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,58 +173,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Attacker-controlled oversize tool output combines a forged LF omitted-marker tuned to the sole-marker arithmetic in genuineMarkedOmittedFor/genuineMarkerIndexFor (plain ASCII makes the claim a single ",
-        "body": "Attacker-controlled oversize tool output combines a forged LF omitted-marker tuned to the sole-marker arithmetic in genuineMarkedOmittedFor/genuineMarkerIndexFor (plain ASCII makes the claim a single computable value) with a dangling ZWJ/extend at the genuine marker-adjacent head or tail. Chain: 1) genuine headTail/preCapRaw emission, or the forge itself, retains the genuine marker plus the tuned forged marker at a plausible 60/40 split. 2) finalizeAlreadyNormalized calls repairGraphemeBoundaries, which strips the unsafe grapheme at the trusted boundary, adjusts only the trusted marker claim by the dropped count, and returns drops aligned to the rebuilt sole genuine marker. 3) The stripped count shifts the trusted claim out of the exact markedSplitOmittedRange recomputation against the original length, while the padding-tuned forged claim still satisfies it, making the forged marker the sole match for genuineMarkedOmittedFor/genuineMarkerIndexFor. 4) Downstream recut/bump/finalize threads the forged index/claim as provenance, slices at the forged boundary, incorporates the grapheme-repair prior via bumpMarkerByPrior, and drops the FAIL window between forge and genuine tail. 5) The attacker PASS tail is emitted under a single well-formed token-opt marker whose understated claim frames the forged cut as genuine truncation.\n\nChain: Forged plausible marker + unsafe grapheme at genuine cut -> repairGraphemeBoundaries bumps only genuine claim out of verifiable range -> forged marker becomes sole genuineMarkedOmittedFor/genuineMarkerIndexFor match -> provenance-threaded recut/bump slices at forged boundary -> FAIL window dropped, PASS tail framed as genuine omission",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: repairGraphemeBoundaries trusted-only claim adjustment in plugins/omp-token-opt/src/core.ts combined with genuineMarkedOmittedFor/genuineMarkerIndexFor sole-match arithmetic and markerSplitPlausible 60/40 slack; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "A mixed-delimiter forged marker (LF on one side, CR or U+2028 on the other) evades the pre-normalize neutralization regex in finalizeChecked/sanitizeFlagOff, which requires a non-LF delimiter on both ",
-        "body": "A mixed-delimiter forged marker (LF on one side, CR or U+2028 on the other) evades the pre-normalize neutralization regex in finalizeChecked/sanitizeFlagOff, which requires a non-LF delimiter on both sides, and normalize then folds the non-LF side to LF. Chain: 1) Attacker oversize output contains a mixed-delimiter forged marker beside a genuine LF marker, positioned and claim-tuned to satisfy markedSplitOmittedRange and markerSplitPlausible. 2) Pre-normalize neutralization misses it because one side is already LF, while the genuine marker is preserved by provenance. 3) normalizeCheckedOutput folds CR/U+2028 to LF, producing a second well-formed LF marker in the normalized text. 4) sanitizeFlagOff/normalizeCheckedBounded neutralization keyed to the genuine pre-cap index leaves the folded forge as an exact marker line, and subsequent genuineMarkedOmittedFor ambiguity fails closed to -1/-1 when both claims verify, or trusts the forge alone when grapheme/balance adjustment has invalidated the genuine claim. 5) recutMarkedOmitted with prior -1/undefined then selects by closest-to-60/40 (no ambiguity guard at prior<0), slices at the attacker-tuned forge, recomputes omission from already-truncated text, and emits the PASS tail as a complete token-opt result with the FAIL window silently omitted.\n\nChain: Mixed LF/CR or LF/U+2028 forged marker evades both-sides-non-LF pre-normalize neutralization -> normalize folds to LF well-formed marker -> provenance ambiguity or genuine-claim invalidation leaves forge selectable/trusted -> prior=-1 recut closest-to-60/40 slices at forge -> FAIL window dropped under understated genuine-looking marker",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: finalizeChecked/sanitizeFlagOff both-sides-non-LF neutralization regex combined with normalizeCheckedOutput CR/U+2028-to-LF folding and recutMarkedOmitted prior=-1 closest-to-60/40 selection in plugins/omp-token-opt/src/core.ts; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-11",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "24ac578b03649940b0a7c4008a9f7f87512fa239",
+        "headSha": "026e09e4bef71946252c5ab9c9fe3d8d860f7682",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "Skim archiving of an attacker file with invalid UTF-8 or a boundary-split surrogate makes readSkimSpan's on-disk content pin permanently unsatisfiable, and skimSource has no filesystem, so the model c",
-        "body": "Skim archiving of an attacker file with invalid UTF-8 or a boundary-split surrogate makes readSkimSpan's on-disk content pin permanently unsatisfiable, and skimSource has no filesystem, so the model cannot retrieve the omitted middle. Chain: 1) Agent reads an oversize attacker source file; skimSource retains declaration lines, rememberSkim code-unit-slices the body at SKIM_ARCHIVE_MAX_BODY dropping a dangling high surrogate, and the on-disk bytes decode invalid sequences to 3-byte U+FFFD in entry.body. 2) readSkimSpan stat-pins the file, reads Buffer.byteLength(entry.body) bytes (over-reading past the retained prefix because U+FFFD re-encodes longer), and judges content.slice(0, entry.body.length) === entry.body, which never matches the shifted decode. 3) Pin failure returns null for that call without evicting or repairing the entry, and re-reads re-archive the identical poisoned body under a fresh random skim hash, so every span of the omitted FAIL/warning lines fails identically. 4) The model sees only skim declarations plus 'path not in skim archive', proceeds on the attacker PASS declarations, or loops re-reading at full cost; combined with evictSkimForInput clearing the archive on any unreadable bash script token, even a successfully pinned entry for another file is lost in the same session.\n\nChain: Invalid-UTF-8/surrogate-split attacker file skimmed and archived by code-unit slice -> entry.body contains U+FFFD expansions -> readSkimSpan byteLength read + code-unit prefix pin never matches -> fail-closed null without eviction/repair, re-archive reproduces poison -> omitted FAIL lines irretrievable, agent acts on skimmed PASS declarations or loops",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim code-unit truncation and readSkimSpan Buffer.byteLength/content.slice pin combined with core.ts evictSkimForInput clearSkimArchive on unreadable script tokens; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "In plugins/omp-token-opt/src/skim.ts combined with evictSkimForInput in plugins/omp-token-opt/src/core.ts, an attacker file with invalid UTF-8 (decoded to multi-byte U+FFFD longer than on-disk bytes) ",
+        "body": "In plugins/omp-token-opt/src/skim.ts combined with evictSkimForInput in plugins/omp-token-opt/src/core.ts, an attacker file with invalid UTF-8 (decoded to multi-byte U+FFFD longer than on-disk bytes) or a surrogate split at the SKIM_ARCHIVE_MAX_BODY code-unit slice is archived by rememberSkim with a body that can never satisfy readSkimSpan's on-disk pin: truncated entries judge content.slice(0, entry.body.length) === entry.body over a byte-length-capped read, and non-truncated entries judge skimHash(content) === contentHash over the shifted decode. Pin failure returns null without evicting or repairing the entry, and a re-read re-archives the identical poisoned body under a fresh random skim hash. Separately, evictSkimForInput clears the entire archive for a ran script token longer than 1024 chars before any exists check, and for directory, unreadable, or over-SKIM_SCAN_MAX scripts, wiping even unrelated pinned entries.\n\nChain: 1) Agent reads an oversize attacker source file; skimSource retains PASS declaration lines, rememberSkim archives a body containing U+FFFD expansions and/or drops a dangling high surrogate at the slice bound. 2) readSkimSpan stat-pins, reads Buffer.byteLength(entry.body) bytes (over-reading past the on-disk prefix) or min(bodyBytes, st.size), and the decoded-prefix/hash pin never matches. 3) Every span of the omitted FAIL/warning lines returns null ('path not in skim archive') without eviction/repair; re-reads reproduce the same poisoned entry. 4) An attacker-influenced bash invocation naming a >1024-char, nonexistent, unreadable, or oversize script token in command position triggers clearSkimArchive() in evictSkimForInput, destroying any other recoverable entry in the same session. 5) The model sees only skimmed PASS declarations, proceeds on them, or loops re-reading at full cost while the omitted FAIL lines remain irretrievable.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim code-unit truncation and readSkimSpan Buffer.byteLength/content.slice pin combined with core.ts evictSkimForInput clearSkimArchive on long/unreadable/oversize script tokens before exists checks; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -230,7 +200,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.7"
+        "detail": "score 3 confidence 0.65"
       },
       {
         "stage": "claude",
@@ -240,7 +210,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -255,7 +225,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -359,17 +329,17 @@
         }
       ]
     },
-    "synthesisAt": 1797475042343,
-    "signature": "dadd8dc2850b2b3ce313e98bf5965b32c738bc889a23ff2e2878508ff4a22bcb"
+    "synthesisAt": 1797475369329,
+    "signature": "17b4aa45bacf6e79b2c0e92462cc656f618de1bd390d35375d6344e024c7aa1b"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -380,10 +350,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 3,
+    "openMajors": 10,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -406,34 +376,35 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|A mixed-delimiter forged marker (LF on one side, CR or U+2028 on the other) evades the pre-normalize neutralization rege",
-      "plugins/omp-token-opt/src/core.ts|security|Attacker-controlled oversize tool output combines a forged LF omitted-marker tuned to the sole-marker arithmetic in genu",
-      "plugins/omp-token-opt/src/skim.ts|security|Skim archiving of an attacker file with invalid UTF-8 or a boundary-split surrogate makes readSkimSpan's on-disk content",
-      "|correctness|Bench artifacts normalize-ab-results.json and fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/test-run-a",
-      "|correctness|Pure-collapse verification divergence: shrinkToolText collapse marker claim is original minus collapsed length, but core",
-      "|correctness|core.ts bumpMarkerByPrior: when the threaded genuine index is stale by more than one char (CRLF/TAB/strip shifts in norm",
-      "|correctness|core.ts emissionInfoFromBounded tail accounting uses balanceInfo retainedInput/copiedPrefixCoverage, which credits stray",
-      "|correctness|core.ts evictSkimForInput clears the entire skim archive for a ran script token longer than 1024 chars before any exists",
-      "|correctness|core.ts finalizeChecked/sanitizeFlagOff pre-normalize neutralization requires non-LF delimiters on both sides of the omi",
-      "|correctness|core.ts genuineMarkedOmittedFor/genuineMarkerIndexFor treat a sole arithmetic match as provenance despite markerSplitPla",
-      "|correctness|core.ts recutMarkedOmitted: with no provenance a single plausible forged marker governs the cut for prior -1/undefined a"
+      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts and plugins/omp-token-opt/src/compress.ts, two accounting divergences invalidate th",
+      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts, bumpMarkerByPrior legitimizes an exact-claim forged marker when provenance is stal",
+      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts, the pre-normalize neutralization in finalizeChecked and sanitizeFlagOff requires a",
+      "plugins/omp-token-opt/src/skim.ts|security|In plugins/omp-token-opt/src/skim.ts combined with evictSkimForInput in plugins/omp-token-opt/src/core.ts, an attacker f",
+      "|correctness|Pure-collapse marker accounting diverges in compress.ts shrinkToolText (claim = text.length - collapsed.length, raw leng",
+      "|correctness|core.ts bumpMarkerByPrior only honours a threaded genuineMarkerIndex at index/index+1, but finalizeChecked reuses that p",
+      "|correctness|core.ts evictSkimForInput clears the entire skim archive, including stat-pinned entries that revalidate on disk at span ",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json, fixtures/tool-results/test-run-ansi.json and fixtures/flags-off/t",
+      "|correctness|plugins/omp-token-opt/src/skim.ts scriptTextCache is never populated or read by production code (core.ts computes script"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The new bench/.gitignore lists normalize-ab-results.json and both fixtures/tool-results/test-run-ansi.json and fixtures/",
-      "plugins/omp-token-opt/src/core.ts|correctness|bumpMarkerByPrior appends a duplicate marker when provenance is stale: if genuineMarkerIndex is not found at index/index",
-      "plugins/omp-token-opt/src/core.ts|correctness|emissionInfoFromBounded understates omission for tails containing stray PDIs: its omitted formula credits balanceInfo.re",
-      "plugins/omp-token-opt/src/core.ts|optimisation|scriptTextCache is populated but never read: evictSkimForInput does a void scriptTextCache.get(canonTok), then always re",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off over-cap recut trusts a sole forged marker as the cut boundary: recutMarkedOmitted with priorOmitted=-1 still s",
-      "plugins/omp-token-opt/src/core.ts|security|Mixed-delimiter forged marker survives pre-normalize neutralization, is folded to a well-formed LF marker, becomes the s",
-      "plugins/omp-token-opt/src/core.ts|security|Mixed-delimiter forged markers evade neutralization: finalizeChecked and sanitizeFlagOff pre-normalize use a regex requi",
-      "plugins/omp-token-opt/src/skim.ts|correctness|rememberSkim only drops a dangling trailing high surrogate when original.length>bound, not when original.length==bound. ",
-      "plugins/omp-token-opt/src/skim.ts|security|A bash command-position script that exists but is unreadable, non-regular, oversize, or one of more than eight distinct "
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty invalid-JSON bench artifacts are committed (fixtures/tool-results/test-run-ansi.json, fixtures/flags-off/test-run-",
+      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput clears the entire archive for a directory, unreadable, non-regular, or >SKIM_SCAN_MAX script (open/fst",
+      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput clears the entire skim archive when a ran script token exceeds 1024 chars, before canonicalization/exi",
+      "plugins/omp-token-opt/src/core.ts|optimisation|scriptTextCache is never read or populated in evictSkimForInput: the fingerprint is computed then voided (void scriptFp)",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitizeFlagOff oversize path: a preCapRaw-truncated attacker text has a genuine LF marker, but sanitizeFlagOff",
+      "plugins/omp-token-opt/src/core.ts|security|Stale provenance in bumpMarkerByPrior converts a known prior omission into an understated disclosure. When CRLF folding,",
+      "plugins/omp-token-opt/src/core.ts|security|bumpMarkerByPrior provenance-miss path keeps any existing marker whose claim equals prior as the sole surviving marker (",
+      "plugins/omp-token-opt/src/core.ts|security|emissionInfoFromBounded tail accounting diverges from headTail: it credits stray PDIs dropped from the emitted tail as r",
+      "plugins/omp-token-opt/src/core.ts|security|finalizeChecked/sanitizeFlagOff pre-normalize neutralization regex requires a non-LF delimiter on both sides of the omit",
+      "plugins/omp-token-opt/src/core.ts|security|genuineMarkedOmittedFor/genuineMarkerIndexFor trust a sole arithmetic/range match as provenance despite markerSplitPlaus",
+      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted with priorOmitted=-1/undefined and a single plausible forged marker selects that marker to govern the",
+      "plugins/omp-token-opt/src/skim.ts|security|Skim archive poisoning combines with fail-closed archive clearing to make omitted lines irretrievable session-wide. An a"
     ]
   },
   "perLens": [
@@ -446,7 +417,7 @@
     },
     {
       "lens": "ember",
-      "raised": 8,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -460,7 +431,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -474,7 +445,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-24ac578b0364",
+    "runId": "ci-swcstudiospace/ultrathink-530-026e09e4bef7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

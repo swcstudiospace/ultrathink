@@ -261,6 +261,19 @@ export function forgetSkimMentioned(text: string): void {
 	if (scanOverflow) forgetStatLessSkim();
 }
 
+/** Cached mention sets for a script at an exact stat fingerprint (F-6): a hit lets evictSkimForInput skip re-reading/re-scanning an unchanged script. */
+export function cachedScriptMentions(canon: string, fp: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } | null {
+	const e = scriptTextCache.get(canon);
+	return e !== undefined && e.fp === fp ? { canonical: e.canonical, basenames: e.basenames, overflow: e.overflow } : null;
+}
+
+/** Populate the script-inspection cache after a fresh scan (F-6), bounded like the per-call script cap. */
+export function rememberScriptMentions(canon: string, fp: string, text: string, m: { canonical: Set<string>; basenames: Set<string>; overflow: boolean }): void {
+	if (typeof canon !== "string" || canon.length === 0) return;
+	if (scriptTextCache.size >= 8 && !scriptTextCache.has(canon)) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
+	scriptTextCache.set(canon, { fp, text, canonical: m.canonical, basenames: m.basenames, overflow: m.overflow });
+}
+
 /** Archive-independent mention sets (F-2): canonical path tokens + basenames of a text, computed once so a cached script scan can be re-applied to later archive entries by set lookup instead of rescanning the script text on every bash call. Bounds mirror forgetSkimMentioned. */
 export function skimMentionSets(text: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } {
 	const canonical = new Set<string>();
