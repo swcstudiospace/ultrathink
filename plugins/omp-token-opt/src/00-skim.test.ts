@@ -290,6 +290,8 @@ describe("tokenOpt", () => {
 				["sess-taint-envsplit-i", "env -i -S ./payload.sh"],
 				["sess-taint-envsplit-u", "env -u FOO -S ./payload.sh"],
 				["sess-taint-envsplit-attached", "env -i -S./payload.sh"],
+				["sess-taint-envsplit-paren", "(env -S./spawner.sh)"],
+				["sess-taint-lua-attached", "lua -lmodpayload dummy"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
