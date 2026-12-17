@@ -368,6 +368,27 @@ describe("tokenOpt", () => {
 		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
 	});
 
+	// F-41: after a tracked plain cd to B, a read_span(cwd=B) for a relative path archived only under session root A must not serve A's body as B's content (skimLookup keys by B and misses the A entry, fail-closed)
+	test("tracked cd to B: read_span(cwd=B) does not serve A-archived relative path (F-41)", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-cd-a-");
+		const b = tempDir("token-opt-span-cd-b-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		mkdirSync(join(b, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(a, "src", "kept.ts"), body);
+		writeFileSync(join(b, "src", "kept.ts"), "export const other = 1;\n");
+		handlers.get("session_start")?.({ sessionId: "sess-span-tracked-cd", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${b}` }, content: [{ type: "text", text: "ok" }] });
+		const span = await tools.get("read_span")?.execute("cd1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: b });
+		expect(span?.content[0]?.text).toContain("path not in skim archive");
+		expect(span?.content[0]?.text).not.toContain("export function kept()");
+	});
+
 	// F-8: an empty re-read under a per-call cwd must evict the entry archived under that cwd, not only the session-root spelling.
 	test("empty re-read evicts skim archived under per-call cwd (F-8)", async () => {
 		useHome();

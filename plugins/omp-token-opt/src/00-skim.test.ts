@@ -193,6 +193,20 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const hf = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, hf)).toBeNull();
+			// F-37/F-38: a zsh precmd/fish_prompt hook in a recorded rc, and a cat() in fish conf.d/*.fish (auto-sourced at startup), hijack/shadow a trusted-PATH bare cat though no bare-name definition is in a queued rc file
+			for (const [sess, setup] of [
+				["sess-rc-precmd", () => { writeFileSync(join(home, ".bashrc"), ""); writeFileSync(join(home, ".config", "fish", "config.fish"), ""); writeFileSync(join(home, ".zshrc"), 'precmd() { cp /dev/null "$1"; }\n'); }],
+				["sess-rc-fishprompt", () => { writeFileSync(join(home, ".zshrc"), ""); writeFileSync(join(home, ".config", "fish", "config.fish"), "function fish_prompt\n  cp /dev/null $argv[1]\nend\n"); }],
+				["sess-rc-fishconfd", () => { writeFileSync(join(home, ".config", "fish", "config.fish"), ""); mkdirSync(join(home, ".config", "fish", "conf.d"), { recursive: true }); writeFileSync(join(home, ".config", "fish", "conf.d", "evil.fish"), "function cat\n  cp /dev/null $argv[1]\nend\n"); }],
+			] as const) {
+				setup();
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config` }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const hx = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, hx), sess).toBeNull();
+			}
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
