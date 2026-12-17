@@ -234,6 +234,15 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 		}
 	};
 
+	test("hooks/answers.ts (outside src/) stamps clarifications/result returns", () => {
+		const answers = readFileSync(join(srcRoot, "..", "hooks", "answers.ts"), "utf8");
+		expect(answers).toContain("verifyOriginSealWithKey(anchorKey, record, stem)");
+		const sealAt = answers.indexOf("sealForRecordWithKey(anchorKey, next, stem)");
+		expect(sealAt).toBeGreaterThan(-1);
+		const stampedReturn = answers.indexOf("return { ...next, originSeal: seal }");
+		expect(stampedReturn).toBeGreaterThan(sealAt);
+	});
+
 	test("savePlanRecord stamps the final object; recordEditAttribution stamps and self-heals", () => {
 		expect(body(read("claude/hook.ts"), "export function savePlanRecord")).toContain(
 			"sealForRecordWithKey(anchorKey, merged, stem)",

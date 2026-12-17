@@ -30,7 +30,7 @@ import { fileStore, type PhaseLoopStore } from "../workflow/phase-loop-store.ts"
 import { attemptPhase, open, recordAudit, type PhaseName } from "../workflow/phase-loop.ts";
 import type { Github, LocalBranchDelete, ReviewThreads, ReviewThreadsOptions } from "./github.ts";
 import { assessDone } from "./assess.ts";
-import { judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
+import { establishMarkerForTest, judgeSessionModel, runShip, type PrPreflight } from "./cli.ts";
 import type { ShipDeps } from "./cli.ts";
 import { runReview } from "./greptile.ts";
 import { appendAttempts, archiveShip, readShip, writeShip } from "./state.ts";
@@ -3308,6 +3308,10 @@ describe("session↔PR binding commands", () => {
 			seeded as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
 		);
 		writeFileSync(bindPath(), JSON.stringify(seeded));
+		// F-5/F-6: a genuinely established key carries a marker whose key
+		// this process generated+pinned; seed it via production code so
+		// sessionsPin does not rotate this seeder's key as unestablished.
+		expect(establishMarkerForTest(sessionsLexical(bindStateDir), core)).toBe(true);
 	}
 	/** Stamps the record at `path` with the production seal under the current test anchor key, as a genuine host writer would (F-1 / V2-5). For tests that write records directly instead of seeding. */
 	function stampFileForTest(path: string): void {
@@ -4708,8 +4712,16 @@ describe("session↔PR binding commands", () => {
 			updatedAt: 1,
 		});
 		const genuine = readFileSync(bindPath(), "utf8");
-		rmSync(sessionsDir(), { recursive: true, force: true });
-		mkdirSync(sessionsDir(), { recursive: true });
+		const oldIno = lstatSync(sessionsDir()).ino;
+		// Recreate until the inode actually differs: an inode-reusing
+		// recreate would make the sidecar name the candidate by accident
+		// and mask the copied-record refusal.
+		for (let attempt = 0; attempt < 20; attempt++) {
+			rmSync(sessionsDir(), { recursive: true, force: true });
+			mkdirSync(sessionsDir(), { recursive: true });
+			if (lstatSync(sessionsDir()).ino !== oldIno) break;
+		}
+		expect(lstatSync(sessionsDir()).ino).not.toBe(oldIno);
 		writeFileSync(bindPath(), genuine);
 		rmSync(join(bindStateDir, ".sessions-anchor.json"));
 		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
