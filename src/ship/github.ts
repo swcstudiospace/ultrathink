@@ -472,7 +472,11 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				"headRepository",
 			];
 			let r = view(fields.join(","));
-			for (let attempt = 0; r.exitCode !== 0 && attempt < fields.length; attempt++) {
+			// F-4: the retry budget is the initial field count, fixed before drops
+			// shrink the list; bounding by the shrinking fields.length stopped
+			// retries after about six drops and never reached the core field set.
+			const fieldBudget = fields.length;
+			for (let attempt = 0; r.exitCode !== 0 && attempt < fieldBudget; attempt++) {
 				const text = `${r.stderr}\n${r.stdout}`;
 				if (!/unknown.*field|invalid.*field/i.test(text)) return undefined;
 				const named = new Set(
@@ -481,20 +485,21 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						.filter((n) => fields.includes(n!)),
 				);
 				if (named.size === 0) {
-					// Unnamed rejection: drop one field per retry, newest first
-					// (reverse of the fields-list order), so a gh rejecting only
-					// one newer field succeeds on the next retry without
-					// needlessly losing mergeCommit/mergedAt (whose loss makes
-					// stepMarkMerged stamp a local-now mergedAt, no merge SHA).
+					// Unnamed rejection: drop one field per retry, lowest-value
+					// first, so a gh rejecting only one newer field (e.g.
+					// baseRefName) succeeds within the budget without needlessly
+					// losing mergeCommit/mergedAt/author (whose loss makes
+					// stepMarkMerged stamp a local-now mergedAt, no merge SHA,
+					// and drops author continuity). Those three drop last.
 					const dropPriority = [
 						"headRepository",
 						"isCrossRepository",
-						"mergeCommit",
-						"mergedAt",
-						"author",
 						"statusCheckRollup",
 						"mergeable",
 						"baseRefName",
+						"author",
+						"mergedAt",
+						"mergeCommit",
 					];
 					const drop = dropPriority.find((f) => fields.includes(f));
 					if (!drop) return undefined;

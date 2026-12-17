@@ -3116,26 +3116,38 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const mergeAttempts = attempts.filter(
 					(a) => a?.step === "merge" && a?.outcome === "passed",
 				);
-				// F-5 policy: legacy/archived entries may carry no mergedAt or
-				// merge attempts and GitHub may report OPEN for them; absence
-				// of merge provenance is not a failure (author continuity +
-				// verifyEntry above are the gate). Provenance that IS present
-				// must agree with GitHub when GitHub reports it: a mergedAt
-				// disagreeing with a MERGED report, or a passed merge attempt
-				// for another head / with a SHA disagreeing with GitHub's
-				// merge SHA, fails.
-				// F-4: no exact mergedAt equality - markShipMerged stamps
-				// local now when GitHub mergedAt was absent at mark time,
-				// and the seal MAC-covers history, so a copied public
-				// mergedAt gains a planter nothing.
+				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
+				// or merge attempts; absence of merge provenance is not a
+				// failure (author continuity + verifyEntry above are the gate).
+				// Provenance that IS present must agree with GitHub: a recorded
+				// mergedAt must exactly equal GitHub's reported mergedAt on a
+				// MERGED report (an absent/unparsable GitHub mergedAt cannot
+				// corroborate it), and a passed merge attempt's SHA token must
+				// match GitHub's merge SHA - when GitHub names none (older gh,
+				// or mergeCommit dropped by the prStatus fallback) a present
+				// token is uncorroborated and fails, instead of being ignored
+				// and letting forged merged provenance verify on head/author.
+				const ghMergedMs = status?.mergedAt ? Date.parse(status.mergedAt) : undefined;
+				if (e.mergedAt !== undefined) {
+					if (
+						status?.state !== "MERGED" ||
+						typeof e.mergedAt !== "number" ||
+						!Number.isFinite(e.mergedAt) ||
+						ghMergedMs === undefined ||
+						!Number.isFinite(ghMergedMs) ||
+						e.mergedAt !== ghMergedMs
+					)
+						return false;
+				}
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
 					if (!headsCompatible(a.headSha, h.pr.head)) return false;
 					const tok =
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-					if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok) && ghSha) {
-						if (!headsCompatible(tok, ghSha)) return false;
+					if (tok !== undefined) {
+						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
+						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;

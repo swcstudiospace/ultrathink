@@ -712,6 +712,25 @@ export function savePlanRecord(
 			// stay bindable and a replan re-stamps. carryRepoAttribution is a
 			// CARRY, not an observation: post-replan the seal attests "edited
 			// under some earlier plan of this session", the intended weaker claim.
+			// F-6: recheck at stamp time - a key created after the snapshot above
+			// (e.g. by operator anchoring) must not seal carried prior provenance
+			// that was unverified when read. When a stamp will now land and the
+			// prior still does not verify, drop the carried ship/workRepos/
+			// mismatch; the fresh record's own plan and late answers stay.
+			const priorUnverifiedAtStamp =
+				prior !== undefined &&
+				sealForRecord(prior, stemOfPath(statePath), stateDir) !== undefined &&
+				!verifyOriginSeal(prior, stemOfPath(statePath), stateDir);
+			if (priorUnverifiedAtStamp && !priorUnverified) {
+				const {
+					ship: _ship,
+					workRepos: _workRepos,
+					repoMismatch: _repoMismatch,
+					originSeal: _originSeal,
+					...kept
+				} = merged;
+				merged = kept;
+			}
 			merged = withOriginSeal(merged, stemOfPath(statePath), stateDir);
 			writeFileAtomic(specPath, `${merged.result.xml}\n`);
 			lastNote = writeSession(stateDir, merged);

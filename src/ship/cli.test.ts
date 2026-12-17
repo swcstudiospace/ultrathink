@@ -3596,9 +3596,12 @@ describe("session↔PR binding commands", () => {
 			deps({ status: { headSha: "def5678" } }),
 		);
 		expect(rebind.output).toMatchObject({ ok: true, done: true, pr: { number: 8 } });
+		// F-8: the archived entry's passed merge attempt carries the d… merge
+		// SHA token; find now requires GitHub to corroborate a present token,
+		// so the fake GitHub must name that same merge SHA here.
 		const foundOld = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-			deps(),
+			deps({ status: { mergeSha: "d".repeat(40) } }),
 		);
 		expect(foundOld.output).toEqual({
 			ok: true,
@@ -4246,10 +4249,10 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "current" }],
 		});
-		// F-7: an author-less ref carries no bind-time author continuity; bound must not
-		// report it verified on status.author === authenticatedUser alone. Find follows
-		// mark-merged instead (F-8): a legacy author-less entry still matches when GitHub
-		// corroborates it (head + url repo + status.author === authenticated user).
+		// F-5/F-7: an author-less ref has no bind-time author continuity, but bound
+		// follows mark-merged/find (stepBound's author-continuity clause only
+		// fires when pr.author is recorded): it verifies on head/url/fork/origin
+		// plus status.author === authenticated user, as here (dev === dev).
 		{
 			const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
 				ship: { pr: Record<string, unknown> };
@@ -4262,7 +4265,9 @@ describe("session↔PR binding commands", () => {
 			stampFileForTest(bindPath());
 		}
 		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
-			ok: false,
+			ok: true,
+			done: true,
+			pr: { number: 7 },
 		});
 		expect(
 			(
@@ -4909,6 +4914,86 @@ describe("session↔PR binding commands", () => {
 				)
 			).output,
 		).not.toMatchObject({ matches: [{ session: "s", where: "history" }] });
+	});
+
+	test("F-8: find requires GitHub corroboration for present mergedAt and merge-SHA token in history", async () => {
+		const mergedIso = new Date(1000).toISOString();
+		const hist = (mergedAt: number, token: string) =>
+			seedSession({
+				phase: "pr-open",
+				rounds: [],
+				history: [
+					{
+						phase: "merged",
+						rounds: [],
+						pr: {
+							number: 7,
+							url: "https://github.com/o/r/pull/7",
+							head: "abc1234",
+							base: "main",
+							repo: "o/r",
+							author: "dev",
+						},
+						mergedAt,
+						attempts: [
+							{
+								at: 1,
+								step: "merge",
+								headSha: "abc1234",
+								outcome: "passed",
+								detail: `merge ${token}`,
+							},
+						],
+						updatedAt: 1,
+					},
+				],
+				updatedAt: 1,
+			} as Record<string, unknown>);
+		const findArgv = ["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"];
+		// Forged mergedAt (9999 ≠ GitHub's 1000) and forged token (e… ≠ d…): no match.
+		hist(9999, "e".repeat(40));
+		expect(
+			(
+				await runShip(
+					findArgv,
+					deps({
+						status: {
+							state: "MERGED",
+							headSha: "abc1234",
+							mergedAt: mergedIso,
+							mergeSha: "d".repeat(40),
+						},
+					}),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [] });
+		// Genuine provenance corroborated by GitHub: matches in history.
+		hist(1000, "d".repeat(40));
+		expect(
+			(
+				await runShip(
+					findArgv,
+					deps({
+						status: {
+							state: "MERGED",
+							headSha: "abc1234",
+							mergedAt: mergedIso,
+							mergeSha: "d".repeat(40),
+						},
+					}),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+		// Same genuine entry, but GitHub names no merge SHA (older gh / dropped
+		// mergeCommit): the present token is uncorroborated, so no match.
+		expect(
+			(
+				await runShip(
+					findArgv,
+					deps({ status: { state: "MERGED", headSha: "abc1234", mergedAt: mergedIso } }),
+				)
+			).output,
+		).toMatchObject({ ok: true, matches: [] });
 	});
 
 	test("F-7: a mid-GitHub-call sessions swap does not re-anchor onto a mirror even with the reset armed", async () => {

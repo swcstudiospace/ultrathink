@@ -1487,6 +1487,23 @@ export function recordEditAttribution(
 				const { repo: _repo, ...task } = next.plan.task;
 				next = { ...next, plan: { ...next.plan, task } };
 			}
+			// F-7: recheck at stamp time - a key created after the entry snapshot
+			// must not seal carried unverified ship/workRepos/plan label that
+			// the gating above (keyed on the snapshot) let through. Prune to
+			// only the repo this edit observed, as the self-heal branch does.
+			if (
+				!verified &&
+				!sealable &&
+				sealForRecord(record, stemOfPath(recordPath), dir) !== undefined &&
+				!verifyOriginSeal(record, stemOfPath(recordPath), dir)
+			) {
+				const { ship: _ship, repoMismatch: _repoMismatch, ...kept } = next;
+				next = { ...kept, workRepos: [edited] };
+				if (next.plan?.task?.repo !== undefined) {
+					const { repo: _repo, ...task } = next.plan.task;
+					next = { ...next, plan: { ...next.plan, task } };
+				}
+			}
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).
 			const seal = sealForRecord(next, stemOfPath(recordPath), dir);
