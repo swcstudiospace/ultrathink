@@ -1,19 +1,19 @@
 {
-  "briefHash": "e688ae179a984f1a618fef42f693364ea3ce0c6a3d4f645499ec6dd1d62e2138",
+  "briefHash": "e9a4b7187422cb5c263c8d8cc14e03a18e1927598c58e8e4cc39cc1b2b5ca810",
   "verdict": {
-    "briefHash": "e688ae179a984f1a618fef42f693364ea3ce0c6a3d4f645499ec6dd1d62e2138",
+    "briefHash": "e9a4b7187422cb5c263c8d8cc14e03a18e1927598c58e8e4cc39cc1b2b5ca810",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+    "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts run(): sourceFiles from the pinned tree are included in tamperFingerprints without absentOk, yet sourceLeafDescriptor/pinnedSourceLeaves explicitly pin an absent state and",
-        "body": "src/ship/trex/runner-host.ts run(): sourceFiles from the pinned tree are included in tamperFingerprints without absentOk, yet sourceLeafDescriptor/pinnedSourceLeaves explicitly pin an absent state and verifyPristine passes it; a tracked source file deleted before first acquire makes fingerprintPaths fail ENOENT (null), so acquire succeeds but every run throws transport.",
+        "title": "src/ship/trex/runner-host.ts run(): sourceFiles are included in required/tamperFingerprints but never added to optSet (absentOk), while sourceLeafDescriptor/pinnedSourceLeaves explicitly pin a deleted",
+        "body": "src/ship/trex/runner-host.ts run(): sourceFiles are included in required/tamperFingerprints but never added to optSet (absentOk), while sourceLeafDescriptor/pinnedSourceLeaves explicitly pin a deleted tracked source file as 'absent' and verifyPristine passes it; fingerprintPaths then fails ENOENT and returns null, so every run on a dirty checkout with a deleted tracked file throws transport.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts currentTrustedPath(): the base trustedGitDirs are included unfiltered and only interpreterDir is rechecked with sameUidWritableDir, unlike resolveTrustedGit which skips wr",
-        "body": "src/ship/trex/runner-host.ts currentTrustedPath(): the base trustedGitDirs are included unfiltered and only interpreterDir is rechecked with sameUidWritableDir, unlike resolveTrustedGit which skips writable dirs per spawn; a same-uid-writable early dir (e.g. /usr/local/bin) can hold a fake git/cat shadowing /usr/bin for bare-name lookups in pinned spawns via sanitisedEnv/trustedRunEnv PATH, while host git uses absolute skipped-dir resolution and PATH dirs are never fingerprinted.",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): the ancestor loop breaks at the first iteration above tempRootReal (anc !== tempRootReal && !anc.startsWith(tempRootReal+'/')), so plants at/above",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors(): the ancestor loop breaks at the first iteration above tempRootReal (anc !== tempRootReal && !anc.startsWith(tempRootReal+'/')), so plants at/above tempRoot are never deleted or denied despite the R2 F-5 comment intending deletion; removeWorktree/discardPartial repeat the same cleanup, so a during-handle plant above tempRoot permanently bricks later acquires.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts streamConfigNames()/hostGitRecords(): listings are written to path-linked out files under mkdtemp dirs in shared tempRoot and read back by fd after the git child exits, wi",
-        "body": "src/ship/trex/runner-host.ts streamConfigNames()/hostGitRecords(): listings are written to path-linked out files under mkdtemp dirs in shared tempRoot and read back by fd after the git child exits, with no unlink-after-open, unlike fetchObjectToFile in the same file which unlinks raw/dest immediately for this same-uid race; a same-uid survivor polling tempRoot can pwrite forged ls-files/config records over the same inode before readSync, and verifyPristine/run trust those records for index entries and the config baseline with no integrity check.",
+        "title": "src/ship/trex/runner-host.ts run(): the pinned GIT_DIR and GIT_INDEX_FILE are explicitly removed from tamperFingerprints (parents.delete(gitDir), optSet.delete(...index), and the final filter), contra",
+        "body": "src/ship/trex/runner-host.ts run(): the pinned GIT_DIR and GIT_INDEX_FILE are explicitly removed from tamperFingerprints (parents.delete(gitDir), optSet.delete(...index), and the final filter), contradicting nearby comments; only periodic indexDigest polling (pollMs 25-1000) and end-state verifyPristine remain, so a forged index swapped in, read by pinned-code git, and restored within one poll interval leaves no stamp/digest change.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts acquire()/pinPlantPaths()/plantedAncestor(): a plant at a canon path never pinned before is first-pinned by pinPlantPaths() from the snapshot taken in the same acquire, an",
-        "body": "src/ship/trex/runner-host.ts acquire()/pinPlantPaths()/plantedAncestor(): a plant at a canon path never pinned before is first-pinned by pinPlantPaths() from the snapshot taken in the same acquire, and plantedAncestor() then tolerates it because the stamp equals that just-recorded pin; a detached survivor creating an ancestor plant between handles (after removeWorktree cleanup, before the next acquire) is thus trusted by construction and loadable by upward Node/Bun resolution in the next spawn.",
+        "title": "src/ship/trex/runner-host.ts run(): the final pre-spawn recheck revalidates pinnedGitEnv/indexDigest/fingerprintsUnchanged but not plantedAncestor/sourcePlantsViolated, and fingerprint parents stop at",
+        "body": "src/ship/trex/runner-host.ts run(): the final pre-spawn recheck revalidates pinnedGitEnv/indexDigest/fingerprintsUnchanged but not plantedAncestor/sourcePlantsViolated, and fingerprint parents stop at dirname(workdir) with tempRoot and its ancestors untracked; a plant at tempRoot or above created during fingerprint capture or at spawn startup can be loaded by upward Node/Bun resolution and deleted before the next poll or post-run check.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts run(): the pinned index is excluded from tamperFingerprints (required omits GIT_DIR/index and parents.delete(gitDir)) despite comments stating it is fingerprinted, leaving",
-        "body": "src/ship/trex/runner-host.ts run(): the pinned index is excluded from tamperFingerprints (required omits GIT_DIR/index and parents.delete(gitDir)) despite comments stating it is fingerprinted, leaving only periodic indexDigest sampling (pollMs 25-1000) plus post-run verify; a transient forged index swapped in, read by git, and restored within one poll interval leaves no end-state stamp change and passes indexDigest/verifyPristine, unlike fingerprinted files whose restore moves ctime.",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors()/plantedAncestor(): a plant at the tempRoot root created during a handle is recorded in deniedPlants and never deleted, and denied entries are prune",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors()/plantedAncestor(): a plant at the tempRoot root created during a handle is recorded in deniedPlants and never deleted, and denied entries are pruned only when absent; a payload or same-uid survivor maintaining such a plant bricks every later acquire/run for the job, and since the header states TREX stays advisory the resulting refusals let the PR escape scrutiny.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "Ancestor-plant detection during a run is poll-only and the fingerprint set does not cover tempRoot or its ancestors, so a transient node_modules/package.json/bunfig.toml plant above the workdir can be",
-        "body": "Ancestor-plant detection during a run is poll-only and the fingerprint set does not cover tempRoot or its ancestors, so a transient node_modules/package.json/bunfig.toml plant above the workdir can be created, loaded by the trusted spawn's upward resolution, and deleted between polls (or by the loaded module itself) without any post-run check seeing it.\n\nChain: 1. A detached survivor from run 1 (same uid, documented process-group escape) waits for the next trusted spawn. 2. Just before/at spawn start it creates node_modules/<evil> at tempRoot or dirname(tempRoot), a level the pre-spawn check has already passed and that is in neither plantsAtAcquire nor tamperFingerprints (parents are fingerprinted only down to workdir, source, and commonDir). 3. Pinned Bun/Node code in the new workdir resolves a specifier upward past tempRoot and executes the planted index.js in the verdict process. 4. The planted module forges stdout/exit and deletes the plant immediately, well within pollMs (25ms-1s). 5. Poll-loop plantedAncestor(true) and post-run verifyPristine both see no plant, fingerprintsUnchanged passes (tempRoot/ancestor dir ctimes are untracked), and the forged result is returned as a pristine verdict.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: run() poll loop rechecking plantedAncestor fast every pollMs plus tamperFingerprints parentDirsDownTo stopping at workdir/source/commonDir with no tempRoot/ancestor entries; listPlantedAncestorPaths walks to filesystem root showing resolution climbs there\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Transient ancestor plant at tempRoot/above evades poll-only detection and executes in the pinned verdict process, forging a pristine verdict. Fingerprints cover parents only down to workdir/source/com",
+        "body": "Transient ancestor plant at tempRoot/above evades poll-only detection and executes in the pinned verdict process, forging a pristine verdict. Fingerprints cover parents only down to workdir/source/commonDir, never tempRoot or its ancestors, and pollMs is 25-1000ms.\n\nChain: 1. Attacker code in run 1 spawns a detached survivor (documented process-group escape in file header); it lives same-uid until job end. 2. Survivor waits for next trusted spawn, then after pre-spawn plantedAncestor/fingerprint checks creates node_modules/<evil>/index.js (or package.json/bunfig.toml) at tempRoot or dirname(tempRoot) - levels in neither tamperFingerprints nor plantsAtAcquire. 3. Pinned Bun/Node in the new workdir resolves a bare specifier upward past tempRoot and loads the plant in the verdict process. 4. Planted module forges stdout/exit and deletes itself immediately, within one pollMs interval. 5. Poll-loop plantedAncestor(true) and post-run verifyPristine see no plant; fingerprintsUnchanged passes (tempRoot/ancestor ctimes untracked); forged result returned as pristine verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: header stating detached descendant escapes kill and lives until job end; run() poll loop rechecking plantedAncestor fast every pollMs (25-1000 scaled by fingerprint count) plus tamperFingerprints parentDirsDownTo stopping at workdir/source/commonDir with parents.delete(gitDir) and no tempRoot/ancestor entries; listPlantedAncestorPaths walks to filesystem root showing upward resolution\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "currentTrustedPath() unconditionally prepends all trustedGitDirs to the trusted-spawn PATH while resolveTrustedGit() skips same-uid-writable dirs for host git, so a survivor-planted bare git shim in a",
-        "body": "currentTrustedPath() unconditionally prepends all trustedGitDirs to the trusted-spawn PATH while resolveTrustedGit() skips same-uid-writable dirs for host git, so a survivor-planted bare git shim in a writable early trusted dir shadows /usr/bin/git only inside the pinned-code spawn, where its forged output is consumed as the verdict while host-side pristine checks (absolute git) stay green.\n\nChain: 1. Detached survivor plants an executable fake git in a same-uid-writable trusted dir (e.g. runner-owned /usr/local/bin), the exact writability resolveTrustedGit guards against. 2. Host git is unaffected: resolveTrustedGit skips that dir, so acquire/verifyPristine pass. 3. Next pinned spawn gets PATH=currentTrustedPath() with the writable dir before /usr/bin; pinned driver code invoking bare git via execFileSync('git',...) (the pattern in the round-5 F-6 test) executes the fake. 4. Fake git returns forged clean status/diff/log under the pinned GIT_DIR/GIT_INDEX_FILE/GIT_CONFIG_* env without touching any fingerprinted file. 5. Post-run verifyPristine uses the absolute trusted git and sees a genuinely pristine tree; PATH dirs are never fingerprinted, so the forged git output is returned as the run result.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: resolveTrustedGit per-spawn sameUidWritableDir skip and interpreterDir exclusion in currentTrustedPath contrasted with trustedGitDirs included in PATH without that recheck; trustedRunEnv sets PATH=currentTrustedPath()\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Transient forged pinned index can be consumed by pinned-code git and restored before any poll, leaving no fingerprint because GIT_DIR and GIT_INDEX_FILE are deliberately excluded from tamperFingerprin",
+        "body": "Transient forged pinned index can be consumed by pinned-code git and restored before any poll, leaving no fingerprint because GIT_DIR and GIT_INDEX_FILE are deliberately excluded from tamperFingerprints (legitimate status refresh rationale), with only periodic indexDigest sampling and post-run verifyPristine as barriers.\n\nChain: 1. Detached same-uid survivor from run 1 preserves the pristine index inode aside. 2. After run() captures indexDigestAtSpawn and fingerprints (index/gitDir excluded via parents.delete(gitDir), optSet.delete(gitDir/index), required filter), survivor swaps in a forged index (update-index --cacheinfo to attacker blob OID) timing it to the pinned spawn's git invocation via the pinned GIT_INDEX_FILE env. 3. Pinned git reads forged index and reports attacker blob state as the verdict input. 4. Survivor rename-restores original index within one pollMs interval; rename moves only excluded gitDir/index stamps. 5. Poll indexDigest and post-run verifyPristine re-derive the genuine restored entries and pass; forged git output already consumed is returned as pristine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: run() excluding gitDir/index from fingerprintPaths while capturing indexDigestAtSpawn separately; poll loop and post-run check comparing indexDigest only at poll/post-run points; comment admitting legitimate git status refresh rewrites index so raw fingerprint excluded, entries re-derived by verifyPristine\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -152,37 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
+        "headSha": "fd8012ca806dc31e7f70cbc6b9b20e3de9bab8c3",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "hostGitRecords() and streamConfigNames() write listings to path-linked out files under mkdtemp dirs in shared tempRoot and read them back by fd after the git child exits, with no unlink-after-open, wh",
-        "body": "hostGitRecords() and streamConfigNames() write listings to path-linked out files under mkdtemp dirs in shared tempRoot and read them back by fd after the git child exits, with no unlink-after-open, while fetchObjectToFile() in the same file unlinks scratch immediately for this same-uid race; a survivor can therefore pwrite forged ls-files/config records over the same inode and mask a tampered index that run() then baselines via indexDigestAtSpawn/tamperFingerprints captured after pre-run verifyPristine.\n\nChain: 1. Detached survivor (same uid) polls tempRoot/.trex-cfg-*/out and tempRoot/trex-hostgit-*/out. 2. Between acquire and run it rewrites the pinned admin index via update-index --cacheinfo to an attacker blob OID in the object store; worktree leaves stay genuine. 3. At run's verifyPristine, ls-files --stage returns the real tampered index, but the survivor overwrites the scratch listing with genuine expected records, so index-vs-listTree comparison and the indexStamp guard pass. 4. tamperFingerprints/indexDigestAtSpawn capture the tampered index as the clean baseline. 5. Pinned spawn git reads the real tampered GIT_INDEX_FILE and reports attacker blob state. 6. Post-run verifyPristine repeats the scratch forgery (many listing opportunities per verify), fingerprints show no in-run change, and the forged verdict is returned as pristine. Race precondition: survivor wins the git-exit-to-host-read window.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: fetchObjectToFile unlink-immediately-after-open with fd-pinned reads versus streamConfigNames/hostGitRecords keeping path-linked out files under shared tempRoot; run() captures indexDigestAtSpawn after its pre-run verifyPristine call\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "a01255d88b850bd623e61c530c3166ff9e0d9fa0",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "A plant at/above tempRoot created during a handle is recorded in deniedPlants and deliberately never deleted by cleanPlantedAncestors (shared-boundary rule), while failed-acquire cleanup excludes plan",
-        "body": "A plant at/above tempRoot created during a handle is recorded in deniedPlants and deliberately never deleted by cleanPlantedAncestors (shared-boundary rule), while failed-acquire cleanup excludes plantsAtAcquire plants; a survivor that maintains such a plant therefore bricks every later acquire/run on the host for the rest of the job, and because TREX stays advisory the resulting inconclusive verdicts let the attacker PR escape scrutiny instead of being blocked.\n\nChain: 1. Payload in run 1 (or its detached survivor) creates package.json/node_modules at dirname(tempRoot) during the handle. 2. The run correctly throws transport, but removeWorktree->cleanPlantedAncestors walks to the root, sees a non-excluded plant at/above tempRootReal, and only adds it to deniedPlants without deleting it. 3. plantedAncestor checks deniedPlants before any known-at-acquire tolerance and prunes entries only when the plant is absent; the survivor keeps/recreates it. 4. Next acquire snapshots it into plantsAtAcquireStart, pins it, then verifyPristine refuses via deniedPlants; discardPartial excludes exactly those plants-biased cleanup set, so it is preserved again. 5. Every later acquire/run in the job repeats the refusal. 6. Header states TREX stays advisory, so transport refusal is inconclusive rather than blocking and the malicious PR proceeds without TREX verdicts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: cleanPlantedAncestors denied-not-deleted branch for anc===tempRootReal or above tempRoot, plantedAncestor deniedPlants-first check with absent-only pruning, discardPartial/removeWorktree passing plantsAtAcquire as exclude, and file header stating TREX stays advisory\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Above-tempRoot plant created during a handle is never cleaned and bricks all later TREX runs in the job; because TREX is advisory, inconclusive transport verdicts let the attacker PR escape scrutiny. ",
+        "body": "Above-tempRoot plant created during a handle is never cleaned and bricks all later TREX runs in the job; because TREX is advisory, inconclusive transport verdicts let the attacker PR escape scrutiny. cleanPlantedAncestors breaks when anc leaves tempRootReal, so plants at/above tempRoot are neither deleted nor denied-pruned, while plantedAncestor refuses any known non-baseline plant forever while present.\n\nChain: 1. Payload/survivor in run 1 creates node_modules or package.json at dirname(tempRoot) during the handle. 2. Run correctly aborts via plantedAncestor, but removeWorktree->cleanPlantedAncestors starts at tempRootReal, denies only tempRoot-root plants, then breaks at dirname(tempRoot) before processing above-boundary plants - plant survives. 3. Survivor maintains/recreates it. 4. Next acquire snapshots it into plantsAtAcquireStart but pinPlantPaths skips it (not in baselinePlants from first acquire) and plantedAncestor returns true for known non-baseline canon path; verifyPristine refuses. 5. discardPartial calls the same cleanPlantedAncestors which again breaks above tempRoot, preserving plant. 6. Every later acquire/run repeats refusal; header states TREX stays advisory, so transport/inconclusive does not block the malicious PR.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff signals: cleanPlantedAncestors loop break condition anc!==tempRootReal && !startsWith(tempRootReal/) before walking to parent, with denied branch only at anc===tempRootReal; plantedAncestor baselinePlants gate returning true for known non-baseline plants; pinPlantPaths skipping non-baseline; file header 'TREX stays advisory'\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -200,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.72"
+        "detail": "score 0 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -210,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -225,7 +204,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -329,17 +308,17 @@
         }
       ]
     },
-    "synthesisAt": 1797520623466,
-    "signature": "ddf3e2bd4fa7f4fbf098a394fe71706142b933a3fc67a6737df7fbe95e5d1288"
+    "synthesisAt": 1797520953885,
+    "signature": "236abf4b9f827a6fb6c603bab22f2b37c03f62af66c819a9ca5bebaee6a02435"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -349,9 +328,9 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 4,
-    "openMinors": 5,
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -382,27 +361,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|A plant at/above tempRoot created during a handle is recorded in deniedPlants and deliberately never deleted by cleanPla",
-      "src/ship/trex/runner-host.ts|security|Ancestor-plant detection during a run is poll-only and the fingerprint set does not cover tempRoot or its ancestors, so ",
-      "src/ship/trex/runner-host.ts|security|currentTrustedPath() unconditionally prepends all trustedGitDirs to the trusted-spawn PATH while resolveTrustedGit() ski",
-      "src/ship/trex/runner-host.ts|security|hostGitRecords() and streamConfigNames() write listings to path-linked out files under mkdtemp dirs in shared tempRoot a",
-      "|correctness|src/ship/trex/runner-host.ts acquire()/pinPlantPaths()/plantedAncestor(): a plant at a canon path never pinned before is",
-      "|correctness|src/ship/trex/runner-host.ts currentTrustedPath(): the base trustedGitDirs are included unfiltered and only interpreterD",
-      "|correctness|src/ship/trex/runner-host.ts run(): sourceFiles from the pinned tree are included in tamperFingerprints without absentOk",
-      "|correctness|src/ship/trex/runner-host.ts run(): the pinned index is excluded from tamperFingerprints (required omits GIT_DIR/index a",
-      "|correctness|src/ship/trex/runner-host.ts streamConfigNames()/hostGitRecords(): listings are written to path-linked out files under m"
+      "src/ship/trex/runner-host.ts|security|Above-tempRoot plant created during a handle is never cleaned and bricks all later TREX runs in the job; because TREX is",
+      "src/ship/trex/runner-host.ts|security|Transient ancestor plant at tempRoot/above evades poll-only detection and executes in the pinned verdict process, forgin",
+      "src/ship/trex/runner-host.ts|security|Transient forged pinned index can be consumed by pinned-code git and restored before any poll, leaving no fingerprint be",
+      "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors()/plantedAncestor(): a plant at the tempRoot root created during a ha",
+      "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors(): the ancestor loop breaks at the first iteration above tempRootReal",
+      "|correctness|src/ship/trex/runner-host.ts run(): sourceFiles are included in required/tamperFingerprints but never added to optSet (a",
+      "|correctness|src/ship/trex/runner-host.ts run(): the final pre-spawn recheck revalidates pinnedGitEnv/indexDigest/fingerprintsUnchang",
+      "|correctness|src/ship/trex/runner-host.ts run(): the pinned GIT_DIR and GIT_INDEX_FILE are explicitly removed from tamperFingerprints"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|cleanPlantedAncestors() walks to the filesystem root and rmSync(recursive) deletes any non-acquire plant at/above tempRo",
-      "src/ship/trex/runner-host.ts|correctness|plantedAncestor() for a known-at-acquire file plant (package.json/bunfig.toml/tsconfig.json) above tempRoot: if pin look",
-      "src/ship/trex/runner-host.ts|correctness|run() fingerprints the pinned GIT_DIR/index parent/raw stamp (gitDir fingerprint and parents) and polls it during spawn,",
-      "src/ship/trex/runner-host.ts|security|Ancestor-plant detection during a run is poll-only and no ancestor directory is in tamperFingerprints, so a transient pl",
-      "src/ship/trex/runner-host.ts|security|cleanPlantedAncestors() never deletes plants at or above tempRoot (denied only), plantedAncestor() treats deniedPlants a",
-      "src/ship/trex/runner-host.ts|security|currentTrustedPath() unconditionally prepends all trustedGitDirs including same-uid-writable /usr/local/bin, while resol",
-      "src/ship/trex/runner-host.ts|security|hostGitRecords() and streamConfigNames() write listings to a path-linked `out` file under mkdtemp in shared tempRoot and",
-      "src/ship/trex/runner-host.ts|security|pinPlantPaths() is once-only but plantedAncestor() tolerance for known above-tempRoot plants is stamp-only for node_modu",
-      "src/ship/trex/runner-host.ts|security|resolveTrustedGit() skips same-uid-writable trustedGitDirs per spawn for host git, but currentTrustedPath() unconditiona",
-      "src/ship/trex/runner-host.ts|security|streamConfigNames() and hostGitRecords() read git listings back through an fd whose path-linked out file under a mkdtemp"
+      "src/ship/trex/runner-host.ts|correctness|A plant at/above tempRoot created during a handle is added to deniedPlants and, for anc===tempRootReal, deliberately nev",
+      "src/ship/trex/runner-host.ts|correctness|pinPlantPaths pins once per canon path gated only by baselinePlants from the first acquire, and plantedAncestor tolerate",
+      "src/ship/trex/runner-host.ts|correctness|run() includes every pinned source leaf in required fingerprint paths but never adds sourceFiles to absentOk/optSet. sou",
+      "src/ship/trex/runner-host.ts|security|Ancestor-plant detection during a run is poll-only and tamperFingerprints covers parents only down to workdir/source/com",
+      "src/ship/trex/runner-host.ts|security|First-pin trust-on-first-use for ancestor plants combined with never-delete denied plants and advisory TREX lets a survi",
+      "src/ship/trex/runner-host.ts|security|Scratch-listing race narrative partially mitigated by unlink-after-open, but combined with config/index baseline capture",
+      "src/ship/trex/runner-host.ts|security|Transient ancestor-plant load combined with poll-only detection and excluded index fingerprinting lets a detached surviv",
+      "src/ship/trex/runner-host.ts|security|Writable trusted PATH dir retained for interpreter plus bare-name git resolution in pinned code, combined with perigee h",
+      "src/ship/trex/runner-host.ts|security|currentTrustedPath() filters same-uid-writable trusted dirs at env-build time but PATH dirs are never fingerprinted and ",
+      "src/ship/trex/runner-host.ts|security|pinnedGitFinal index handling contradicts the code comments: parents.delete(gitDir), optSet deleting gitDir and GIT_DIR/",
+      "src/ship/trex/runner-host.ts|security|streamConfigNames()/hostGitRecords() do unlink the scratch 'out' file immediately after open, but a same-uid survivor po"
     ]
   },
   "perLens": [
@@ -429,7 +408,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -443,7 +422,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-a01255d88b85",
+    "runId": "ci-swcstudiospace/ultrathink-539-fd8012ca806d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

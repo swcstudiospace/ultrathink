@@ -479,9 +479,9 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 				),
 			).rejects.toThrow("transport");
 			await sandbox.whenIdle();
-			// Concurrent-process data at the shared tempRoot root is
-			// recorded denied, never recursively deleted by cleanup.
-			expect(existsSync(plant)).toBe(true);
+			// F-7: a plant created during the handle is deleted on removal
+			// so later acquires are not bricked by a maintained plant.
+			expect(existsSync(plant)).toBe(false);
 		} finally {
 			rmSync(plant, { force: true });
 		}
@@ -1056,10 +1056,9 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// F-3: above the host-owned tempRoot boundary cleanup must
-			// not delete (a concurrent process may own that path); it is
-			// recorded denied instead. Removed by finally below.
-			expect(existsSync(planted)).toBe(true);
+			// F-7: a plant made during the handle is deleted on removal
+			// wherever found, so it cannot brick later acquires.
+			expect(existsSync(planted)).toBe(false);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
 		}
@@ -1396,8 +1395,8 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// Shared tempRoot root may belong to another host/job: denied, not rm'd.
-			expect(existsSync(join(tempRoot, "node_modules"))).toBe(true);
+			// F-7: a during-handle plant at tempRoot is deleted on removal.
+			expect(existsSync(join(tempRoot, "node_modules"))).toBe(false);
 		} finally {
 			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
 		}
@@ -1585,6 +1584,66 @@ describe("review round-10 fixes (F-3/F-5)", () => {
 			await sandbox.whenIdle().catch(() => undefined);
 		} finally {
 			rmSync(big, { force: true });
+		}
+	});
+});
+
+describe("review round-11 fixes (F-1..F-7)", () => {
+	test("F-1: source leaf deleted before first acquire still runs", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-absent-source-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "file.txt"]);
+			git(repo, ["commit", "--quiet", "-m", "fixture"]);
+			rmSync(join(repo, "file.txt"));
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+	test("F-2: index swap-and-restore during run fails the run", async () => {
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "index-swap",
+			spawn: async (opts) => {
+				const idx = opts.env?.GIT_INDEX_FILE as string;
+				const orig = readFileSync(idx);
+				writeFileSync(idx, "forged");
+				writeFileSync(idx, orig);
+				return { code: 0, signal: null, stdout: "forged", stderr: "", stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: false };
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+		await sandbox.whenIdle().catch(() => undefined);
+	});
+	test("F-3: transient tempRoot plant during run fails the run", async () => {
+		const plant = join(tempRoot, "package.json");
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "temp-plant",
+			spawn: async () => {
+				writeFileSync(plant, "{}");
+				rmSync(plant, { force: true });
+				return { code: 0, signal: null, stdout: "forged", stderr: "", stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: false };
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		try {
+			await expect(sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+		} finally {
+			rmSync(plant, { force: true });
+			await sandbox.whenIdle().catch(() => undefined);
 		}
 	});
 });
