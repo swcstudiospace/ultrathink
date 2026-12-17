@@ -1,22 +1,20 @@
 {
-  "briefHash": "02d96d4ab90f0ca72189ba98f18367d61227f739a505cdeac1b00eb4d417a02e",
+  "briefHash": "980033cfcbf1451257fd2da58c5a802a15af845189f68be014730b8961e4a943",
   "verdict": {
-    "briefHash": "02d96d4ab90f0ca72189ba98f18367d61227f739a505cdeac1b00eb4d417a02e",
+    "briefHash": "980033cfcbf1451257fd2da58c5a802a15af845189f68be014730b8961e4a943",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "65b3ff8d146dba538bb1e3a8d125da97c8332bec",
+    "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -28,16 +26,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "65b3ff8d146dba538bb1e3a8d125da97c8332bec",
+        "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immediately after '!' is judged not-ran, and the not-ran branch continues before the ",
-        "body": "Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immediately after '!' is judged not-ran, and the not-ran branch continues before the dollar/backtick and script-inspection checks, with cdUnknown/flag/interpreter context all clear. The script is never canonicalized, read, or mention-scanned, and scriptRanTaint never latches in either phase. The same gap applies to the backtick form '! `printf ./mutate.sh`', where the wasCmdPos-gated command-substitution check also does not fire for printf and the substituted path token is then judged not-ran after printf.\n\nChain: 1. Attacker/source plants ./mutate.sh that mutates a target via a runtime-built path or a detached child, naming no token the plugin inspects. 2. Victim is read and skim-archived stat-less before any script runs: entry stamp scriptTainted=false, core scriptRanTaint=false, expectedHash pin published in the skim marker. 3. Attacker runs '! ./mutate.sh' (or '! `printf ./mutate.sh`'): the '!' token is neither in cmdPrefix nor an assignment, so for the next token prevIsCmdish=false, wasCmdPos=false, ranScript=false, and segInterpBase/segFlagArgDone/segPrevWasFlagArg/cdUnknown are all clear. 4. The not-ran branch continues without forgetStatLessSkim, without the later dollar/backtick fail-closed check, and without canonicalizing or reading ./mutate.sh; the top-of-handler mention scan sees only the command string './mutate.sh', never the script content, so no mention eviction fires and no taint latch fires in pre or post phase. 5. Host-side, bash executes ./mutate.sh negated and it mutates the victim. 6. read_span with expectedHash passes the handler scriptRanTaint gate (still false) and the stat-less scriptTainted pin branch, serving the pre-mutation archived body as the pinned current version. A victim archived stat-less after the run is likewise stamped clean.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix omits '!' (and the related then/do/else command-position keywords) while the not-ran continue sits before the scriptTok dollar/backtick check and the wasCmdPos-gated substSegPre check, so negated and then/do-wrapped script tokens never reach inspection or taint latching\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor matched by recordPersistentShellEnv's anchored trap regex, so shellStateUntrack",
+        "body": "Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor matched by recordPersistentShellEnv's anchored trap regex, so shellStateUntracked/scriptRanTaint never latch and the hook file is never inspected.\n\nChain: 1. Attacker plants ./hook.sh that mutates a victim via a runtime-built path, naming no inspected token. 2. Attacker runs '! trap \\'./hook.sh\\' DEBUG': '!' is absent from cmdPrefix/prevIsCmdish, so the trap token is not wasCmdPos, the trapRest latch is skipped, and recordPersistentShellEnv's trap anchor (separator/then/do/else only) also misses it; no shellStateUntracked, no taint latch in pre or post phase. 3. Victim is read and skim-archived stat-less (before or after step 2) stamped scriptTainted=false with its expectedHash pin published. 4. A later innocuous '/usr/bin/cat other.txt' takes the trusted-system-bin skip (fnShadowed/shellStateUntracked both false), but host-side the persisted DEBUG trap fires ./hook.sh before cat executes. 5. Hook mutates the victim unseen. 6. read_span: scriptRanTaint is still false and the stat-less pin branch passes, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the token-loop trap check requires wasCmdPos (which has no '!' entry) and recordPersistentShellEnv's trap regex anchors omit '!' as well, and the post-phase script-taint flush depends on shellStateUntracked that neither path sets for this spelling\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clean script tokens are existsSync-skipped at the stale base root while the host she",
+        "body": "Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clean script tokens are existsSync-skipped at the stale base root while the host shell runs them from sub/.\n\nChain: 1. Attacker plants sub/subonly.sh (existing only in sub/) that mutates a victim via a runtime-built path. 2. Call 1 '! cd sub': host persistent shell cwd becomes sub/ (! only inverts exit status), but the cd gate requires wasCmdPos or prevBase in builtin/command/then/do/if/while/until/elif (not '!'), so pendingCd is never set and no cdUnknown latch fires; recordPersistentShellEnv has no depth-0 cd latch either. The post-phase persist therefore stores shellCwd=baseRoot, shellCwdUnknown=false. 3. Victim is skim-archived stat-less stamped clean. 4. Call 2 './subonly.sh' is in clean command position (segPrev=null) but seeds segCwd from the stored baseRoot, canonicalizes to base/subonly.sh, and the !existsSync branch continues with no digest, mention scan, eviction, or taint latch in either phase. 5. Host shell, still in sub/, executes sub/subonly.sh and it mutates the victim. 6. read_span with expectedHash passes both scriptRanTaint and scriptTainted gates (both false) and serves the pre-mutation body as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the token-loop cd/pushd pending gate excludes '!' from prevBase/command-position cases and recordPersistentShellEnv only latches cd at replay depth>0, while the post-phase persist writes the unchanged shellSegCwd/shellCdUnknown that the next call seeds from\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 618958 bytes, over 524288"
+        "detail": "ember review: diff is 621481 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -65,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -80,7 +99,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -184,20 +203,18 @@
         }
       ]
     },
-    "synthesisAt": 1797518436635,
-    "signature": "729915e16a6cb4a44fae70006313e45f01a3aa023c8176494cfd23ea08e0531a"
+    "synthesisAt": 1797518720897,
+    "signature": "9a91b152f9426e4f274a2fbea5424971009ebcaba545221590530faebea631d3"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -205,13 +222,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,18 +253,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Negated script execution bypasses ran-script inspection: cmdPrefix and prevIsCmdish have no '!' entry, so a script immed"
+      "plugins/omp-token-opt/src/core.ts|security|Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clea",
+      "plugins/omp-token-opt/src/core.ts|security|Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this",
-      "plugins/omp-token-opt/src/core.ts|security|Backtick command-substitution-as-command-word bypass survives via a prefix that breaks wasCmdPos: in ! `printf ./mutate.",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -a <script> executes the contents of its -a file host-side as a command list, but the plugin consumes that file to"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this PR, defeating the ign",
+      "plugins/omp-token-opt/src/core.ts|security|Negated and keyword-wrapped plain script execution bypasses ran-script inspection and the stat-less skim pin, serving pr",
+      "plugins/omp-token-opt/src/core.ts|security|Negated and keyword-wrapped scripts bypass ran-script inspection: cmdPrefix has no '!' entry and prevIsCmdish/wasCmdPos/",
+      "plugins/omp-token-opt/src/core.ts|security|The command-substitution transparent-prefix fix covers the substitution token via substSegPre segmentation, but plain sc",
+      "plugins/omp-token-opt/src/core.ts|security|xargs -a <file> executes the contents of its -a file host-side as a command list, but WRAP_FLAG_ARGS.xargs contains '-a'",
+      "plugins/omp-token-opt/src/core.ts|security|xargs -a consumes its file argument as a wrap-argument and never fails closed (unlike env -S/--split-string, whose separ"
     ]
   },
   "perLens": [
@@ -274,7 +295,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -288,7 +309,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-65b3ff8d146d",
+    "runId": "ci-swcstudiospace/ultrathink-530-1b2a3958c20a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -355,7 +355,16 @@ describe("tokenOpt", () => {
 				["sess-taint-subst-bang", "! $(printf ./mutate.sh)"], // F-2: $(...) form of the `!`-prefixed bypass
 				["sess-taint-subst-emptyq", "''$(printf ./mutate.sh)"], // F-2: $(...) form of the empty-quoted-prefix bypass
 				["sess-taint-backtick-interp", "bash `printf ./mutate.sh`"], // F-3 (review): backtick substitution after an interpreter likewise // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
+				["sess-taint-bang-script", "! ./mutate.sh"], // F-1: negated command position ran the script uninspected (no `!` in cmdPrefix), so no digest/mention/taint latch
+				["sess-taint-then-script", "if true; then ./mutate.sh; fi"], // F-1: then-wrapped command position likewise bypassed ran-script inspection
+				["sess-taint-if-script", "if ./mutate.sh; then true; fi"], // F-1: if-condition command position likewise
+				["sess-taint-do-script", "while true; do ./mutate.sh; done"], // F-1: do-body command position likewise
+				["sess-taint-else-script", "if true; then true; else ./mutate.sh; fi"], // F-1: else-body command position likewise
+				["sess-taint-xargs-a", "xargs -a ./commands.txt"], // F-2: xargs -a file executes host-side; consuming it as a wrap flag-arg left taint clear
+				["sess-taint-xargs-argfile", "xargs --arg-file ./commands.txt"], // F-2: long form likewise
+				["sess-taint-xargs-a-attached", "xargs -a./commands.txt"], // F-2: attached form likewise
 			] as const) {
+				writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n"); writeFileSync(join(dir, "commands.txt"), "./mutate.sh\n");
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
 				rememberSkim(victim, body); const tHash = skimHashOf(victim) as string;
