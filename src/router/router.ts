@@ -191,6 +191,25 @@ const registerIssuedWonderTrace = (
 	) {
 		return;
 	}
+	// F-6: stamp only a strict creator whose signals corroborate the
+	// record; a grafted/hand-built escalation that disagrees never earns a MAC.
+	if (d.escalation) {
+		const esc = d.escalation;
+		const score = sanitizeScore(esc.confidenceScore);
+		if (
+			!(d.model === config.tiers.high.model &&
+				d.modelLabel === config.tiers.high.label &&
+				esc.id === d.escalationId &&
+				esc.id === `esc-${d.id}` &&
+				esc.classifierTier === "high" &&
+				esc.decisionId === d.id &&
+				typeof esc.at === "number" && Number.isFinite(esc.at) &&
+				score !== null && score <= config.adverseConfidenceAt &&
+				d.signals?.classifierStatus === "ok" &&
+				d.signals.classifierTier === "high" &&
+				d.signals.confidenceScore === esc.confidenceScore)
+		) return;
+	}
 	let depth: number;
 	let escalationAt: number;
 	if (d.escalation) {

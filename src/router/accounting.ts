@@ -269,7 +269,10 @@ export class RouterAccounting {
 				Number.isFinite(esc.confidenceScore) &&
 				esc.confidenceScore >= 0 &&
 				esc.confidenceScore <= 1 &&
-				esc.confidenceScore <= this.adverseConfidenceAt
+				esc.confidenceScore <= this.adverseConfidenceAt &&
+				decision.signals?.classifierStatus === "ok" &&
+				decision.signals.classifierTier === "high" &&
+				decision.signals.confidenceScore === esc.confidenceScore
 			) {
 				escalations.set(esc.id, {
 					classifierTier: esc.classifierTier,

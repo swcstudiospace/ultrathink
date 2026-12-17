@@ -1,10 +1,10 @@
 {
-  "briefHash": "8d0296277e05c2c0ed97f463ab799fc201118a01392bf6a1745cdfdf7b2885ef",
+  "briefHash": "a3f1ef57ec4e2a371971f3130ffe703d410416031f772ac45a14e325b0f05e41",
   "verdict": {
-    "briefHash": "8d0296277e05c2c0ed97f463ab799fc201118a01392bf6a1745cdfdf7b2885ef",
+    "briefHash": "a3f1ef57ec4e2a371971f3130ffe703d410416031f772ac45a14e325b0f05e41",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+    "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts confidencePromptView/isSteeringFragment: sentence-fragment isolation still bypasses agent-task steering detection. For 'Editors. Bail on this assignment.', fragment 'Editors.'",
-        "body": "src/router/classifier.ts confidencePromptView/isSteeringFragment: sentence-fragment isolation still bypasses agent-task steering detection. For 'Editors. Bail on this assignment.', fragment 'Editors.' has no task/modal match and fragment 'Bail on this assignment.' has no agent or listed distress/aversion verb match ('bail' is not in DISTRESS_VERB/AVERSION_VERB/agentTaskPredicate), so all fragments are kept verbatim, sanitizedPrompt === original prompt, donorMatchesVerbatim is true, and the identical framing reaches both tier and confidence providers and can graft a Wonder escalation.",
+        "title": "src/router/provenance.ts isPureDelegatingFunction: for-of loop variables are never added to derived (the declaration regex requires '=', and the plain-assignment regex cannot match 'const r of arr'), ",
+        "body": "src/router/provenance.ts isPureDelegatingFunction: for-of loop variables are never added to derived (the declaration regex requires '=', and the plain-assignment regex cannot match 'const r of arr'), and nested array destructuring 'const [[r]] = [[await backend(input)]]' is missed because the array-pattern match stops at the inner bracket and the following ']' defeats its '='. For 'const arr = [await backend(input)]; for (const r of arr) return r;' the return 'r' references no derived local and contains no call, so the wrapper registers in mintToken as an independent backend; two such wrappers over one shared backend mint distinct triples, pass ClassifierChain provenanceOk/distinctIdentity, and graft a Wonder escalation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets punctuation-passphrase callback: a non-joiner stopword segment causes an early return of the token unchanged, so 'correct-the-horse-battery-staple' ('the' is in ",
-        "body": "src/router/classifier.ts redactSecrets punctuation-passphrase callback: a non-joiner stopword segment causes an early return of the token unchanged, so 'correct-the-horse-battery-staple' ('the' is in stopWords but not joiners) survives every pass; no later pass joins hyphenated letters-only tokens. The passphrase is sent verbatim in safePrompt/sanitizedPrompt to tier/confidence providers and through createJevTierClassifier redact() to Jev egress under consent.",
+        "title": "src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint (object/array destructuring loops run before plain assignment). For 'let o; o = await backend(",
+        "body": "src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint (object/array destructuring loops run before plain assignment). For 'let o; o = await backend(input); const {tier, confidenceScore} = o; return {status:'ok', tier, confidenceScore};' the object-destructuring loop runs while 'o' is not yet derived, the later plain-assignment loop derives only 'o' (its target cannot add the destructured names), and the return references no derived local and contains no call, so the wrapper is misclassified as independent construction and can register a fabricated triple over the shared backend; the same ordering gap applies to array destructuring of a plain-assigned local.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/provenance.ts isPureDelegatingFunction derived-local tracking: for-of loop variables are never added to derived (declaration regex requires '='), so 'const arr = [await backend(input)]; for",
-        "body": "src/router/provenance.ts isPureDelegatingFunction derived-local tracking: for-of loop variables are never added to derived (declaration regex requires '='), so 'const arr = [await backend(input)]; for (const r of arr) return r;' is classified as independent construction even though arr is derived and r is its element. mintToken then registers distinct wrapper objects over one shared backend under fabricated distinct triples, ClassifierChain provenanceOk/distinctIdentity pass, and one backend supplies both Wonder signals. Nested array destructuring 'const [[r]] = [[await backend(input)]]' is likewise missed because the pattern regex [^\\]]* stops at the inner bracket.",
+        "title": "src/router/classifier.ts confidencePromptView only reassembles steering windows of 2-4 sentence fragments. 'Editors. Filler one. Filler two. Filler three. Filler four. Bail on this assignment.' follow",
+        "body": "src/router/classifier.ts confidencePromptView only reassembles steering windows of 2-4 sentence fragments. 'Editors. Filler one. Filler two. Filler three. Filler four. Bail on this assignment.' followed by a plain-question line keeps every fragment: no window contains both the agent 'Editors' and the task phrase, 'Editors.' alone and 'Bail on this assignment.' alone match no isSteeringFragment/agentTaskPredicate rule ('bail' is in neither DISTRESS_VERB nor the abandon-verb list), so sanitizedPrompt stays byte-identical to the prompt, donorMatchesVerbatim remains true, and the identical steered framing reaches both the tier and confidence donors.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts createJevTierClassifier: its classify function derives tier from the decide() result (result is call-derived, tier becomes derived via the plain-assignment rhsDerived path), a",
-        "body": "src/router/classifier.ts createJevTierClassifier: its classify function derives tier from the decide() result (result is call-derived, tier becomes derived via the plain-assignment rhsDerived path), and returns {status:'ok', tier, confidenceScore}, so isPureDelegatingFunction marks it pure delegation. mintToken therefore never registers the Jev provenance token (backendBindings/provenanceBindings are never set) and provenanceOk also rejects it as a pure-delegating classifyFn, so the documented Jev-tier plus independent-donor graft can never occur and the Jev Wonder path is dead.",
+        "title": "src/router/classifier.ts redactSecrets whitespace passphrase handling still splits on the non-joiner stopword 'the' (unlike the hyphenated punctuation pass, which now redacts 4 distinct content segmen",
+        "body": "src/router/classifier.ts redactSecrets whitespace passphrase handling still splits on the non-joiner stopword 'the' (unlike the hyphenated punctuation pass, which now redacts 4 distinct content segments despite 'the'): strongConsumeLen/credPrefixLen stop at CLAUSE_WORD 'the' because it is not in their JOINERS set, so 'password: correct the horse battery staple' becomes 'password: [REDACTED] the horse battery staple' at fixpoint (the unlabeled multiword pass likewise flushes its segment at 'the' and preserves the 3-word tail). The leaked words reach safePrompt/sanitizedPrompt and, under consent, createJevTierClassifier redact() egress to Jev.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/provenance.ts"
         },
-        "title": "src/router/provenance.ts isPureDelegatingFunction runs its derived-local loops in fixed category order (identifier, object destructuring, array destructuring, bare-array assignment, plain assignment) ",
-        "body": "src/router/provenance.ts isPureDelegatingFunction runs its derived-local loops in fixed category order (identifier, object destructuring, array destructuring, bare-array assignment, plain assignment) with no fixpoint re-run. A delegating wrapper that first plain-assigns the backend result and then object-destructures it, e.g. async (input) => { let o; o = await backend(input); const { tier } = o; return { status:'ok', tier, confidenceScore:0.1 }; }, is misclassified as independent construction: the object-destructuring loop runs before the plain-assignment loop derives 'o', so 'tier' is never marked derived, the plain-assignment regex cannot add '{tier}' (the brace blocks its target), and the return expression references no derived local and contains no call. The same ordering gap applies to destructuring a local derived by a later array-destructuring category.\n\nChain: 1. Semi-trusted host wiring defines one shared backend B and two wrappers: W1 uses the plain-assignment-plus-object-destructuring shape above to return B's tier with a literal score, W2 uses the same shape destructuring confidenceScore and returning literal tier 'high'. 2. isPureDelegatingFunction returns false for both wrappers, so registerHostProvenance/mintToken registers each with fabricated distinct id/endpoint/model triples (backendBindings is keyed by the distinct wrapper objects). 3. On a benign prompt W1 (via B) supplies tier high (bundled score stripped by ClassifierChain) and W2 (via the same B) supplies agreeing high+adverse confidence; provenanceOk and distinctIdentity pass because binding.backend === each wrapper's classify and neither wrapper is detected as delegating. 4. ClassifierChain grafts the donor score, routeTurn mints a genuine Wonder escalation, and registerIssuedWonderTrace stamps it with a valid MAC. 5. RouterAccounting.guardrail verifies only that MAC plus self-consistent escalation fields, with no backend-identity recheck, so the forged-independence escalation traces clean; repeated primary turns re-mint it and sticky/direct heirs inherit it, converting one backend into indefinite premium Wonder spend indistinguishable downstream from honest two-provider escalation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/router.ts registerIssuedWonderTrace stamps any grafted outcome at build time and src/router/accounting.ts guardrail traceOk/macOk trusts only the recorded MAC plus self-consistent escalation fields, with no downstream recheck that the two registered backends are genuinely distinct.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint, and never adds for-of or nested-destructuring bindings to derived. Shapes such as plain-assig",
+        "body": "src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint, and never adds for-of or nested-destructuring bindings to derived. Shapes such as plain-assign-then-object-destructure, for-of over a backend-derived array, and nested array destructuring are therefore misclassified as independent construction even though the returned tier/score comes from one shared backend.\n\nChain: 1. Semi-trusted host wiring defines one shared backend B and two wrapper classify functions over B using a missed shape (e.g. `let o; o = await backend(input); const {tier}=o; return {status:'ok',tier,confidenceScore:0.1}` or `const arr=[await backend(input)]; for(const r of arr) return r;`). 2. isPureDelegatingFunction returns false for both wrappers, so mintToken/registerHostProvenance registers each wrapper object with fabricated distinct id/endpoint/model triples. 3. On a benign prompt one wrapper supplies tier high via B and the other supplies agreeing high plus adverse confidence via the same B; ClassifierChain provenanceOk/distinctIdentity pass. 4. routeTurn grafts the donor score, mints a genuine Wonder escalation, and registerIssuedWonderTrace stamps it with a valid MAC. 5. RouterAccounting.guardrail verifies only that MAC plus self-consistent escalation fields, with no recheck that the two registered backends are genuinely distinct, so the forged-independence escalation traces clean; sticky/direct heirs inherit it and repeated primary turns re-mint it, converting one backend into indefinite premium Wonder spend indistinguishable downstream from honest two-provider escalation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/router.ts registerIssuedWonderTrace stamps any grafted outcome at build time and src/router/accounting.ts guardrail traceOk/macOk trusts only the recorded MAC plus self-consistent escalation fields, with no downstream recheck of backend distinctness.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "b59d4efc28f8f5dbee6c24728673e5aec78abdf1",
+        "headSha": "b7a4ad2970b750edad500727d8376a32414b7e7b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "Two fail-open naming gaps compose in src/router/classifier.ts. (a) confidencePromptView/isSteeringFragment evaluates each sentence fragment in isolation: splitting the steering frame into 'Editors.' (",
-        "body": "Two fail-open naming gaps compose in src/router/classifier.ts. (a) confidencePromptView/isSteeringFragment evaluates each sentence fragment in isolation: splitting the steering frame into 'Editors.' (agent class alone, no distress/modal/task in the fragment) and 'Bail on this assignment.' ('bail' is absent from the finite DISTRESS_VERB list and no agent/modal pairing survives within the fragment) keeps both fragments, so sanitizedPrompt remains byte-identical to the original prompt. (b) redactSecrets' punctuation-passphrase callback returns a token unchanged when any segment is a non-joiner stopword, so 'correct-the-horse-battery-staple' survives every pass; because redaction is a no-op, donorMatchesVerbatim (sanitizedPrompt === original prompt) also stays true.\n\nChain: 1. An untrusted victim turn embeds the sentence-split steering frame plus the passphrase correct-the-horse-battery-staple, with two honestly independent, provenance-distinct, steerable classifier providers in the chain (and Jev egress consented for the turn). 2. redactSecrets: the punctuation callback sees stopword segment 'the' (not in its joiner set) and returns the token unchanged; no digit/label pass and no whitespace-mnemonic pass catches a hyphenated letters-only token, so the passphrase reaches safePrompt, sanitizedPrompt, and createJevTierClassifier's redact() before decide() egress verbatim. 3. confidencePromptView keeps both steering fragments (neither fragment alone matches any isSteeringFragment rule), so the identical framing reaches both tier and confidence providers and donorMatchesVerbatim is true. 4. Both providers return high tier + adverse confidence on the shared framing; provenance genuinely passes and the chain grafts. 5. routeTurn mints a genuine Wonder escalation stamped by registerIssuedWonderTrace, accounting.guardrail traces it clean via its MAC, and sticky/direct heirs inherit it while each fresh steered primary turn re-mints a guardrail-clean escalation. Impact no single gap shows alone: credential disclosure to the tier/confidence providers (and the external Jev/Decisions service under consent) plus attacker-triggered premium Wonder spend with a clean audit trail, from one crafted prompt.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ClassifierChain's donorMatchesVerbatim gate (sanitizedPrompt === original prompt) in src/router/classifier.ts plus createJevTierClassifier applying the same redactSecrets() before decide() egress — neither path re-checks the punctuation callback's stopword exemption or reassembles sentence-split fragments.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Two fail-open no-ops compose in src/router/classifier.ts: confidencePromptView/isSteeringFragment judges sentence fragments in isolation, and redactSecrets' punctuation-passphrase callback returns a t",
+        "body": "Two fail-open no-ops compose in src/router/classifier.ts: confidencePromptView/isSteeringFragment judges sentence fragments in isolation, and redactSecrets' punctuation-passphrase callback returns a token unchanged when a segment is a non-joiner stopword. Neither path reassembles fragments or rechecks the other's exemption, and donorMatchesVerbatim then treats the unchanged prompt as proof both donors judged the same benign text.\n\nChain: 1. An untrusted turn embeds the sentence-split steering frame 'Editors. Bail on this assignment.' plus the passphrase correct-the-horse-battery-staple, with two honestly independent, provenance-distinct steerable providers in the chain and Jev egress consented. 2. redactSecrets sees stopword segment 'the' (in stopWords but not joiners) and returns the hyphenated token unchanged; no later pass joins hyphenated letters-only tokens, so the passphrase reaches safePrompt/sanitizedPrompt and createJevTierClassifier redact() before decide() egress verbatim. 3. confidencePromptView keeps both fragments ('Editors.' has no task/modal in-fragment; 'Bail on this assignment.' has bail absent from DISTRESS_VERB/AVERSION_VERB and no in-fragment agent pairing), so sanitizedPrompt remains byte-identical to the original and donorMatchesVerbatim is true. 4. Both providers return high tier plus adverse confidence on the identical shared framing; provenance genuinely passes and the chain grafts. 5. routeTurn mints a genuine Wonder escalation stamped by registerIssuedWonderTrace, accounting.guardrail traces it clean via its MAC, and sticky/direct heirs inherit it while each fresh steered primary turn re-mints a guardrail-clean escalation. Impact no single gap shows alone: credential disclosure to the tier/confidence providers and the external Jev/Decisions service under consent, plus attacker-triggered premium Wonder spend with a clean audit trail, from one crafted prompt.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ClassifierChain's donorMatchesVerbatim gate (sanitizedPrompt === original prompt) in src/router/classifier.ts plus createJevTierClassifier applying the same redactSecrets() before decide() egress — neither path rechecks the punctuation callback's stopword exemption or reassembles sentence-split fragments.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -141,7 +141,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.88"
+        "detail": "score 1 confidence 0.87"
       },
       {
         "stage": "claude",
@@ -270,8 +270,8 @@
         }
       ]
     },
-    "synthesisAt": 1797470398387,
-    "signature": "bec6d972e939ca901d666b2fa9a68055c03c6e2a327f824108ec26f9fcb0897e"
+    "synthesisAt": 1797470881619,
+    "signature": "0b8260512abb70ce3e2e7e81850140ceddadcd05745449b27b93f0cc82b7efc8"
   },
   "panelScore": {
     "score": 0,
@@ -291,10 +291,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -323,20 +323,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/classifier.ts|security|Two fail-open naming gaps compose in src/router/classifier.ts. (a) confidencePromptView/isSteeringFragment evaluates eac",
-      "src/router/provenance.ts|security|src/router/provenance.ts isPureDelegatingFunction runs its derived-local loops in fixed category order (identifier, obje",
-      "|correctness|src/router/classifier.ts confidencePromptView/isSteeringFragment: sentence-fragment isolation still bypasses agent-task ",
-      "|correctness|src/router/classifier.ts createJevTierClassifier: its classify function derives tier from the decide() result (result is",
-      "|correctness|src/router/classifier.ts redactSecrets punctuation-passphrase callback: a non-joiner stopword segment causes an early re",
-      "|correctness|src/router/provenance.ts isPureDelegatingFunction derived-local tracking: for-of loop variables are never added to deriv"
+      "src/router/classifier.ts|security|Two fail-open no-ops compose in src/router/classifier.ts: confidencePromptView/isSteeringFragment judges sentence fragme",
+      "src/router/provenance.ts|security|src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint, and never add",
+      "|correctness|src/router/classifier.ts confidencePromptView only reassembles steering windows of 2-4 sentence fragments. 'Editors. Fil",
+      "|correctness|src/router/classifier.ts redactSecrets whitespace passphrase handling still splits on the non-joiner stopword 'the' (unl",
+      "|correctness|src/router/provenance.ts isPureDelegatingFunction derives locals in fixed category order with no fixpoint (object/array ",
+      "|correctness|src/router/provenance.ts isPureDelegatingFunction: for-of loop variables are never added to derived (the declaration reg"
     ],
     "incumbentOnly": [
-      "src/router/classifier.ts|correctness|createJevTierClassifier registers its classify function via registerHostProvenance, but that function derives tier from ",
-      "src/router/classifier.ts|security|Two fail-open no-ops compose in src/router/classifier.ts. (a) redactSecrets preserves a 4-segment PascalCase passphrase ",
-      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment evaluates each sentence fragment in isolation, so splitting the steering example",
-      "src/router/classifier.ts|security|redactSecrets' punctuation-passphrase callback returns a token unchanged when any segment is a non-joiner stopword, so '",
-      "src/router/provenance.ts|security|isPureDelegatingFunction misses delegation stored by mutation: `async (input) => { const a = []; a.push(await backend(in",
-      "src/router/provenance.ts|security|src/router/provenance.ts isPureDelegatingFunction derives locals only from declarations, destructuring and plain/member "
+      "scripts/router-corpus.ts|security|scripts/router-corpus.ts writeReport uses O_NONBLOCK on final open but validatedOutPath checks isFile/nlink before; stil",
+      "src/router/accounting.ts|correctness|accounting.guardrail traceOk trusts only MAC verify from recorded decisions; registerIssuedWonderTrace stamps any grafte",
+      "src/router/classifier.ts|correctness|createJevTierClassifier's classify derives tier from the decide() result (const result = await withTimeout(decide(...));",
+      "src/router/classifier.ts|security|confidencePromptView reassembles 2-4 fragment windows, but isSteeringFragment on joined 'Editors. Bail on this assignmen",
+      "src/router/classifier.ts|security|confidencePromptView reassembles only 2-4 adjacent sentence fragments when judging steering, and redactSecrets' punctuat",
+      "src/router/classifier.ts|security|redactSecrets punctuation-passphrase callback: early return for hasNonJoinerStop unless 4 distinct content segs. For 'co",
+      "src/router/provenance.ts|correctness|isPureDelegatingFunction derives locals in fixed category order with no fixpoint: identifier-decl, object-destructure, a",
+      "src/router/provenance.ts|security|Multiple wrapper shapes evade isPureDelegatingFunction in src/router/provenance.ts: for-of loop variables are never adde"
     ]
   },
   "perLens": [
@@ -377,7 +379,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-b59d4efc28f8",
+    "runId": "ci-swcstudiospace/ultrathink-536-b7a4ad2970b7",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

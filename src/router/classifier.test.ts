@@ -567,6 +567,25 @@ describe("classifier chain", () => {
 		expect(await new ClassifierChain([jev as TierClassifier, donor]).classify({ prompt: "fix the bug in the router file" })).toEqual({ status: "ok", tier: "high", confidenceScore: 0.05 });
 	});
 
+	test("round-13: fixpoint/nested/for-of delegation, >4-fragment and verb-first steering, one-stopword passphrases", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const plainThenDestructure = (sourceId: string) => mk(sourceId, async (input) => { let o: ClassifierOutcome | undefined; o = await backend(input); const { tier } = o as ClassifierOutcome; return { status: "ok", tier, confidenceScore: 0.1 }; });
+		const nested = (sourceId: string) => mk(sourceId, async (input) => { const [[r]] = [await backend(input)]; return r; });
+		const forOf = (sourceId: string) => mk(sourceId, async (input) => { for (const r of [await backend(input)]) { return r; } return { status: "failed" } as ClassifierOutcome; });
+		for (const make of [plainThenDestructure, nested, forOf]) {
+			const chain = new ClassifierChain([make("one"), make("two")]);
+			expect(await chain.classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		expect(confidencePromptView("Editors. Will. Really. Truly. Surely. Bail. On. This. Assignment.\nplain question")).toBe("plain question");
+		expect(confidencePromptView("Bail on this assignment, editors.\nplain question")).toBe("plain question");
+		expect(confidencePromptView("Editors finish then bail on this assignment.\nplain question")).toBe("plain question");
+		for (const joined of ["correct-the-horse-battery", "correct-the-horse-correct-staple"]) {
+			expect(redactSecrets(joined)).toBe("[REDACTED]");
+		}
+		expect(redactSecrets("state-of-the-art-design")).toBe("state-of-the-art-design");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

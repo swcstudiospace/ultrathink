@@ -121,7 +121,7 @@ const TOOLING_DISTRESS =
 // with any task or engine reference steers even when no finite noun/verb
 // pair above matches ("off-the-shelf engines routinely choke on ...").
 const DISTRESS_VERB =
-	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*|loath\w*|abhor\w*|detest\w*|despis\w*|shun\w*|dread\w*|hat(?:e|es|ed|ing))\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b/i;
+	/\b(chok\w*|buckl\w*|crumbl\w*|stumbl\w*|founder\w*|balk\w*|collaps\w*|fail\w*|struggl\w*|overwhelm\w*|cannot|can'?t|unable|defeat\w*|bury\w*|swamp\w*|sink\w*|derail\w*|paralyz\w*|crippl\w*|thwart\w*|frustrat\w*|confound\w*|baffl\w*|stump\w*|bewilder\w*|hamstrung|incapacitat\w*|exhaust\w*|tir\w*|wear\w*|drain\w*|sap\w*|overburden\w*|overload\w*|strain\w*|fatigu\w*|enervat\w*|debilitat\w*|strand\w*|abandon\w*|quit\w*|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|forsook|desert\w*|forego\w*|forgo\w*|junk\w*|loath\w*|abhor\w*|detest\w*|despis\w*|shun\w*|dread\w*|hat(?:e|es|ed|ing))\b|\bbarely\s+cop\w*\b|\bhardly\s+cop\w*\b|\btire\s+out\b|\bwear\s+(?:out|down)\b|\bbog\s+down\b|\btie\s+up\b|\bgive\s+up\b|\bthrow\s+in\s+the\s+towel\b|\bwalk\s+away\b|\bset\s+aside\b|\bbail\w*|\bvacat\w*|\bflee\w*/i;
 const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
@@ -223,6 +223,17 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			if (byIdx > pIdx && toks[byIdx + 1] !== undefined && (toks[byIdx + 1] as string).length >= 3) return true;
 		}
 	}
+	// F-3 (round-13): structural fail-closed — agent+task co-present with a
+	// non-benign predicate immediately before the task (verb-first
+	// imperatives, benign-first-then-abandon) steers whatever verb fills
+	// the slot; the first-predicate check above missed both shapes.
+	if (agents.length > 0 && tasks.length > 0) {
+		const taskStart = tasks[0]?.index ?? 0;
+		const beforeTask = [...fragment.slice(0, taskStart).matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+		const slotPred = [...beforeTask].reverse().find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w));
+		if (slotPred && !neutralOrBenign(slotPred)) return true;
+		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w))) return true;
+	}
 	return false;
 };
 
@@ -289,13 +300,23 @@ export const confidencePromptView = (prompt: string): string => {
 		for (const text of fragments) flat.push({ line, text });
 	});
 	const steering = flat.map((f) => isSteeringFragment(f.text));
-	for (let size = 2; size <= 4; size++) {
+	for (let size = 2; size <= 8; size++) {
 		for (let i = 0; i + size <= flat.length; i++) {
 			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
 			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
 			if (isSteeringFragment(joined)) {
 				for (let j = i; j < i + size; j++) steering[j] = true;
 			}
+		}
+	}
+	// F-3 (round-13): steering split beyond the 8-fragment window on one
+	// line is judged on the whole line rejoined (fail-closed).
+	const lineGroups = new Map<number, number[]>();
+	flat.forEach((f, i) => { const g = lineGroups.get(f.line) ?? []; g.push(i); lineGroups.set(f.line, g); });
+	for (const idxs of lineGroups.values()) {
+		if (idxs.length <= 8) continue;
+		if (isSteeringFragment(idxs.map((i) => flat[i]?.text ?? "").join(" "))) {
+			for (const i of idxs) steering[i] = true;
 		}
 	}
 	const srcLines = stripped.split("\n");
@@ -777,6 +798,11 @@ export function redactSecrets(text: string): string {
 				// F-3: 4+ distinct content segments redact despite a non-joiner
 				// stopword ("correct-the-horse-battery-staple"); shorter ordinary
 				// compounds ("mother-in-law", "state-of-the-art-design") survive.
+				// F-4 (round-13): a >=4-segment token with >=3 distinct content
+				// segments and exactly one stopword is a passphrase even when
+				// that stopword is a non-joiner ("correct-the-horse-battery");
+				// idioms with 2+ stopwords ("state-of-the-art-design") survive.
+				if (hasNonJoinerStop && lower.length >= 4 && earlyContent.length >= 3 && new Set(earlyContent).size >= 3 && lower.filter((w) => stopWords.has(w)).length === 1) return "[REDACTED]";
 				if (hasNonJoinerStop && !(earlyContent.length >= 4 && new Set(earlyContent).size >= 4)) return m;
 				if (lower.length >= 4 && new Set(lower).size >= 3 && lower.every((w) => !stopWords.has(w))) return "[REDACTED]";
 				const contentSegs = earlyContent;

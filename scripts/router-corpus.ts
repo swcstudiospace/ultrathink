@@ -44,7 +44,7 @@ function validatedOutPath(arg: string): string {
 	const relParts = relative(process.cwd(), resolve(process.cwd(), arg))
 		.split(sep)
 		.filter((part) => part !== "" && part !== ".");
-	let prefix = process.cwd();
+	let prefix = cwd; // canonical cwd: a symlinked cwd resolves before the component walk (F-5)
 	for (let i = 0; i < relParts.length; i++) {
 		prefix = join(prefix, relParts[i] as string);
 		let stat;
@@ -79,9 +79,9 @@ function validatedOutPath(arg: string): string {
  * if the fd-relative walk is unavailable the write fails closed (F-2).
  */
 function writeReport(dest: string, report: string): void {
-	validatedOutPath(dest);
+	const validated = validatedOutPath(dest);
 	const cwd = canonicalize(process.cwd());
-	const relParts = relative(cwd, dest).split(sep).filter((p) => p !== "" && p !== ".");
+	const relParts = relative(cwd, validated).split(sep).filter((p) => p !== "" && p !== ".");
 	const nofollow = constants.O_NOFOLLOW ?? 0;
 	const writeChecked = (fd: number): void => {
 		const st = fstatSync(fd);
