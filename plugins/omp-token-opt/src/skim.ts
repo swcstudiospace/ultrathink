@@ -504,6 +504,8 @@ export function readSkimSpan(
 	} else {
 		// F-1: stat-less entries serve only under their expectedHash pin while the caller's spelling still does not stat, for every spelling/visibility class (absolute, relative with or without a host root) — never blind, or a host-side mutation the plugin cannot stat serves the pre-mutation body. Hash mismatch already returned above; skimStat refuses relative paths with no root, so a decoy at the process-cwd key cannot stale a pinned relative entry, while an absolute/host-root path that appears on disk fails closed.
 		if (expectedHash === undefined) return null;
+		// F-6: a relative path with no threaded host root can never be statted (skimStat always null), so a host-side mutation is invisible and the hash pin would serve stale content as fresh; fail closed instead of serving the archived body.
+		if (!isAbsolute(path) && skimBaseDir === undefined) return null;
 		if (skimStat(path) !== null) return null;
 	}
 	const body = entry.body;

@@ -143,7 +143,8 @@ describe("skimSource", () => {
 		expect(relHash).not.toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, "35:x")).toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1)).toBeNull();
-		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBe("export const a = 1;");
+		// F-6: a relative path with no threaded host root can never be statted, so its stat-less entry must fail closed instead of serving the archived body under the pin.
+		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBeNull();
 		clearSkimArchive();
 	});
 

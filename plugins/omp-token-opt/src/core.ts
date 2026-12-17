@@ -679,7 +679,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			perl: new Set(["-e", "-I", "-r", "-M", "-m"]), ruby: new Set(["-e", "-I", "-r", "-m", "-W"]),
 			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
 		};
-		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => shellEnvOverrides.get((a ?? b) as string) ?? process.env[(a ?? b) as string] ?? _mm); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
+		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return process.env[vn] ?? _mm; })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
 outer: for (const s of strs) { recordPersistentShellEnv(s);
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
@@ -821,6 +821,8 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
 							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
 							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
+							// F-5: `rg --pre <script>` runs a preprocessor script (not in command position, so never inspected below); exclude rg with --pre from the allowlist like tree --output so it fails closed instead of skipping inspection/digest/post-run eviction.
+							if (scriptTok === "rg" && /(?:^|\s)--pre(?:\s|=|$)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
 							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { forgetStatLessSkim(); continue; }
@@ -829,6 +831,8 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							const segHasRedir = />/.test(segRest);
 							// F-6: an allowlisted interpreter (bash/python/node/...) carrying a script argument must fall through to the same inspection/digest/post-run eviction as other script runs, even with no redirection in the segment; a bare interpreter flag-only invocation keeps the skip.
 							const segHasScriptArg = interpBase(scriptTok) !== "" && segRest.slice(scriptTok.length).split(/[\s"'`]+/).some((t) => t.length > 0 && !t.startsWith("-") && !t.includes("="));
+							// F-4: plugin-PATH-only resolution (shellResolved null, no recorded PATH) is not proof of host resolution, so fail closed for stat-less entries instead of skipping/inspecting the wrong (plugin-side) binary.
+							if (allowlisted && shellResolved === null && shellPathVals.length === 0 && !shellEnvOverrides.has("PATH")) { forgetStatLessSkim(); continue; }
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && !trustedSystemBin) scriptTok = resolvedOnPath;
 							else if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && trustedSystemBin && !segHasRedir && !segHasScriptArg) continue; // Plugin-PATH-only resolution (shellResolved null, no recorded shell PATH) is not proof of host-shell resolution: fall through to script inspection and the post-run forgetStatLessSkim below instead of skipping uninspected.
 							else if (allowlisted && resolvedOnPath !== null && !underWorkspace) scriptTok = resolvedOnPath;
@@ -2962,6 +2966,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!/\n… omitted \d+ chars …\n/.test(mixed)) return mixed;
 			const cleanMarkers = [...mixed.matchAll(/\n… omitted (\d+) chars …\n/g)];
 			let keepPos = -1;
+			let keepIncludesPrior = false;
 			if (genuineMarkerIndex >= 0) {
 				let adjGenuine = genuineMarkerIndex;
 				for (const mm of text.matchAll(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g)) {
@@ -2972,15 +2977,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				keepPos = cleanMarkers.findIndex((om) => om.index === adjGenuine || om.index + 1 === adjGenuine);
 			} else if (priorOmitted !== undefined && priorOmitted > 0) {
 				const exact = cleanMarkers.map((om, i) => ({ om, i })).filter(({ om }) => Number(om[1]) === priorOmitted);
-				// F-2: no closest-to-60/40 fallback without provenance: a forged marker tuned to the split in retained clean text must fail closed (neutralize all below), never be kept/rewritten as genuine omission framing.
-				keepPos = exact.length === 1 ? (exact[0] as { om: RegExpExecArray; i: number }).i : -1;
+				if (exact.length === 1) { keepPos = (exact[0] as { om: RegExpExecArray; i: number }).i; keepIncludesPrior = true; }
+				// F-3: no sole exact-claim marker: the genuine marker carries a shifted claim and the true omission is genuine claim + prior, so keep it (sole marker, else the closest-to-60/40 generation split) and bump by the prior below instead of neutralizing every marker and appending a prior-only disclosure that understates omission.
+				else if (cleanMarkers.length === 1) keepPos = 0;
+				else keepPos = closestMarkerIndex(mixed);
 			}
-			if (keepPos < 0) { const neutralized = mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"); return priorOmitted !== undefined && priorOmitted > 0 ? `${neutralized}\n… omitted ${priorOmitted} chars …\n` : neutralized; } // No verified/exact marker: fail closed to the known-prior disclosure, never a closest-to-split forged marker.
+			if (keepPos < 0) { const neutralized = mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"); if (priorOmitted !== undefined && priorOmitted > 0) { const maxClaim = cleanMarkers.reduce((mx, om) => Math.max(mx, Number(om[1])), 0); return `${neutralized}\n… omitted ${priorOmitted + maxClaim} chars …\n`; } return neutralized; } // No verified marker: fail-closed disclosure covers prior + the largest claim present, never understating a genuine shifted claim (F-3).
 			let rebuiltClean = "";
 			let prevClean = 0;
 			cleanMarkers.forEach((om, i) => {
 				rebuiltClean += mixed.slice(prevClean, om.index);
-				const claim = priorOmitted !== undefined && priorOmitted > 0 ? (genuineMarkerIndex < 0 ? priorOmitted : Math.max(Number(om[1]), priorOmitted)) : Number(om[1]);
+				const claim = priorOmitted !== undefined && priorOmitted > 0 ? (genuineMarkerIndex < 0 ? (keepIncludesPrior ? Number(om[1]) : Number(om[1]) + priorOmitted) : Math.max(Number(om[1]), priorOmitted)) : Number(om[1]); // F-3: a shifted genuine claim plus the prior, never prior-only.
 				rebuiltClean += i === keepPos ? `\n… omitted ${claim} chars …\n` : `\n… omitted ${om[1]} chars … \n`;
 				prevClean = om.index + om[0].length;
 			});

@@ -1,2 +1,3 @@
-# Generated bench outputs are not committed gate inputs (regenerate via --out outside the repo). normalize-ab-results.json is tracked on purpose as the empty-rows placeholder for that --out target and must stay empty in git (never commit generated rows over it).
+# Generated bench outputs are not committed gate inputs (regenerate via --out outside the repo); normalize-ab-results.json is generated output and must stay untracked.
+normalize-ab-results.json
 # The test-run-ansi.json fixtures are tracked on purpose: ANSI tool-result input under fixtures/tool-results/ and its flags-off golden under fixtures/flags-off/.
