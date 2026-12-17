@@ -542,5 +542,3 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		},
 	};
 }
-
-REMOTE_EXIT 0
