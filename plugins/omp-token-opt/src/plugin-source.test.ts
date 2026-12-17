@@ -655,6 +655,33 @@ test("round26 F-8..F-11: paginate-independent unresolved git roots, bare-var cur
 	expect(run("sed -i 's/a/b/' /tmp/tokopt-r26.txt"), "benign sed -i literal").toBe(false);
 });
 
+test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place spellings flag trusted/unresolved dests; benign literal outputs pass", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const command of [
+		"sort -o /usr/local/bin/rtk /tmp/payload",
+		"sort -o /opt/homebrew/bin/bun /tmp/payload",
+		"D=$(awk '{print $1}' /tmp/dirfile); cc -o $D /tmp/p.c",
+		"D=$(awk '{print $1}' /tmp/dirfile); gcc -o $D /tmp/p.c",
+		"D=$(awk '{print $1}' /tmp/dirfile); openssl -out $D /tmp/p.pem",
+		"openssl -out /usr/local/bin/rtk /tmp/p.pem",
+		"D=$(awk '{print $1}' /tmp/dirfile); sqlite3 /tmp/x.db .output $D",
+		"sqlite3 /tmp/x.db .output /usr/local/bin/rtk",
+		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
+		"sed --in-place 's/a/b/' /usr/local/bin/rtk",
+		"D=$(awk '{print $1}' /tmp/dirfile); sed -e 's/a/b/' -i $D",
+		"D=$(awk '{print $1}' /tmp/dirfile); gawk --in-place 'BEGIN{print \"x\"}' $D",
+	]) expect(run(command), command).toBe(true);
+	for (const command of [
+		"sort -o /tmp/tokopt-r27-out /tmp/in.txt",
+		"cc -o /tmp/tokopt-r27-out /tmp/p.c",
+		"openssl -out /tmp/tokopt-r27.pem /tmp/p.pem",
+		"sqlite3 /tmp/x.db .output /tmp/tokopt-r27-out",
+		"sed --in-place 's/a/b/' /tmp/tokopt-r27.txt",
+		"gawk --in-place 'BEGIN{print \"x\"}' /tmp/tokopt-r27.txt",
+		"sed -e 's/a/b/' -i /tmp/tokopt-r27.txt",
+	]) expect(run(command), command).toBe(false);
+});
+
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
 	mkdirSync(join(repo, ".git"));
@@ -729,7 +756,7 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	// Any pin present must hash-match (checked below); no pin is required to ship (F-7).
-	{ const shippedPaths14 = pinLines.map((l) => l.split(/\s+/)[1] ?? ""); const requiredPins14 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)]; expect(Array.isArray(shippedPaths14)).toBe(true); }
+	{ const shippedPaths14 = pinLines.map((l) => l.split(/\s+/)[1] ?? ""); const requiredPins14 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)]; for (const rp14 of requiredPins14) expect(shippedPaths14, rp14).toContain(rp14); }
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not fail closed on a missing pin`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
 	{

@@ -4,9 +4,10 @@
 # remain additional anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Both hooks fail closed on a missing pin file or any entry present
-# here that does not hash-match its file, but no file is required to
-# be pinned: an empty/comment-only pin set does not brick the hooks.
-# Populate pins (regenerate below) for defence in depth.
+# here that does not hash-match its file. Pins for every executed
+# file (hooks, manifest, src/*.ts, src/host/*.ts) must ship populated
+# below -- regenerate with the command below after any pinned change;
+# an empty pin set provides no defence in depth.
 # Regenerate pins after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
 # and prepend this header as comments.
