@@ -89,10 +89,24 @@ function readRecord(statePath: string): Record<string, unknown> | undefined {
 	try {
 		let text: string;
 		if (constants.O_NOFOLLOW === undefined) {
-			// General reader (readShip): fall back to the pre-O_NOFOLLOW plain read so
-			// assess/pr/review/merge/status keep working on platforms without it (e.g. Windows).
-			// The bound/confined writers (readRecordBound) still fail closed there.
+			// F-9: no plain readFileSync fallback: bind the pathname by
+			// lstat before and after the read (non-symlink regular file,
+			// same dev/ino/size/mtime/ctime), failing closed on any
+			// mismatch, so a swapped-in symlink is never followed.
+			const pre = lstatSync(statePath);
+			if (pre.isSymbolicLink() || !pre.isFile()) return undefined;
 			text = readFileSync(statePath, "utf8");
+			const post = lstatSync(statePath);
+			if (
+				post.isSymbolicLink() ||
+				!post.isFile() ||
+				post.dev !== pre.dev ||
+				post.ino !== pre.ino ||
+				post.size !== pre.size ||
+				post.mtimeMs !== pre.mtimeMs ||
+				post.ctimeMs !== pre.ctimeMs
+			)
+				return undefined;
 		} else {
 			// O_NOFOLLOW so a symlink swapped in after the caller's confinement
 			// check fails the open instead of being followed on read paths.
@@ -169,9 +183,17 @@ interface BoundRecord {
 function readRecordBound(statePath: string): BoundRecord | undefined {
 	try {
 		if (constants.O_NOFOLLOW === undefined) {
-			// F-8 fallback: bind by matching lstat (non-symlink) dev/ino to the
-			// opened fd below, plus the same stability checks, instead of
-			// failing closed permanently on platforms without O_NOFOLLOW.
+			// F-9 fallback: actually bind by lstat (non-symlink regular
+			// file) BEFORE opening, and again against the opened fd's
+			// fstat below; a symlink at either check, or a dev/ino
+			// mismatch, fails closed instead of following a swapped-in
+			// symlink through the plain open.
+			try {
+				const pre = lstatSync(statePath);
+				if (pre.isSymbolicLink() || !pre.isFile()) return undefined;
+			} catch {
+				return undefined;
+			}
 		}
 		// Parent dir identity (F-4): captured non-symlink so the confined write can reject a parent swap.
 		let dirDev: number | undefined;
@@ -190,6 +212,14 @@ function readRecordBound(statePath: string): BoundRecord | undefined {
 			fd = openSync(statePath, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 			const st = fstatSync(fd);
 			if (!st.isFile()) return undefined;
+			if (constants.O_NOFOLLOW === undefined) {
+				try {
+					const lst = lstatSync(statePath);
+					if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) return undefined;
+				} catch {
+					return undefined;
+				}
+			}
 			const buf = Buffer.alloc(st.size);
 			let off = 0;
 			while (off < st.size) {
@@ -270,6 +300,19 @@ function writeRecordConfined(
 				stemOfPath(statePath),
 			)
 		: undefined;
+	// F-10: a sealed bound prior that does not verify under THIS captured
+	// key means the key rotated/appeared/corrupted between the caller's
+	// seal-verified snapshot (expectedOrigins under the old key) and this
+	// write. Refuse instead of sealing under a different key than the
+	// snapshot verified, or silently downgrading to an unsealed write:
+	// no write lands, so the caller surfaces a failure, never a bound
+	// record whose provenance was never checked under the current key.
+	if (
+		bound !== undefined &&
+		(bound.record as { originSeal?: unknown }).originSeal !== undefined &&
+		priorVerified !== true
+	)
+		return false;
 	record = stampRecord(record, statePath, priorVerified, capturedKey);
 	try {
 		if (confine && !confine(statePath)) return false;
