@@ -209,6 +209,15 @@ describe("skimSource", () => {
 		}
 	});
 
+	test("a quoted space-containing redirection target evicts by mention (F-3)", () => {
+		clearSkimArchive();
+		rememberSkim("src/my file.ts", "export const a = 1;\nbody\n");
+		expect(readSkimSpan("src/my file.ts", 1, 1)).toBe("export const a = 1;");
+		forgetSkimMentioned("echo x > 'src/my file.ts'");
+		expect(readSkimSpan("src/my file.ts", 1, 1)).toBeNull();
+		clearSkimArchive();
+	});
+
 	test("mention evictions invalidate script cache entries (F-3)", () => {
 		clearSkimArchive();
 		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-script-"));

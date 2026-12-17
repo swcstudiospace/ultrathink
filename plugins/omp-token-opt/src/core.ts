@@ -573,7 +573,8 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 	};
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
-function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string): void {
+const preRunScriptDigests = new Map<string, string>();
+function evictSkimForInput(input: unknown, toolName?: string, isError = false, cwd?: string, phase: "pre" | "post" = "post"): void {
 	// F-4: empty archive — nothing to evict, so skip the input walk, token canonicalization (realpathSync per token) and script reads entirely; the only forgone side effect is clearSkimArchive on overflow, a no-op for an empty archive.
 	if (skimArchiveSize() === 0) return;
 	// F-2: relative script/mention tokens resolve against the host workspace for this call (event cwd, else the last host root set), never the plugin process cwd alone.
@@ -644,6 +645,15 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			xargs: new Set(["-a", "-d", "-E", "-I", "-L", "-P", "-s", "-S", "-n", "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-procs", "--max-chars", "--max-args"]),
 			exec: new Set(["-a"]),
 		};
+		const INTERP_FLAG_ARGS: Record<string, Set<string>> = {
+			bash: new Set(["-o", "-O", "-c"]), sh: new Set(["-o", "-O", "-c"]), zsh: new Set(["-o", "-O", "-c"]), fish: new Set(["-c"]),
+			python: new Set(["-W", "-X", "-c", "--check-hash-based-pycs"]),
+			node: new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--conditions", "--input-type"]),
+			bun: new Set(["-e", "--eval", "-r", "--require", "--import", "--conditions", "--input-type"]),
+			deno: new Set(["-e", "--eval", "--import-map", "--config", "--allow-all"]),
+			perl: new Set(["-e", "-I", "-r", "-M", "-m"]), ruby: new Set(["-e", "-I", "-r", "-m", "-W"]),
+			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
+		};
 		outer: for (const s of strs) {
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
@@ -660,6 +670,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			let wrapPrefix: string | null = null;
 			let wrapFlagPending = false;
 			let timeoutDurPending = false;
+			let segInterpBase = ""; let segPrevWasFlagArg = false; let segFlagArgDone = false;
 			const expandShellPath = (tok: string): string | null => {
 				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
 				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${out0(tok)}` : tok;
@@ -692,7 +703,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
 				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) {
 					if (pendingCd && prevTokEnd >= 0) { const home = expandShellPath("~"); if (home !== null) { segCwd = resolve(home); cdUnknown = false; } else cdUnknown = true; }
-					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false; wrapPrefix = null; wrapFlagPending = false; timeoutDurPending = false;
+					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false; wrapPrefix = null; wrapFlagPending = false; timeoutDurPending = false; segInterpBase = ""; segPrevWasFlagArg = false; segFlagArgDone = false;
 					if (gap.includes("(")) cwdStack.push({ cwd: segCwd, unknown: cdUnknown });
 					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; }
 				}
@@ -702,16 +713,17 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const ranScript =
 					prevIsCmdish ||
 					interpBase(segPrev ?? "") !== "" ||
-					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag)));
+					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== ""));
 				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
 				// F-2: command position survives a prefix/env-assignment chain and its intervening flags (`env VAR=1 mutate`, `xargs -0 mutate`, `env -i mutate`): segLastNonFlag still names the prefix/assignment when segPrev is a flag, so a bare PATH script there is probed instead of skipped.
-				const wasCmdPos = prevIsCmdish;
-				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
+				const wasCmdPos = prevIsCmdish || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || segInterpBase !== ""));
+				const inInterpCtx = interpBase(segPrev ?? "") !== "" || (segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrevWasFlagArg && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "") || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== "");
 				const bareTok = tok.replace(/"([^"\n]*)"|'([^'\n]*)'/g, (_m: string, a: string | undefined, b: string | undefined) => a ?? b ?? "");
 				const isCdFlag = pendingCd && !cdDashDash && tok !== "-" && bareTok.startsWith("-") && bareTok !== "--";
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");
 				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
+				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" "))) { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); }
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && bareTok.startsWith("-m") && bareTok.length > 2 && !bareTok.startsWith("--") ? bareTok.slice(2) : null;
 				if (isCdTarget) {
@@ -740,12 +752,13 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					const bareBase = bareTok.slice(Math.max(bareTok.lastIndexOf("/"), bareTok.lastIndexOf("\\")) + 1);
 					const isEnvAssign = wrapPrefix === "env" && /^[A-Za-z_][A-Za-z0-9_]*=/.test(bareTok);
 					const isWrapArg = !isCdTarget && !isModuleTarget && inlineModule === null && (isEnvAssign || ((wrapFlagPending || (wrapPrefix === "timeout" && timeoutDurPending)) && !bareTok.startsWith("-")));
-					if (isWrapArg) { wrapFlagPending = false; if (wrapPrefix === "timeout") timeoutDurPending = false; prevTokEnd = tokMatch.index + tok.length; continue; }
+					if (isWrapArg) { if (wrapFlagPending) wrapFlagPending = false; else if (wrapPrefix === "timeout") timeoutDurPending = false; prevTokEnd = tokMatch.index + tok.length; continue; }
 					if (wasCmdPos && cmdPrefix.has(bareBase)) { wrapPrefix = bareBase; timeoutDurPending = bareBase === "timeout"; wrapFlagPending = false; }
 					else if (wrapPrefix && bareTok.startsWith("-") && !bareTok.includes("=")) { const fl = bareTok; if (WRAP_FLAG_ARGS[wrapPrefix]?.has(fl)) wrapFlagPending = true; }
 				}
+				{ const curInterp = interpBase(bareTok); const flagArgHit = !isCdTarget && !isModuleTarget && inlineModule === null && segInterpBase !== "" && !segFlagArgDone && segPrev !== null && segPrev.startsWith("-") && !segPrev.includes("=") && !bareTok.startsWith("-") && (INTERP_FLAG_ARGS[segInterpBase]?.has(segPrev) || ((segInterpBase === "bash" || segInterpBase === "sh" || segInterpBase === "zsh") && /^-[A-Za-z]*[oO]$/.test(segPrev))); if (flagArgHit) { segFlagArgDone = true; prevTokEnd = tokMatch.index + tok.length; continue; } if (curInterp !== "") segInterpBase = curInterp; else if (!bareTok.startsWith("-")) segInterpBase = ""; }
 				// F-1: a prefix's flag argument must not overwrite segLastNonFlag, or the following script loses command position and skips inspection.
-				{ const prevBeforeUpd = segPrev; segPrev = bareTok; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
+				{ const prevBeforeUpd = segPrev; const wasFlagArg = !bareTok.startsWith("-") && prevBeforeUpd !== null && prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag)); segPrev = bareTok; segPrevWasFlagArg = wasFlagArg; if (bareTok.startsWith("-")) segFlagArgDone = false; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
 				prevTokEnd = tokMatch.index + tok.length;
 				// F-1: candidates are listed-extension scripts, extensionless/PATH scripts (./mutate, sub/mutate, an interpreter's extensionless argument, a bare command existing in segCwd) and python -m modules; an unresolvable module fails closed for stat-less entries instead of skipping inspection.
 				if (isCdTarget) continue;
@@ -808,6 +821,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							scriptReadBudget -= filled;
 							if (filled < st.size) { forgetSkim(canonTok); throw new Error("short script read"); }
 							const scriptText = buf.subarray(0, filled).toString("utf8");
+							const digestNow = `${scriptFp}:${createHash("sha256").update(scriptText).digest("hex")}`;
+							if (phase === "pre") preRunScriptDigests.set(canonTok, digestNow);
+							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) forgetStatLessSkim(); } }
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
 							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText, segCwd);
@@ -3416,7 +3432,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			try {
 				if (event.toolName !== "bash") return undefined;
 				// F-6: inspect scripts/inline code BEFORE execution (a script may rewrite itself benign during the run, defeating post-hoc toolResult inspection); targets named pre-run are evicted now, and toolResult re-inspection still applies.
-				evictSkimForInput(event.input, "bash", false, event.cwd);
+				evictSkimForInput(event.input, "bash", false, event.cwd, "pre");
 				if (!caps.rewriteToolInput || !caps.inProcess) return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
@@ -3490,9 +3506,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						const errRecut = checked.text.length > cap && /\n… omitted \d+ chars …\n/.test(checked.text);
 						const errGenuineIdx = shrunkErr && shrunkErr.saved > 0 ? errRecut ? genuineMarkerIndexFor(outErr, checked.text.length + checked.priorOmitted) : genuineMarkerIndexFor(outErr, checked.text.length) : checked.preCapMarkerIndex;
 						// F-4/F-6: shrink's marker claim is measured against checked.text and excludes checked.priorOmitted; pass the total (prior + shrink claim) with shrink's genuine index so finalize's bump/recut cannot drop the prior or fall back to a forged closest marker. Recut output already includes the prior in its claim.
-						const errShrinkClaim = shrunkErr && shrunkErr.saved > 0 && !errRecut ? genuineMarkedOmittedFor(outErr, checked.text.length) : -1;
+						const errLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
+						const errShrinkClaimRaw = shrunkErr && shrunkErr.saved > 0 && !errRecut ? genuineMarkedOmittedFor(outErr, checked.text.length) : -1;
+						const errShrinkClaim = errShrinkClaimRaw >= 0 ? errShrinkClaimRaw : shrunkErr && shrunkErr.saved > 0 && !errRecut ? errLenClaim(outErr, checked.text.length) : -1;
 						// F-6: compose additively like the main/rtk/skim paths when the recut claim undershoots the known prior (segmentCopiedRetained over-subtraction must not drop the prior to the smaller recut-derived value); a claim at/above the prior already includes it on this basis, so it stands as the total.
-						const errRecutClaim = errRecut && shrunkErr && shrunkErr.saved > 0 ? genuineMarkedOmittedFor(outErr, checked.text.length + checked.priorOmitted) : -1;
+						const errRecutClaimRaw = errRecut && shrunkErr && shrunkErr.saved > 0 ? genuineMarkedOmittedFor(outErr, checked.text.length + checked.priorOmitted) : -1;
+						const errRecutClaim = errRecutClaimRaw >= 0 ? errRecutClaimRaw : errRecut && shrunkErr && shrunkErr.saved > 0 ? errLenClaim(outErr, checked.text.length + checked.priorOmitted) : -1;
 						const errTotalPrior = errRecut && shrunkErr && shrunkErr.saved > 0 ? (errRecutClaim >= checked.priorOmitted ? errRecutClaim : checked.priorOmitted + Math.max(0, errRecutClaim)) : checked.priorOmitted + (errShrinkClaim > 0 ? errShrinkClaim : 0);
 						const emitted = finalizeChecked(outErr, cap, errTotalPrior, errGenuineIdx >= 0 ? errGenuineIdx : shrunkErr && shrunkErr.saved > 0 ? -1 : checked.preCapMarkerIndex);
 						const errBaseline = Math.ceil(b.length / 4);
@@ -3751,8 +3770,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
 						const rtkRecut = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized);
-						const rtkClaim = !rtkRecut && shrunk && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length) : -1;
-						const emitted = rewrite(out, true, rtkPriorOmitted + (rtkClaim > 0 ? rtkClaim : 0), rtkClaim >= 0 ? genuineMarkerIndexFor(out, normalized.length) : rtkRecut ? genuineMarkerIndexFor(out, normalized.length + rtkPriorOmitted) : rtkPreCapMarkerIndex);
+						const rtkLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
+						const rtkClaimRaw = !rtkRecut && shrunk && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length) : -1;
+						const rtkClaim = rtkClaimRaw >= 0 ? rtkClaimRaw : shrunk && shrunk.saved > 0 && !rtkRecut ? rtkLenClaim(out, normalized.length) : -1;
+						const rtkRecutClaimRaw = rtkRecut && shrunk && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length + rtkPriorOmitted) : -1;
+						const rtkRecutClaim = rtkRecutClaimRaw >= 0 ? rtkRecutClaimRaw : rtkRecut && shrunk && shrunk.saved > 0 ? rtkLenClaim(out, normalized.length + rtkPriorOmitted) : -1;
+						const rtkTotalPrior = rtkRecut && shrunk && shrunk.saved > 0 ? (rtkRecutClaim >= rtkPriorOmitted ? rtkRecutClaim : rtkPriorOmitted + Math.max(0, rtkRecutClaim)) : rtkPriorOmitted + (rtkClaim > 0 ? rtkClaim : 0);
+						const rtkIdxEff = shrunk && shrunk.saved > 0 ? (rtkRecut ? genuineMarkerIndexFor(out, normalized.length + rtkPriorOmitted) : genuineMarkerIndexFor(out, normalized.length)) : rtkPreCapMarkerIndex;
+						const emitted = rewrite(out, true, rtkTotalPrior, rtkIdxEff);
 						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;
 					}
@@ -3929,9 +3954,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const retryRecut = normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized);
 					const retryGenuineIdx = shrunk.saved > 0 ? retryRecut ? genuineMarkerIndexFor(out, normalized.length + checkedNorm.priorOmitted) : genuineMarkerIndexFor(out, normalized.length) : checkedNorm.preCapMarkerIndex;
 					// F-4/F-6: as on the error path, thread total prior (checkedNorm.prior + shrink claim, disjoint bases) with shrink's genuine index into final closure.
-					const retryShrinkClaim = shrunk.saved > 0 && !retryRecut ? genuineMarkedOmittedFor(out, normalized.length) : -1;
+					const retryLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
+					const retryShrinkClaimRaw = shrunk.saved > 0 && !retryRecut ? genuineMarkedOmittedFor(out, normalized.length) : -1;
+					const retryShrinkClaim = retryShrinkClaimRaw >= 0 ? retryShrinkClaimRaw : shrunk.saved > 0 && !retryRecut ? retryLenClaim(out, normalized.length) : -1;
 					// F-6: additive composition when the recut claim undershoots the known prior, as on the error path (see errTotalPrior).
-					const retryRecutClaim = retryRecut && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length + checkedNorm.priorOmitted) : -1;
+					const retryRecutClaimRaw = retryRecut && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length + checkedNorm.priorOmitted) : -1;
+					const retryRecutClaim = retryRecutClaimRaw >= 0 ? retryRecutClaimRaw : retryRecut && shrunk.saved > 0 ? retryLenClaim(out, normalized.length + checkedNorm.priorOmitted) : -1;
 					const retryTotalPrior = retryRecut && shrunk.saved > 0 ? (retryRecutClaim >= checkedNorm.priorOmitted ? retryRecutClaim : checkedNorm.priorOmitted + Math.max(0, retryRecutClaim)) : checkedNorm.priorOmitted + (retryShrinkClaim > 0 ? retryShrinkClaim : 0);
 					const emitted = finalizeChecked(out, cap, retryTotalPrior, retryGenuineIdx >= 0 ? retryGenuineIdx : shrunk.saved > 0 ? -1 : checkedNorm.preCapMarkerIndex);
 					try {
