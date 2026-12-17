@@ -1,10 +1,10 @@
 {
-  "briefHash": "b76d33f030373f81d7c6b07f36d9cd6c8588a7514f6432bf74f44b1f39551a8f",
+  "briefHash": "382150d0245b619d1a267e050d9076ad9352b13583a4e247cc392de16dd339e2",
   "verdict": {
-    "briefHash": "b76d33f030373f81d7c6b07f36d9cd6c8588a7514f6432bf74f44b1f39551a8f",
+    "briefHash": "382150d0245b619d1a267e050d9076ad9352b13583a4e247cc392de16dd339e2",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "54d0b8d1a11b19767e4fd8dbeb8777347615090c",
+    "headSha": "484fb80f1834f19e5922adb59fc223b262667e01",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "54d0b8d1a11b19767e4fd8dbeb8777347615090c",
+        "headSha": "484fb80f1834f19e5922adb59fc223b262667e01",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segIntera",
-        "body": "Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() returns true for bare startup for zsh/fish/pwsh/powershell/python/bun/php/ruby/perl/lua/node/deno, but for bash/sh only on an -i/-l spelling, and segHasInlineCode/segHasScriptArg are false, so neither the inline-code latch nor scriptRanTaint fires and the stat-less victim is never evicted or stamped tainted.\n\nChain: 1. Victim is skim-archived stat-less under an expectedHash pin with scriptTainted=false and no taint latched this session. 2. Attacker plants a startup payload at the file named by the host environment's BASH_ENV (a host-profile loader env the plugin never records in shellEnvOverrides, so beginSession's hadShellShadow misses it) via a non-bash write tool, using a dynamically built path so mention eviction misses the victim basename. 3. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment. 4. Bare `bash`/`bash -v` runs with stdin EOF: allowlisted via interpBase, segInteractiveShell=false (no -i/-l), segHasInlineCode=false, segHasScriptArg=false, so the trustedSystemBin branch continues at the bash token with no taint latch, including across a session boundary. 5. Non-interactive bash sources $BASH_ENV host-side at startup before reading stdin, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: segInteractiveShell() enumerates bare startup for zsh/fish/pwsh/powershell/python/bun/php/ruby/perl/lua/node/deno but bash/sh only via -i/-l spellings, and the trusted-PATH/tint tests latch `bash -i` while no bare `bash`/`bash -v` case exists\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bare/script-arg bash still sources unrecorded host BASH_ENV without latching taint: segInteractiveShell() returns true for bash/sh only when !segHasScriptArg (plus -i/-l spellings when a script arg is",
+        "body": "Bare/script-arg bash still sources unrecorded host BASH_ENV without latching taint: segInteractiveShell() returns true for bash/sh only when !segHasScriptArg (plus -i/-l spellings when a script arg is present), so `bash missing.sh`/`bash -v missing.sh` under a recorded trusted PATH takes the trustedSystemBin continue with segHasInlineCode=false and segHasScriptArg=true diverting to the nonexistent-script existsSync skip. BASH_ENV is in LOADER_ENV_RE only for recorded overrides, so a host-profile BASH_ENV never recorded in shellEnvOverrides gives hadShellShadow=false at beginSession and no persisted-loader latch at the bash token.\n\nChain: 1. Victim is skim-archived stat-less under expectedHash pin with scriptRanTaint=false/entry.scriptTainted=false. 2. Attacker plants payload at the file named by the host's pre-existing BASH_ENV via a non-bash write tool using a dynamically-built path so mention eviction misses the victim basename. 3. Attacker records trusted PATH via standalone PATH=/usr/bin:/bin assignment. 4. `bash -v missing.sh` (or `bash missing.sh`): allowlisted via interpBase, segHasScriptArg=true (missing.sh is a non-flag token) so the bare-shell return does not fire and no -i/-l is seen, segHasInlineCode=false, no loaderEnvHit because BASH_ENV was never recorded, then trustedSystemBin continue at the bash token; the missing.sh token is existsSync-skipped with no taint latch, including across a session boundary. 5. Non-interactive bash sources $BASH_ENV host-side at startup before opening the script argument, so payload rewrites victim on disk or spawns detached mutator. 6. read_span(victim, expectedHash=pin): scriptRanTaint gate false and entry.scriptTainted false, stat-less branch serves pre-mutation archived body as pinned current version while on-disk file is attacker-rewritten - stale-code execution by the model trusting the pin.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: tests latch bare `bash`/`bash -i` and `bash missing.sh` has no loader latch - segHasScriptArg-gated bare return in segInteractiveShell means script-arg forms fall through to -i/-l-only seen loop, distinct from the already-fixed bare `bash -v` case\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 665853 bytes, over 524288"
+        "detail": "ember review: diff is 666413 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797527565277,
-    "signature": "ded78d2276b6df84e68afad25f7b35d9cc364ad9b7fe825b0280cdd3075cdd59"
+    "synthesisAt": 1797527878357,
+    "signature": "a3c68d0ddd808fd0ed9cea05b04c6f71e972ed664161abc6e14268404d9ba3a3"
   },
   "panelScore": {
     "score": 4,
@@ -242,12 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no s"
+      "plugins/omp-token-opt/src/core.ts|security|Bare/script-arg bash still sources unrecorded host BASH_ENV without latching taint: segInteractiveShell() returns true f"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench output contradicts its own gate: plugins/omp-token-opt/bench/normalize-ab-results.json is added as a",
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive sh still takes the trusted-system-bin skip unlatched. segInteractiveShell returns true unconditiona",
-      "plugins/omp-token-opt/src/core.ts|security|Bare or flag-only `sh` (e.g. `sh`, `sh -v`) under a recorded trusted PATH takes the trusted-system-bin continue unlatche"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench output contradicts its own gate and test: plugins/omp-token-opt/bench/normalize-ab-results.json is a",
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash/sh with no script/-c/-i/-l token can still take the trusted-system-bin continue unlatched on t",
+      "plugins/omp-token-opt/src/core.ts|security|Bare/flag-only non-interactive bash/sh under a recorded trusted PATH takes the trusted-system-bin continue unlatched: se"
     ]
   },
   "perLens": [
@@ -288,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-54d0b8d1a11b",
+    "runId": "ci-swcstudiospace/ultrathink-530-484fb80f1834",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
