@@ -87,8 +87,28 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// F-1: a local `decide`/`withTimeout` binding in this body is not the
 		// host JevDecide closure, so its calls are never Jev-shaped.
 		const decideBoundLocally = /(?:(?:const|let|var)\s+[\[{][^\n;=]*\bdecide\b|(?<![\w$])decide\s*=(?![=>]))/.test(body) || /(?:(?:const|let|var)\s+[\[{][^\n;=]*\bwithTimeout\b|(?<![\w$])withTimeout\s*=(?![=>]))/.test(body);
+		// F-1 (round-17): the syntactic name `decide` alone proves nothing —
+		// a shared classifier backend literally named `decide` called as
+		// `decide(input)` must never earn the Jev exemption. Only the Jev
+		// envelope request shape (state + questions.tier) qualifies, which
+		// is exactly what the genuine adapter sends.
 		const isJevLikeRhs = (rhs: string): boolean =>
-			!decideBoundLocally && /^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs));
+			!decideBoundLocally &&
+			/^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs)) &&
+			/\bstate\s*:/.test(rhs) &&
+			/\bquestions\s*:/.test(rhs) &&
+			/\btier\s*:/.test(rhs);
+		// F-1 (round-17): the exemption covers only the tier choice pick
+		// (`answers.tier.choice`), never a confidence pick off the same
+		// envelope — one `decide` response must not launder both signals.
+		const isTierChoiceChain = (chain: string): boolean => {
+			const a = chain.search(/\banswers\b|\[\s*['"]answers['"]\s*\]/);
+			if (a < 0) return false;
+			const rest = chain.slice(a);
+			const t = rest.search(/\btier\b|\[\s*['"]tier['"]\s*\]/);
+			if (t < 0) return false;
+			return rest.slice(t).search(/\bchoice\b|\[\s*['"]choice['"]\s*\]/) >= 0;
+		};
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
 			if (isJevLikeRhs((decl[2] as string).trim())) jevLike.add(decl[1] as string);
 		}
@@ -107,12 +127,12 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				const closeIdx = chain.indexOf(").");
 				const inner = closeIdx >= 0 ? stripOuter(chain.slice(0, closeIdx + 1)) : "";
 				const callees = [...inner.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] as string);
-				return isJevLikeRhs(inner) && callees.every((c) => c === "decide" || c === "withTimeout") ? "0" : chain;
+				return isJevLikeRhs(inner) && isTierChoiceChain(chain) && callees.every((c) => c === "decide" || c === "withTimeout") ? "0" : chain;
 			})
 			.replace(/[A-Za-z_$][\w$]*(?:\s*(?:\?\.)?\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])+/g, (chain) => {
 				if (!/\banswers\b/.test(chain) && !/\[\s*['"]answers['"]\s*\]/.test(chain)) return chain;
 				const base = chain.match(/^[A-Za-z_$][\w$]*/)?.[0] ?? "";
-				return jevLike.has(base) ? "0" : chain;
+				return jevLike.has(base) && isTierChoiceChain(chain) ? "0" : chain;
 			});
 		const isAnswersPick = (rhs: string): boolean => {
 			const r = stripOuter(rhs);
@@ -182,6 +202,24 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			}
 			return undefined;
 		};
+		const aliasPairs: Array<[string, string]> = [];
+		{
+			const seenPairs = new Set<string>();
+			const addPair = (l: string, r: string): void => {
+				if (l === r) return;
+				const k = `${l}=${r}`;
+				if (seenPairs.has(k)) return;
+				seenPairs.add(k);
+				aliasPairs.push([l, r]);
+			};
+			for (const stmt of body.split(";")) {
+				const m = stmt.trim().match(/^(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)(?:\s*:\s*[^=\n]+?)?\s*=(?![=>])\s*(?:await\s+)?\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*$/);
+				if (m) addPair(m[1] as string, m[2] as string);
+			}
+			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)?\s*(?:[;\n]|$)/g)) {
+				addPair(decl[1] as string, decl[2] as string);
+			}
+		}
 		for (let iter = 0; iter < 25; iter++) {
 			const beforeCount = derived.size + answersPicked.size;
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g)) {
@@ -256,15 +294,16 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const argDerived = (args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
 			if (argDerived || callRe.test(args)) derived.add(mut[1] as string);
 		}
-		// F-3: alias fixpoint — `const b = a; b.push(await backend(x))`
-		// derives b by mutation; a (same object) derives too, so returning
-		// `a[0]` is delegation even though a was bound before b mutated.
-		for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)?\s*(?:[;\n]|$)/g)) {
-			const lhs = decl[1] as string;
-			const rhsId = decl[2] as string;
-			if (lhs === rhsId) continue;
-			if (derived.has(lhs) && !answersPicked.has(rhsId)) derived.add(rhsId);
-			if (derived.has(rhsId) && !answersPicked.has(lhs) && !derived.has(lhs)) derived.add(lhs);
+		// F-3/F-4 (round-17): alias fixpoint — `const b = a; b.push(await
+		// backend(x))` derives b by mutation; a (same object) derives too,
+		// so returning `a[0]` is delegation even though a was bound before
+		// b mutated. Alias pairs are collected per statement (anchored,
+		// so a global-scan miss cannot hide `const b = a`), and deriving
+		// one side derives the other unconditionally — same object, so an
+		// answersPicked marking on either name does not spare the pair.
+		for (const [lhs, rhsId] of aliasPairs) {
+			if (derived.has(lhs)) { derived.add(rhsId); answersPicked.delete(rhsId); }
+			if (derived.has(rhsId)) { derived.add(lhs); answersPicked.delete(lhs); }
 		}
 		// For-of/in binds (F-2): `for (const r of [await backend(x)]) return r`
 		// and destructured loop variables derive like declarations.

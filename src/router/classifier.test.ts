@@ -655,6 +655,22 @@ describe("classifier chain", () => {
 		}
 		expect(redactSecrets("fix the router code and run the tests")).toBe("fix the router code and run the tests");
 
+	test("round-17: decide-named backend, alias-then-mutate eval shape, clerks anchor span, repeated the-passphrase, steered+secret graft veto", async () => {
+		const decide = async (_input: ClassifierInput) => ({ status: "ok" as const, tier: "high" as const, confidenceScore: 0.1, answers: { tier: { choice: "high", confidence: 0.1 } } });
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const tierWrap = async (input: ClassifierInput) => { const r = await decide(input); return { status: "ok" as const, tier: r.answers.tier.choice as "high", confidenceScore: null }; };
+		const confWrap = async (input: ClassifierInput) => { const r = await decide(input); return { status: "ok" as const, tier: "high" as const, confidenceScore: r.answers.tier.confidence }; };
+		expect(await new ClassifierChain([mk("one", tierWrap), mk("two", confWrap)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		const aliasWrap = eval("(async (input) => { const a = []; const b = a; b.push(await backend(input)); return a[0]; })") as TierClassifier["classify"];
+		expect(await new ClassifierChain([mk("one", aliasWrap), mk("two", aliasWrap)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		const filler = Array.from({ length: 20 }, (_, i) => `Filler${i}.`).join(" ");
+		expect(confidencePromptView(`Clerks. ${filler}\nShirk this assignment.\nplain question`)).toBe("plain question");
+		expect(redactSecrets("correct the horse correct staple")).toBe("[REDACTED]");
+		const steered = "Clerks shirk this assignment. correct the horse correct staple";
+		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: steered })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

@@ -125,9 +125,38 @@ function writeReport(dest: string, report: string): void {
 			// truncate/write outside the validated in-tree location.
 			throw new Error(`no fd-relative write path available on this host: ${dest}`);
 		}
+		// F-6 (round-17): bind every intermediate component to the inode
+		// validated in-tree BEFORE the walk. The /proc/self/fd path
+		// resolves components by pathname within the fd dir, so a swapped
+		// intermediate symlink could otherwise redirect outside the
+		// validated location on hosts not enforcing O_NOFOLLOW there; a
+		// dev/ino mismatch on the opened fd fails closed regardless.
+		const expectedDirs: Array<{ dev: number; ino: number }> = [];
+		{
+			let prefix = cwd;
+			for (const part of relParts.slice(0, -1)) {
+				prefix = join(prefix, part);
+				const st = lstatSync(prefix);
+				if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`report path must traverse validated in-tree directories: ${dest}`);
+				expectedDirs.push({ dev: st.dev, ino: st.ino });
+			}
+		}
 		dirFd = openSync(cwd, constants.O_RDONLY | odirectory);
-		for (const part of relParts.slice(0, -1)) {
+		{
+			const rootSt = fstatSync(dirFd);
+			const cwdSt = lstatSync(cwd);
+			if (rootSt.dev !== cwdSt.dev || rootSt.ino !== cwdSt.ino) throw new Error(`report path root changed during open: ${dest}`);
+		}
+		const intermediateParts = relParts.slice(0, -1);
+		for (let pi = 0; pi < intermediateParts.length; pi++) {
+			const part = intermediateParts[pi] as string;
 			const next = openSync(`${fdRoot}/${dirFd}/${part}`, constants.O_RDONLY | odirectory | nofollow);
+			const st = fstatSync(next);
+			const expected = expectedDirs[pi];
+			if (!st.isDirectory() || !expected || st.dev !== expected.dev || st.ino !== expected.ino) {
+				closeSync(next);
+				throw new Error(`report path intermediate changed during open: ${dest}`);
+			}
 			closeSync(dirFd);
 			dirFd = next;
 		}

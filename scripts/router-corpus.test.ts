@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -88,6 +88,22 @@ describe("router-corpus report path (F-2)", () => {
 			const body = readFileSync(dest, "utf8");
 			expect(body).toContain("# Router corpus run");
 			expect(body).toContain("Wonder");
+		} finally {
+			scratch = undefined;
+			rmSync(inTreeDir, { recursive: true, force: true });
+		}
+	});
+
+	test("F-6 (round-17): a nested in-tree write through two validated intermediates lands the report", () => {
+		const inTreeDir = mkdtempSync(join(repoRoot, ".corpus-link-test-"));
+		scratch = inTreeDir;
+		try {
+			const nested = join(inTreeDir, "sub", "deep");
+			mkdirSync(nested, { recursive: true });
+			const dest = join(nested, "report.md");
+			const proc = Bun.spawnSync([process.execPath, script, relative(repoRoot, dest)], { cwd: repoRoot });
+			expect(proc.exitCode).toBe(0);
+			expect(existsSync(dest)).toBe(true);
 		} finally {
 			scratch = undefined;
 			rmSync(inTreeDir, { recursive: true, force: true });

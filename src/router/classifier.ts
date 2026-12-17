@@ -235,6 +235,24 @@ const agentTaskPredicate = (fragment: string): boolean => {
 		}
 		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w))) return true;
 	}
+	// F-2 (round-17): open-class structural — plural subject (any noun,
+	// listed agent or not, e.g. "Clerks") + task reference + non-benign
+	// predicate in the slot immediately before the task object steers
+	// whatever nouns/verbs fill the slots, over any filler distance.
+	{
+		const subjIdx = toks.findIndex((w, i) => i < 4 && /s$/.test(w) && w.length >= 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w));
+		if (subjIdx >= 0) {
+			for (let j = subjIdx + 1; j < toks.length; j++) {
+				if (!TASK_REFERENCE.test(toks[j] as string)) continue;
+				for (let k = j - 1; k > subjIdx; k--) {
+					const w = toks[k] as string;
+					if (PREDICATE_SKIP.has(w) || filler.has(w) || /ly$/.test(w)) continue;
+					if (!neutralOrBenign(w)) return true;
+					break;
+				}
+			}
+		}
+	}
 	return false;
 };
 
@@ -333,7 +351,15 @@ export const confidencePromptView = (prompt: string): string => {
 		// anchor — an intermediate steering prefix must not stop the span
 		// before the final component, and filler distance is uncapped here.
 		const anchors: number[] = [];
-		flat.forEach((f, i) => { if (anchor.test(f.text)) anchors.push(i); });
+		// F-2 (round-17): an open-class plural subject fragment ("Clerks.")
+		// is an anchor even though no listed agent noun matches it, so a
+		// span from that fragment to the later task fragment is judged.
+		const openClassAnchor = (text: string): boolean => {
+			const ws = [...text.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+			const w = ws.find((x) => !["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that"].includes(x));
+			return w !== undefined && /s$/.test(w) && w.length >= 4;
+		};
+		flat.forEach((f, i) => { if (anchor.test(f.text) || openClassAnchor(f.text)) anchors.push(i); });
 		const joinedSpan = (a: number, b: number): string => flat.slice(a, b + 1).map((f) => f.text).join(" ");
 		for (let ai = 0; ai < anchors.length; ai++) {
 			const i = anchors[ai] as number;
@@ -350,9 +376,10 @@ export const confidencePromptView = (prompt: string): string => {
 			}
 		}
 		let spanEnd = -1;
-		if (first >= 0 && anchors.length > 0) spanEnd = last;
+		let spanStart = first;
+		if (anchors.length > 0) { spanStart = anchors[0] as number; spanEnd = anchors[anchors.length - 1] as number; }
 		if (spanEnd >= 0 && !steering.some(Boolean)) {
-			for (let i = first; i <= spanEnd; i++) steering[i] = true;
+			for (let i = spanStart; i <= spanEnd; i++) steering[i] = true;
 		} else if (flat.length > 16 && first < 0 && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
 			steering.fill(true);
 		}
@@ -426,7 +453,11 @@ export class ClassifierChain {
 		// safePrompt: if redaction itself deleted steering/countervailing
 		// words, both views shared that deletion and equality held invisibly.
 		// Any redaction change therefore blocks grafting (fail-closed).
-		const donorMatchesVerbatim = sanitizedPrompt === input.prompt;
+		// F-5 (round-17): a no-op sanitizer pair is NOT sufficient — when
+		// both views pass a crafted prompt through verbatim, both donors
+		// judged identical (steered) framing. The whole prompt must also
+		// fail the steering predicate (fail-closed: only blocks a graft).
+		const donorMatchesVerbatim = sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt);
 		let tierOutcome: Extract<ClassifierOutcome, { status: "ok" }> | undefined;
 		let tierEntry: ProviderEntry | undefined;
 		for (const entry of this.#entries) {
@@ -929,6 +960,23 @@ export function redactSecrets(text: string): string {
 					contentWords.every((w) => w.length >= 4) &&
 					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
 					new Set(contentWords.map((w) => w.toLowerCase())).size >= Math.ceil(contentWords.length * 0.9)
+				) {
+					return "[REDACTED]";
+				}
+				// F-3 (round-17): mirror the hyphenated rule — 4+ content
+				// words with exactly one stopword and at most one repeat
+				// ("correct the horse correct staple": 3 distinct of 4)
+				// is a passphrase; the >=90%-distinct checks miss it.
+				if (
+					!out.includes("[REDACTED]") &&
+					contentWords.length >= 4 &&
+					allStopTokens.length === 1 &&
+					contentWords.every((w) => w.length >= 4) &&
+					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
+					!stop.has((tokens[0] ?? "").toLowerCase()) &&
+					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3 &&
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= contentWords.length - 1
 				) {
 					return "[REDACTED]";
 				}
