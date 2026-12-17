@@ -283,7 +283,17 @@ function writeReviewRound(
 			const dir = dirname(dirname(resolve(statePath)));
 			const stem = stemOfPath(statePath);
 			const priorVerified = verifyOriginSeal(record, stem, dir);
-			const prior: Partial<ShipState> = priorVerified ? (record.ship ?? {}) : {};
+			// F-6: an ordinary legacy/key-less record (no seal stamped because
+			// no key existed) is not tampering: carry it like the other
+			// writers do (seal-absent plus no seal stampable under the
+			// current key). Only a seal-stripped/tampered record in a
+			// key-present dir (stampable, yet unverified) contributes only
+			// the fresh round/patch.
+			const carryPrior =
+				priorVerified ||
+				((record as { originSeal?: unknown }).originSeal === undefined &&
+					sealForRecord(record, stem, dir) === undefined);
+			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
 			const index =
@@ -2363,11 +2373,20 @@ function sessionsDirResetProven(lexical: string): boolean {
 		return false;
 	}
 	const records = names.filter((name) => name.endsWith(".json") && name !== "last.json");
-	if (key === null || key === undefined) {
-		// F-5/F-6: no trust root to prove a non-empty dir against. Only a
-		// dir with no session records at all may bootstrap first anchoring
-		// (key created fresh); any record present fails closed.
-		return false;
+	if (key === null) {
+		// F-4: no key file at all (fresh install, or a corrupt key removed
+		// per ANCHOR_RECOVERY): no trust root exists to prove against, so
+		// the proof is vacuous and the reset rotation creates a fresh key.
+		// Requiring records here made first anchoring unreachable, since
+		// no host writer ever creates the key.
+		return true;
+	}
+	if (key === undefined) {
+		// F-4: a corrupt/unreadable key present is not a trust root either,
+		// but only an empty dir may bootstrap over it (the reset rotates
+		// it); a non-empty dir fails closed until the operator removes the
+		// corrupt key (the null case above).
+		return records.length === 0;
 	}
 	// F-5: with an existing key an empty (or seal-less) replacement mirror
 	// proves nothing and must not re-anchor/rotate the key: require at
@@ -2379,7 +2398,10 @@ function sessionsDirResetProven(lexical: string): boolean {
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
 			if (!bound) return false;
-			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
+			// F-5: every record must verify; an unsealed record proves
+			// nothing and must not ride along behind one copied genuine
+			// sealed record (the seal binds the stem, not the dir dev/ino).
+			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) return false;
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
 			proven++;
 		}
