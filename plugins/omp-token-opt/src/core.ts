@@ -2068,9 +2068,10 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 			ESCAPE_INTRO_RE.lastIndex = 0;
 			let m: RegExpExecArray | null;
 			while ((m = ESCAPE_INTRO_RE.exec(text)) !== null && m.index < cutAbs) {
-				const seqEnd = escapeSequenceEndAt(text, m.index);
+				const seqEnd = escapeSequenceEndAt(text, m.index, text.length);
 				if (seqEnd > cutAbs) {
-					tOff = seqEnd - tailAbs;
+					// Clamp to the tail: a sequence whose terminator lies past the tail end must not advance tOff beyond tail.length (that would overstate omitted and distort the head budget).
+					tOff = Math.min(Math.max(0, seqEnd - tailAbs), tail.length);
 					break;
 				}
 				ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
@@ -2095,6 +2096,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 		// F-7: loop-until-stable extend/ZWJ/RI-parity cleanup in full-tail
 		// coordinates (parity recounts exclude ZWJ-joined RIs), then splice
 		// only the trailing lone RI of an odd leading run.
+		tOff = Math.min(Math.max(0, tOff), tail.length);
 		const rawT = tail.slice(advanceTailPastOrphans(tail, tOff));
 		const t0 = spliceLeadingOddRI(rawT).text;
 		// F-5: balance (with its cap trim) the tail and count only copied input.
