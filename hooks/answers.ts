@@ -114,17 +114,17 @@ async function main(): Promise<void> {
 				// F-8: identity/timestamp come from the live hook input and
 				// clock, never the tampered record; never stamp an
 				// unverified prior - write honestly unsealed like omp/state.
-				const rebuilt = {
-					sessionId: input.session_id,
-					at: Date.now(),
-					result: { xml },
+				// F-9: preserve the unverified original fields (with only
+				// the live answers folded in) stripped of any seal, instead
+				// of pruning to a minimal template and stamping a fresh
+				// verifying seal over it - that silently destroyed
+				// plan/ship/result provenance with no tamper evidence.
+				const { originSeal: _droppedSeal, ...preserved } = record as typeof next;
+				return {
+					...preserved,
+					result: { ...(record.result ?? {}), xml },
 					clarifications: applied.list,
 				} as unknown as typeof next;
-				// F-9: stamp the rebuilt template (trusted live answers only, no
-				// carried tampered fields) when a key is present, so the next
-				// answer verifies instead of re-pruning this one forever.
-				const rebuiltSeal = sealForRecordWithKey(anchorKey, rebuilt, stem);
-				return rebuiltSeal === undefined ? rebuilt : { ...rebuilt, originSeal: rebuiltSeal };
 			}
 			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {

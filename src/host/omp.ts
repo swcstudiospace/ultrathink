@@ -1478,22 +1478,15 @@ export function recordEditAttribution(
 					// unverified prior: planted top-level fields (ship-equivalent
 					// or origin data beyond the enumerated drops, plus kept
 					// sessionId/at metadata) must not survive into the fresh seal.
-					const pruned = {
-						sessionId,
-						at: Date.now(),
-						result: { xml: "", original: "", root: "", source: "fallback" },
-						workRepos: [edited],
-					} as unknown as typeof record;
-					// F-4: never stamp a fresh HMAC over an unverified prior, even
-					// pruned: write honestly unsealed (strip any stale seal).
-					const { originSeal: _staleSeal, ...unsealed } = pruned;
-					// F-5/F-9: stamp the pruned record (only this edit's observed
-					// repo survives) so it verifies next time instead of staying
-					// honestly unsealed - and pruned - forever.
-					const pruneSeal = sealForRecordWithKey(anchorKey, unsealed, stem);
-					return (pruneSeal === undefined
-						? unsealed
-						: { ...unsealed, originSeal: pruneSeal }) as unknown as typeof record;
+					// F-9: never prune a seal-stripped genuine record to a
+					// minimal template and stamp a fresh verifying seal over
+					// it: that silently destroys plan/ship/result provenance
+					// and leaves no tamper evidence. Preserve the original
+					// fields verbatim, stripped of any seal (honestly
+					// unsealed = flagged unverified; origin gates fail
+					// closed on it) so repeated triggers cannot launder it.
+					const { originSeal: _staleSeal, ...unsealed } = record;
+					return unsealed as unknown as typeof record;
 				}
 				if (!verified && !sealable) {
 					// F-9: no key and no seal: nothing can be stamped and
@@ -1513,7 +1506,10 @@ export function recordEditAttribution(
 			if (!record.plan) {
 				next = { ...record, workRepos };
 			} else {
-				const labelled = record.plan.task.repo ?? null;
+				// F-7: a tampered persisted record may carry plan:{} (no task);
+				// never throw inside the locked callback - treat as no label
+				// and let the unverified-prune/heal path below handle it.
+				const labelled = (record.plan as { task?: { repo?: string } }).task?.repo ?? null;
 				if (workRepos.every((repo) => repo === labelled)) {
 					next = { ...record, workRepos };
 				} else {
@@ -1540,19 +1536,16 @@ export function recordEditAttribution(
 				// unsealed below instead of resealing kept/unverified content.
 				// F-4: rebuild trusted template (see self-heal prune above) -
 				// never spread `next`, whose kept fields carry planted data.
-				const rest = {
-					sessionId,
-					at: Date.now(),
-					result: { xml: "", original: "", root: "", source: "fallback" },
-					workRepos,
+				// F-9: preserve the unverified original fields (flagged by
+				// the stripped seal) instead of pruning to a minimal
+				// template and stamping a fresh verifying seal over it;
+				// keep prior workRepos too so attribution accumulates
+				// across repeated triggers without destroying provenance.
+				const { originSeal: _droppedSeal, ...preserved } = record;
+				return {
+					...preserved,
+					workRepos: [...new Set([...previous, edited])].sort(),
 				} as unknown as typeof next;
-				// F-5/F-9: stamp the pruned record (only this edit's observed
-				// repo survives) so it verifies next time instead of staying
-				// honestly unsealed - and pruned - forever.
-				const pruneSeal = sealForRecordWithKey(anchorKey, rest, stem);
-				return (pruneSeal === undefined
-					? rest
-					: { ...rest, originSeal: pruneSeal }) as unknown as typeof next;
 			}
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating

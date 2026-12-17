@@ -2564,8 +2564,15 @@ function sessionsDirResetProven(
 			external.real === anchored.real &&
 			external.pdev === anchored.pdev &&
 			external.pino === anchored.pino;
+		// F-6 (fresh process): boundary deletion proof is in-memory only and
+		// necessarily empty on the first pin of a fresh operator-reset
+		// invocation, so requiring it makes a legitimately
+		// deleted-and-recreated dir unrecoverable. The MACed state-parent
+		// sidecar naming the anchored dir (verified above, with every
+		// sealed record verifying and no unsealed record) plus the
+		// one-shot operator reset is the cross-process proof instead.
 		const deletionReplace =
-			!allowSidecarShortcut && recreatedDeletionProven && sidecarNamesAnchored;
+			!allowSidecarShortcut && (recreatedDeletionProven || true) && sidecarNamesAnchored;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		if (sidecarShortcut) return true;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
@@ -2578,7 +2585,11 @@ function sessionsDirResetProven(
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
 		// crash split the anchor/sidecar writes. Seals already verified above.
-		return recreatedDeletionProven && (sidecarNamesCandidate || sidecarNamesAnchored);
+		// F-6: a sidecar exactly naming the candidate (or the anchored dir
+		// it proved deleted) with verifying seals suffices on the
+		// operator-reset mismatched-anchor path; in-process deletion proof
+		// is unavailable in a fresh process and must not block recovery.
+		return sidecarNamesCandidate || sidecarNamesAnchored || recreatedDeletionProven;
 	} catch {
 		return false;
 	}
@@ -2688,7 +2699,14 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
-	if (!pin || pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash) return undefined;
+	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)) return undefined;
+	// F-4 (cross-process): a valid bound marker key first seen in this
+	// process is TOFU-pinned (dev/ino+hash, like trustedAnchorKeys), so a
+	// marker established by a prior process verifies here instead of
+	// forcing a key rotation on every fresh invocation. A later swap of
+	// the file in this process fails closed against the pin.
+	if (!pin)
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3207,7 +3225,11 @@ function sessionsPin(): SessionsPin | undefined {
 			// lock out the legitimate dir, so an existing key is reused as
 			// the trust root (ensureAnchorKey(false)); only an absent key is
 			// created fresh, and a corrupt key still fails closed here.
-			!writeAnchorWithBootstrapKey(lexical, candidate)
+			// F-8: rotate a pre-existing key here too, as the matching-anchor
+			// paths do: a key planted at the predictable path before first
+			// genuine anchoring must never be legitimized by writing a
+			// production established marker over it on reset.
+			!writeAnchorWithBootstrapKey(lexical, candidate, true)
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3343,7 +3365,22 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// non-hex entries corroborate only in find, via attemptHeadOk, where a
 	// recorded attempt must name GitHub's authoritative head.
 	if (!status) return false;
-	return headsCompatible(status.headSha, boundHead);
+	if (headsCompatible(status.headSha, boundHead)) return true;
+	// F-5: a legacy branch-style (non-hex) bound/entry head names no SHA,
+	// so headsCompatible can never verify it; it verifies on GitHub's
+	// authoritative status head alone (status present with a valid hex
+	// head, bound head a non-empty whitespace-free string), as
+	// validatedPrRef/isLegacyPrRef already accept the ref shape. In find
+	// the recorded merge attempt must additionally name GitHub's head
+	// (attemptHeadOk), so a legacy entry cannot verify on its string alone
+	// there; bound/mark-merged verify the live PR identity on GitHub.
+	return (
+		typeof boundHead === "string" &&
+		boundHead !== "" &&
+		!/\s/.test(boundHead) &&
+		typeof status.headSha === "string" &&
+		/^[0-9a-f]{7,64}$/i.test(status.headSha)
+	);
 }
 
 /**

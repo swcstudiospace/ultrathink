@@ -154,13 +154,13 @@ describe("edit attribution", () => {
 
 		expect(warning).toBeUndefined();
 		const record = readSession(dir, "s1");
-		// F-4: the prune rebuilds from the trusted fallback template and stamps it
-		// (only this edit's observed repo survives), so the record verifies next time.
-		expect(record?.result).toEqual({ xml: "", original: "", root: "", source: "fallback" });
-		expect(record?.plan).toBeUndefined();
+		// F-9: a seal-stripped record is preserved verbatim (plan/result
+		// kept) and honestly unsealed - never pruned to a minimal template
+		// under a fresh verifying seal with no tamper evidence.
+		expect(record?.plan).toBeDefined();
 		expect(record?.workRepos).toEqual(["acme/other"]);
-		expect(record?.originSeal).toEqual(expect.any(String));
-		// The pruned record verifies under its stamp, so a second edit appends to it.
+		expect(record?.originSeal).toBeUndefined();
+		// The preserved record keeps attribution, so a second edit appends to it.
 		recordEditAttribution(dir, "s1", join(root, "acme-widgets", "src", "widget.ts"));
 		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/other", "acme/widgets"]);
 	});
