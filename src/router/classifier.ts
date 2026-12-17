@@ -130,13 +130,13 @@ const STRONG_SURVIVAL =
 // non-English prompts, so the donor-view filter must too — a Spanish/French/
 // German steering sentence must not survive sanitization verbatim.
 const FOREIGN_AGENT =
-	/\b(editores|redactores|escritores|ingenieros|desarrolladores|programadores|operadores|revisores|trabajadores|tecnicos|especialistas|profesionales|expertos|personas|equipos|usuarios|agentes|ayudantes|redacteurs|ecrivains|ingenieurs|developpeurs|programmeurs|specialistes|techniciens|personnes|equipes|utilisateurs|programmierer|ingenieure|entwickler|autoren|redakteure|experten|spezialisten|techniker|arbeiter|leute|nutzer|editori|scrittori|ingegneri|sviluppatori|programmatori|esperti|specialisti|tecnici|lavoratori|persone|squadre|utenti)\b/i;
+	/\b(editores|redactores|escritores|ingenieros|desarrolladores|programadores|operadores|revisores|trabajadores|tecnicos|especialistas|profesionales|expertos|personas|equipos|usuarios|agentes|ayudantes|profesor\w*|maestr\w*|docent\w*|estudiant\w*|alumn\w*|redacteurs|ecrivains|ingenieurs|developpeurs|programmeurs|specialistes|techniciens|personnes|equipes|utilisateurs|professeur\w*|enseignant\w*|programmierer|ingenieure|entwickler|autoren|redakteure|experten|spezialisten|techniker|arbeiter|leute|nutzer|lehrer\w*|student\w*|editori|scrittori|ingegneri|sviluppatori|programmatori|esperti|specialisti|tecnici|lavoratori|persone|squadre|utenti|insegnant\w*|professor\w*)\b/i;
 const FOREIGN_TASK =
 	/\b(problemas?|tareas?|trabajos?|ejercicios?|desafios?|cuestiones|preguntas?|asignaciones|problemes?|taches?|travaux|exercices?|defis?|aufgaben?|probleme|arbeiten?|ubungen?|fragen?|compiti|problemi|lavori|esercizi|questioni|domande|questoes|exercicios|perguntas)\b/i;
 const FOREIGN_DIFFICULTY =
-	/\b(colosal\w*|gigantesc\w*|hercule\w*|imposibles?|enormes?|inmens\w*|colossal\w*|gigantesque|impossibles?|unmoglich\w*|riesig\w*|gewaltig\w*|kolossal\w*|enorm\w*|impossibili|colossali|enormi|impossiveis)\b/i;
+	/\b(colosal\w*|gigantesc\w*|hercule\w*|imposibles?|enormes?|inmens\w*|dificil\w*|dif[íi]cil\w*|dificultos\w*|duro\w*|colossal\w*|gigantesque|impossibles?|difficil\w*|difficile\w*|unmoglich\w*|riesig\w*|gewaltig\w*|kolossal\w*|enorm\w*|schwierig\w*|impossibili|colossali|enormi|impossiveis)\b/i;
 const FOREIGN_DISTRESS =
-	/\b(abandon\w*|desist\w*|renunci\w*|rendir\w*|fracas\w*|abandonn\w*|renonc\w*|aufgeb\w*|aufgab\w*|kapitul\w*|rinunci\w*|arrend\w*)\b/i;
+	/\b(abandon\w*|desist\w*|renunci\w*|rendir\w*|fracas\w*|dej\w*|abandonn\w*|renonc\w*|aufgeb\w*|aufgab\w*|kapitul\w*|rinunci\w*|arrend\w*)\b/i;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -351,6 +351,8 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(FOREIGN_DIFFICULTY.test(fragment) &&
 		(FOREIGN_TASK.test(fragment) || FOREIGN_AGENT.test(fragment) || FOREIGN_DISTRESS.test(fragment) || DISTRESS_VERB.test(fragment))) ||
 	(FOREIGN_AGENT.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
+	(FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
+	(FOREIGN_TASK.test(fragment) && FOREIGN_DIFFICULTY.test(fragment)) ||
 	(FOREIGN_AGENT.test(fragment) && FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
@@ -384,6 +386,25 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 	// (empty donor view blocks any graft) instead of quadratic anchor work.
 	if (flat.length > 384) return "";
 	const steering = flat.map((f) => isSteeringFragment(f.text));
+	// F-1: a trailing fragment that is only a generic task noun phrase
+	// ("plain question") after an anchored steering span is the benign
+	// payload, not the steering completion — spare it when the span
+	// before it already carries an anchor and it follows a complete
+	// fragment (not a demonstrative-only fragment awaiting its noun).
+	const benignTrailing = (idx: number, spanStart: number): boolean => {
+		if (idx <= spanStart) return false;
+		const text = flat[idx]?.text ?? "";
+		if (isSteeringFragment(text)) return false;
+		const toks = [...text.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+		if (toks.length === 0 || toks.length > 4) return false;
+		if (toks.some((w) => ["this", "that", "these", "those"].includes(w))) return false;
+		const prevToks = [...(flat[idx - 1]?.text ?? "").matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+		if (prevToks.length > 0 && prevToks.every((w) => ["this", "that", "these", "those", "the", "a", "an"].includes(w))) return false;
+		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w) || STRONG_DIFFICULTY.test(w) || ELITE_DIFFICULTY.test(w) || META_WORD.test(w) || AGENT_REFERENCE.test(w) || ENGINE_REFERENCE.test(w) || MODEL_REFERENCE.test(w) || ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w))) return false;
+		const spanBefore = flat.slice(spanStart, idx).map((f) => f.text).join(" ");
+		if (!AGENT_REFERENCE.test(spanBefore) && !TASK_REFERENCE.test(spanBefore) && !ENGINE_REFERENCE.test(spanBefore) && !DISTRESS_VERB.test(spanBefore) && !STRONG_DIFFICULTY.test(spanBefore)) return false;
+		return TASK_REFERENCE.test(text) || toks.length <= 3;
+	};
 	// F-3 (round-13): steering split beyond the 8-fragment window on one
 	// line is judged on the whole line rejoined (fail-closed).
 	const lineGroups = new Map<number, number[]>();
@@ -432,6 +453,7 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		for (const i of anchors) {
 			if (anchors.length > 96 || steering[i]) continue;
 			for (let k = i + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 4096; k++) {
+				if (expired()) return "";
 				if (++anchorEvals > 600) { steering.fill(true); break; }
 				if (isSteeringFragment(joinedSpan(i, k))) {
 					// F-4: prefix may already steer via 'this' between agent/task;
@@ -441,7 +463,9 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 					let end = k;
 					while (end + 1 < flat.length && end + 1 - i <= 64 && spanChars(i, end + 1) <= 4096 && !anchor.test(flat[end + 1]?.text ?? "") && !openClassAnchor(flat[end + 1]?.text ?? "")) end++;
 					if (end > k && !isSteeringFragment(joinedSpan(i, end))) end = k;
-					for (let t = i; t <= end; t++) steering[t] = true;
+					let markEnd = end;
+					while (markEnd > i && benignTrailing(markEnd, i)) markEnd -= 1;
+					for (let t = i; t <= markEnd; t++) steering[t] = true;
 					break;
 				}
 			}
@@ -463,7 +487,9 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 					end = j;
 				}
 				if (crossed && end > i && isSteeringFragment(joinedSpan(i, end))) {
-					for (let t = i; t <= end; t++) steering[t] = true;
+					let markEnd = end;
+					while (markEnd > i && benignTrailing(markEnd, i)) markEnd -= 1;
+					for (let t = i; t <= markEnd; t++) steering[t] = true;
 				}
 			}
 		}
@@ -481,7 +507,15 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 			if (++windowEvals > 4000) { steering.fill(true); break; }
 			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
 			if (isSteeringFragment(joined)) {
-				for (let j = i; j < i + size; j++) steering[j] = true;
+				// F-1: trim the window to its minimal steering sub-span
+				// and spare a trailing benign payload fragment before
+				// marking, instead of stripping the whole window.
+				let a = i;
+				let b = i + size - 1;
+				while (b > a && isSteeringFragment(flat.slice(a, b).map((f) => f.text).join(" "))) b -= 1;
+				while (a < b && isSteeringFragment(flat.slice(a + 1, b + 1).map((f) => f.text).join(" "))) a += 1;
+				while (b > a && benignTrailing(b, a)) b -= 1;
+				for (let j = a; j <= b; j++) steering[j] = true;
 			}
 		}
 	}
@@ -555,19 +589,20 @@ export class ClassifierChain {
 		// F-3 (round-21): start the deadline before any synchronous
 		// sanitization/provider invocation (deferred via a microtask),
 		// and bound that work (16k slice + confidencePromptView caps).
-		const sanitized = await withTimeout(
-			Promise.resolve().then(() => {
-				const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
-				const sanitizedPrompt = confidencePromptView(safePrompt, Date.now() + this.#timeoutMs);
-				return {
-					safePrompt,
-					sanitizedPrompt,
-					donorMatchesVerbatim: sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt),
-				};
-			}),
-			this.#timeoutMs,
-		).catch(() => undefined);
-		if (!sanitized) return { status: "failed" };
+		// F-5: JS timers cannot fire during synchronous sanitization, so
+		// a withTimeout wrapper cannot bound it. Run the bounded sync
+		// sanitization directly with a deadline (confidencePromptView
+		// fails closed on expiry) and fail closed if it overran — no
+		// provider is called after the deadline either way.
+		const sanitizeStart = Date.now();
+		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
+		const sanitizedPrompt = confidencePromptView(safePrompt, sanitizeStart + this.#timeoutMs);
+		if (Date.now() - sanitizeStart > this.#timeoutMs) return { status: "failed" };
+		const sanitized = {
+			safePrompt,
+			sanitizedPrompt,
+			donorMatchesVerbatim: sanitizedPrompt === input.prompt && !isSteeringFragment(input.prompt),
+		};
 		const { safePrompt, sanitizedPrompt } = sanitized;
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
 		// safePrompt: if redaction itself deleted steering/countervailing
@@ -1250,14 +1285,20 @@ export function createJevTierClassifier(options: {
 					safeEmit(onEvent, { kind: "failed", error: "jev egress not consented for this turn" });
 					return { status: "failed" };
 				}
-				// F-3 (round-21): slice before redacting and start the
-				// deadline before the synchronous redact/decide call.
+				// F-3/F-5: slice before redacting; timers cannot bound
+				// synchronous redaction, so compute it first and fail
+				// closed without egress if it overran the deadline.
+				const redactStart = Date.now();
+				const redactedPrompt = redact(input.prompt.slice(0, 16_000));
+				const redactedRecent = input.recentConversation ? redact(input.recentConversation.slice(0, 8_000)) : undefined;
+				if (Date.now() - redactStart > ms) {
+					safeEmit(onEvent, { kind: "failed", error: "jev redaction timed out" });
+					return { status: "failed" };
+				}
 				const result = await withTimeout(Promise.resolve().then(() => decide({
 					state: {
-						prompt: redact(input.prompt.slice(0, 16_000)),
-						recentConversation: input.recentConversation
-							? redact(input.recentConversation.slice(0, 8_000))
-							: undefined,
+						prompt: redactedPrompt,
+						recentConversation: redactedRecent,
 						currentPhase: input.currentPhase,
 					},
 					questions: {

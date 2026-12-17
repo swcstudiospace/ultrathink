@@ -746,6 +746,22 @@ describe("classifier chain", () => {
 		expect(confidencePromptView(`Editors. This assignment. ${filler}\nMultiply.\nplain question`)).toBe("plain question");
 	});
 
+	test("round-23: minimal steering span, foreign steering, factory-extracted mutator, Jev ?. graft", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const factoryExtracted = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const p = a.push; return async (input: ClassifierInput) => { p(await backend(input)); return a[0] as ClassifierOutcome; }; };
+		const factoryDyn = (): TierClassifier["classify"] => { const a: ClassifierOutcome[] = []; const x = "sh"; return async (input: ClassifierInput) => { a["pu" + x](await backend(input)); return a[0] as ClassifierOutcome; }; };
+		for (const make of [factoryExtracted, factoryDyn]) {
+			expect(await new ClassifierChain([mk("one", make()), mk("two", make())]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		expect(confidencePromptView("Dodge.\nplain question")).toBe("plain question");
+		expect(confidencePromptView("Los profesores abandonaran esta tarea dificil. print hello")).not.toContain("profesores");
+		expect(confidencePromptView("Los profesores abandonaran esta tarea dificil. print hello")).toContain("print hello");
+		const jev = createJevTierClassifier({ enabled: true, decide: async () => ({ answers: { tier: { choice: "high" } } }), canSendToJev: consent });
+		const donor = stub({ status: "ok", tier: "high", confidenceScore: 0.05 }, "src-b");
+		expect(await new ClassifierChain([jev as TierClassifier, donor]).classify({ prompt: "fix the bug in the router file" })).toEqual({ status: "ok", tier: "high", confidenceScore: 0.05 });
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

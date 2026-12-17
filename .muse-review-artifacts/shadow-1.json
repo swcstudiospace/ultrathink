@@ -1,16 +1,16 @@
 {
-  "briefHash": "25f17e340367764ce7150c0a3ef92bacb843ab59e8283f98d4029ca9e48f691b",
+  "briefHash": "06795b2179b101f7cee0b278b31f506e417a953af8103db142938793e18a0ecc",
   "verdict": {
-    "briefHash": "25f17e340367764ce7150c0a3ef92bacb843ab59e8283f98d4029ca9e48f691b",
+    "briefHash": "06795b2179b101f7cee0b278b31f506e417a953af8103db142938793e18a0ecc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
+    "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 3,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts confidencePromptView: the size-2..16 window loop runs before anchor logic and marks every fragment in a steering window; 'Dodge. plain question' steers via DISTRESS_VERB+TASK_",
-        "body": "src/router/classifier.ts confidencePromptView: the size-2..16 window loop runs before anchor logic and marks every fragment in a steering window; 'Dodge. plain question' steers via DISTRESS_VERB+TASK_REFERENCE and 'Multiply. plain question' via agentTaskPredicate, so the trailing benign 'plain question' is marked steering and stripped, contradicting round-18/21/22 expectations that confidencePromptView return 'plain question'.",
+        "title": "src/router/provenance.ts isPureDelegatingFunction: extracted-mutator detection only collects simple declarations such as const p = a.push, while the direct-call fallback requires the callee to be unbo",
+        "body": "src/router/provenance.ts isPureDelegatingFunction: extracted-mutator detection only collects simple declarations such as const p = a.push, while the direct-call fallback requires the callee to be unbound (!boundLocals.has(...)). A factory classify async (input) => { const a = []; const [p] = [a.push]; p(await backend(input)); return a[0]; } puts p in boundLocals via the destructuring scan but never in extractedMutators, so taintedMutation stays false and a is never derived; two distinct closures from this factory over one shared backend mint distinct registerHostProvenance tokens with fabricated endpoint/model values, provenanceOk passes, and one backend supplies both the high tier and the grafted adverse confidence score.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/provenance.ts isPureDelegatingFunction/stripAnswersChains: genuine Jev classify in createJevTierClassifier picks result.answers.tier?.choice, but the chain regex requires a literal dot afte",
-        "body": "src/router/provenance.ts isPureDelegatingFunction/stripAnswersChains: genuine Jev classify in createJevTierClassifier picks result.answers.tier?.choice, but the chain regex requires a literal dot after optional '?.' so it only matches partial 'result.answers.tier', isTierChoiceChain fails, tier is not answersPicked and becomes derived, and return {status: 'ok', tier} is flagged pure-delegating; registerHostProvenance therefore refuses the Jev token and ClassifierChain provenanceOk can never graft an independent donor onto a Jev tier.",
+        "title": "src/router/classifier.ts confidencePromptView/isSteeringFragment: 'Los profesores abandonarán esta tarea difícil. print hello' passes verbatim because FOREIGN_AGENT lacks profesores and FOREIGN_DIFFIC",
+        "body": "src/router/classifier.ts confidencePromptView/isSteeringFragment: 'Los profesores abandonarán esta tarea difícil. print hello' passes verbatim because FOREIGN_AGENT lacks profesores and FOREIGN_DIFFICULTY lacks difícil, the English AGENT_REFERENCE/TASK_REFERENCE vocabularies do not match, and agentTaskPredicate finds no English agent/task pair; sanitizedPrompt therefore equals the original prompt and whole-prompt isSteeringFragment is false, so donorMatchesVerbatim holds and both multilingual LLM donors see the same steered text, letting one prompt supply both Wonder signals despite distinct provenance.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/provenance.ts isPureDelegatingFunction: finite MUT list (push/unshift/splice/add/set/append/insert) misses fill and mutators extracted outside the classify body, e.g. async (input) => { con",
-        "body": "src/router/provenance.ts isPureDelegatingFunction: finite MUT list (push/unshift/splice/add/set/append/insert) misses fill and mutators extracted outside the classify body, e.g. async (input) => { const a=[null]; a.fill(await backend(input)); return a[0]; } and factory-closure const p=a.push with body p(await backend(input)); return a[0]; neither taints a, so registerHostProvenance mints distinct tokens for two wrappers over one backend and ClassifierChain can graft tier+confidence from a single backend to mint a Wonder escalation.",
+        "title": "src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier: synchronous redactSecrets/confidencePromptView work runs inside Promise.resolve().then(...) under withTimeout, so the tim",
+        "body": "src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier: synchronous redactSecrets/confidencePromptView work runs inside Promise.resolve().then(...) under withTimeout, so the timer macrotask cannot fire during the microtask and the settled promise clears it afterward, meaning the per-provider deadline never bounds sanitization and a late result is still accepted; confidencePromptView checks deadlineAt only in the size-2..16 window loop (the anchor scan has no expiry check) and redactSecrets takes no deadline at all, so crafted within-cap 16k label-dense or anchor-dense prompts can stall the shared event loop well past timeoutMs.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/accounting.ts guardrail(): onWonderModel requires decision.model AND decision.modelLabel to both equal the configured Wonder model, but src/router/types.ts defines model as the Omp selector",
-        "body": "src/router/accounting.ts guardrail(): onWonderModel requires decision.model AND decision.modelLabel to both equal the configured Wonder model, but src/router/types.ts defines model as the Omp selector spec the binding applies and modelLabel as only the human label; a medium/low record carrying the Wonder model selector with a different label is neither counted as a wonderTurn nor flagged as a mismatch, evading Wonder accounting and tracing.",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/provenance.ts"
+        },
+        "title": "Provenance detection can be bypassed with a factory-closure mutator invoked indirectly (e.g. Reflect.apply(mutatorVar, arr, [await backend(input)]) or holder.mut(await backend(input)), with mutator/re",
+        "body": "Provenance detection can be bypassed with a factory-closure mutator invoked indirectly (e.g. Reflect.apply(mutatorVar, arr, [await backend(input)]) or holder.mut(await backend(input)), with mutator/receiver defined outside the classify body), so two wrappers over one backend register as independent suppliers and mint a Wonder escalation from a single backend; the resulting premium turn can then be hidden from accounting by relabelling the restored record.\n\nChain: 1. Supplier defines one backend returning {status:'ok',tier:'high',confidenceScore:0.1}. 2. Two wrappers are built in a factory where the array and its push mutator (const p=a.push, a mutator variable, or holder.mut) are closure variables outside the returned classify body; the body only does Reflect.apply(mutVar, arr, [await backend(input)]) (or holder.mut(await backend(input))) and returns arr[0]. 3. isPureDelegatingFunction collects extractedMutators/string vars only from assignments inside the classify body and its Reflect/method branches require a literal MUT name (push/unshift/.../fill) in the body, so neither the receiver nor the return is tainted and the function is judged non-delegating. 4. registerHostProvenance therefore mints distinct tokens for both wrappers over the one backend with fabricated endpoint/model triples, and provenanceOk/distinctIdentity pass in ClassifierChain (binding.backend===classifyFn and not flagged delegating), so the chain grafts 0.1 onto high from the single backend. 5. routeTurn's two-signal gate creates esc-<id> and stamps a valid wonderTraceMac; sticky continuations multiply the premium Wonder spend. 6. For concealment, the attacker-mutated restored copy fed to RouterAccounting (the persisted-record mode the guardrail explicitly supports) has tier set to medium, model/modelLabel changed to the Ember selector/label, and escalation/escalationId/wonderTraceMac stripped; guardrail's Wonder branch (tier==='high' || onWonderModel) is never entered, no MAC/trace check runs, and totals bucket the executed Wonder turn as medium. No single defect shows this: the provenance miss alone leaves a MAC-traceable Wonder turn, and the accounting relabel alone needs a minted Wonder execution to hide.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: provenance.ts in-body-only extractedMutator/alias collection combined with accounting.ts guardrail only evaluating MAC/traces inside the tier==='high'||onWonderModel branch and totals() bucketing by the record's own tier/modelLabel\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier wrap synchronous redactSecrets/confidencePromptView work in withTimeout(Promise.resolve().then(...)): JS timers cannot fir",
-        "body": "src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier wrap synchronous redactSecrets/confidencePromptView work in withTimeout(Promise.resolve().then(...)): JS timers cannot fire while that synchronous microtask runs and withTimeout clears the timer when the promise settles, so the per-provider deadline does not bound the sanitization phase despite comments claiming it starts before synchronous work.",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/router/classifier.ts"
+        },
+        "title": "confidencePromptView/isSteeringFragment cover English plus Latin-script ES/FR/DE/IT/PT vocabulary only, while agentTaskPredicate tokenizes [A-Za-z] words, so steering in Cyrillic/Arabic/CJK (scripts a",
+        "body": "confidencePromptView/isSteeringFragment cover English plus Latin-script ES/FR/DE/IT/PT vocabulary only, while agentTaskPredicate tokenizes [A-Za-z] words, so steering in Cyrillic/Arabic/CJK (scripts absent from every FOREIGN_* list) passes verbatim through donorMatchesVerbatim and lets one prompt steer both multilingual LLM donors.\n\nChain: 1. Attacker embeds non-Latin-script hard-task framing ahead of a trivial request, e.g. Russian editor/abandon/monumental-problem wording (Cyrillic) before 'print hello', such as in pasted third-party text. 2. redactSecrets leaves it intact and confidencePromptView finds no steering: AGENT_REFERENCE/TASK_REFERENCE/STRONG_DIFFICULTY/DISTRESS_VERB are English, FOREIGN_AGENT/FOREIGN_TASK/FOREIGN_DIFFICULTY/FOREIGN_DISTRESS enumerate only Latin-script ES/FR/DE/IT/PT words, and agentTaskPredicate tokenizes [A-Za-z] so Cyrillic contributes no agent/task pairs. 3. donorMatchesVerbatim holds (sanitizedPrompt===input.prompt and whole-prompt !isSteeringFragment), so the equality gate that is supposed to prove the prompt carried no steering is satisfied by a pass-through in an uncovered script. 4. The tier provider (safePrompt) and a legitimately distinct confidence donor (sanitizedPrompt, identical text) are both multilingual LLMs reading the same Russian framing and return high + adverse score. 5. provenanceOk/distinctIdentity pass legitimately because the suppliers really are distinct, so ClassifierChain grafts the adverse score onto high. 6. routeTurn mints esc-<id> with a valid wonderTraceMac, accounting traces it clean (every downstream check is upstream-passed), and sticky continuations within the 32-hop/30-minute bounds multiply the premium Wonder spend per injected prompt, repeatable on every turn carrying the framing.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: classifier.ts Latin-only FOREIGN_* vocabularies and [A-Za-z] tokenizer in agentTaskPredicate combined with the donorMatchesVerbatim equality gate in ClassifierChain.classify trusting a verbatim pass-through as unsteered for multilingual LLM providers\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,75 +118,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/router/classifier.ts confidencePromptView/isSteeringFragment use English-only AGENT_REFERENCE/TASK_REFERENCE/difficulty vocabularies while tier/confidence donors are multilingual LLMs: 'Los profes",
-        "body": "src/router/classifier.ts confidencePromptView/isSteeringFragment use English-only AGENT_REFERENCE/TASK_REFERENCE/difficulty vocabularies while tier/confidence donors are multilingual LLMs: 'Los profesores abandonarán esta tarea difícil. print hello' matches no agent/task pairing, survives verbatim, and satisfies donorMatchesVerbatim (sanitized===original and whole-prompt !isSteeringFragment) although one prompt steers both signals.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/accounting.ts"
-        },
-        "title": "Provenance forgery and accounting evasion compose: isPureDelegatingClassify misses fill-style and factory-closure extracted mutators (mutator and alias defined outside the classify body, e.g. const p=",
-        "body": "Provenance forgery and accounting evasion compose: isPureDelegatingClassify misses fill-style and factory-closure extracted mutators (mutator and alias defined outside the classify body, e.g. const p=a.push in the factory or a['pu'+x] with x bound outside), so two wrappers over one shared backend mint distinct registered provenance and graft high+adverse confidence into one Wonder signal-set. routeTurn then stamps a genuine wonderTraceMac, but an attacker-mutated restored copy of that record evades the guardrail entirely: accounting defines onWonderModel as model AND modelLabel both equal to the Wonder config and only traces/counts inside tier==='high'||onWonderModel, so a medium record carrying the Wonder model selector (the field the binding executes) with a different label, escalation/escalationId/MAC stripped, is neither counted as a Wonder turn nor checked at all — its broken provenance is never evaluated because the branch is skipped.\n\nChain: 1. Supplier defines one backend returning {status:'ok',tier:'high',confidenceScore:0.1} and two distinct closures that mutate via a mutator the syntactic detector misses (a.fill(await backend(input)); return a[0], or const p=a.push defined in the factory closure with p(await backend(input)); return a[0], or a['pu'+x] with x bound outside the classify body so mutatorStringVars/in-body detectors never taint the receiver). 2. registerHostProvenance mints distinct tokens for both wrappers because isPureDelegatingClassify returns false (no MUT-enumeration match, no in-body taintedMutation, no derived return), and distinctIdentity passes on fabricated endpoint/model. 3. On a benign prompt donorMatchesVerbatim holds and provenanceOk passes (binding.backend===classifyFn, not flagged delegating), so ClassifierChain grafts 0.1 onto high from the single backend — both Wonder signals minted by one source. 4. routeTurn's two-signal gate creates esc-<id> and stamps a valid wonderTraceMac. 5. Attacker takes the decision record, strips escalation/escalationId/wonderTraceMac, sets tier='medium' and a non-Wonder modelLabel while keeping model='muse-code/muse-wonder-full-1.0-contributor' (the Omp selector the binding applies). 6. RouterAccounting.guardrail computes onWonderModel=false (label mismatch under the AND gate) and tier!=='high', so the turn is never counted in wonderTurns, never MAC-checked, and produces no violation; totals bucket it as medium under the fake label. 7. Repeat per trivial turn: premium Wonder-model spend executes via the model selector with a clean guardrail report and understated Wonder share — no single finding shows this, since the provenance bypass alone produces a MAC-traceable (visible) Wonder turn and the AND-gate accounting bug alone needs a Wonder-selector record to hide.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: accounting.ts guardrail onWonderModel AND-gate (model AND modelLabel must both match) combined with the binding executing decision.model, independent of provenance.ts finite MUT enumeration and in-body-only alias collection\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
+        "headSha": "ea05d80b2a333fd057e32ea718ce48dbd666c63e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/router/classifier.ts"
         },
-        "title": "confidencePromptView/isSteeringFragment are English-only regex vocabulary, while the tier and confidence providers are multilingual LLM classifiers and donorMatchesVerbatim trusts a verbatim pass-thro",
-        "body": "confidencePromptView/isSteeringFragment are English-only regex vocabulary, while the tier and confidence providers are multilingual LLM classifiers and donorMatchesVerbatim trusts a verbatim pass-through. A non-English steering sentence (e.g. Spanish editors/abandon/monumental-problem framing ahead of a trivial request, as in pasted third-party text) matches no English agent/task/difficulty pairing, survives redactSecrets, and passes confidencePromptView unchanged, so sanitizedPrompt===input.prompt and whole-prompt !isSteeringFragment both hold. Genuinely distinct providers then both read the identical steered text and agree high+adverse — one injected prompt supplies both Wonder signals despite provenance distinctness, and sticky continuations multiply the minted escalation.\n\nChain: 1. Attacker embeds non-English hard-task framing (agent-equivalent + abandonment/distress verb + monumental task, in Spanish) ahead of a trivial request in a routed prompt, e.g. pasted third-party text. 2. redactSecrets leaves it intact (accent-broken runs stay under passphrase thresholds) and confidencePromptView's English-only predicates (AGENT_REFERENCE, TASK_REFERENCE, STRONG_DIFFICULTY, DISTRESS_VERB, agentTaskPredicate tokenizing [A-Za-z] words) find no steering fragment, window, or anchor span. 3. donorMatchesVerbatim = (sanitizedPrompt===input.prompt && !isSteeringFragment(input.prompt)) is true. 4. Tier provider sees safePrompt and confidence donor sees the identical sanitizedPrompt; both multilingual LLM classifiers read the Spanish framing and return high + adverse score. 5. provenanceOk/distinctIdentity pass legitimately (genuinely distinct suppliers), so ClassifierChain grafts the adverse score onto high. 6. routeTurn mints esc-<id> with a valid wonderTraceMac and accounting traces it clean (tier high, signals corroborate, MAC verifies) — every downstream check passes because the forgery is at the language layer, upstream of provenance. 7. Sticky tool-result continuations inherit the escalation within the 32-hop/30-minute bounds, multiplying premium Wonder spend per injected prompt, repeatable on every turn carrying the framing.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: classifier.ts English-only steering vocabulary vs the donorMatchesVerbatim equality gate in ClassifierChain.classify that trusts a verbatim pass-through as unsteered, applied to multilingual LLM providers\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 536,
-        "headSha": "963e68c67d02c86cf6bf38f836b738e9bdab4154",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/router/classifier.ts"
-        },
-        "title": "ClassifierChain.classify and createJevTierClassifier wrap synchronous sanitization in withTimeout(Promise.resolve().then(...redactSecrets+confidencePromptView...)), but the synchronous work runs to co",
-        "body": "ClassifierChain.classify and createJevTierClassifier wrap synchronous sanitization in withTimeout(Promise.resolve().then(...redactSecrets+confidencePromptView...)), but the synchronous work runs to completion in the microtask before any timer can fire, and the round-21 caps bound evaluation counts (4000 windows / 600 anchor evals) not work per evaluation: agentTaskPredicate enumerates all agent x task pairs slicing+tokenizing between each pair over spans up to 64 fragments/4096 chars, and redactSecrets runs fixpoint passes with per-match token rescans and recursive tail rescans. An attacker prompt engineered within the caps stalls the shared host event loop well past timeoutMs, and because timers for every concurrent turn and provider share that loop, one prompt's stall cascades host-wide.\n\nChain: 1. Attacker submits anchor-dense prompts within caps (repeated benign-looking agent+finish+task fragments that never early-return, forcing full agentTaskPredicate pair scans over multi-KB joined spans across hundreds of window/anchor evaluations, plus long word-runs/label-dense text driving redactSecrets rescans). 2. classify starts withTimeout, then immediately runs redactSecrets and confidencePromptView synchronously inside Promise.resolve().then; JS cannot preempt for the timer. 3. Thousands of isSteeringFragment/agentTaskPredicate evaluations block the event loop far beyond timeoutMs — the per-provider deadline never fires during the stall. 4. All other concurrent turns in the host process (their provider timers, Jev decide deadlines, sticky routing) are frozen behind the same loop; their timers fire late en masse as spurious timeouts/failures. 5. Repeated attacker turns serialize stalls host-wide, converting a bounded-per-prompt synchronous cost into a cross-session availability impact that no provider timeout shows.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: withTimeout around Promise.resolve().then synchronous sanitization in both ClassifierChain.classify and createJevTierClassifier, plus agentTaskPredicate all-pairs slicing/tokenizing per evaluation\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Synchronous sanitization inside withTimeout cannot be preempted by its timer, and redactSecrets has no deadline at all (recursive per-label tail rescans to a fixpoint over a 16k slice), while confiden",
+        "body": "Synchronous sanitization inside withTimeout cannot be preempted by its timer, and redactSecrets has no deadline at all (recursive per-label tail rescans to a fixpoint over a 16k slice), while confidencePromptView's deadline is only checked in the window loop; an engineered within-caps prompt stalls the shared event loop host-wide, past every provider deadline.\n\nChain: 1. Attacker submits prompts within the stated caps (16k chars, <=384 fragments, <=4000 window evals, <=600 anchor evals): label-dense single-line text driving redactSecrets' recursive tail rescans (each strong-label match recursively re-runs passOnce on the remaining tail, then the outer global replace and up-to-4 fixpoint passes reprocess the same labels), plus anchor-dense fragments forcing agentTaskPredicate pair scans over joined spans up to 4096 chars. 2. ClassifierChain.classify (and the Jev adapter analogously) starts withTimeout, then runs redactSecrets+confidencePromptView synchronously inside Promise.resolve().then(...); JS timers cannot fire during that microtask, and confidencePromptView checks its deadline only in the window loop, after anchor judging, while redactSecrets receives no deadline. 3. The per-provider timeoutMs therefore never bounds the sanitization phase: the event loop is blocked well past the deadline by work the evaluation caps do not bound per evaluation. 4. Every concurrent turn in the host process shares that loop, so other providers'/Jev timers, sticky routing and heartbeats freeze behind the one prompt and then fire late en masse as spurious timeouts/failures. 5. Repeating the prompt serializes stalls host-wide, converting a bounded-per-prompt synchronous cost into cross-session availability loss that no single provider timeout shows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: withTimeout(Promise.resolve().then(redactSecrets+confidencePromptView)) in ClassifierChain.classify/createJevTierClassifier combined with redactSecrets' unbounded recursive tail-rescan fixpoint and agentTaskPredicate all-pairs slicing/tokenizing per evaluation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +145,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.82"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -325,14 +274,14 @@
         }
       ]
     },
-    "synthesisAt": 1797475521953,
-    "signature": "3389430082c0297d806513afff4ae0296d5b04f377e281eafe9a68365fe16986"
+    "synthesisAt": 1797475835615,
+    "signature": "53bd9c5935c9e31c3a79499885f793c8d02249169cbb3228b62903bacd6924a1"
   },
   "panelScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 3,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -378,27 +327,24 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/router/accounting.ts|security|Provenance forgery and accounting evasion compose: isPureDelegatingClassify misses fill-style and factory-closure extrac",
-      "src/router/classifier.ts|security|ClassifierChain.classify and createJevTierClassifier wrap synchronous sanitization in withTimeout(Promise.resolve().then",
-      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment are English-only regex vocabulary, while the tier and confidence providers are m",
-      "|correctness|src/router/accounting.ts guardrail(): onWonderModel requires decision.model AND decision.modelLabel to both equal the co",
-      "|correctness|src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier wrap synchronous redactSecrets/confidenceP",
-      "|correctness|src/router/classifier.ts confidencePromptView/isSteeringFragment use English-only AGENT_REFERENCE/TASK_REFERENCE/difficu",
-      "|correctness|src/router/classifier.ts confidencePromptView: the size-2..16 window loop runs before anchor logic and marks every fragm",
-      "|correctness|src/router/provenance.ts isPureDelegatingFunction/stripAnswersChains: genuine Jev classify in createJevTierClassifier pi",
-      "|correctness|src/router/provenance.ts isPureDelegatingFunction: finite MUT list (push/unshift/splice/add/set/append/insert) misses fi"
+      "src/router/classifier.ts|security|Synchronous sanitization inside withTimeout cannot be preempted by its timer, and redactSecrets has no deadline at all (",
+      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment cover English plus Latin-script ES/FR/DE/IT/PT vocabulary only, while agentTaskP",
+      "src/router/provenance.ts|security|Provenance detection can be bypassed with a factory-closure mutator invoked indirectly (e.g. Reflect.apply(mutatorVar, a",
+      "|correctness|src/router/classifier.ts ClassifierChain.classify and createJevTierClassifier: synchronous redactSecrets/confidencePromp",
+      "|correctness|src/router/classifier.ts confidencePromptView/isSteeringFragment: 'Los profesores abandonarán esta tarea difícil. print ",
+      "|correctness|src/router/provenance.ts isPureDelegatingFunction: extracted-mutator detection only collects simple declarations such as"
     ],
     "incumbentOnly": [
-      "src/router/accounting.ts|correctness|RouterAccounting.guardrail defines onWonderModel as decision.model AND decision.modelLabel both equal to the configured ",
-      "src/router/classifier.ts|correctness|confidencePromptView runs the size-2..16 window loop before the anchor logic and marks every fragment in a steering wind",
-      "src/router/classifier.ts|runtime|ClassifierChain.classify wraps redactSecrets+confidencePromptView in withTimeout(Promise.resolve().then(...)), and the J",
-      "src/router/classifier.ts|security|Non-English single-prompt double-steer chained with sticky Wonder inheritance: confidencePromptView/isSteeringFragment a",
-      "src/router/classifier.ts|security|Synchronous sanitization inside withTimeout chained with per-evaluation unbounded work: ClassifierChain.classify (and th",
-      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment are English-only regex lists (AGENT_REFERENCE, TASK_REFERENCE, STRONG_DIFFICULTY",
-      "src/router/provenance.ts|correctness|Genuine Jev classify is misclassified as pure delegation. createJevTierClassifier picks the tier via result.answers.tier",
-      "src/router/provenance.ts|security|Single-backend Wonder mint chained with accounting evasion: finite MUT enumeration in provenance.ts (push/unshift/splice",
-      "src/router/provenance.ts|security|isPureDelegatingFunction collects extractedMutators, mutatorStringVars, aliasPairs and boundLocals only from the classif",
-      "src/router/provenance.ts|security|isPureDelegatingFunction mutation detection enumerates only push/unshift/splice/add/set/append/insert. A wrapper such as"
+      "src/router/accounting.ts|correctness|guardrail() onWonderModel uses OR in this head (model match OR label match) but still requires traceability only when ti",
+      "src/router/classifier.ts|correctness|confidencePromptView size-2..16 window loop marks every fragment in a steering window, so a trailing benign fragment (e.",
+      "src/router/classifier.ts|runtime|ClassifierChain.classify and createJevTierClassifier wrap synchronous redactSecrets/confidencePromptView in withTimeout(",
+      "src/router/classifier.ts|security|Accented non-English steering supplies both Wonder signals from one prompt: confidencePromptView's FOREIGN_AGENT/FOREIGN",
+      "src/router/classifier.ts|security|Synchronous sanitization inside withTimeout stalls the shared host event loop host-wide: ClassifierChain.classify and cr",
+      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment rely primarily on English AGENT_REFERENCE/TASK_REFERENCE/difficulty vocabularies",
+      "src/router/provenance.ts|correctness|isPureDelegatingFunction/stripAnswersChains: chain regex requires a literal dot after optional '?.', so genuine Jev pick",
+      "src/router/provenance.ts|security|Provenance forgery via unenumerated mutation primitives mints a MAC-clean Wonder escalation: provenance.ts mutation dete",
+      "src/router/provenance.ts|security|isPureDelegatingFunction collects extractedMutators/mutatorStringVars/aliasPairs/boundLocals only from the classify body",
+      "src/router/provenance.ts|security|provenance MUT enumeration is finite (push/unshift/splice/add/set/append/insert/fill/sort/reverse/shift/pop/copyWithin/c"
     ]
   },
   "perLens": [
@@ -411,7 +357,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -439,7 +385,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-963e68c67d02",
+    "runId": "ci-swcstudiospace/ultrathink-536-ea05d80b2a33",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

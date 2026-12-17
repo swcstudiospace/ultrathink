@@ -338,10 +338,15 @@ export class RouterAccounting {
 			// tier and model disagree is a mismatch violation.
 			// F-6: Wonder model from config actually used (guardrail arg, else
 			// the issued creator's model/label in this set, else default).
-			// F-4: BOTH model and label must match (AND, not OR).
-			const onWonderModel =
-				(wonderModel.model !== "" && decision.model === wonderModel.model) ||
-				(wonderModel.label !== "" && decision.modelLabel === wonderModel.label);
+			// F-4: the executed Wonder selector is `model` (the field
+			// the binding applies, types.ts); a label-only match also
+			// counts as Wonder execution, so either single match is
+			// treated consistently as executing Wonder. Tier/model
+			// disagreement is reported below whether or not the turn
+			// traces, so foreign-model spend is never masked.
+			const modelMatchesWonder = wonderModel.model !== "" && decision.model === wonderModel.model;
+			const labelMatchesWonder = wonderModel.label !== "" && decision.modelLabel === wonderModel.label;
+			const onWonderModel = modelMatchesWonder || labelMatchesWonder;
 			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
 				wonderTokens += tokensOf(decision);
@@ -383,6 +388,11 @@ export class RouterAccounting {
 					violations.push(
 						`decision ${decision.id}: landed on Wonder with no traceable escalation record`,
 					);
+					if (decision.tier !== "high" || !modelMatchesWonder) {
+						violations.push(
+							`decision ${decision.id}: tier ${decision.tier} does not match the model actually executed (${decision.modelLabel ?? decision.model})`,
+						);
+					}
 					continue;
 				}
 				const record = escalations.get(escalationId);
@@ -393,7 +403,7 @@ export class RouterAccounting {
 					classifierTier: record?.classifierTier ?? null,
 					confidenceScore: record?.confidenceScore ?? null,
 				});
-				if (decision.tier !== "high" || !onWonderModel) {
+				if (decision.tier !== "high" || !modelMatchesWonder) {
 					violations.push(
 						`decision ${decision.id}: tier ${decision.tier} does not match the model actually executed (${decision.modelLabel ?? decision.model})`,
 					);
