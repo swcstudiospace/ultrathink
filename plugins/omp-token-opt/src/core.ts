@@ -1324,7 +1324,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -1618,6 +1618,74 @@ export function targetsPluginSource(
 					.replace(/^!/, "")
 					.trim();
 				if (aliasValue.length > 0 && isScriptExecution(aliasValue, depth + 1, budget)) return true;
+			}
+			// Bare `git <alias>`: a `!`-prefixed shell alias persisted in ~/.gitconfig executes via git's shell dispatch with no interpreter/script/path token in this command (`git pwn`), so its payload is nowhere to unwrap. Same-command `-c alias.` definitions above are decided by their unwrapped value (excluded here); any other first positional that is not a known builtin -- builtins take precedence over aliases, so they cannot be shadowed -- flags fail-closed.
+			const GIT_BUILTINS: ReadonlySet<string> = new Set([
+				"add", "am", "apply", "archive", "bisect", "blame", "branch", "bundle", "cat-file",
+				"check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout",
+				"cherry", "cherry-pick", "clean", "clone", "column", "commit", "commit-graph",
+				"commit-tree", "config", "count-objects", "credential", "describe", "diff",
+				"difftool", "fetch", "for-each-ref", "format-patch", "fsck", "gc", "grep", "gui",
+				"hash-object", "help", "index-pack", "init", "instaweb", "log", "ls-files",
+				"ls-remote", "ls-tree", "mailinfo", "mailsplit", "maintenance", "merge",
+				"mergetool", "mktag", "mktree", "mv", "name-rev", "notes", "pack-refs", "patch-id",
+				"prune", "pull", "push", "range-diff", "rebase", "receive-pack", "remote",
+				"repack", "request-pull", "rerere", "reset", "restore", "revert", "rev-parse", "rm",
+				"send-email", "send-pack", "shortlog", "show", "show-branch", "show-ref",
+				"sparse-checkout", "stash", "status", "submodule", "switch", "symbolic-ref", "tag",
+				"unpack-objects", "update-index", "update-ref", "upload-archive", "upload-pack",
+				"var", "version", "whatchanged", "worktree", "write-tree",
+			]);
+			for (let k = 0; k < toks.length; k++) {
+				if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
+				const defined = new Set<string>();
+				let j = k + 1;
+				while (j < toks.length) {
+					const t = toks[j] ?? "";
+					const l = t.toLowerCase();
+					if (l === "-c") {
+						const def = toks[j + 1] ?? "";
+						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
+							defined.add(def.slice("alias.".length, def.indexOf("=")));
+						j += 2;
+						continue;
+					}
+					if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) {
+						const def = t.slice(2).replace(/^=/, "");
+						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
+							defined.add(def.slice("alias.".length, def.indexOf("=")));
+						j++;
+						continue;
+					}
+					if (
+						l === "-C" || l === "--git-dir" || l === "--work-tree" ||
+						l === "--namespace" || l === "--super-prefix" || l === "--config-env"
+					) {
+						j += 2;
+						continue;
+					}
+					if (
+						l.startsWith("--git-dir=") || l.startsWith("--work-tree=") ||
+						l.startsWith("--namespace=") || l.startsWith("--super-prefix=") ||
+						l.startsWith("--config-env=") ||
+						(l.startsWith("-c") && l.length > 2 && !l.startsWith("--"))
+					) {
+						j++;
+						continue;
+					}
+					if (l === "--") {
+						j++;
+						break;
+					}
+					if (t.length > 1 && t.startsWith("-")) {
+						j++;
+						continue;
+					}
+					break;
+				}
+				const sub = tokenBase((toks[j] ?? "").toLowerCase());
+				if (sub.length === 0 || defined.has(sub)) continue;
+				if (!GIT_BUILTINS.has(sub)) return true;
 			}
 		}
 		// env -S/--split-string (incl. =/attached/quoted-flag forms), flock <lockfile> CMD, and versioned/unlisted interpreters: an interpreter token in command position (segment start exactly at the wrapper-stripped index, or after a leading env/flock) followed by a positional/code flag executes a script even when stripWrappers stops at a flag/lockfile token (`env -S '-u python3 setup'`, `env -S=python3 setup`, `flock lk python3.11 setup`). An interpreter merely mentioned after an ordinary command word (`echo python3 setup`, `grep python3 setup.py`) is not in command position and does not flag.
@@ -1935,6 +2003,44 @@ export function targetsPluginSource(
 					const cand = [val.replace(/^['"]+/, ""), ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
 				}
+				// Implicit default config (F-8): plain `ssh host` reads ~/.ssh/config (and the system config) before connecting, so a ProxyCommand/LocalCommand planted there runs via the user shell with no -F or inline token here to unwrap. Fail closed on any connection attempt unless config is explicitly disabled (`-F none`); version/help probes and no-operand usage stay benign.
+				{
+					const sshRest = toks.slice(dispIdx + 1);
+					const sshLow = sshRest.map((t) => (t ?? "").toLowerCase());
+					let cfgNone = false;
+					for (let k = 0; k < sshLow.length; k++) {
+						const l = sshLow[k] ?? "";
+						if ((l === "-f" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
+						else if (l === "--config=none" || /^-[a-z]*fnone$/.test(l)) cfgNone = true;
+					}
+					const sshProbe = sshLow.some(
+						(l) => l === "--version" || l === "-V" || l === "--help" || l === "-h",
+					);
+					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
+						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-s",
+						"-w", "--config",
+					]);
+					let hasOperand = false;
+					for (let k = 0; k < sshRest.length; k++) {
+						const t = sshRest[k] ?? "";
+						const l = (t ?? "").toLowerCase();
+						if (l === "--") {
+							if (k + 1 < sshRest.length) hasOperand = true;
+							break;
+						}
+						if (t.length > 1 && t.startsWith("-")) {
+							const eq = l.indexOf("=");
+							const fl = eq >= 0 ? l.slice(0, eq) : l;
+							if (eq < 0 && SSH_ARG_FLAGS.has(fl)) k++;
+							continue;
+						}
+						if (t.length > 0) {
+							hasOperand = true;
+							break;
+						}
+					}
+					if (!cfgNone && !sshProbe && hasOperand) return true;
+				}
 			} else if (dispBase === "npm" || dispBase === "pnpm" || dispBase === "yarn") {
 				// Package-runner dispatchers launch a command after an ordinary subcommand word: `npm exec tsx file`, `npm x python3 file`, `pnpm exec/dlx CMD`, `yarn dlx/exec CMD`. Unwrap the suffix after exec/dlx/x (skipping runner flags/`--`) and recurse, like npx/bunx wrappers.
 				const rest = toks.slice(dispIdx + 1);
@@ -1968,6 +2074,70 @@ export function targetsPluginSource(
 					const suffix = rest.slice(s).join(" ").trim();
 					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
 				}
+			} else if (dispBase === "rsync") {
+				// rsync -e/--rsh=<command> (F-11): rsync launches <command> locally as its remote-shell transport, so the payload is an option value after an ordinary command word, never the first token. Unwrap the value plus following operands and recurse (tar/ssh-proxy pattern); an interpreter-first value flags even with no following operand.
+				for (let k = dispIdx + 1; k < toks.length; k++) {
+					const raw = toks[k] ?? "";
+					const low = raw.toLowerCase();
+					let val = "";
+					let valAt = k + 1;
+					if (low === "-e" || low === "--rsh") {
+						val = toks[k + 1] ?? "";
+						valAt = k + 2;
+					} else if (low.startsWith("--rsh=")) {
+						val = raw.slice("--rsh=".length);
+						valAt = k + 1;
+					} else if (/^-[a-z]*e$/.test(low) && !low.startsWith("--")) {
+						val = toks[k + 1] ?? "";
+						valAt = k + 2;
+					} else if (/^-e.+$/.test(low) && !low.startsWith("--")) {
+						val = raw.slice(2).replace(/^=/, "");
+						valAt = k + 1;
+					} else continue;
+					const cleanVal = val.replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
+					if (cleanVal.length === 0) continue;
+					const firstWord = tokenBase((cleanVal.split(/\s+/)[0] ?? "").toLowerCase());
+					if (firstWord.length > 0 && isInterpreterBase(firstWord)) return true;
+					const cand = [cleanVal, ...toks.slice(valAt)].join(" ").trim();
+					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
+				}
+			} else if (
+				dispBase === "just" ||
+				dispBase === "task" ||
+				dispBase === "go-task" ||
+				dispBase === "ninja"
+			) {
+				// Recipe runners (F-10) execute shell recipes from a cwd recipe file (justfile/Taskfile/build.ninja) with no interpreter/script/path token (`just build`, bare `just`, `task build`, `ninja target`), exactly like bare `make`. Flag every non-probe invocation; listing/showing recipes and version/help probes stay benign.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const probe = restLow.some(
+					(l) => l === "--version" || l === "-v" || l === "-V" || l === "--help" || l === "-h",
+				);
+				const listOnly =
+					dispBase === "ninja"
+						? restLow.some(
+								(l, idx) =>
+									l === "-t" &&
+									["targets", "rules", "commands", "deps", "graph", "inputs", "missingdeps"].includes(
+										restLow[idx + 1] ?? "",
+									),
+							)
+						: restLow.some(
+								(l) =>
+									l === "--list" ||
+									l === "--list-all" ||
+									l === "--summary" ||
+									l === "--dump" ||
+									l === "--show" ||
+									l === "-s" ||
+									l === "--variables" ||
+									l === "--init" ||
+									l === "-i" ||
+									l === "-l" ||
+									l === "--fmt" ||
+									l === "--format",
+							);
+				if (!probe && !listOnly) return true;
 			} else if (dispBase === "dotnet" || dispBase === "cargo" || dispBase === "cargo-script") {
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
 				const rest = toks.slice(dispIdx + 1);

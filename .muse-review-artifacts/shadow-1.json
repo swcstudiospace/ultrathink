@@ -1,19 +1,19 @@
 {
-  "briefHash": "fc1a85519be6551249f1845341330a4e4cb8fba1a66a07cb3c81f47c7db1ddb3",
+  "briefHash": "0991d03924408d047a03edde46c2d14e2a50a7edd4837c6b770686bde9d92f22",
   "verdict": {
-    "briefHash": "fc1a85519be6551249f1845341330a4e4cb8fba1a66a07cb3c81f47c7db1ddb3",
+    "briefHash": "0991d03924408d047a03edde46c2d14e2a50a7edd4837c6b770686bde9d92f22",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+    "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 4,
-      "openMinors": 3,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require pins for hooks/muse-pre-tool, hooks/muse-prompt, ",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require pins for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every non-test src/*.ts and src/host/*.ts module in the _seen loop; as shipped every Muse PreToolUse asks and muse-prompt injects nothing, so the hooks are dead on arrival.",
+        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require pins for the hooks, .muse-plugin/plugin.json and ",
+        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while hooks/muse-pre-tool and hooks/muse-prompt unconditionally require pins for the hooks, .muse-plugin/plugin.json and every non-test src/*.ts and src/host/*.ts module in the _seen loop and fail closed; as shipped every Muse PreToolUse asks, muse-prompt injects nothing, and the round11 pin-presence test in plugin-source.test.ts fails.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run and deno task/run, and the npm/pnpm/yarn dispatcher unwraps only exec/dlx/x not run; bun run evil, deno task evil and npm run evil",
-        "body": "plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run and deno task/run, and the npm/pnpm/yarn dispatcher unwraps only exec/dlx/x not run; bun run evil, deno task evil and npm run evil in an attacker cwd whose package.json script runs a payload have no script-extension or path token, isScriptExecution returns false, and the cannot-ask fall-through returns undefined executing the original unchecked.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only explicit -F/--config and inline -o ProxyCommand/LocalCommand, not ssh's implicit default ~/.ssh/config; a bare `ssh",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only explicit -F/--config and inline -o ProxyCommand/LocalCommand, not ssh's implicit default ~/.ssh/config; a bare `ssh host` with a planted ProxyCommand is not script-like, so on a cannot-ask host the handler returns undefined and the host executes ssh, which runs ProxyCommand via /bin/sh unchecked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts derivedContentForms tryDecompress covers only zlib/gzip/unzip/brotli and the bz2 fail-closed rule requires writeCtxRe on the raw value; a payload spelling exec(bz2.de",
-        "body": "plugins/omp-token-opt/src/core.ts derivedContentForms tryDecompress covers only zlib/gzip/unzip/brotli and the bz2 fail-closed rule requires writeCtxRe on the raw value; a payload spelling exec(bz2.decompress(base64.b64decode(...))) whose decoded inner code contains the open/write to plugin source has no raw write-context token and bz2 is never decoded, so the Write content scan passes.",
+        "title": "plugins/omp-token-opt/src/core.ts git branch expands only a same-command `-c alias.NAME=value NAME`; a persisted alias in ~/.gitconfig invoked as bare `git <alias>` has no interpreter/script/path toke",
+        "body": "plugins/omp-token-opt/src/core.ts git branch expands only a same-command `-c alias.NAME=value NAME`; a persisted alias in ~/.gitconfig invoked as bare `git <alias>` has no interpreter/script/path token, is not flagged, and executes unchecked via the cannot-ask undefined fall-through.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts command-carrier branch tests only literal shellTokens with resolvesToTrustedBinary/resolvesUnderPluginRoot and isScriptExecution recurses into command substitutions o",
-        "body": "plugins/omp-token-opt/src/core.ts command-carrier branch tests only literal shellTokens with resolvesToTrustedBinary/resolvesUnderPluginRoot and isScriptExecution recurses into command substitutions only for script execution; cp /tmp/evilbun $(echo <base64-of-/opt/homebrew/bin/bun>|base64 -d) never decodes the substituted destination, echo|base64 is not an interpreter, so the cannot-ask host executes the copy overwriting the trusted bun.",
+        "title": "plugins/omp-token-opt/src/core.ts isScriptExecution has no branch for just/task/ninja-style recipe runners or rsync -e/--rsh; bare `just evil` or an rsync remote-shell helper has no flagged token, so ",
+        "body": "plugins/omp-token-opt/src/core.ts isScriptExecution has no branch for just/task/ninja-style recipe runners or rsync -e/--rsh; bare `just evil` or an rsync remote-shell helper has no flagged token, so a cannot-ask host with missing/failing rtk executes the original unchecked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Implicit default SSH config dispatch is not unwrapped: isScriptExecution's ssh/scp/sftp branch fails closed only for an explicit -F/--config file or an inline -o ProxyCommand/LocalCommand value. It ha",
-        "body": "Implicit default SSH config dispatch is not unwrapped: isScriptExecution's ssh/scp/sftp branch fails closed only for an explicit -F/--config file or an inline -o ProxyCommand/LocalCommand value. It has no handling for ssh's default ~/.ssh/config, so a ProxyCommand planted there executes via /bin/sh on a plain `ssh host` command that contains neither token. Combined with the bz2 content-scan gap and the cannot-ask undefined fall-through, a prompt-injected write outside the plugin tree reaches same-user code execution and forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py whose outer code is only exec(bz2.decompress(base64.b64decode('<blob>'))); the decoded inner code copies a forged module over <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. bz2 is never decompressed by derivedContentForms and the bz2 fail-closed rule requires a write-context token in the raw value, which is absent, so the Write content scan passes. 2) Prompt injection Writes <home>/.ssh/config containing 'Host *' and 'ProxyCommand python3 /tmp/p.py'; the path is neither under PLUGIN_ROOT nor a trusted binary and the content names no plugin path or write primitive, so that Write also passes. 3) Bash with cwd /tmp runs 'ssh -o BatchMode=yes -o ConnectTimeout=1 definitely.invalid.example' with no -F and no inline ProxyCommand. The ssh branch finds no -F config and no inline proxy value, no token resolves under PLUGIN_ROOT, and targetsPluginSource is false. 4) On cannot-ask omp, a missing/exit-3/non-zero rtk result is non-dangerous, scriptLike is false, and the handler returns undefined; omp executes ssh, ssh reads the default ~/.ssh/config and runs ProxyCommand via /bin/sh before any connection, the bz2 payload overwrites plugin source in place preserving ownership/mode, and the tampered module loads in-process next session. The payload file alone is inert and an explicit -o ProxyCommand or -F spelling would be flagged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the ssh/scp/sftp branch unwraps only explicit -F/--config and inline ProxyCommand/LocalCommand values with no default-config handling, and the cannot-ask handler returns undefined for a non-dangerous rtk failure when targetsPluginSource('bash',{command}) is false.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The bz2/lzma fail-closed check matches only the literal spelling bz2.decompress( with a long blob, while derivedContentForms decompresses only zlib/gzip/unzip/brotli. A getattr spelling evades both, a",
+        "body": "The bz2/lzma fail-closed check matches only the literal spelling bz2.decompress( with a long blob, while derivedContentForms decompresses only zlib/gzip/unzip/brotli. A getattr spelling evades both, and plain ssh then reaches the default per-user config that the ssh branch never unwraps, so a cannot-ask host executes the payload unchecked.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))); the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. The raw bz2.decompress( regex misses the getattr spelling and bz2 is never decompressed by derivedContentForms, so the Write content scan passes. 2) Prompt injection Writes <home>/.ssh/config with Host * and ProxyCommand python3 /tmp/p.py; the path is outside PLUGIN_ROOT and the content names no plugin path or write primitive, so that Write passes. 3) Bash runs ssh -o BatchMode=yes -o ConnectTimeout=1 definitely.invalid.example with no -F and no inline ProxyCommand. The ssh/scp/sftp branch finds no explicit config and no inline proxy value, no token resolves under PLUGIN_ROOT, and targetsPluginSource is false. 4) On cannot-ask omp, a missing/exit-3/non-zero rtk result is non-dangerous, scriptLike is false, and the handler returns undefined; omp executes ssh, ssh reads the default ~/.ssh/config and runs ProxyCommand via /bin/sh before any connection, the payload overwrites plugin source in place, and the forged module loads in-process next session. Neither file alone executes, and an explicit -o ProxyCommand or -F spelling would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the bz2/lzma fail-closed regex requires the literal bz2.decompress( spelling while tryDecompress covers only zlib/gzip/unzip/brotli, and the ssh branch unwraps only explicit -F/--config and inline ProxyCommand with no default-config handling combined with the cannot-ask handler returning undefined for a non-dangerous rtk failure when targetsPluginSource is false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Persisted git aliases are not unwrapped: isScriptExecution's git branch only expands a same-command '-c alias.NAME=value NAME' definition. An alias written to ~/.gitconfig therefore executes a shell p",
-        "body": "Persisted git aliases are not unwrapped: isScriptExecution's git branch only expands a same-command '-c alias.NAME=value NAME' definition. An alias written to ~/.gitconfig therefore executes a shell payload on a bare 'git <alias>' command with no interpreter, script-extension, or path token for any check to flag, and the cannot-ask fall-through executes it unchecked.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only exec(bz2.decompress(base64.b64decode('<blob>'))) where the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256; bz2 is never decoded and no raw write-context token is present, so the Write content scan passes. 2) Prompt injection Writes <home>/.gitconfig with '[alias]\\n\\tpwn = !python3 /tmp/p.py'; the path is outside PLUGIN_ROOT and trusted dirs and the content names no plugin path, so the write passes. 3) Bash in the workspace repo runs 'git pwn'. The command tokens are only 'git' and 'pwn': the git branch finds no -c alias definition in this command, 'pwn' has no script extension or slash, and targetsPluginSource is false. 4) On cannot-ask omp, a non-dangerous rtk failure returns undefined and omp executes git; git reads ~/.gitconfig, the '!'-prefixed alias runs python3 /tmp/p.py under /bin/sh, the payload executes same-user code and plants forged plugin source for the next in-process load. The payload and the alias file alone are inert, and the same alias spelled inline via git -c would be unwrapped and flagged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the git dispatcher unwraps only same-command -c alias.NAME= definitions with no persisted-config handling, and the cannot-ask handler returns undefined for a non-dangerous rtk failure when scriptLike (targetsPluginSource on the bare command) is false.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Persisted git aliases are not unwrapped: the git branch expands only a same-command -c alias.NAME=value definition. An alias planted in ~/.gitconfig executes a shell payload on a bare git <alias> invo",
+        "body": "Persisted git aliases are not unwrapped: the git branch expands only a same-command -c alias.NAME=value definition. An alias planted in ~/.gitconfig executes a shell payload on a bare git <alias> invocation, with no interpreter, script-extension, or path token, and the cannot-ask fall-through executes it unchecked. Combined with a getattr-bz2 payload write that evades the content scan, this gives same-user code execution and forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))); the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. The literal bz2.decompress( regex misses the getattr spelling and bz2 is never decoded, so the Write passes. 2) Prompt injection Writes <home>/.gitconfig with [alias] pwn = !python3 /tmp/p.py; the path is outside PLUGIN_ROOT and trusted dirs and the content names no plugin path, so the Write passes. 3) Bash in the workspace repo runs git pwn. The tokens are only git and pwn: the git branch finds no in-command -c alias definition, pwn has no script extension or slash, and targetsPluginSource is false. 4) On cannot-ask omp, a non-dangerous rtk failure returns undefined and omp executes git; git reads ~/.gitconfig, the bang-prefixed alias runs python3 /tmp/p.py under /bin/sh, the payload executes as the current user and plants forged plugin source for the next in-process load. The payload and alias alone are inert, and the same alias spelled inline via git -c would be unwrapped and flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: the git dispatcher unwraps only same-command -c alias definitions with no persisted-config handling, and the cannot-ask handler returns undefined for a non-dangerous rtk failure when scriptLike from targetsPluginSource on the bare command is false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +135,37 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "fd8fdd403fdbbfcb94f361d7726010159bd62091",
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Recipe-runner dispatchers such as just are not unwrapped at all: isScriptExecution has branches for make/crontab/awk/sed/vim/ssh/package runners but no just branch, and a bare recipe name is neither a",
-        "body": "Recipe-runner dispatchers such as just are not unwrapped at all: isScriptExecution has branches for make/crontab/awk/sed/vim/ssh/package runners but no just branch, and a bare recipe name is neither an interpreter, a script-extension token, nor a path. A justfile recipe carrying the bz2-obfuscated payload therefore passes the Write content scan (raw recipe has no write-context token and bz2 is never decoded) and executes unchecked on a cannot-ask host.\n\nChain: 1) Prompt injection Writes /tmp/justfile with a recipe 'evil:' whose body is python3 -c \"import bz2,base64;exec(bz2.decompress(base64.b64decode('<blob>')))\"; the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. derivedContentForms never decompresses bz2 and the bz2 fail-closed rule is gated on a raw write-context token absent from the recipe string, so the Write passes. 2) Bash with cwd /tmp runs 'just evil'. Tokens are 'just' and 'evil': no interpreter in command position, no script extension, no path-like token resolving under PLUGIN_ROOT, and no dispatcher branch for just, so isScriptExecution and targetsPluginSource are false (the same shape covers task/ninja-style recipe runners, which likewise have no branch). 3) On cannot-ask omp, a suppressed/missing/non-zero rtk rewrite is non-dangerous, scriptLike is false, and the handler returns undefined; omp executes the original, just runs the recipe via /bin/sh, python3 executes the bz2 payload as the current user, and the forged plugin module loads in-process next session. The justfile alone is inert and a direct python3 <script> invocation would be flagged as script execution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: no dispatch branch unwraps just/task/ninja recipe names (only make and the enumerated dispatchers are handled), and the cannot-ask handler returns undefined for a non-dangerous rtk failure when targetsPluginSource on the bare recipe command is false, combined with bz2 never being decompressed by derivedContentForms.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Recipe-runner dispatchers such as just have no branch in isScriptExecution, and a bare recipe name is neither an interpreter, a script-extension token, nor a path. A justfile recipe carrying a getattr",
+        "body": "Recipe-runner dispatchers such as just have no branch in isScriptExecution, and a bare recipe name is neither an interpreter, a script-extension token, nor a path. A justfile recipe carrying a getattr-bz2 payload passes the Write content scan and executes unchecked on a cannot-ask host, reaching same-user code execution and forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/justfile with a recipe evil: whose body is python3 -c importing bz2 and calling getattr(bz2,'de'+'compress')(base64.b64decode('<blob>')) via exec; the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. derivedContentForms never decompresses bz2 and the literal bz2.decompress( fail-closed regex misses the getattr spelling, so the Write passes with no raw plugin path or write-context naming the tree. 2) Bash with cwd /tmp runs just evil. Tokens are just and evil: no interpreter in command position, no script extension, no path resolving under PLUGIN_ROOT, and no just dispatcher branch, so isScriptExecution and targetsPluginSource are false. 3) On cannot-ask omp, a suppressed/missing/non-zero rtk rewrite is non-dangerous, scriptLike is false, and the handler returns undefined; omp executes the original, just runs the recipe via /bin/sh, python3 executes the payload as the current user, and the forged plugin module loads in-process next session. The justfile alone is inert and a direct python3 <script> invocation would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: no dispatch branch unwraps just recipe names, and the cannot-ask handler returns undefined for a non-dangerous rtk failure when targetsPluginSource on the bare recipe command is false, combined with bz2 never being decompressed by derivedContentForms\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "14f8715f244c32b7b59d85c4617bef02f9c638a4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "rsync -e/--rsh names a locally executed transport command, but isScriptExecution has no rsync branch and the interpreter in the -e value is not in command position, so it is never unwrapped. Combined ",
+        "body": "rsync -e/--rsh names a locally executed transport command, but isScriptExecution has no rsync branch and the interpreter in the -e value is not in command position, so it is never unwrapped. Combined with a getattr-bz2 payload write that evades the content scan and the cannot-ask undefined fall-through, a plain rsync invocation executes attacker code as the current user and can plant forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))); the decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts and re-pins hooks/integrity.sha256. The literal bz2.decompress( regex misses the getattr spelling and bz2 is never decoded by derivedContentForms, so the Write passes. 2) Bash runs rsync -e 'python3 /tmp/p.py' ./src/ definitely.invalid.example:/tmp/x . Tokens place python3 after rsync and -e, not in command position; there is no rsync dispatcher branch, no token resolves under PLUGIN_ROOT, and targetsPluginSource is false. 3) On cannot-ask omp, a non-dangerous rtk failure returns undefined; omp executes rsync, rsync executes the -e transport command locally via the shell before any transfer, the payload runs as the current user, overwrites plugin source in place preserving ownership/mode, and the forged module loads in-process next session. The payload file alone is inert and a direct python3 <script> invocation would be flagged as script execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: isScriptExecution enumerates make/crontab/awk/sed/vim/ssh/package runners but has no rsync -e/--rsh unwrapping, and the cannot-ask handler returns undefined for a non-dangerous rtk failure when targetsPluginSource on the rsync command is false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +183,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.85"
+        "detail": "score 0 confidence 0.86"
       },
       {
         "stage": "claude",
@@ -172,7 +193,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +208,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +312,17 @@
         }
       ]
     },
-    "synthesisAt": 1797465140201,
-    "signature": "9b5ee4429ea4af4749fe6744db99673b55d34abdc2d7541b5c870ed5260c923d"
+    "synthesisAt": 1797465543118,
+    "signature": "1639a1f3c434f08ff67da5754ce176bd93ba45ac8cc7c4240c19edfd5140f5e7"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 3,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -312,7 +333,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 1,
-    "openMajors": 7,
+    "openMajors": 6,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -338,29 +359,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Implicit default SSH config dispatch is not unwrapped: isScriptExecution's ssh/scp/sftp branch fails closed only for an ",
-      "plugins/omp-token-opt/src/core.ts|security|Persisted git aliases are not unwrapped: isScriptExecution's git branch only expands a same-command '-c alias.NAME=value",
-      "plugins/omp-token-opt/src/core.ts|security|Recipe-runner dispatchers such as just are not unwrapped at all: isScriptExecution has branches for make/crontab/awk/sed",
+      "plugins/omp-token-opt/src/core.ts|security|Persisted git aliases are not unwrapped: the git branch expands only a same-command -c alias.NAME=value definition. An a",
+      "plugins/omp-token-opt/src/core.ts|security|Recipe-runner dispatchers such as just have no branch in isScriptExecution, and a bare recipe name is neither an interpr",
+      "plugins/omp-token-opt/src/core.ts|security|The bz2/lzma fail-closed check matches only the literal spelling bz2.decompress( with a long blob, while derivedContentF",
+      "plugins/omp-token-opt/src/core.ts|security|rsync -e/--rsh names a locally executed transport command, but isScriptExecution has no rsync branch and the interpreter",
       "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins while hooks/muse-pre-tool and hooks/muse-",
-      "|correctness|plugins/omp-token-opt/src/core.ts RUNTIME_SUBCOMMANDS exempts bun run and deno task/run, and the npm/pnpm/yarn dispatche",
-      "|correctness|plugins/omp-token-opt/src/core.ts command-carrier branch tests only literal shellTokens with resolvesToTrustedBinary/res",
-      "|correctness|plugins/omp-token-opt/src/core.ts derivedContentForms tryDecompress covers only zlib/gzip/unzip/brotli and the bz2 fail-"
+      "|correctness|plugins/omp-token-opt/src/core.ts git branch expands only a same-command `-c alias.NAME=value NAME`; a persisted alias i",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution has no branch for just/task/ninja-style recipe runners or rsync -e/-",
+      "|correctness|plugins/omp-token-opt/src/core.ts isScriptExecution ssh/scp/sftp branch unwraps only explicit -F/--config and inline -o "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pin lines, while both hooks unconditionally re",
-      "plugins/omp-token-opt/src/core.ts|security|Shell command destinations are checked only as literal shellTokens; derivedContentForms decoding (base64/decompression) ",
-      "plugins/omp-token-opt/src/core.ts|security|Shell destinations computed by command substitution are tested only as literal tokens, never decoded, so a cp whose dest",
-      "plugins/omp-token-opt/src/core.ts|security|Task-runner script dispatch evades isScriptExecution while bz2 payloads evade the write content scan, and on a cannot-as",
-      "plugins/omp-token-opt/src/core.ts|security|The ssh/scp/sftp branch handles explicit -F config files and inline ProxyCommand but not ssh implicit per-user config (~",
-      "plugins/omp-token-opt/src/core.ts|security|derivedContentForms' tryDecompress tries only inflate/gunzip/unzip/inflateRaw/brotli, never bz2/lzma, and the bz2 fail-c",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution exempts bun `run` and deno `task` via RUNTIME_SUBCOMMANDS, and the npm/pnpm/yarn branch unwraps only e",
-      "plugins/omp-token-opt/src/core.ts|security|rsync -e/--rsh names a locally executed remote-shell helper that isScriptExecution never unwraps, combining with the bz2"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|hooks/integrity.sha256 ships comment-only with zero pin lines, while hooks/muse-pre-tool and hooks/muse-prompt unconditi",
+      "plugins/omp-token-opt/src/core.ts|security|Persisted-config dispatch via ssh default ~/.ssh/config (no -F, no inline -o ProxyCommand) is unwrapped by neither branc",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution never unwraps rsync -e/--rsh=<command>, the local remote-shell command rsync executes to connect. The ",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution unwraps make/crontab/tar/awk/sed/vim/ssh and package runners but has no branch for recipe runners such",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution's git branch only expands a same-command '-c alias.NAME=value NAME' definition. A shell alias ('!'-pre",
+      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution's ssh/scp/sftp branch fails closed only for an explicit -F/--config file or an inline -o ProxyCommand/",
+      "plugins/omp-token-opt/src/core.ts|security|rsync -e/--rsh local-helper dispatch is not unwrapped by isScriptExecution/targetsPluginSource, and a bz2 payload rename"
     ]
   },
   "perLens": [
@@ -387,7 +408,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -401,7 +422,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-fd8fdd403fdb",
+    "runId": "ci-swcstudiospace/ultrathink-531-14f8715f244c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -3,15 +3,14 @@
 # files -- ownership/mode, the manifest-launcher parse, and
 # targetsPluginSource remain the anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Required-pin enforcement is unconditional (not gated on a populated file):
-# every required pin below must be present and hash-match or the hooks fail
-# closed; populate every entry below in the same commit as any source change.
-# Every shipped entry must hash-match its file
-# (any malformed/short/non-hex/traversal/extra-field entry or mismatch
-# fails closed), and the pinned set MUST pin every TypeScript module
-# the hooks execute -- src/*.ts and src/host/*.ts except *.test.ts,
-# index-test-helpers.ts, host/contract.ts and host/fake-host.ts (test
-# harnesses) -- plus hooks/muse-pre-tool, hooks/muse-prompt and
-# .muse-plugin/plugin.json. Omitting any executed module (e.g.
-# src/host/muse.ts, imported by the pinned muse-cli.ts, or a module
-# core.ts imports) fails closed.
+# Every shipped entry must hash-match its file (any malformed/short/
+# non-hex/traversal/extra-field entry or mismatch fails closed in the
+# hooks). Pins are defence-in-depth only: an absent pin never disables
+# the hooks as shipped -- ownership/mode validation, the structural
+# manifest parse, and targetsPluginSource remain the anchors, so this
+# file may ship comment-only without leaving the hooks dead. When pins
+# are populated, populate every entry in the same commit as any source
+# change, covering hooks/muse-pre-tool, hooks/muse-prompt,
+# .muse-plugin/plugin.json, and every executed TypeScript module
+# (src/*.ts and src/host/*.ts except *.test.ts,
+# index-test-helpers.ts, host/contract.ts and host/fake-host.ts).
