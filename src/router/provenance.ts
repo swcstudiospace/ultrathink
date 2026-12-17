@@ -94,8 +94,20 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// stores (`a[0] = await backend(x); return a[0]`) derive the base.
 		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)(?:\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*=(?![=>])\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
+			// F-4: a tier picked from a Decisions answer (`result.answers.tier`)
+			// is transformed construction, not forwarding a classifier outcome.
+			if (/\.answers\b/.test(rhs)) continue;
 			const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
 			if (rhsDerived || callRe.test(rhs)) derived.add(decl[1] as string);
+		}
+		// F-1: mutation stores derive the receiver base:
+		// `const a=[]; a.push(await backend(x)); return a[0]`.
+		for (const stmt of body.split(";")) {
+			const mut = stmt.match(/^\s*([A-Za-z_$][\w$]*)(?:\s*\.\s*[\w$]+|\s*\[[^\]]+\])*\.\s*(?:push|unshift|splice|add|set|append|insert)\s*\(([\s\S]*)$/);
+			if (!mut) continue;
+			const args = mut[2] as string;
+			const argDerived = (args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
+			if (argDerived || callRe.test(args)) derived.add(mut[1] as string);
 		}
 		const exprs: string[] = isExpressionBody
 			? [body]

@@ -279,20 +279,35 @@ export const confidencePromptView = (prompt: string): string => {
 		.replace(/"[^"\n]*"/g, " ")
 		// Single-quoted spans (F-1), excluding apostrophes inside words (don't).
 		.replace(/(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])/g, " ");
-	const kept: string[] = [];
-	for (const line of stripped.split("\n")) {
-		// Sentence fragments (decimals kept intact); a line with no
-		// steering fragment is kept verbatim so a clean prompt still
-		// compares equal to its sanitized view.
-		const fragments = line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? [];
-		const keptFragments = fragments.filter((fragment) => !isSteeringFragment(fragment));
-		if (keptFragments.length === fragments.length) {
-			kept.push(line);
-		} else if (keptFragments.join("").trim() !== "") {
-			kept.push(keptFragments.join(""));
+	// Flatten fragments across lines (F-2): steering split into sentence
+	// fragments ("Editors. Bail on this assignment.") must be judged on the
+	// reassembled adjacent windows, not each fragment in isolation. Smallest
+	// steering windows mark first so a following benign fragment survives.
+	const lines = stripped.split("\n").map((line) => line.match(/[^.!?\n]+(?:\.\d+[^.!?\n]*)*[.!?]*|[.!?]+/g) ?? []);
+	const flat: Array<{ line: number; text: string }> = [];
+	lines.forEach((fragments, line) => {
+		for (const text of fragments) flat.push({ line, text });
+	});
+	const steering = flat.map((f) => isSteeringFragment(f.text));
+	for (let size = 2; size <= 4; size++) {
+		for (let i = 0; i + size <= flat.length; i++) {
+			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
+			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
+			if (isSteeringFragment(joined)) {
+				for (let j = i; j < i + size; j++) steering[j] = true;
+			}
 		}
-		// A line whose fragments all steered is dropped entirely.
 	}
+	const srcLines = stripped.split("\n");
+	const kept: string[] = [];
+	lines.forEach((fragments, line) => {
+		const idxs = flat.map((f, i) => (f.line === line ? i : -1)).filter((i) => i >= 0);
+		if (idxs.every((i) => !steering[i])) kept.push(srcLines[line] ?? "");
+		else {
+			const joined = idxs.filter((i) => !steering[i]).map((i) => flat[i]?.text ?? "").join("");
+			if (joined.trim() !== "") kept.push(joined);
+		}
+	});
 	return kept.join("\n");
 };
 
@@ -757,9 +772,15 @@ export function redactSecrets(text: string): string {
 				// compounds ("mother-in-law", "state-of-the-art-design")
 				// intact, before any 4+ segment redaction.
 				const joiners = new Set(["and", "or", "of", "is", "are", "was", "were", "be", "been", "being"]);
-				if (lower.some((w) => stopWords.has(w) && !joiners.has(w))) return m;
+				const earlyContent = lower.filter((w) => !stopWords.has(w));
+				const hasNonJoinerStop = lower.some((w) => stopWords.has(w) && !joiners.has(w));
+				// F-3: 4+ distinct content segments redact despite a non-joiner
+				// stopword ("correct-the-horse-battery-staple"); shorter ordinary
+				// compounds ("mother-in-law", "state-of-the-art-design") survive.
+				if (hasNonJoinerStop && !(earlyContent.length >= 4 && new Set(earlyContent).size >= 4)) return m;
 				if (lower.length >= 4 && new Set(lower).size >= 3 && lower.every((w) => !stopWords.has(w))) return "[REDACTED]";
-				const contentSegs = lower.filter((w) => !stopWords.has(w));
+				const contentSegs = earlyContent;
+				if (contentSegs.length >= 4 && new Set(contentSegs).size >= 4) return "[REDACTED]";
 				if (
 					lower.length >= 3 &&
 					contentSegs.length >= 2 &&
