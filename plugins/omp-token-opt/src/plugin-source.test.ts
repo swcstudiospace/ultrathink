@@ -336,9 +336,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		// F-7 dropped coverage: hooks must not require every executed module pinned, and an empty/comment-only pin set must not brick them; any pin present must hash-match (checked below).
 		expect(hookText, `${hook} must not use the dropped _ok counter`).not.toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
-		expect(hookText, `${hook} coverage must not be gated on a populated pin set`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not fail closed on a missing pin`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} must not claim required-pin coverage`).not.toContain("Required-pin coverage:");
+		expect(hookText, `${hook} must require pins for executed files`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
+		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|$_req|"*)');
+		expect(hookText, `${hook} must require a bun hash pin`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");

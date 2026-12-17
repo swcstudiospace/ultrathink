@@ -417,9 +417,9 @@ describe("muse binding", () => {
 	// No pin is required to ship: an empty/comment-only pin set must not brick the hooks (F-7); any pin present is hash-checked below.
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} must not require any pin to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} must not fail closed when _seen lacks a pin`).not.toContain('case "$_seen" in *"|$_req|"*)');
-		expect(hookText, `${hook} must not require every executed module to be pinned`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
+		expect(hookText, `${hook} must require pins to ship (empty pin set fails closed)`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
+		expect(hookText, `${hook} must fail closed when _seen lacks a pin`).toContain('case "$_seen" in *"|$_req|"*)');
+		expect(hookText, `${hook} must require a bun hash pin`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 	}
 	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });
