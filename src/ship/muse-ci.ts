@@ -1308,6 +1308,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
 				}
 				let patchTextAll = "";
+				const commitObjectTexts: string[] = [];
 				const changedPathsAll = new Set<string>();
 				for (const sha of auditCommits.length ? auditCommits : [fixed.headSha]) {
 					const show = run([...safeAuditGit, "show", "-m", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
@@ -1321,6 +1322,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						return { ok: false, error: "trex quarantine: fix commit contains a binary patch; refusing to push unaudited content" };
 					}
 					patchTextAll += `${show.stdout}\n`;
+					// F-67: raw commit object (message + all headers) is published by the exact-SHA push -- audit it too, not only the patch.
+					const catFile = run([...safeAuditGit, "cat-file", "commit", sha], { cwd: input.cwd, timeoutMs });
+					if (catFile.exitCode !== 0) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+					}
+					commitObjectTexts.push(catFile.stdout);
 					// F-69: git C-quotes paths containing '"', '\\' or control chars even with core.quotePath=false (header becomes +++ "b/...") -- unquote before collecting, or such destinations never reach isForbiddenFixerFile.
 					const unquoteGitPath = (raw: string): string => {
 						const t = raw.trim();
@@ -1374,7 +1382,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				}
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
-				const audited = patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
+				const audited = [patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n"), ...commitObjectTexts, ...changedPathsAll].join("\n");
 				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
@@ -1395,14 +1403,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
 				const decodeForms = (x: string): string[] => {
-					// F-68: closed under rot13 composed with hex/base64 at EVERY layer (frontier fixpoint over intermediate forms): hexDec(x) then rot13 recovers hex(rot13(secret)), and rot13(x) then b64Dec/hexDec recovers rot13(b64/hex(secret)) -- neither was a checked form before.
+					// F-73: bounded -- per-form size cap, shared deadline, frontier cap, and xorDec only on small inputs, so a large crafted patch cannot stall the driver synchronously past auditDeadline.
+					const decodeDeadline = Date.now() + 8_000;
+					const DECODE_MAX = 262_144;
+					const trunc = (t: string): string => (t.length > DECODE_MAX ? t.slice(0, DECODE_MAX) : t);
 					const seen = new Set<string>([x]);
 					const forms: string[] = [x];
 					let frontier: string[] = [x];
 					for (let i = 0; i < 6; i += 1) {
+						if (Date.now() > decodeDeadline || forms.length > 96) break;
 						const next: string[] = [];
-						for (const cur of frontier) {
-							for (const f of [
+						for (const cur0 of frontier) {
+							if (Date.now() > decodeDeadline || forms.length > 96) break;
+							const cur = trunc(cur0);
+							for (const f0 of [
 								b64Dec(hexDec(chainDec(cur))),
 								chainDec(b64Dec(hexDec(cur))),
 								rot13(cur),
@@ -1420,14 +1434,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								b32dec(cur),
 								rot13(b32dec(cur)),
 							]) {
+								const f = trunc(f0);
 								if (!seen.has(f)) { seen.add(f); forms.push(f); next.push(f); }
 							}
 						}
 						if (next.length === 0) break;
 						frontier = next;
 					}
-					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), xorDec(x), chainDec(x));
-					for (const f of [...forms]) forms.push(xorDec(f));
+					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), chainDec(trunc(x)));
+					if (x.length <= 100_000 && Date.now() <= decodeDeadline) forms.push(xorDec(x));
+					if (x.length <= 100_000) for (const f of [...forms].slice(0, 8)) { if (Date.now() > decodeDeadline) break; if (f.length <= 100_000) forms.push(xorDec(f)); }
 					return [...new Set(forms)];
 				};
 				const decodedFormsAdded = decodeForms(audited);

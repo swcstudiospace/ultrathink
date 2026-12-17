@@ -529,6 +529,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					.join("");
 			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
 			const rot13S = rot13Of(s);
+			const revRot13 = rot13Of(rev);
 			return [
 				...new Set([
 					rot13S,
@@ -536,6 +537,13 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					Buffer.from(rot13S, "utf8").toString("base64"),
 					rot13Of(hex),
 					rot13Of(b64),
+					Buffer.from(revRot13, "utf8").toString("hex"),
+					Buffer.from(revRot13, "utf8").toString("base64"),
+					rot13Of(Buffer.from(rev, "utf8").toString("hex")),
+					rot13Of(Buffer.from(rev, "utf8").toString("base64")),
+					Buffer.from(rev, "utf8").toString("hex"),
+					revRot13,
+					rot13Of(rev),
 					rev,
 					b64,
 					b64.replace(/=+$/, ""),
@@ -572,6 +580,8 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			if (scanTooLarge(parts)) { scanBudgetExceeded = true; return true; } // F-73: fail closed
 			if (s.length < 2) return false;
 			const joinedParts = parts.join("");
+			// F-72: long harvested secrets (PEM ~1-2k) -- per-rotation fragment DP is unbounded and exceeds the deadline on honest artefacts; contiguous rotation in doubled joined text is the only check (exact checks elsewhere cover in-order fragments).
+			if (s.length > 128) return (joinedParts + joinedParts).includes(s);
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
@@ -695,12 +705,19 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			const low = s.toLowerCase();
 			const cands = [...windowParts, decodeOnce(concatenated), decodeOnce(joined)];
 			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
+			// F-70: hex(rot13(reverse(secret))) decodes to rot13(reverse(secret)) pieces; reversing+rot13-ing each decoded part recovers forward fragments.
+			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+			const revRotParts = windowParts.map((p) => rot13Of([...p].reverse().join("")));
+			const revParts = windowParts.map((p) => [...p].reverse().join(""));
+			if (revRotParts.some((c) => c.toLowerCase().includes(low)) || revParts.some((c) => c.toLowerCase().includes(low))) return true;
 			return (
 				(await fragmentCoverLeak(windowParts, s)) ||
 				(await fragmentCoverLeak(
 					windowParts.map((p) => p.toLowerCase()),
 					low,
-				))
+				)) ||
+				(await fragmentCoverLeak(revRotParts, s)) ||
+				(await fragmentCoverLeak(revParts, s))
 			);
 		};
 		let leakFound = leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s));

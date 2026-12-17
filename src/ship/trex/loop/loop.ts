@@ -1943,11 +1943,11 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 	]);
 	// F-61/F-67: single-expression filter (no comments/trailing comma inside the predicate) so the chain parses unambiguously.
 	const values = Object.entries(process.env)
-		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && (v.trim().length >= 8 || (isCredentialEnvName(k) && v.trim().length >= 1)) && (isCredentialEnvName(k) || !(v.trim().startsWith("/") && !v.trim().includes(" "))))
+		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && (v.trim().length >= 4 || (isCredentialEnvName(k) && v.trim().length >= 1)) && (isCredentialEnvName(k) || !(v.trim().startsWith("/") && !v.trim().includes(" "))))
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
-		// F-67 (round 3): short credentials (<8) are secrets too; >=4 keeps single-char structural tokens out while admitting short passwords/tokens.
-		if (v.length >= 4 && !benignEnvValues.has(v.trim().toLowerCase()) && !values.includes(v)) values.push(v);
+		// F-71: short credentials (<4, and 4-7 under innocuous env names) are secrets too -- admit any non-blank, non-benign value.
+		if (v.trim().length >= 1 && !benignEnvValues.has(v.trim().toLowerCase()) && !values.includes(v)) values.push(v);
 	};
 	const sshDir = join(homedir(), ".ssh");
 	const files = [
@@ -2006,9 +2006,9 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 			// F-52: netrc space-separated entries never match [:=] -- harvest password tokens explicitly.
 			const pw = /\b(?:password|passwd)\s+([^\s]+)/i.exec(t);
 			if (pw) push(pw[1] as string);
-			const m = /[:=]\s*"?([^"\s]{4,})"?\s*$/.exec(t);
+			const m = /[:=]\s*"?([^"\s]{1,})"?\s*$/.exec(t);
 			if (m) push(m[1] as string);
-			const q = /[:=]\s*"([^"]{4,})"\s*$/.exec(t);
+			const q = /[:=]\s*"([^"]{1,})"\s*$/.exec(t);
 			if (q) push(q[1] as string);
 		}
 	}
@@ -5520,7 +5520,29 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const origReaddirForAudit = readdirSync;
 			const origReadlinkForAudit = readlinkSync;
 			const credTimesBefore = new Map<string, number>();
-			for (const cf of [join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".gitconfig"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".kube", "config"), join(homedir(), ".docker", "config.json"), resolveGitConfigPath(input.cwd)]) { try { credTimesBefore.set(cf, origStatSyncForAudit(cf).atimeMs); } catch { /* absent */ } }
+			// F-68: walk credential dirs (ssh keys, gnupg, config/git) not only a fixed list, and reset atime to a sentinel so a relatime read bumps it detectably. (/proc/*/environ inode times are per-lookup and cannot be atime-audited.)
+			{
+				const credFiles = new Set<string>([join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".gitconfig"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".config", "git", "config"), join(homedir(), ".kube", "config"), join(homedir(), ".docker", "config.json"), resolveGitConfigPath(input.cwd)]);
+				const addCredDir = (dir: string, depth: number): void => {
+					if (depth < 0 || credFiles.size > 400) return;
+					let ents: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }> = [];
+					try { ents = (origReaddirForAudit(dir, { withFileTypes: true }) as unknown) as typeof ents; } catch { return; }
+					for (const e of ents) {
+						const p = join(dir, e.name);
+						if (e.isDirectory()) addCredDir(p, depth - 1);
+						else if (e.isFile() && !e.name.endsWith(".pub")) credFiles.add(p);
+					}
+				};
+				for (const d of [join(homedir(), ".ssh"), join(homedir(), ".gnupg"), join(homedir(), ".aws"), join(homedir(), ".config", "git")]) addCredDir(d, 3);
+				for (const cf of credFiles) {
+					try {
+						const st = origStatSyncForAudit(cf);
+						if (!st.isFile()) continue;
+						try { (nodeFs as unknown as { utimesSync(p: string, at: Date, mt: Date): void }).utimesSync(cf, new Date(0), st.mtime); } catch { /* atime sentinel best-effort */ }
+						credTimesBefore.set(cf, origStatSyncForAudit(cf).atimeMs);
+					} catch { /* absent */ }
+				}
+			}
 			const selfFdBefore = new Set<string>();
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) selfFdBefore.add(String(n)); } catch { /* no /proc */ }
 			const savedEnv = { ...process.env };
@@ -5971,6 +5993,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						const hexS = Buffer.from(s, "utf8").toString("hex");
 						const b64S = Buffer.from(s, "utf8").toString("base64");
 						forms.push(Buffer.from(rot13, "utf8").toString("hex"), Buffer.from(rot13, "utf8").toString("base64"), r13f(hexS), r13f(b64S), r13f(hexS.toUpperCase()));
+						// F-69: reverse-composed forms hex(rot13(reverse(s))), b64(rot13(reverse(s))), rot13(hex(reverse(s))), etc.
+						const revS = [...s].reverse().join("");
+						const revRot13 = r13f(revS);
+						forms.push(Buffer.from(revRot13, "utf8").toString("hex"), Buffer.from(revRot13, "utf8").toString("base64"), r13f(Buffer.from(revS, "utf8").toString("hex")), r13f(Buffer.from(revS, "utf8").toString("base64")), Buffer.from(revS, "utf8").toString("hex"), Buffer.from(revS, "utf8").toString("base64"), revRot13);
 					}
 					for (const f of forms)
 						if (f.length >= 4 && after.includes(f) && !before.includes(f)) return true;
@@ -6253,8 +6279,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					return parts.join(" ");
 				};
 				// F-72: rot13 of decoded forms too, so hex/base64(rot13(secret)) decodes to rot13(secret) and re-rot13s to the secret for tiling.
-				const decAfter = [...auditAfterTexts.map(decodeAuditText), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), fragDecodedText(auditAfterTexts), rot13Text(fragDecodedText(auditAfterTexts))];
-				const decBefore = [...auditBeforeTexts.map(decodeAuditText), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), fragDecodedText(auditBeforeTexts), rot13Text(fragDecodedText(auditBeforeTexts))];
+				// F-69: hex(rot13(reverse(fragment))) decodes to rot13(reverse(fragment)); reversing+rot13-ing decoded texts recovers forward fragments for tiling.
+				const revLinesTxt = (t: string): string => t.split("\n").map((l) => [...l].reverse().join("")).join("\n");
+				const decAfter = [...auditAfterTexts.map(decodeAuditText), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditAfterTexts), rot13Text(fragDecodedText(auditAfterTexts)), revLinesTxt(rot13Text(fragDecodedText(auditAfterTexts))), revLinesTxt(fragDecodedText(auditAfterTexts))];
+				const decBefore = [...auditBeforeTexts.map(decodeAuditText), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditBeforeTexts), rot13Text(fragDecodedText(auditBeforeTexts)), revLinesTxt(rot13Text(fragDecodedText(auditBeforeTexts))), revLinesTxt(fragDecodedText(auditBeforeTexts))];
 				if (
 					(tilesAcrossFiles(s, decAfter) && !tilesAcrossFiles(s, decBefore)) ||
 					(tilesAcrossFiles(alnum(s), decAfter) && !tilesAcrossFiles(alnum(s), decBefore))
