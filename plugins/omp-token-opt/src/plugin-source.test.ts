@@ -626,6 +626,36 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook coverage, comme
 	}
 });
 
+test("round26 F-8..F-11: paginate-independent unresolved git roots, bare-var curl/wget/sed/awk/chmod dests, awk inplace trusted dest flag", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const command of [
+		"HOME=$(awk '{print $1}' /tmp/dirfile) git -p log",
+		"HOME=$(awk '{print $1}' /tmp/dirfile) git --paginate log",
+		"cd $(find $HOME -maxdepth 4 -name tokopt-r26-nonexistent -type d) && git -p log",
+		"cd $(find $HOME -maxdepth 4 -name tokopt-r26-nonexistent -type d) && git log",
+	]) {
+		expect(run(command), `F-8 unresolved root paginate ${command}`).toBe(true);
+	}
+	expect(run("git -p log"), "F-8 plain paginated log benign").toBe(false);
+	const d26 = "D=$(awk '{print $1}' /tmp/dirfile); ";
+	for (const tail of [
+		"curl -o $D https://example.com/rtk",
+		"curl --output $D https://example.com/rtk",
+		"curl --output=$D https://example.com/rtk",
+		"curl --output-dir=$D https://example.com/rtk",
+		"wget -O $D https://example.com/rtk",
+		"sed -i 's/a/b/' $D",
+		"gawk -i inplace 'BEGIN{print \"x\"}' $D",
+		"chmod +x $D",
+	]) {
+		expect(run(d26 + tail), `F-9/F-10/F-11 bare-var dest ${tail}`).toBe(true);
+	}
+	expect(run("gawk -i inplace 'BEGIN{print \"#!/bin/sh\"}' /usr/local/bin/rtk"), "F-10 awk inplace literal trusted dest").toBe(true);
+	expect(run("awk -i inplace 'BEGIN{print \"x\"}' /usr/local/bin/rtk"), "F-10 awk inplace literal trusted dest 2").toBe(true);
+	expect(run("curl -o /tmp/tokopt-r26-out https://example.com/x"), "benign curl -o literal").toBe(false);
+	expect(run("sed -i 's/a/b/' /tmp/tokopt-r26.txt"), "benign sed -i literal").toBe(false);
+});
+
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
 	mkdirSync(join(repo, ".git"));
