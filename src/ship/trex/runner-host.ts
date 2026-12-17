@@ -44,7 +44,7 @@
  *
  * Because the contract's release methods are synchronous, worktree
  * removal is synchronous when no run is in flight for the handle; when
- * one is, removal is deferred until the run settles and tracked — call
+ * one is, removal is deferred until the run settles and tracked: call
  * {@link RunnerSandboxHost.whenIdle} to await outstanding removals (a
  * failed removal rejects `whenIdle`, it is never swallowed silently).
  * TREX stays advisory: this adapter changes where TREX executes, never
@@ -542,3 +542,5 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		},
 	};
 }
+
+REMOTE_EXIT 0
