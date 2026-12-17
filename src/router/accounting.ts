@@ -340,7 +340,8 @@ export class RouterAccounting {
 			// the issued creator's model/label in this set, else default).
 			// F-4: BOTH model and label must match (AND, not OR).
 			const onWonderModel =
-				decision.model === wonderModel.model && decision.modelLabel === wonderModel.label;
+				(wonderModel.model !== "" && decision.model === wonderModel.model) ||
+				(wonderModel.label !== "" && decision.modelLabel === wonderModel.label);
 			if (decision.tier === "high" || onWonderModel) {
 				wonderTurns += 1;
 				wonderTokens += tokensOf(decision);

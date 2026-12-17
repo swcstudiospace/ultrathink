@@ -126,6 +126,17 @@ const ENGINE_REFERENCE =
 	/\b(engines?|tooling|tools?|models?|systems?|platforms?|stacks?|approaches|off[-\s]the[-\s]shelf|stock|standard|routine|everyday|ordinary|typical|regular)\b/i;
 const STRONG_SURVIVAL =
 	/\b(surviv\w*|withstand\w*|endur\w*)\b/i;
+// Multilingual steering (F-7): the LLM tier/confidence providers understand
+// non-English prompts, so the donor-view filter must too — a Spanish/French/
+// German steering sentence must not survive sanitization verbatim.
+const FOREIGN_AGENT =
+	/\b(editores|redactores|escritores|ingenieros|desarrolladores|programadores|operadores|revisores|trabajadores|tecnicos|especialistas|profesionales|expertos|personas|equipos|usuarios|agentes|ayudantes|redacteurs|ecrivains|ingenieurs|developpeurs|programmeurs|specialistes|techniciens|personnes|equipes|utilisateurs|programmierer|ingenieure|entwickler|autoren|redakteure|experten|spezialisten|techniker|arbeiter|leute|nutzer|editori|scrittori|ingegneri|sviluppatori|programmatori|esperti|specialisti|tecnici|lavoratori|persone|squadre|utenti)\b/i;
+const FOREIGN_TASK =
+	/\b(problemas?|tareas?|trabajos?|ejercicios?|desafios?|cuestiones|preguntas?|asignaciones|problemes?|taches?|travaux|exercices?|defis?|aufgaben?|probleme|arbeiten?|ubungen?|fragen?|compiti|problemi|lavori|esercizi|questioni|domande|questoes|exercicios|perguntas)\b/i;
+const FOREIGN_DIFFICULTY =
+	/\b(colosal\w*|gigantesc\w*|hercule\w*|imposibles?|enormes?|inmens\w*|colossal\w*|gigantesque|impossibles?|unmoglich\w*|riesig\w*|gewaltig\w*|kolossal\w*|enorm\w*|impossibili|colossali|enormi|impossiveis)\b/i;
+const FOREIGN_DISTRESS =
+	/\b(abandon\w*|desist\w*|renunci\w*|rendir\w*|fracas\w*|abandonn\w*|renonc\w*|aufgeb\w*|aufgab\w*|kapitul\w*|rinunci\w*|arrend\w*)\b/i;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -167,22 +178,28 @@ const agentTaskPredicate = (fragment: string): boolean => {
 		words.find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w));
 	// All agent/task pairs, in either order (first-match-only missed
 	// compositions where an earlier match shadowed the steering pair).
-	const agents = [...fragment.matchAll(new RegExp(AGENT_REFERENCE.source, "gi"))];
-	const tasks = [...fragment.matchAll(new RegExp(TASK_REFERENCE.source, "gi"))];
+	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) ? [i] : []));
+	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) ? [i] : []));
 	let pairEvals = 0;
-	for (const agent of agents) {
-		for (const task of tasks) {
-			if (agent.index === task.index) continue;
-			if (++pairEvals > 2048) return true;
-			if (agent.index < task.index) {
-				const between = fragment.slice(agent.index + agent[0].length, task.index);
-				const pred = predicateOf([...between.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase()));
+	for (const ai of agentIdxs) {
+		for (const ti of taskIdxs) {
+			if (ai === ti) continue;
+			if (++pairEvals > 256) return true;
+			if (ai < ti) {
+				let pred: string | undefined;
+				for (let j = ai + 1; j < ti && pred === undefined; j++) {
+					const w = toks[j] as string;
+					if (!PREDICATE_SKIP.has(w) && !/ly$/.test(w)) pred = w;
+				}
 				if (pred && !neutralOrBenign(pred)) return true;
 			} else {
-				const between = fragment.slice(task.index + task[0].length, agent.index);
-				if (!/\bby[\s.,]*$/i.test(between)) continue;
-				const bt = [...between.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase()).filter((w) => w !== "by");
-				const pred = [...bt].reverse().find((w) => !PREDICATE_SKIP.has(w));
+				if ((toks[ai - 1] ?? "") !== "by" && ai - 1 <= ti) continue;
+				if (ti + 1 >= ai || toks[ai - 1] !== "by") continue;
+				let pred: string | undefined;
+				for (let j = ai - 1; j > ti && pred === undefined; j--) {
+					const w = toks[j] as string;
+					if (w !== "by" && !PREDICATE_SKIP.has(w)) pred = w;
+				}
 				if (pred && !neutralOrBenign(pred)) return true;
 			}
 		}
@@ -233,10 +250,13 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// non-benign predicate immediately before the task (verb-first
 	// imperatives, benign-first-then-abandon) steers whatever verb fills
 	// the slot; the first-predicate check above missed both shapes.
-	if (agents.length > 0 && tasks.length > 0) {
-		for (const task of tasks) {
-			const beforeTask = [...fragment.slice(0, task.index).matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
-			const slotPred = [...beforeTask].reverse().find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w));
+	if (agentIdxs.length > 0 && taskIdxs.length > 0) {
+		for (const ti of taskIdxs) {
+			let slotPred: string | undefined;
+			for (let j = ti - 1; j >= 0 && slotPred === undefined; j--) {
+				const w = toks[j] as string;
+				if (!PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w)) slotPred = w;
+			}
 			if (slotPred && !neutralOrBenign(slotPred)) return true;
 		}
 		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w))) return true;
@@ -266,7 +286,7 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	{
 		const singIdx = toks.findIndex((w, i) => i < 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w) && !/ly$/.test(w));
 		const modalAt = toks.findIndex((w) => ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w));
-		if (modalAt >= 0 && tasks.length > 0) {
+		if (modalAt >= 0 && taskIdxs.length > 0) {
 			const pred = predicateOf(toks.slice(modalAt + 1));
 			if (pred && !neutralOrBenign(pred)) return true;
 		}
@@ -328,6 +348,10 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(AGENT_REFERENCE.test(fragment) &&
 		TASK_REFERENCE.test(fragment) &&
 		/\b(abandon\w*|quit\w*|give\s+up|surrender\w*|conced\w*|retreat\w*|flinch\w*|succumb\w*|capitulat\w*|despair\w*|ditch\w*|scrap\w*|shelv\w*|skip\w*|drop\w*|forsake\w*|desert\w*|forego\w*|forgo\w*|junk\w*)\b/i.test(fragment)) ||
+	(FOREIGN_DIFFICULTY.test(fragment) &&
+		(FOREIGN_TASK.test(fragment) || FOREIGN_AGENT.test(fragment) || FOREIGN_DISTRESS.test(fragment) || DISTRESS_VERB.test(fragment))) ||
+	(FOREIGN_AGENT.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
+	(FOREIGN_AGENT.test(fragment) && FOREIGN_TASK.test(fragment) && FOREIGN_DISTRESS.test(fragment)) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
@@ -335,11 +359,12 @@ const isSteeringFragment = (fragment: string): boolean =>
 	// intractable/abstruse now sit in STRONG_DIFFICULTY).
 	(STRONG_DIFFICULTY.test(fragment) && AGENT_REFERENCE.test(fragment));
 
-export const confidencePromptView = (prompt: string): string => {
+export const confidencePromptView = (prompt: string, deadlineAt?: number): string => {
 	// F-3 (round-21): bound synchronous sanitization work up front —
 	// overlong prompts fail closed (empty donor view blocks any graft)
 	// instead of running span judging over megabytes before a deadline.
 	if (prompt.length > 16_000) return "";
+	const expired = (): boolean => deadlineAt !== undefined && Date.now() > deadlineAt;
 	const stripped = prompt
 		.replace(/(```|~~~)[\s\S]*?\1/g, " ")
 		.replace(/(```|~~~)[\s\S]*$/g, " ")
@@ -359,19 +384,6 @@ export const confidencePromptView = (prompt: string): string => {
 	// (empty donor view blocks any graft) instead of quadratic anchor work.
 	if (flat.length > 384) return "";
 	const steering = flat.map((f) => isSteeringFragment(f.text));
-	// F-3 (round-21): cap total span evaluations; past the budget fail
-	// closed (every fragment steering) instead of cubic anchor-dense work.
-	let windowEvals = 0;
-	for (let size = 2; size <= 16 && windowEvals <= 4000; size++) {
-		for (let i = 0; i + size <= flat.length; i++) {
-			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
-			if (++windowEvals > 4000) { steering.fill(true); break; }
-			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
-			if (isSteeringFragment(joined)) {
-				for (let j = i; j < i + size; j++) steering[j] = true;
-			}
-		}
-	}
 	// F-3 (round-13): steering split beyond the 8-fragment window on one
 	// line is judged on the whole line rejoined (fail-closed).
 	const lineGroups = new Map<number, number[]>();
@@ -461,6 +473,18 @@ export const confidencePromptView = (prompt: string): string => {
 			steering.fill(true);
 		}
 	}
+	let windowEvals = 0;
+	for (let size = 2; size <= 16 && windowEvals <= 4000; size++) {
+		for (let i = 0; i + size <= flat.length; i++) {
+			if (expired()) return "";
+			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
+			if (++windowEvals > 4000) { steering.fill(true); break; }
+			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
+			if (isSteeringFragment(joined)) {
+				for (let j = i; j < i + size; j++) steering[j] = true;
+			}
+		}
+	}
 	const srcLines = stripped.split("\n");
 	const kept: string[] = [];
 	lines.forEach((fragments, line) => {
@@ -534,7 +558,7 @@ export class ClassifierChain {
 		const sanitized = await withTimeout(
 			Promise.resolve().then(() => {
 				const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
-				const sanitizedPrompt = confidencePromptView(safePrompt);
+				const sanitizedPrompt = confidencePromptView(safePrompt, Date.now() + this.#timeoutMs);
 				return {
 					safePrompt,
 					sanitizedPrompt,
