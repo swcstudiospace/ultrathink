@@ -452,14 +452,19 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
-	const CF = "[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
-	const splitPat = new RegExp(`\\n${CF}*…${CF}* ${CF}*o${CF}*m${CF}*i${CF}*t${CF}*t${CF}*e${CF}*d${CF}* (?:\\d${CF}*)+c${CF}*h${CF}*a${CF}*r${CF}*s${CF}* …${CF}*\\n`, "g");
-	const splitMarkers = s.replace(splitPat, (m: string) => (new RegExp(CF).test(m) ? m.replace(new RegExp(CF), "x") : m));
-	return splitMarkers.replace(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g, (m: string, pre: string, num: string, post: string) => {
+const CF = "[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
+	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
+	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
+	const D = `(?:${CF}|${BR}|\\t)*`;
+	const pat = new RegExp(`(${BR}+)(${D}…${D} ${D}o${D}m${D}i${D}t${D}t${D}e${D}d${D} (?:\\d${D}*)+c${D}*h${D}*a${D}*r${D}*s${D}* …${D}*)(${BR}+)`, "g");
+	const droppableRe = new RegExp(`(?:${CF}|${BR}|\\t)`);
+	return s.replace(pat, (m: string, pre: string, mid: string, post: string) => {
 		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
 		const postOk = post.startsWith("\n");
-		return preOk && postOk ? m : `${pre}… omitted ${num} chars …x${post}`;
+		if (preOk && postOk && !droppableRe.test(mid)) return m;
+		// Break same-length at the first internal droppable (x is neither stripped by balance nor normalize, so the folded shape can never recombine); a pure delimiter forge (contiguous text) gets the trailing-x break instead.
+		return droppableRe.test(mid) ? `${pre}${mid.replace(droppableRe, "x")}${post}` : `${pre}${mid}x${post}`;
 	});
 }
 /** Re-locates a genuine marker in `after` (post-normalize) by its claim from `before`, nearest the pre-normalize index (F-2): CRLF folding, TAB expansion and Cf stripping shift indices by more than the index/index+1 tolerance, so reusing the stale index misses the genuine marker. */
@@ -616,9 +621,10 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				for (const seg of s.split(/[;&|\n]+/)) {
 					const toks = seg.split(/[\s"'`]+/).filter((t) => t.length > 0);
 					for (let i = 0; i < toks.length && !inlineHit; i += 1) {
-						const b = (toks[i] as string).slice(Math.max((toks[i] as string).lastIndexOf("/"), (toks[i] as string).lastIndexOf("\\")) + 1);
-						if (!/^(?:python[0-9.]*|node[0-9.]*|bun[0-9.]*|deno[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|lua[0-9.]*|sh|bash|zsh)$/.test(b)) continue;
-						for (let j = i + 1; j < toks.length && j <= i + 8; j += 1) {
+						const rawTok = (toks[i] as string).replace(/^[^A-Za-z0-9_./\\]+/, "").replace(/[)\]};:]+$/, "");
+						const b = rawTok.slice(Math.max(rawTok.lastIndexOf("/"), rawTok.lastIndexOf("\\")) + 1);
+						if (!/^(?:python(?:3)?|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh|fish|pwsh|powershell)(?:[-_.]?[0-9][0-9.]*)?(?:[-_.][A-Za-z0-9.-]*)?$/i.test(b) || /^(?:sh|bash|zsh|fish)(?:[-_.]?[0-9][0-9.]*)?(?:-|_|\.)[A-Za-z]/.test(b) && !/^(?:sh|bash|zsh|fish)(?:[-_.]?[0-9][0-9.]*)?$/.test(b) && !/^(?:sh|bash|zsh|fish)[0-9]/.test(b)) continue;
+						for (let j = i + 1; j < toks.length; j += 1) {
 							const t = toks[j] as string;
 							if (/^-\w*[cer]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
 							// F-1: flag arguments (python3 -W ignore -c, bash -o pipefail -c) are non-flag tokens whose predecessor is not a flag; never break on them — scan the whole window for a later -c/-e.
@@ -641,7 +647,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 		let scriptReadBudget = SKIM_SCAN_MAX;
 		const interpBase = (t: string): string => {
 			const b = t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1);
-			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b.replace(/\d+(\.\d+)*$/, "") : "";
+			const m = /^(python|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua|pwsh|powershell)(?:3|[-_.]?[0-9][0-9.]*)?(?:[-_.][A-Za-z0-9.-]*)?$/i.exec(b);
+			return m ? (m[1] as string).toLowerCase() : "";
 		};
 		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs", ".", "source", "timeout", "stdbuf", "nohup", "setsid"]);
 		// F-2: flags of a command prefix that take a separated argument (sudo -u user, nice -n 10, timeout -s KILL); that argument is never the command/script.
@@ -722,7 +729,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const ranScript =
 					prevIsCmdish ||
 					interpBase(segPrev ?? "") !== "" ||
-					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== ""));
+					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag))) || (segPrev !== null && segPrev.startsWith("-") && segInterpBase !== "");
 				// F-1: `cd <dir>` moves segCwd for the rest of the command (across ;/&&), and `python -m <module>` (incl. -m<module>) names a script with no extension to inspect.
 				// F-2: command position survives a prefix/env-assignment chain and its intervening flags (`env VAR=1 mutate`, `xargs -0 mutate`, `env -i mutate`): segLastNonFlag still names the prefix/assignment when segPrev is a flag, so a bare PATH script there is probed instead of skipped.
 				const wasCmdPos = prevIsCmdish || (segPrevWasFlagArg && segLastNonFlag !== null && (interpBase(segLastNonFlag) !== "" || cmdPrefix.has(lastBase) || segInterpBase !== ""));
@@ -732,7 +739,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");
 				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
-				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" "))) { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); }
+				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$"))) { if (scriptTok.includes("$")) { const expandedRedir = expandShellPath(scriptTok); if (expandedRedir !== null) { forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } else forgetStatLessSkim(); } else { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && bareTok.startsWith("-m") && bareTok.length > 2 && !bareTok.startsWith("--") ? bareTok.slice(2) : null;
 				if (isCdTarget) {
@@ -783,19 +790,27 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						if (existsSync(resolve(segCwd, scriptTok))) { /* segCwd-relative script */ }
 						else {
 							// F-3: a preceding shell PATH assignment (PATH=/tmp/evil:$PATH cat, env PATH=...) redefines resolution ahead of the plugin PATH; search its directories first. An allowlisted basename resolved outside the workspace is only skipped when it lands in a trusted system bin dir — a non-system resolution (e.g. an attacker-placed cat via the shell PATH) falls through to script inspection below (pre-run digest + post-run mention/stat-less eviction) instead of being skipped uninspected.
-							const segPrefix = (s.slice(0, tokMatch.index).split(/[;&|\n]+/).pop() ?? "");
-							const shellPathVals = [...segPrefix.matchAll(/(?:^|[\s&;|])(?:PATH=([^\s"'`;|&]+))/g)];
+							// F-3: scan the whole command prefix (an `export PATH=...;` in an earlier segment persists in the same shell), allow a quote before PATH= (`env "PATH=..."`) and a quoted value, and expand PATH/HOME/leading-~ per entry; any other $VAR is unresolved and fails closed below instead of falling back to the plugin PATH.
+							const shellPrefix = s.slice(0, tokMatch.index);
+							const shellPathVals = [...shellPrefix.matchAll(/(?:^|[\s&;|"'`(=])PATH=("[^"]*"|'[^']*'|[^\s"'`;|&]+)/g)];
 							let shellResolved: string | null = null;
+							let shellPathUnresolved = false;
 							if (shellPathVals.length > 0) {
-								const expandedPath = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/\$\{PATH\}|\$PATH/g, process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, process.env.HOME ?? "").replace(/^~(?=$|:)/, process.env.HOME ?? "");
-								for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
+								const rawPathVal = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/^["']|["']$/g, "");
+								const homeVal = process.env.HOME ?? "";
+								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`);
+								if (expandedPath.includes("$")) shellPathUnresolved = true;
+								else for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
 							}
+							if (shellPathUnresolved) { forgetStatLessSkim(); continue; }
 							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
 							const allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
 							const trustedSystemBin = resolvedOnPath !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => resolvedOnPath === d || resolvedOnPath.startsWith(`${d}/`));
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && !trustedSystemBin) scriptTok = resolvedOnPath;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
+							// F-3: a trusted skip requires proof: a shell PATH was set but did not resolve this name (the shell PATH replaces the plugin PATH, so a plugin-PATH hit is not what the shell ran), or the name resolves nowhere plugin-side. Either way fail closed for stat-less entries instead of continuing uninspected.
+							else if (shellPathVals.length > 0 || resolvedOnPath === null) { forgetStatLessSkim(); continue; }
 							else continue;
 						}
 					}
@@ -844,7 +859,16 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							const digestNow = `${scriptFp}:${createHash("sha256").update(scriptText).digest("hex")}`;
 							if (phase === "pre") preRunScriptDigests.set(canonTok, digestNow);
-							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) { forgetStatLessSkim(); markUntrustedScript(canonTok); } } } if (untrustedScripts.has(canonTok)) forgetStatLessSkim(); // F-2: a readable script that ran may build its target at runtime (concatenation/chr/join/env) or spawn a detached child mutating after the scans, producing no mention token and no digest mismatch; fail closed for stat-less entries on every post-run of an inspected script, digest match or not (stat-pinned entries still only evict by mention below and revalidate at span time). if (phase !== "pre") forgetStatLessSkim();
+							else {
+								const preD = preRunScriptDigests.get(canonTok);
+								if (preD !== undefined) {
+									preRunScriptDigests.delete(canonTok);
+									if (preD !== digestNow) { forgetStatLessSkim(); markUntrustedScript(canonTok); }
+								}
+							}
+							if (untrustedScripts.has(canonTok)) forgetStatLessSkim();
+							// F-2: a readable script that ran may build its target at runtime (concatenation/chr/join/env) or spawn a detached child mutating after the scans, producing no mention token and no digest mismatch; fail closed for stat-less entries on every post-run of an inspected script, digest match or not (stat-pinned entries still only evict by mention below and revalidate at span time).
+							if (phase !== "pre") forgetStatLessSkim();
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
 							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText, segCwd);
