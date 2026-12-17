@@ -1840,7 +1840,7 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
-	test("F-39/F-40: variable dynamic import and a >512-entry data directory argument no longer refuse", async () => {
+	test("F-66/F-68: variable dynamic import and oversized queued script refuse; >512-entry data directory argument does not", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-dyn-"));
 		try {
 			writeFileSync(join(ext, "dyn.ts"), "const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n");
@@ -1850,8 +1850,9 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			for (let i = 0; i < 600; i += 1) writeFileSync(join(bigDir, `f${i}.txt`), "x");
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const dyn = await sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 });
-			expect(dyn.stdout).toContain("42");
+			// F-66: './' + n + '.js' cannot be literal-resolved — overflow-refused, never run unfingerprinted.
+			await expect(sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			try { sandbox.yield(handle); } catch { /* burned handle */ }
 			const handle2 = sandbox.acquire(source, { now: 1 });
 			const data = await sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 });
 			expect(data.exitCode).toBe(0);
@@ -1900,6 +1901,9 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 				"const { fork: f } = require('child_process'); f('./helper.js');\n",
 				"require('child_process')['fork']('./helper.js');\n",
 				"const { Worker } = require('worker_threads'); new Worker(process.env.HELP);\n",
+				"const wt = require('worker_threads'); const W = wt.Worker; new W('./helper.js');\n",
+				"const cp = require('child_process'); const f = cp.fork; f('./helper.js');\n",
+				"const e = globalThis.eval; e('console.log(1)');\n",
 			];
 			for (let i = 0; i < variants.length; i += 1) {
 				const main = join(ext, `main${i}.ts`);
@@ -1936,7 +1940,8 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			writeFileSync(join(ext2, "driver.ts"), "console.log('anchored-first');\n");
 			chmodSync(join(ext2, "driver.ts"), 0o444); chmodSync(ext2, 0o555);
 			const ah = anchored.acquire(source, { now: 4 });
-			expect((await anchored.run(ah, [BUN, join(ext2, "driver.ts")], { timeoutMs: 10_000, now: 5 })).exitCode).toBe(0);
+			// F-69: anchored first-use requires a different owner uid — a same-uid-owned 0444/0555 driver is never adopted as trusted.
+			await expect(anchored.run(ah, [BUN, join(ext2, "driver.ts")], { timeoutMs: 10_000, now: 5 })).rejects.toThrow("transport");
 			anchored.yield(ah);
 			await anchored.whenIdle();
 		} finally {
@@ -1991,6 +1996,7 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			writeFileSync(join(repo, "file.txt"), "v1\n");
 			git(repo, ["add", "."]);
 			git(repo, ["commit", "--quiet", "-m", "bunfig fixture"]);
+			chmodSync(preload, 0o444); chmodSync(root, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(repo, { now: 0 });
 			const first = await sandbox.run(handle, [BUN, "-e", "console.log('run')"], { timeoutMs: 10_000, now: 1 });
@@ -2068,6 +2074,7 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-benign-"));
 		try {
 			writeFileSync(join(ext, "driver.ts"), "// eval Function createRequire\nconst obj = { require: (x) => x };\nconsole.log('Function eval', obj.require('v'));\n");
+			chmodSync(join(ext, "driver.ts"), 0o444); chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const fromFile = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
@@ -2076,11 +2083,15 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			const inline = await sandbox.run(handle, [BUN, "-e", "console.log('eval Function'); const o = { require: (x) => x }; console.log(o.require('ok'))"], { timeoutMs: 10_000, now: 2 });
 			expect(inline.exitCode).toBe(0);
 			expect(inline.stdout).toContain("ok");
+			// F-72: computed string-member and custom member calls do not refuse.
+			const computed = await sandbox.run(handle, [BUN, "-e", "const handlers = { onData: () => 'x' }; console.log(handlers['onData']()); const obj2 = { fork: () => 'y' }; console.log(obj2.fork());"], { timeoutMs: 10_000, now: 3 });
+			expect(computed.exitCode).toBe(0);
+			expect(computed.stdout).toContain("x");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
-	test("F-42: 0644 owner-writable external script passes first and second run", async () => {
+	test("F-69: 0644 owner-writable external script is refused on first use (owner bit counts in both modes)", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-owner-writable-"));
 		try {
 			const script = join(ext, "driver.ts");
@@ -2088,12 +2099,10 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			chmodSync(script, 0o644);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const first = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 });
-			expect(first.stdout).toContain("v1");
-			const second = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 });
-			expect(second.stdout).toContain("v1");
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
+			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			try { sandbox.yield(handle); } catch { /* burned handle */ }
+			await sandbox.whenIdle().catch(() => undefined);
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 	test("F-57/F-58/F-60: module.require alias refuses; anchored recheck accepts stamp-pinned 0644 driver", async () => {
@@ -2108,7 +2117,7 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 			await sandbox.whenIdle().catch(() => undefined);
 			const script = join(ext, "driver.ts");
 			writeFileSync(script, "console.log('v1');\n");
-			chmodSync(script, 0o644);
+			chmodSync(script, 0o444); chmodSync(ext, 0o555);
 			const h1 = sandbox.acquire(source, { now: 2 });
 			expect((await sandbox.run(h1, [BUN, script], { timeoutMs: 10_000, now: 3 })).exitCode).toBe(0);
 			sandbox.yield(h1);
@@ -2125,6 +2134,7 @@ describe("review round-5 fixes (F-38..F-45)", () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-missing-"));
 		try {
 			writeFileSync(join(ext, "missing.ts"), "try { await import('missing-pkg-xyz-123'); } catch { console.log('caught-missing'); }\n");
+			chmodSync(join(ext, "missing.ts"), 0o444); chmodSync(ext, 0o555);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
 			const result = await sandbox.run(handle, [BUN, join(ext, "missing.ts")], { timeoutMs: 10_000, now: 1 });
