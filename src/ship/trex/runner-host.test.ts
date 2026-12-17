@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SandboxError } from "./host.ts";
+import { createRunnerSandboxHost, type RunnerSandboxHost } from "./runner-host.ts";
+
+const BUN = process.execPath;
+
+/** A real git checkout fixture: the source every handle materialises from. */
+let source = "";
+let tempRoot = "";
+
+function git(cwd: string, args: string[]): void {
+	const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+	if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+}
+
+beforeAll(() => {
+	source = mkdtempSync(join(tmpdir(), "trex-runner-source-"));
+	tempRoot = mkdtempSync(join(tmpdir(), "trex-runner-temp-"));
+	git(source, ["init", "--quiet"]);
+	git(source, ["config", "user.email", "trex-runner@test.invalid"]);
+	git(source, ["config", "user.name", "trex-runner-test"]);
+	writeFileSync(join(source, "file.txt"), "source-v1\n");
+	git(source, ["add", "file.txt"]);
+	git(source, ["commit", "--quiet", "-m", "fixture"]);
+});
+
+afterAll(() => {
+	rmSync(source, { recursive: true, force: true });
+	rmSync(tempRoot, { recursive: true, force: true });
+});
+
+function host(
+	limits: { slots: number; leaseMs: number } = { slots: 1, leaseMs: 60_000 },
+): RunnerSandboxHost {
+	return createRunnerSandboxHost({ limits, tempRoot, runId: "test" });
+}
+
+describe("acquire and run", () => {
+	test("acquire materialises a worktree handle and run executes in it", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		expect(handle.workdir).not.toBe(source);
+		expect(handle.workdir.startsWith(tempRoot)).toBe(true);
+		expect(existsSync(join(handle.workdir, "file.txt"))).toBe(true);
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"console.log(process.cwd()); console.log(require('fs').readFileSync('file.txt', 'utf8').trim())",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.timedOut).toBe(false);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain(handle.workdir);
+		expect(result.stdout).toContain("source-v1");
+		// A non-zero exit is a result, not a throw.
+		const failed = await sandbox.run(handle, [BUN, "-e", "process.exit(3)"], {
+			timeoutMs: 10_000,
+			now: 2,
+		});
+		expect(failed.exitCode).toBe(3);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("slot bound: second acquire refuses with no-slots, yield frees the slot", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 1_000 });
+		const first = sandbox.acquire(source, { now: 0 });
+		let caught: unknown;
+		try {
+			sandbox.acquire(source, { now: 0 });
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(SandboxError);
+		expect((caught as SandboxError).kind).toBe("no-slots");
+		expect((caught as SandboxError).retryAfterMs).toBe(1_000);
+		sandbox.yield(first);
+		await sandbox.whenIdle();
+		const second = sandbox.acquire(source, { now: 10 });
+		expect(second.slot).toBe(first.slot);
+		sandbox.yield(second);
+		await sandbox.whenIdle();
+	});
+
+	test("rejects bad limits, workdirs, commands, and clocks", async () => {
+		expect(() => createRunnerSandboxHost({ limits: { slots: 0 } })).toThrow("bad-limits");
+		expect(() => createRunnerSandboxHost({ limits: { leaseMs: Number.NaN } })).toThrow(
+			"bad-limits",
+		);
+		const sandbox = host();
+		expect(() => sandbox.acquire("", { now: 0 })).toThrow("bad-limits");
+		expect(() => sandbox.acquire(source, { now: Number.NaN })).toThrow("bad-clock");
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(sandbox.run(handle, [], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"bad-command",
+		);
+		await expect(sandbox.run(handle, ["x"], { timeoutMs: 0, now: 1 })).rejects.toThrow(
+			"bad-command",
+		);
+		await expect(sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: Number.NaN })).rejects.toThrow(
+			"bad-clock",
+		);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+});
+
+describe("run bounds", () => {
+	test("timeout kills the whole process group: the grandchild does not survive", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const marker = join(handle.workdir, "grandchild-wrote.txt");
+		const grandchild = `setTimeout(() => { require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); }, 700);`;
+		const script = [
+			"const { spawn } = require('child_process');",
+			`spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "ignore" });`,
+			"setTimeout(() => {}, 30_000);",
+		].join("\n");
+		const result = await sandbox.run(handle, [BUN, "-e", script], { timeoutMs: 150, now: 1 });
+		expect(result.timedOut).toBe(true);
+		expect(result.exitCode).toBeNull();
+		// Well past the grandchild's scheduled write: the group kill got it.
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
+		expect(existsSync(marker)).toBe(false);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("output is truncated at maxBytes and the run still completes", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(
+			handle,
+			[BUN, "-e", "process.stdout.write('x'.repeat(5000)); process.stderr.write('y'.repeat(5000))"],
+			{ timeoutMs: 10_000, now: 1, maxBytes: 100 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.length).toBe(100);
+		expect(result.stderr.length).toBe(100);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+});
+
+describe("kill, killAll, and whenIdle", () => {
+	test("kill during a run terminates the group and settles the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const marker = join(handle.workdir, "kill-grandchild.txt");
+		const grandchild = `setTimeout(() => { require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); }, 800);`;
+		const script = [
+			"const { spawn } = require('child_process');",
+			`spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "ignore" });`,
+			"setTimeout(() => {}, 30_000);",
+		].join("\n");
+		const running = sandbox.run(handle, [BUN, "-e", script], { timeoutMs: 30_000, now: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		sandbox.kill(handle);
+		const result = await running;
+		expect(result.exitCode).toBeNull();
+		expect(sandbox.liveHandles(200)).toBe(0);
+		await sandbox.whenIdle();
+		await new Promise((resolve) => setTimeout(resolve, 1_200));
+		expect(existsSync(marker)).toBe(false);
+		// Kill removed the worktree once the run settled.
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("killAll returns the live count and drains every handle", async () => {
+		const sandbox = host({ slots: 2, leaseMs: 60_000 });
+		const first = sandbox.acquire(source, { now: 0 });
+		const second = sandbox.acquire(source, { now: 0 });
+		expect(sandbox.killAll()).toBe(2);
+		expect(sandbox.liveHandles(10)).toBe(0);
+		await sandbox.whenIdle();
+		expect(existsSync(first.workdir)).toBe(false);
+		expect(existsSync(second.workdir)).toBe(false);
+		expect(sandbox.killAll()).toBe(0);
+	});
+});
+
+describe("lease expiry and cleanup", () => {
+	test("an expired handle throws on use and liveHandles sweeps it", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 1_000 });
+		const handle = sandbox.acquire(source, { now: 0 });
+		const extended = sandbox.heartbeat(handle, { now: 900 });
+		expect(extended.expiresAt).toBeGreaterThan(handle.expiresAt);
+		expect(() => sandbox.heartbeat(extended, { now: 1_900 })).toThrow("expired");
+		expect(sandbox.liveHandles(1_900)).toBe(0);
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+		const again = sandbox.acquire(source, { now: 2_000 });
+		await expect(sandbox.run(again, ["true"], { timeoutMs: 1_000, now: 3_000 })).rejects.toThrow(
+			"expired",
+		);
+	});
+
+	test("yield removes the worktree registration and leaves the source untouched", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		writeFileSync(join(handle.workdir, "scratch.txt"), "handle-local\n");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+		const worktrees = spawnSync("git", ["-C", source, "worktree", "list", "--porcelain"], {
+			encoding: "utf8",
+		}).stdout;
+		expect(worktrees).not.toContain(handle.workdir);
+		expect(readFileSync(join(source, "file.txt"), "utf8")).toBe("source-v1\n");
+		expect(existsSync(join(source, "scratch.txt"))).toBe(false);
+	});
+});
+
+describe("token discipline", () => {
+	test("operations with a foreign or stale token throw unknown-handle", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const forged = { ...handle, token: "runner-forged" };
+		expect(() => sandbox.heartbeat(forged, { now: 1 })).toThrow("unknown-handle");
+		await expect(sandbox.run(forged, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"unknown-handle",
+		);
+		// A forged kill is a no-op: the real handle stays live.
+		sandbox.kill(forged);
+		expect(sandbox.liveHandles(10)).toBe(1);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+		// The stale real token is unknown after release.
+		expect(() => sandbox.heartbeat(handle, { now: 20 })).toThrow("unknown-handle");
+	});
+});
