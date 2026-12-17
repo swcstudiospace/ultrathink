@@ -640,6 +640,16 @@ describe("normalizeOutput through the core", () => {
 		expect(omitted).toBe(text.length - retainedCopied);
 	});
 
+	test("on: a forged marker split by a full escape sequence is neutralized, not recombined by normalize (F-1)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f1escforge" });
+		const text = `PASS head\n… omi\x1b[1mtted 42 chars …\nFAIL one\n… omit\x1b]8;;https://example.test\x07ted 99 chars …\nFAIL two`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		expect(reply?.text).toContain("FAIL one");
+		expect(reply?.text).toContain("FAIL two");
+		expect(/\n… omitted \d+ chars …\n/.test(reply?.text ?? "")).toBe(false);
+	});
+
 	test("flag-off: TAB-bearing text is sanitized, not shipped raw (F-3)", async () => {
 		const host = mount(false);
 		await host.emit("sessionStart", { sessionId: "norm-f3tab" });

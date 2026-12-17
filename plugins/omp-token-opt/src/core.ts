@@ -455,16 +455,17 @@ function neutralizeMixedDelimiterMarkers(s: string): string {
 const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
 	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
 	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
-	const D = `(?:${CF}|${BR}|\\t)*`;
+	const ESC = "(?:(?:\x1b\\[|\u009b)(?:[0-?]*[ -/]*[@-~]|[0-?]*[ -/]+[\x20-\x7e]*(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|(?:\x1b[\\]PX^_]|\u009d|\u0090|\u0098|\u009e|\u009f)[^\x00-\x1f\x7f-\u009f\x1b]*(?:\x07|\u009c|(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|\x1b[ -/]*[0-~])";
+	const D = `(?:${ESC}|${CF}|${BR}|\\t)*`;
 	const pat = new RegExp(`(${BR}+)(${D}…${D} ${D}o${D}m${D}i${D}t${D}t${D}e${D}d${D} (?:\\d${D}*)+c${D}*h${D}*a${D}*r${D}*s${D}* …${D}*)(${BR}+)`, "g");
-	const droppableRe = new RegExp(`(?:${CF}|${BR}|\\t)`);
+	const droppableRe = new RegExp(`(?:${ESC}|${CF}|${BR}|\\t)`);
 	return s.replace(pat, (m: string, pre: string, mid: string, post: string) => {
 		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
 		const postOk = post.startsWith("\n");
 		if (preOk && postOk && !droppableRe.test(mid)) return m;
 		// Break same-length at the first internal droppable (x is neither stripped by balance nor normalize, so the folded shape can never recombine); a pure delimiter forge (contiguous text) gets the trailing-x break instead.
-		return droppableRe.test(mid) ? `${pre}${mid.replace(droppableRe, "x")}${post}` : `${pre}${mid}x${post}`;
+		return droppableRe.test(mid) ? `${pre}${mid.replace(droppableRe, (m0: string) => "x" + " ".repeat(Math.max(0, m0.length - 1)))}${post}` : `${pre}${mid}x${post}`;
 	});
 }
 /** Re-locates a genuine marker in `after` (post-normalize) by its claim from `before`, nearest the pre-normalize index (F-2): CRLF folding, TAB expansion and Cf stripping shift indices by more than the index/index+1 tolerance, so reusing the stale index misses the genuine marker. */
@@ -805,7 +806,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							if (shellPathUnresolved) { forgetStatLessSkim(); continue; }
 							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
-							const allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
+							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
+							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
 							const trustedSystemBin = resolvedOnPath !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => resolvedOnPath === d || resolvedOnPath.startsWith(`${d}/`));
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && !trustedSystemBin) scriptTok = resolvedOnPath;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
@@ -2725,6 +2727,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let curIdx = genuineMarkerIndex;
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
+			// F-1: re-neutralize each iteration: a hardCap/bump recombination in the previous pass can recombine a marker split by an escape sequence that normalize would strip.
+			cur = neutralizeMixedDelimiterMarkers(cur);
 			const normalized = normalizeCheckedOutput(cur).text;
 			// F-2: remap the genuine marker index through normalize (CRLF/TAB/Cf shifts exceed index/index+1) instead of reusing the pre-normalize index.
 			const remapped = remapMarkerIndexAfterNormalize(cur, normalized, curIdx);
