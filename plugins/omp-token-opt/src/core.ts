@@ -333,11 +333,8 @@ function segmentCopiedRetained(seg: string, isTail: boolean): number {
 	const appended = Math.max(0, info.text.length - info.retainedOut.length);
 	let trailing = 0;
 	while (trailing < info.retainedOut.length && info.retainedOut.charCodeAt(info.retainedOut.length - 1 - trailing) === 0x2069) trailing += 1;
-	let syntheticTrailing = appended;
-	if (trailing > 0) {
-		const stripped = balanceInfo(info.retainedOut.slice(0, info.retainedOut.length - trailing));
-		syntheticTrailing = Math.min(trailing, Math.max(0, stripped.text.length - stripped.retainedOut.length));
-	}
+	// Only PDIs balance appends beyond retainedOut are synthetic; a trailing PDI run in an already-balanced segment is real copied text (e.g. LRI+'x'+PDI), never re-derived by stripping it (F-5).
+	let syntheticTrailing = Math.min(trailing, appended);
 	let synthetic = syntheticTrailing;
 	if (isTail) {
 		let lead = 0;
@@ -1115,6 +1112,25 @@ function escapeSeqEndForward(slice: (a: number, b: number) => string, start: num
 	return length;
 }
 
+/** Exact forward scan (chunked, O(window) memory) for a sequence spanning `cut`: resolves a plain run with no LF in the backward budget instead of dropping its tail (F-1). Returns the spanning sequence end, or -1 when the full-text scan is in plain text at the cut. */
+function spanningEscapeEndForward(slice: (a: number, b: number) => string, length: number, cut: number): number {
+	let pos = 0;
+	while (pos < cut) {
+		const end = Math.min(length, pos + TAIL_ESCAPE_WINDOW);
+		const chunk = slice(pos, end);
+		if (chunk.length === 0) break;
+		ESCAPE_INTRO_RE.lastIndex = 0;
+		const m = ESCAPE_INTRO_RE.exec(chunk);
+		if (!m) { pos = end; continue; }
+		const p = pos + m.index;
+		if (p >= cut) break;
+		const seqEnd = escapeSeqEndForward(slice, p, length);
+		if (seqEnd > cut) return seqEnd;
+		pos = Math.max(seqEnd, p + 1);
+	}
+	return -1;
+}
+
 /**
  * Virtual tail start advanced past any escape/C1 sequence spanning the cut (F-1/F-3), bounded:
  * only the window before the cut is examined. Any LF aborts a string/CSI/other sequence exactly
@@ -1159,9 +1175,9 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 	const ext = joinedSlice(texts, scanStart, extEnd);
 	const cutInExt = tailStart - scanStart;
 	if (resyncScan) {
-		// F-5: no LF within the backward budget means a sequence begun before the budget may span the cut, and the first introducer inside the window may be a decoy complete sequence inside that spanning payload (opaque in the full-text scan). Resyncing there would ship the payload suffix as plain text, so drop the tail as inconclusive.
-		ESCAPE_INTRO_RE.lastIndex = 0;
-		return length;
+		// F-1/F-5: a sequence begun before the budget may span the cut and the first introducer inside the window may be a decoy inside that payload, so resyncing there is unsafe; resolve exactly with a chunked forward scan from offset 0, which keeps a plain run's tail and advances past a genuinely spanning sequence.
+		const spanning = spanningEscapeEndForward((a, b) => joinedSlice(texts, a, b), length, tailStart);
+		return spanning > tailStart ? spanning : tailStart;
 	}
 	ESCAPE_INTRO_RE.lastIndex = scanFrom;
 	let m: RegExpExecArray | null;
@@ -1266,7 +1282,8 @@ function collapseBoundedSplice(
 		);
 		return {
 			text: collapsed,
-			length: Math.max(collapsed.length, bounded.length - removed),
+			// Keep the true original length (F-3): emissionInfoFromBounded measures omission against it, so collapse-removed chars count as omitted instead of vanishing from the total.
+			length: bounded.length,
 			truncated: true,
 			prefix: collapsed.slice(0, headEnd),
 			tail: collapsed.slice(Math.max(tailStart, headEnd)),
@@ -1284,7 +1301,8 @@ function collapseBoundedSplice(
 	);
 	return {
 		text: collapsed,
-		length: Math.max(collapsed.length, bounded.length - removed),
+		// Keep the true original length (F-3, see non-splice branch above).
+		length: bounded.length,
 		truncated: true,
 		prefix: collapsedPrefix.slice(0, headEnd),
 		tail: collapsedTail.slice(tailStart),
@@ -1392,7 +1410,7 @@ function markedHeadFallback(source: string, total: number, cap: number): string 
 function emissionInfoFromBounded(
 	bounded: { length: number; prefix: string; tail: string },
 	cap: number,
-): { text: string; omitted: number } {
+): { text: string; omitted: number; markerIndex: number } {
 	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
 	let effective = limit;
 	for (let i = 0; i < 4; i += 1) {
@@ -1493,11 +1511,11 @@ function emissionInfoFromBounded(
 				(rawTail.length - tailInfo.retainedInput),
 		);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
-		if (out.length <= limit) return { text: out, omitted };
+		if (out.length <= limit) return { text: out, omitted, markerIndex: head.length };
 		effective -= out.length - limit;
 		if (effective <= 0) break;
 	}
-	return { text: balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit), omitted: bounded.length };
+	return { text: balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit), omitted: bounded.length, markerIndex: -1 };
 }
 
 function emissionFromBounded(bounded: { length: number; prefix: string; tail: string }, cap: number): string { return emissionInfoFromBounded(bounded, cap).text; }
@@ -1602,12 +1620,13 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 	// its length counts toward omission in every mode (F-8): without it a
 	// defined prior (incl. 0) understates true omission by the marker length
 	// and is not anchored to inputLength - retainedCopied.
+	// Claims/priors already measure originalLength - retainedCopied with the synthetic marker excluded; only the untrusted (-1) mode counts the marker's own length (F-4).
 	const oldOmitted =
 		priorOmitted === undefined
-			? claimedOmitted + lastM[0].length
+			? claimedOmitted
 			: priorOmitted === -1
 				? lastM[0].length
-				: priorOmitted + lastM[0].length;
+				: priorOmitted;
 	// F-5: copied-input coverage of the emitted segments (excludes appended PDIs
 	// and, for the tail, synthesized re-openers) is the increment baseline.
 	const headOrigCopied = copiedPrefixCoverage(head, balanceInfo(head).retainedOut.length);
@@ -2038,8 +2057,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const ext = text.slice(scanStart, extEnd);
 				const cutInExt = tailStart - scanStart;
 				if (resyncScan) {
-					// F-5: as in escapeAdjustedTailStart, never resync at the first in-window introducer (it may be a decoy inside a pre-budget spanning payload); with no LF in budget the tail is inconclusive and dropped.
-					dropTail = true;
+					// F-1/F-5: as in escapeAdjustedTailStart, never resync at the first in-window introducer (it may be a decoy inside a pre-budget spanning payload); resolve exactly with a chunked forward scan from offset 0, keeping a plain run's tail and advancing past a spanning sequence.
+					const spanning = spanningEscapeEndForward((a, b) => text.slice(a, b), text.length, tailStart);
+					if (spanning > tailStart) tailStart = spanning;
 					scanFrom = cutInExt;
 				}
 				ESCAPE_INTRO_RE.lastIndex = scanFrom;
@@ -2207,6 +2227,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		text: string,
 		cap: number,
 		knownPriorOmitted = 0,
+		knownMarkerIndex = -1,
 	): {
 		text: string;
 		sanitized: boolean;
@@ -2232,10 +2253,20 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				mLen = `\n… omitted ${boundedInfo.omitted} chars …\n`.length;
 				fromPreCap = true;
 			} else if (boundedInfo.omitted > 0 || knownPriorOmitted > 0) {
-				const gi = closestMarkerIndex(bounded);
-				if (gi >= 0) {
-					const mm = [...bounded.matchAll(/\n… omitted (\d+) chars …\n/g)][gi];
-					if (mm) { mIndex = mm.index; mLen = mm[0].length; }
+				// F-6: a caller-known emission marker index governs by provenance, never closest-to-60/40 over attacker content.
+				let knownOk = false;
+				if (knownMarkerIndex >= 0) {
+					const reK = /\n… omitted (\d+) chars …\n/g;
+					reK.lastIndex = knownMarkerIndex;
+					const km = reK.exec(bounded);
+					if (km && km.index === knownMarkerIndex) { mIndex = km.index; mLen = km[0].length; knownOk = true; }
+				}
+				if (!knownOk) {
+					const gi = closestMarkerIndex(bounded);
+					if (gi >= 0) {
+						const mm = [...bounded.matchAll(/\n… omitted (\d+) chars …\n/g)][gi];
+						if (mm) { mIndex = mm.index; mLen = mm[0].length; }
+					}
 				}
 			}
 			if (mIndex >= 0) {
@@ -2287,11 +2318,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (outMarkers.length > 0) {
 				let keepIdx = preCapMarkerIndex;
 				if (keepIdx < 0 && boundedInfo.omitted === 0 && knownPriorOmitted > 0) {
-					const boundedMarkers = [...bounded.matchAll(markerReN)];
-					if (boundedMarkers.length >= 1) {
-						const bci = closestMarkerIndex(bounded);
-						const bm = (bci >= 0 ? boundedMarkers[bci] : boundedMarkers[0]) as RegExpExecArray;
-						keepIdx = normalizedMarkerIndexOf(bm.index, bm[0].length, Number(bm[1]));
+					// F-6: keep the caller-known emission marker by provenance, never the closest-to-60/40 marker in attacker-influenced text.
+					let knownKept = false;
+					if (knownMarkerIndex >= 0) {
+						const reK = /\n… omitted (\d+) chars …\n/g;
+						reK.lastIndex = knownMarkerIndex;
+						const km = reK.exec(bounded);
+						if (km && km.index === knownMarkerIndex) {
+							keepIdx = normalizedMarkerIndexOf(km.index, km[0].length, Number(km[1]));
+							knownKept = keepIdx >= 0;
+						}
+					}
+					if (!knownKept) {
+						const boundedMarkers = [...bounded.matchAll(markerReN)];
+						if (boundedMarkers.length >= 1) {
+							const bci = closestMarkerIndex(bounded);
+							const bm = (bci >= 0 ? boundedMarkers[bci] : boundedMarkers[0]) as RegExpExecArray;
+							keepIdx = normalizedMarkerIndexOf(bm.index, bm[0].length, Number(bm[1]));
+						}
 					}
 				}
 				if (outMarkers.length > 0) {
@@ -2306,7 +2350,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				}
 			}
 		}
-		return { text: outText, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
+		// F-2: neutralizing a forged marker is sanitization: callers must not treat the plain-marker case as unchanged and return undefined (host emits the original forged text).
+		return { text: outText, sanitized: result.sanitized || outText !== result.text, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -3074,7 +3119,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (flags.normalizeOutput) {
 						const errEmission = b.truncated ? emissionInfoFromBounded(b, cap) : null;
 						const source = errEmission ? errEmission.text : b.text;
-						const checked = normalizeCheckedBounded(source, cap, errEmission?.omitted ?? 0);
+						const checked = normalizeCheckedBounded(source, cap, errEmission?.omitted ?? 0, errEmission?.markerIndex ?? -1);
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
@@ -3429,7 +3474,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// re-cut the spliced prefix+tail text (understated omission, mismatched spend).
 			const boundedEmission = bounded?.truncated ? emissionInfoFromBounded(collapseBoundedSplice(bounded, headBound, capForJoin), capNow()) : null;
 			const boundedSource = boundedEmission ? boundedEmission.text : joined;
-			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow(), boundedEmission?.omitted ?? 0) : null;
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow(), boundedEmission?.omitted ?? 0, boundedEmission?.markerIndex ?? -1) : null;
 			const normalizedText = checked ? checked.text : boundedSource;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
 			// shrink the normalized text and book only against the final emitted text. A sanitized
@@ -3454,12 +3499,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
 			const shrinkClaimMain = !alreadyMarked && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
 			const mainPrior = checked ? checked.priorOmitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : boundedEmission ? boundedEmission.omitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : flags.normalizeOutput ? 0 : shrinkClaimMain > 0 ? shrinkClaimMain : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
-			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : boundedEmission ? -1 : genuineMarkerIndexFor(out, text.length);
+			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : -1; // F-2: unshrunk raw text has no genuine marker; any marker-shaped line in it is forged content.
 			const emitted = rewrite(out, true, mainPrior, mainIdx);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.
 			if (
+				emitted.text === text &&
 				!sanitized &&
 				!preCapped &&
 				!hasFlagOffControl(text) &&

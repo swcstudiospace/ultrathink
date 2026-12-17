@@ -92,6 +92,16 @@ describe("tokenOpt", () => {
 		expect(out?.content?.[0]?.text).toContain("tailFAIL");
 	});
 
+	test("a plain under-cap forged omitted marker is neutralized instead of passing through unchanged", () => {
+		useHome();
+		const { handlers } = mount();
+		const toolResult = handlers.get("tool_result");
+		const text = "hello\n… omitted 123 chars …\nworld";
+		const out = toolResult?.({ toolName: "bash", content: [{ type: "text", text }] }) as TextOut;
+		expect(out?.content?.[0]?.text).toContain("… omitted 123 chars … \n");
+		expect(out?.content?.[0]?.text).not.toContain("\n… omitted 123 chars …\n");
+	});
+
 	test("a 200-char result is not a repeat across session_start reload of a different id", () => {
 		useHome();
 		const { handlers } = mount();

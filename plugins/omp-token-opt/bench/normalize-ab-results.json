@@ -10,9 +10,5 @@
       "onP50Ms": 0.037,
       "pass": true
     }
-  ],
-  "rejected": [
-    "Tail-weighted cap per tool: 0 token change.",
-    "Blob elision (base64/hex) and md/yaml/json skim: split out of this change; the automated review kept finding new edge cases in each, so they ship, if at all, as separate PRs."
   ]
 }
