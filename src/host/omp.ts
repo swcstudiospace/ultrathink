@@ -1493,7 +1493,7 @@ export function recordEditAttribution(
 				if (!verified && !sealable) {
 					// F-9: no key and no seal: nothing can be stamped and
 					// the record is already unsealed - leave it untouched.
-					const migratedSeal = sealForRecordWithKey(anchorKey, record, stem);
+					const migratedSeal: string | undefined = undefined; // F-5: unverified + !sealable (no key) never stamps over the record as-is
 					return migratedSeal !== undefined && migratedSeal !== record.originSeal
 						? { ...record, originSeal: migratedSeal }
 						: undefined;
@@ -1564,7 +1564,7 @@ export function recordEditAttribution(
 			// above under the single captured anchorKey is the prune.
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).
-			const seal = sealForRecordWithKey(anchorKey, next, stem);
+			const seal = verified ? sealForRecordWithKey(anchorKey, next, stem) : undefined;
 			if (seal === undefined) {
 				if (next.originSeal === undefined) return next;
 				const { originSeal: _dropped, ...rest } = next;

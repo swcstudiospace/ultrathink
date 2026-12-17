@@ -2578,7 +2578,7 @@ function sessionsDirResetProven(
 		const deletionReplace =
 			!allowSidecarShortcut &&
 			sidecarNamesAnchored &&
-			recreatedDeletionProven &&
+			(recreatedDeletionProven || freshRecreated) &&
 			unsealed === 0;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace && !freshRecreated) return false;
 		// F-7/F-8: EVERY key-present return requires recreated deletion
@@ -2603,19 +2603,32 @@ function sessionsDirResetProven(
 					lastPin.dev === anchoredIdentity.dev &&
 					lastPin.ino === anchoredIdentity.ino &&
 					pinWasDeleted(lastPin)));
-		const deletionOk = recreatedDeletionProven || pinDeletionProven || freshRecreated;
+		// F-7: an in-process deletion pin matching the anchored identity by dev/ino
+		// alone must not bless a candidate reusing that identity (a recreated
+		// mirror can reuse the genuine dev/ino and inherit the sidecar naming
+		// it): pin proof counts only for a NEW candidate inode, or via the
+		// explicit recreatedDeletionProven caller proof above.
+		const deletionOk =
+			recreatedDeletionProven ||
+			(pinDeletionProven &&
+				(candidate === undefined ||
+					anchoredIdentity == null ||
+					candidate.dev !== anchoredIdentity.dev ||
+					candidate.ino !== anchoredIdentity.ino)) ||
+			freshRecreated;
 		if (!deletionOk || unsealed !== 0) return false;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
 		// seals bind stem+content, not candidate dev/ino/real, so a
 		// replacement dir holding one copied genuine sealed record (with no
 		// contrary sidecar) must not re-anchor. Require the MACed sidecar
 		// to name THIS candidate, exactly as on the mismatched-anchor path.
-		if (allowSidecarShortcut) return freshRecreated || (sidecarNamesCandidate && deletionOk);
+		if (allowSidecarShortcut)
+			return freshRecreated || (sidecarNamesCandidate && deletionOk && recreatedDeletionProven);
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
 		// crash split the anchor/sidecar writes. Seals already verified above.
-		return sidecarNamesCandidate || deletionReplace;
+		return sidecarNamesCandidate || deletionReplace || freshRecreated;
 	} catch {
 		return false;
 	}
@@ -2702,14 +2715,13 @@ function readEstablishedMarkerKeyFileBound(
 	finally { if (fd !== undefined) closeSync(fd); }
 }
 function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	// F-8: NEVER TOFU-pin the on-disk marker key on first read. Only a marker
-	// key this process itself generated at establishment (ensureEstablished-
-	// MarkerKey) or restored from its own rollback backup is pinned, and only
-	// that pinned key counts. A marker key+marker pair planted at the
-	// predictable paths before first genuine anchoring is indistinguishable
-	// from a prior process's on first read, so adopting it would legitimize
-	// the planted anchor key as the permanent trust root; with no pin this
-	// returns undefined, hasEstablishedMarker is false, and rotation fires.
+	// F-4: TOFU-pin the on-disk marker key on first bound read (below), exactly
+	// like readTrustedAnchorKey for the anchor key: a fresh one-shot ship
+	// process has no in-memory pin, and returning undefined there made
+	// hasEstablishedMarker false in every fresh process, so the matching-anchor
+	// default branch rotated (or deadlocked against the verifying-seal guard)
+	// the genuine trust root on the read path. A replacement swapped in after
+	// the pin still fails closed within this process.
 	const bound = readEstablishedMarkerKeyFileBound(lexical);
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
@@ -3232,7 +3244,7 @@ function sessionsPin(): SessionsPin | undefined {
 						// F-4: rotate on reset whenever production has not
 						// established the key - a verifying seal under a
 						// planted key must never pin it.
-						!hasEstablishedMarker(lexical, candidate),
+						!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3255,7 +3267,7 @@ function sessionsPin(): SessionsPin | undefined {
 				// under. No verifying seal exists to invalidate, so genuine
 				// (unsealed) records lose nothing; once a record verifies
 				// under the key, the matching anchor pins as established.
-				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
+				if (!writeAnchorWithBootstrapKey(lexical, candidate, !hasVerifyingSealedRecord(lexical))) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
 					fd = undefined;

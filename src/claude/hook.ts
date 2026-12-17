@@ -748,7 +748,7 @@ export function savePlanRecord(
 			// F-9: the former stamp-time recheck was dead code (a subset of
 			// priorUnverified under the same captured anchorKey); the live
 			// priorUnverified prune above under that single key read is the gate.
-			const stamp = sealForRecordWithKey(anchorKey, merged, stem);
+			const stamp = priorUnverified ? undefined : sealForRecordWithKey(anchorKey, merged, stem);
 			merged =
 				stamp === undefined
 					? (() => {

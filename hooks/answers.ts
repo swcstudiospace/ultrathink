@@ -95,7 +95,7 @@ async function main(): Promise<void> {
 				if (!tampered) {
 					// Seal-absent legacy record: migrate to a fresh seal under
 					// the captured key (honestly unsealed only when no key).
-					const migratedSeal = sealForRecordWithKey(anchorKey, next, stem);
+					const migratedSeal: string | undefined = undefined; // F-5/F-9: an unverified prior is never resealed over carried provenance; write honestly unsealed
 					if (migratedSeal === undefined) {
 						const { originSeal: _seal, ...rest } = next;
 						return rest;
@@ -126,7 +126,9 @@ async function main(): Promise<void> {
 					clarifications: applied.list,
 				} as unknown as typeof next;
 			}
-			const seal = sealForRecordWithKey(anchorKey, next, stem);
+			const seal = verifyOriginSealWithKey(anchorKey, record, stem)
+				? sealForRecordWithKey(anchorKey, next, stem)
+				: undefined;
 			if (seal === undefined) {
 				const { originSeal: _seal, ...rest } = next;
 				return rest;

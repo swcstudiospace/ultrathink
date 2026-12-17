@@ -577,7 +577,14 @@ function writeRecordConfined(
 	}
 	// Confinement was already revalidated above, before the write; a landed write is a success.
 	// F-5: pass priorVerified through so this fallback cannot re-seal a record stampRecord stripped.
-	if (!writeRecord(statePath, record, priorVerified, capturedKey)) return false;
+	// F-6: write the already-stamped/stripped record directly; a second
+	// writeRecord/stampRecord pass on the stripped record could reseal
+	// unverified content under a fresh key read on the fallback path.
+	try {
+		writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
+	} catch {
+		return false;
+	}
 	return true;
 }
 

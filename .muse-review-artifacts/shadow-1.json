@@ -1,16 +1,16 @@
 {
-  "briefHash": "8ad68392c2acc89b310acc5021e080e7648e5f2da683c807e4b7eba99899fb8f",
+  "briefHash": "fe790cc65d9e7c22df4b70945d0c2f9d357a57140ae2327d77fcdd9ac3f2a639",
   "verdict": {
-    "briefHash": "8ad68392c2acc89b310acc5021e080e7648e5f2da683c807e4b7eba99899fb8f",
+    "briefHash": "fe790cc65d9e7c22df4b70945d0c2f9d357a57140ae2327d77fcdd9ac3f2a639",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
+    "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 3,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
+        "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker/sessionsPin: the marker key is pinned only in-process by ensureEstablishedMarkerKey, and trustedEstablishedMarkerKey returns undefined ",
-        "body": "src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker/sessionsPin: the marker key is pinned only in-process by ensureEstablishedMarkerKey, and trustedEstablishedMarkerKey returns undefined when there is no in-process pin (if (!pin) return undefined) instead of pinning/verifying the on-disk marker key cross-process. A fresh one-shot ship process therefore always sees hasEstablishedMarker=false on a matching anchor and the default branch calls writeAnchorWithBootstrapKey(...,true), rotating the anchor key on every invocation and invalidating all previously stamped origin seals, so bind/bound/find fail origin verification after first establishment; in-process tests mask this because productionEstablishedMarkerKeys persists across runShip calls.",
+        "title": "src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker: despite the F-8 comment saying never TOFU-pin, the code pins and returns the marker key on first bound read when no in-process pin exi",
+        "body": "src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker: despite the F-8 comment saying never TOFU-pin, the code pins and returns the marker key on first bound read when no in-process pin exists. A marker key+marker+anchor key+anchor+sidecar planted before first genuine anchoring therefore verifies in a fresh process, sessionsPin sees hasEstablishedMarker=true on the matching-anchor path and never rotates the planted anchor key, defeating the F-4 rotation that ensureEstablishedMarkerKey's never-adopt rule was meant to provide.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
+        "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/host/omp.ts recordEditAttribution (sealable = !verified && record.originSeal !== undefined) and hooks/answers.ts (prunePrior requires record.originSeal !== undefined): a seal-stripped record in a ",
-        "body": "src/host/omp.ts recordEditAttribution (sealable = !verified && record.originSeal !== undefined) and hooks/answers.ts (prunePrior requires record.originSeal !== undefined): a seal-stripped record in a key-present directory is classified as migratable legacy rather than tampered, its carried workRepos/plan/ship/result/clarifications are kept, and sealForRecordWithKey stamps a fresh verifying seal over them. Deleting originSeal (and editing provenance) therefore launders a tampered record into a genuine seal on the next edit/answer, contrary to the claimed uniform strip-detection; src/claude/hook.ts savePlanRecord prunes the same seal-absent key-present case, so writers diverge.",
+        "title": "src/ship/cli.ts sessionsDirResetProven missing-anchor path: anchoredId = anchored ?? external makes sidecarNamesAnchored a tautology when the missing-anchor caller passes no anchored value (external i",
+        "body": "src/ship/cli.ts sessionsDirResetProven missing-anchor path: anchoredId = anchored ?? external makes sidecarNamesAnchored a tautology when the missing-anchor caller passes no anchored value (external is compared to itself), and deletionOk includes freshRecreated while the allowSidecarShortcut return accepts freshRecreated alone. A replacement directory at a new inode (genuine dir renamed aside) holding one copied genuine sealed record with unsealed=0 and the sidecar still naming the old dir therefore re-anchors under the genuine key on ULTRATHINK_SESSIONS_ANCHOR_RESET=1 and rewrites anchor+sidecar, contradicting the adjacent requirement that the sidecar name this candidate plus deletion proof; the F-4 copied-record test outcome then depends on inode reuse.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
+        "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts stampRecord strips an unverified prior only when record.originSeal !== undefined, so a seal-absent tampered record is resealed over carried provenance; additionally writeRecordConfin",
-        "body": "src/ship/state.ts stampRecord strips an unverified prior only when record.originSeal !== undefined, so a seal-absent tampered record is resealed over carried provenance; additionally writeRecordConfined stampRecord-strips a present-but-invalid prior and its fallback then calls writeRecord/stampRecord a second time on the stripped record, which now reseals it because originSeal is absent. Ship writes on that fallback/no-O_NOFOLLOW path resurrect a verifying seal over unverified content.",
+        "title": "src/ship/cli.ts sessionsPin/writeAnchorWithBootstrapKey: on a matching anchor with no established marker but with a verifying sealed record (the state the cli.test seeder creates, and the state after ",
+        "body": "src/ship/cli.ts sessionsPin/writeAnchorWithBootstrapKey: on a matching anchor with no established marker but with a verifying sealed record (the state the cli.test seeder creates, and the state after a crash between key/anchor landing and marker establishment), the default branch calls writeAnchorWithBootstrapKey(...,true), which returns false at the hasVerifyingSealedRecord guard before any marker is established; the RESET matching branch passes rotate=!hasEstablishedMarker=true into the same guard. sessionsPin fails closed with ANCHOR_RECOVERY and the matching-anchor path never establishes a marker, so bind/bound/find stay permanently unavailable for such directories.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,16 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsDirResetProven: deletionOk includes sidecarNamesCandidate and the missing-anchor path returns that shortcut with proven>0 and unsealed===0. A mirror directory recreated reusing",
-        "body": "src/ship/cli.ts sessionsDirResetProven: deletionOk includes sidecarNamesCandidate and the missing-anchor path returns that shortcut with proven>0 and unsealed===0. A mirror directory recreated reusing the genuine dev/ino (same real and parent identity) inherits the MACed sidecar, and one copied genuine sealed record suffices because the origin seal binds stem+content, not directory identity; the reset then re-anchors the mirror under the genuine key without any deletion proof. pinDeletionProven also accepts provenDeletedPins by dev/ino with no boundary check, unlike the mismatched-anchor path.",
+        "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "trustedEstablishedMarkerKey in src/ship/cli.ts TOFU-pins the on-disk marker key on first bound read in a fresh process (despite its F-8 comment), and readTrustedAnchorKey in src/claude/origin-seal.ts ",
+        "body": "trustedEstablishedMarkerKey in src/ship/cli.ts TOFU-pins the on-disk marker key on first bound read in a fresh process (despite its F-8 comment), and readTrustedAnchorKey in src/claude/origin-seal.ts likewise pins the first anchor key seen. Combined, a key+anchor+sidecar+marker planted before first genuine establishment is accepted as production-established, so sessionsPin's matching-anchor rotation branch never fires and the attacker-known key becomes the permanent trust root host writers seal under.\n\nChain: 1) Before first genuine anchoring, a planter who can write the predictable hashed paths in the state parent creates a sessions dir, writes an attacker-known anchor key (0600 hex), a marker key, MACed .sessions-anchor.json and sidecar naming that dir, and an established-v1 marker whose mac is computed under the planted marker key over the candidate core plus the planted key hash/dev/ino. 2) The victim's first fresh ship process reads the anchor key (TOFU pin) and mouse: hasEstablishedMarker calls trustedEstablishedMarkerKey, which pins and returns the planted marker key, all marker core/key fields match the candidate and planted key file, and the MAC verifies, returning true. 3) sessionsPin therefore skips the default-path writeAnchorWithBootstrapKey(candidate, true) rotation that exists precisely to rotate a pre-planted key, and pins the planted dir. 4) Host writers (omp/answers/hook/state) seal genuine edits under the planted anchor key, which the planter knows, so the planter can also compute valid origin seals himself for any stem over forged workRepos/plan/ship. 5) A forged record naming a victim repo and ship.pr copied from a genuine victim-authored PR (public GitHub data) verifies in sessionOriginRepos, and stepBind/stepBound/stepFind GitHub checks (PR exists, head/url/author match the authenticated user) prove only PR authorship, yielding a forged host-attested session-to-PR binding/history - an impact neither the marker TOFU nor the key planting shows alone.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: readTrustedAnchorKey and ensureAnchorKey (src/claude/origin-seal.ts) TOFU-pin and return a pre-existing first-seen key without an establishment check, so both keys the marker MAC depends on are adopted on first read in a fresh process.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,54 +97,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsDirResetProven fresh-process recovery is unreachable for a legitimate deleted-and-recreated directory with a new inode: deletionOk requires recreatedDeletionProven or pinDeleti",
-        "body": "src/ship/cli.ts sessionsDirResetProven fresh-process recovery is unreachable for a legitimate deleted-and-recreated directory with a new inode: deletionOk requires recreatedDeletionProven or pinDeletionProven (both in-memory only, empty/false in a fresh process and false from the missing-anchor caller) or sidecarNamesCandidate (the old sidecar names the old inode), and the mismatched-anchor deletionReplace likewise requires recreatedDeletionProven. The documented ULTRATHINK_SESSIONS_ANCHOR_RESET=1 recovery in ANCHOR_RECOVERY therefore dead-ends except for the no-key bootstrap case.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/omp.ts"
-        },
-        "title": "Divergent strip-detection lets a sessions-confined planter launder forged provenance into a genuine host seal: src/host/omp.ts recordEditAttribution defines sealable=!verified&&(originSeal!==undefined",
-        "body": "Divergent strip-detection lets a sessions-confined planter launder forged provenance into a genuine host seal: src/host/omp.ts recordEditAttribution defines sealable=!verified&&(originSeal!==undefined) and, for a seal-absent record, carries prior workRepos/plan/ship/result/clarifications into next and stamps sealForRecordWithKey over it (the previous.includes(edited) self-heal likewise reseals the record as-is), hooks/answers.ts prunePrior uses the same seal-absent test and stamps migratedSeal over the carried record, and src/ship/state.ts stampRecord only strips on priorVerified!==true when record.originSeal!==undefined, otherwise sealing. Unlike src/claude/hook.ts savePlanRecord/writeReviewRound, a seal-absent planted record in a key-present directory is therefore treated as legacy migration rather than tampering by the most frequently triggered writers.\n\nChain: 1) An attacker confined to writing the sessions dir (the stated origin-seal threat model: cannot read the state-parent anchor key) overwrites the active sessions/<stem>.json with a seal-absent forged record naming workRepos/plan.task.repo for a victim-approved repo the session never edited, plus a forged ship pr/history. Seal-absent is indistinguishable from a legitimate pre-seal legacy record to omp/answers/state. 2) The victim's next genuine edit in that repo/session (or answer/ship write) triggers recordEditAttribution: verified=false but sealable=false, previous workRepos carry, next spreads the planted record, and sealForRecordWithKey stamps a verifying HMAC under the genuine anchor key the attacker does not know; if the planted workRepos already contains the edited repo the self-heal branch reseals ship/plan verbatim. 3) verifyOriginSeal now passes for the forged origins/ship because the seal was host-stamped after planting. 4) ship bind/bound/find sessionOriginRepos/originMismatch accept the forged origin, and the GitHub checks (PR exists, head/url/author match the authenticated user) prove only PR authorship, not that the session worked there, yielding a forged session-to-PR binding/history under the permanent trust root.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: hooks/answers.ts (prunePrior=!verify&&originSeal!==undefined, then migratedSeal over carried clarifications/record) and src/ship/state.ts stampRecord (strip only when record.originSeal!==undefined) implement the same seal-absent-as-legacy migration, while src/claude/hook.ts savePlanRecord prunes the identical condition, confirming the divergent writer behaviour the chain relies on.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "f986396aba185dc63974c83a9ca864fa694cd4e1",
+        "headSha": "ac457c355a96ed58c71d9bfe312a3d10c2c64119",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Missing-anchor reset acceptance is tautological via the sidecar: src/ship/cli.ts sessionsDirResetProven sets deletionOk=recreatedDeletionProven||pinDeletionProven||sidecarNamesCandidate and on the mis",
-        "body": "Missing-anchor reset acceptance is tautological via the sidecar: src/ship/cli.ts sessionsDirResetProven sets deletionOk=recreatedDeletionProven||pinDeletionProven||sidecarNamesCandidate and on the missing-anchor path (allowSidecarShortcut=true) returns sidecarNamesCandidate, with pinDeletionProven matched for provenDeletedPins on dev/ino alone without the boundary flag the mismatched-anchor path requires. Combined with originSealInput binding only stem plus canonical record fields (not directory dev/ino/real) and the anchor file living in the writable state dir, a recreated mirror reusing the genuine inode inherits the genuine identity and is re-anchored under the genuine key (rotate=false) without the attacker knowing the key.\n\nChain: 1) Sessions/state-confined attacker copies one genuine sealed record aside, deletes the sessions dir and immediately recreates it at the same lexical path reusing the same inode (next-allocation reuse on tmpfs/ext4), plants only the copied record (proven=1, unsealed=0, every present seal verifies because the seal binds stem+content not the directory), and deletes .sessions-anchor.json from the writable state dir; the state-parent sidecar still names the reused dev/ino with unchanged real path and parent dev/ino, so sidecarNamesCandidate=true. 2) A ship bound/find invocation with the caller-controlled ULTRATHINK_SESSIONS_ANCHOR_RESET=1 (the documented ANCHOR_RECOVERY re-run) takes the missing-anchor path in sessionsPin and calls sessionsDirResetProven(lexical,candidate) with recreatedDeletionProven=false; deletionOk is satisfied solely by sidecarNamesCandidate, proven>0 and unsealed===0 pass, and allowSidecarShortcut returns true. 3) writeAnchorWithBootstrapKey(...,false) reuses the genuine key and rewrites anchor+sidecar for the mirror; sessionsPin pins the mirror as the trusted real sessions dir. 4) Host writers now seal mirror edits as host-attested under the genuine key and bind/bound/find accept the mirror's planted session-to-PR binding, while the restored genuine directory (different inode) mismatches the rewritten anchor/sidecar and fails closed: directory impersonation and provenance forgery without key knowledge, beyond what the sidecar shortcut or the seal-transplant property shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: originSealInput/computeOriginSeal in src/claude/origin-seal.ts MACs stem and canonical record fields but not dev/ino/real, and the mismatched-anchor branch in sessionsPin requires proven.boundary===true for the same provenDeletedPins map while sessionsDirResetProven's pinDeletionProven/sidecarNamesCandidate clauses omit any boundary requirement.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "sessionsDirResetProven on the missing-anchor path treats freshRecreated (sidecar names the anchored dir and candidate dev/ino differs) as deletion proof, but on that path anchored defaults to the side",
+        "body": "sessionsDirResetProven on the missing-anchor path treats freshRecreated (sidecar names the anchored dir and candidate dev/ino differs) as deletion proof, but on that path anchored defaults to the sidecar itself, so any new-inode replacement dir satisfies it tautologically. Combined with origin seals binding only stem+content (not directory identity), one transplanted genuine sealed record satisfies proven>0/unsealed===0, and the caller-controlled ULTRATHINK_SESSIONS_ANCHOR_RESET=1 plus rotate=false re-anchors a mirror under the genuine key without the attacker knowing it.\n\nChain: 1) A sessions/state-confined attacker copies one genuine sealed record aside, deletes the sessions dir, recreates a mirror at the same lexical path (new inode), plants only the copied record (proven=1, unsealed=0, seal verifies because originSealInput MACs stem+canonical fields, not dev/ino/real), and deletes .sessions-anchor.json from the writable state dir; the MACed sidecar in the state parent still names the genuine old dir. 2) A ship bound/find invocation with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 (caller-controlled env, the documented ANCHOR_RECOVERY re-run, settable by whoever invokes the agent-run CLI) takes the missing-anchor path and calls sessionsDirResetProven(lexical, candidate) with recreatedDeletionProven=false and anchored undefined. 3) anchoredId falls back to the sidecar, sidecarNamesAnchored is true by construction and candidate differs in inode, so freshRecreated=true satisfies deletionOk and allowSidecarShortcut returns true with no deletion proof and no key knowledge. 4) writeAnchorWithBootstrapKey(candidate, false) reuses the genuine key and rewrites anchor+sidecar+marker for the mirror; sessionsPin pins the mirror as the trusted real sessions dir. 5) Host writers now seal mirror edits as host-attested under the genuine key and bind/bound/find accept the mirror's planted session-to-PR binding, while the restored genuine directory (old inode) mismatches the rewritten anchor/sidecar and fails closed: directory impersonation and provenance forgery beyond what the transplanted seal or the sidecar shortcut shows alone.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: originSealInput/computeOriginSeal in src/claude/origin-seal.ts MAC only stem and canonical record fields (not dev/ino/real/pdev/pino), and sessionsAnchorReset reads the caller-controlled ULTRATHINK_SESSIONS_ANCHOR_RESET env var in src/ship/cli.ts.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -158,7 +124,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.9"
+        "detail": "score 1 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -287,14 +253,14 @@
         }
       ]
     },
-    "synthesisAt": 1797529758445,
-    "signature": "4d6fe646335de47d55280ffefa26d59f942e7bdc67bba5ecc104f0b932c4dc35"
+    "synthesisAt": 1797530044523,
+    "signature": "6ba69257ccc201356630744db1ef0c2dd4ba8589d09886d27945a436736d44b2"
   },
   "panelScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 3,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -307,11 +273,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 2,
-    "openMajors": 5,
-    "openMinors": 2,
+    "openBlockers": 1,
+    "openMajors": 8,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -340,24 +306,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/omp.ts|security|Divergent strip-detection lets a sessions-confined planter launder forged provenance into a genuine host seal: src/host/",
-      "src/ship/cli.ts|security|Missing-anchor reset acceptance is tautological via the sidecar: src/ship/cli.ts sessionsDirResetProven sets deletionOk=",
-      "|correctness|src/host/omp.ts recordEditAttribution (sealable = !verified && record.originSeal !== undefined) and hooks/answers.ts (pr",
-      "|correctness|src/ship/cli.ts sessionsDirResetProven fresh-process recovery is unreachable for a legitimate deleted-and-recreated dire",
-      "|correctness|src/ship/cli.ts sessionsDirResetProven: deletionOk includes sidecarNamesCandidate and the missing-anchor path returns th",
-      "|correctness|src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker/sessionsPin: the marker key is pinned only in-process b",
-      "|correctness|src/ship/state.ts stampRecord strips an unverified prior only when record.originSeal !== undefined, so a seal-absent tam"
+      "src/ship/cli.ts|security|sessionsDirResetProven on the missing-anchor path treats freshRecreated (sidecar names the anchored dir and candidate de",
+      "src/ship/cli.ts|security|trustedEstablishedMarkerKey in src/ship/cli.ts TOFU-pins the on-disk marker key on first bound read in a fresh process (",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven missing-anchor path: anchoredId = anchored ?? external makes sidecarNamesAnchored",
+      "|correctness|src/ship/cli.ts sessionsPin/writeAnchorWithBootstrapKey: on a matching anchor with no established marker but with a veri",
+      "|correctness|src/ship/cli.ts trustedEstablishedMarkerKey/hasEstablishedMarker: despite the F-8 comment saying never TOFU-pin, the cod"
     ],
     "incumbentOnly": [
-      "src/claude/hook.ts|correctness|savePlanRecord prunes seal-absent legacy priors in a key-present directory because priorUnverified uses (prior.originSea",
-      "src/claude/origin-seal.ts|correctness|canonicalShip's sort assigns out[key]=... on a plain object, so a __proto__ key in a MAC-covered field (ship, plan, resu",
-      "src/host/omp.ts|security|Seal-strip laundering: omp/answers/state stampers treat a seal-absent record in a key-present directory as trusted legac",
-      "src/host/omp.ts|security|Seal-stripped records are resealed over planted provenance. omp.ts defines sealable as !verified && record.originSeal !=",
-      "src/ship/cli.ts|correctness|Fresh-process recovery for a deleted-and-recreated sessions directory with a new inode is unreachable. sessionsDirResetP",
-      "src/ship/cli.ts|correctness|trustedEstablishedMarkerKey returns undefined whenever productionEstablishedMarkerKeys has no pin and never sets a pin o",
-      "src/ship/cli.ts|security|Fresh-process trust-root destruction: trustedEstablishedMarkerKey never trusts the on-disk marker key in a new process, ",
-      "src/ship/cli.ts|security|The missing-anchor reset path accepts an inode-reused mirror: deletionOk includes sidecarNamesCandidate and allowSidecar",
-      "src/ship/cli.ts|security|sessionsPin rotates the trust root on the read path whenever hasEstablishedMarker is false for any reason (marker missin"
+      "src/claude/hook.ts|correctness|savePlanRecord computes priorUnverified with `(prior.originSeal !== undefined || anchorKey !== null)`, which is true for",
+      "src/claude/origin-seal.ts|correctness|canonicalShip assigns `out[key]=...` for sorted keys; the plain-object output means a `__proto__` key in a MAC-covered f",
+      "src/host/omp.ts|security|recordEditAttribution defines sealable = !verified && (record.originSeal !== undefined || anchorKey !== null) but the st",
+      "src/ship/cli.ts|correctness|Fresh-process recovery for a legitimate deleted-and-recreated sessions directory with a new inode is unreachable: deleti",
+      "src/ship/cli.ts|correctness|trustedEstablishedMarkerKey returns undefined when productionEstablishedMarkerKeys has no pin in this process (the `retu",
+      "src/ship/cli.ts|security|sessionsDirResetProven treats a candidate whose dev/ino merely differs from the sidecar-anchored identity (freshRecreate",
+      "src/ship/cli.ts|security|sessionsDirResetProven's deletionOk includes sidecarNamesCandidate and the missing-anchor path returns that shortcut wit",
+      "src/ship/cli.ts|security|trustedEstablishedMarkerKey TOFU-pins an on-disk marker key on first read in a fresh process (contrary to its own NEVER-",
+      "src/ship/state.ts|security|stampRecord only strips an unverified prior when record.originSeal !== undefined (and the captured-key guard requires pr"
     ]
   },
   "perLens": [
@@ -370,7 +334,7 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -398,7 +362,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-f986396aba18",
+    "runId": "ci-swcstudiospace/ultrathink-515-ac457c355a96",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
