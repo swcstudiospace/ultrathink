@@ -491,7 +491,16 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				const named = new Set(
 					[...text.matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)]
 						.map((m) => m[1])
-						.filter((n) => fields.includes(n!)),
+						.filter(
+							(n) =>
+								fields.includes(n!) &&
+								// F-15: protected fields are never dropped, named or not.
+								n !== "author" &&
+								n !== "baseRefName" &&
+								n !== "state" &&
+								n !== "headRefOid" &&
+								n !== "url",
+						),
 				);
 				if (named.size === 0) {
 					// F-8: unnamed rejection - probe dropping exactly ONE field
@@ -503,6 +512,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// back to cumulative drops.
 					// F-10/F-22: never probe-drop author/baseRefName (dropping
 					// them made legitimate PRs unverifiable on older gh).
+					// F-15: author/baseRefName are never probe-dropped (and
+					// never named-dropped below): dropping them made
+					// legitimate PRs unverifiable on older gh.
 					const candidates = [
 						"mergeCommit",
 						"headRepository",
@@ -510,8 +522,6 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
-						"baseRefName",
-						"author",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {

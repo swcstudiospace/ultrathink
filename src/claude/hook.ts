@@ -689,11 +689,12 @@ export function savePlanRecord(
 			const anchorKey = anchorKeyForStateDir(stateDir);
 			// F-5: uniform strip-detection - in a key-present dir (captured key
 			// is a Buffer) ANY unverified prior prunes, seal present or stripped.
+			// F-20: also unverified when no key can verify it (key absent
+			// or corrupt): a planted prior's workRepos/late answers must
+			// not carry into the new record merely because its key file
+			// is gone. Only a verified prior carries.
 			const priorUnverified =
-				prior !== undefined &&
-				anchorKey !== null &&
-				anchorKey !== undefined &&
-				!verifyOriginSealWithKey(anchorKey, prior, stem);
+				prior !== undefined && !verifyOriginSealWithKey(anchorKey, prior, stem);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
 				// F-5: merged is the FRESH record, not the prior - keep its own

@@ -14,6 +14,7 @@ import {
 	openSync,
 	readFileSync,
 	readSync,
+	readdirSync,
 	renameSync,
 	unlinkSync,
 	writeSync,
@@ -60,12 +61,7 @@ function stampRecord(
 	// time is tampered, exactly as a present-but-invalid seal is: never
 	// legacy-stamp carried provenance (workRepos/plan/result/ship) under a
 	// fresh seal. Write honestly unsealed instead.
-	if (
-		priorVerified === false &&
-		anchorKey !== null &&
-		anchorKey !== undefined &&
-		(record.originSeal !== undefined || anchorKey !== null)
-	) {
+	if (priorVerified === false && record.originSeal !== undefined) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -375,6 +371,25 @@ function writeRecordConfined(
 				// F-5: no backup, no rename - a failed hardlink aborts before the
 				// rename (the outer catch removes only the temp), so a later
 				// post-rename failure can never unlink the original record.
+				// F-19: sweep .bak/.tmp leaked by a crash after rename but
+				// before unlink(backup), so the old-inode hardlink cannot
+				// accumulate in the sessions dir across writes.
+				try {
+					for (const name of readdirSync(dir)) {
+						if (
+							name.startsWith(`.${basename(statePath)}.`) &&
+							(name.endsWith(".bak") || name.endsWith(".tmp"))
+						) {
+							try {
+								unlinkSync(join(dir, name));
+							} catch {
+								/* stale sweep is best effort */
+							}
+						}
+					}
+				} catch {
+					/* sweep is best effort */
+				}
 				backup = join(
 					dir,
 					`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
@@ -804,11 +819,19 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
+	// F-11: history archival PRESERVES genuine merged provenance
+	// (rounds/attempts/mergedAt) - unlike the live ship, which is stripped
+	// on every GitHub-verified stamp - so a later GitHub omission can
+	// still be told apart from a forged entry. One policy per surface.
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
-		rounds: [],
+		rounds: Array.isArray(entry.rounds) ? entry.rounds : [],
+		...(typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt)
+			? { mergedAt: entry.mergedAt }
+			: {}),
+		...(Array.isArray(entry.attempts) ? { attempts: entry.attempts } : {}),
 	};
 }
 

@@ -1486,10 +1486,9 @@ export function recordEditAttribution(
 					return unsealed as unknown as typeof record;
 				}
 				if (!verified && !sealable) {
-					const seal = sealForRecordWithKey(anchorKey, record, stem);
-					return seal !== undefined && seal !== record.originSeal
-						? { ...record, originSeal: seal }
-						: undefined;
+					// F-9: no key and no seal: nothing can be stamped and
+					// the record is already unsealed - leave it untouched.
+					return undefined;
 				}
 				if (!verified) return undefined;
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
@@ -1509,7 +1508,8 @@ export function recordEditAttribution(
 					next = { ...record, workRepos };
 				} else {
 					const before = record.repoMismatch;
-					if (!legacyKeyPresent && (verified || !sealable) && (!before || before.edited.join("\n") !== workRepos.join("\n"))) {
+					// F-9: warn for legacy seal-absent key-present records too (pre-seal behaviour always warned); the unverified plan label is the warning's subject, and repoMismatch is stripped below so no unproven label is sealed.
+					if ((verified || !sealable || legacyKeyPresent) && (!before || before.edited.join("\n") !== workRepos.join("\n"))) {
 						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
 					}
 					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };

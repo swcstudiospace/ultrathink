@@ -295,10 +295,14 @@ function writeReviewRound(
 			// current key). Only a seal-stripped/tampered record in a
 			// key-present dir (stampable, yet unverified) contributes only
 			// the fresh round/patch.
+					// F-14: carry only a verified prior, or a seal-absent legacy
+			// record when the key is provably ABSENT (null) - never on a
+			// corrupt key (undefined), so deleting/corrupting the key
+			// cannot launder a stripped record's provenance.
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					sealForRecordWithKey(anchorKey, record, stem) === undefined);
+					anchorKey === null);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -449,10 +453,14 @@ function originMismatch(
 
 /** Login of the authenticated `gh` user: a valid login, `undefined` when no user endpoint answered (bot-token path), or `null` when an endpoint answered with a present-but-invalid login (empty/whitespace/spoofed — callers must fail closed, never treat it as the no-user path). When `authenticatedUser` is present it is authoritative (invalid fails closed, never falls through to the `currentUser` alias); the alias counts only when `authenticatedUser` is absent. */
 function authenticatedGhUser(github: Github): string | undefined | null {
-	const login =
+	// F-16: an authenticatedUser that answers undefined (no endpoint, or a
+	// fake stubbing only the currentUser alias) falls back to currentUser;
+	// a present-but-invalid login still fails closed below.
+	let login =
 		typeof github.authenticatedUser === "function"
 			? github.authenticatedUser()
-			: github.currentUser?.();
+			: undefined;
+	if (login === undefined) login = github.currentUser?.();
 	if (login === undefined) return undefined;
 	return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)
 		? login
@@ -2596,7 +2604,19 @@ function sessionsPin(): SessionsPin | undefined {
 	// a pre-planted ancestor symlink makes lexical/real/anchor all resolve to the attacker dir.
 	// A symlink refusal is not an anchor failure: clear any reason explicitly (F-6).
 	if (hasSymlinkComponent(lexical)) {
-		sessionsPinFailure = undefined;
+		// F-12: actionable PATH diagnostic instead of clearing the failure.
+		const comp = symlinkComponentOf(lexical);
+		let target = "";
+		if (comp) {
+			try {
+				target = ` -> ${readlinkSync(comp)}`;
+			} catch {
+				/* diagnostic only */
+			}
+		}
+		sessionsPinFailure = comp
+			? `state path traverses a symlinked component ${comp}${target}; resolve or remove the symlink (or point the state dir elsewhere) and retry`
+			: undefined;
 		burnAnchorReset();
 		return undefined;
 	}
@@ -2756,6 +2776,35 @@ function isPinnedSessionsDir(dir: string): boolean {
  * ancestor at/above cwd/HOME/tmpdir therefore cannot launder a path into the trusted
  * sessions dir, and no other root (cwd, home, tmpdir) is trusted.
  */
+/** F-12: the first non-exempt symlinked component of `resolved`, for diagnostics. */
+function symlinkComponentOf(resolved: string): string | undefined {
+	const OS_LINKS: Record<string, string> = {
+		"/var": "/private/var",
+		"/tmp": "/private/tmp",
+		"/etc": "/private/etc",
+	};
+	const parts = resolved.split(sep).filter((part) => part !== "");
+	let current = resolved.startsWith(sep) ? sep : "";
+	for (const part of parts) {
+		current = join(current, part);
+		try {
+			if (!lstatSync(current).isSymbolicLink()) continue;
+			const expected = OS_LINKS[resolve(current)];
+			if (expected !== undefined) {
+				try {
+					if (realpathSync(current) === expected) continue;
+				} catch {
+					/* not exempt */
+				}
+			}
+			return current;
+		} catch {
+			/* missing component: no symlink at/below it */
+		}
+	}
+	return undefined;
+}
+
 function hasSymlinkComponent(resolved: string): boolean {
 	// Only known OS-level links are exempt, matched by exact lexical prefix AND
 	// exact resolved target (macOS /var, /tmp, /etc). Deriving exemption from
@@ -2844,7 +2893,19 @@ function inSessionsDir(statePath: string): boolean {
 	const resolved = resolve(statePath);
 	const dir = dirname(resolved);
 	try {
-		if (hasSymlinkComponent(resolved)) return false;
+		if (hasSymlinkComponent(resolved)) {
+			const comp = symlinkComponentOf(resolved);
+			if (comp) {
+				let target = "";
+				try {
+					target = ` -> ${readlinkSync(comp)}`;
+				} catch {
+					/* diagnostic only */
+				}
+				sessionsPinFailure = `state path traverses a symlinked component ${comp}${target}; resolve or remove the symlink (or point the state dir elsewhere) and retry`;
+			}
+			return false;
+		}
 		const realDir = realpathSync(dir);
 		const trusted = trustedSessionsReal();
 		if (trusted === undefined || realDir !== trusted || !isPinnedSessionsDir(dir)) return false;
@@ -3205,7 +3266,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		| { status: PrStatus | undefined; authUser: string | undefined | null }
 		| undefined;
 	const cachedVerify = () => {
-		if (!verifyCache)
+		// F-13: cache only a successful verification; a failed first call
+		// (undefined status) must not poison every later genuine match.
+		if (!verifyCache || verifyCache.status === undefined)
 			verifyCache = github
 				? { status: github.prStatus(prNumber, repo), authUser: authenticatedGhUser(github) }
 				: { status: undefined, authUser: undefined };
@@ -3699,8 +3762,12 @@ async function runShipInner(
 		// '--owner-override needs a non-empty reason'); a swallowed next flag
 		// still errors here with the legacy wording for --state.
 		if (flag === "--state" && value?.startsWith("--")) return usageError("--state is required");
+		// F-18: a swallowed next flag is a usage error for --owner-override
+		// too; empty/whitespace keeps the legacy semantic message below.
+		if (flag === "--owner-override" && value?.startsWith("--"))
+			return usageError("--owner-override needs a non-empty reason");
 		if ((flag === "--state" || flag === "--owner-override") && value !== "" && !value?.startsWith("--")) continue;
-		if (flag === "--owner-override" && value?.startsWith("--")) continue;
+		if (flag === "--owner-override") continue;
 		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {

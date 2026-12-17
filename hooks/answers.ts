@@ -58,10 +58,13 @@ async function main(): Promise<void> {
 			// F-5/F-8: uniform strip-detection - unverified in a key-present dir
 			// (or present-invalid seal) prunes: prior clarifications/XML are not
 			// carried into a fresh seal; only answers to live questions are.
+			// F-7: only a present-but-invalid seal prunes. A seal-absent
+			// record is a legitimate legacy pre-seal record (in a key-less
+			// or key-present dir): its clarifications/result carry and it
+			// migrates to a fresh seal below instead of being destroyed.
 			const prunePrior =
-				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				(record.originSeal !== undefined ||
-					(anchorKey0 !== null && anchorKey0 !== undefined));
+				record.originSeal !== undefined &&
+				!verifyOriginSealWithKey(anchorKey0, record, stem0);
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
@@ -97,17 +100,15 @@ async function main(): Promise<void> {
 					}
 					return { ...next, originSeal: seal };
 				}
-				const {
-					originSeal: _seal,
-					ship: _ship,
-					workRepos: _workRepos,
-					plan: _plan,
-					result: _result,
-					decisions: _decisions,
-					repoMismatch: _mismatch,
-					...rest
-				} = next;
-				return rest as unknown as typeof next;
+				// F-8: rebuild from a trusted template, never spread the
+				// tampered record: attacker-planted top-level fields
+				// beside the known stripped ones must not survive.
+				return {
+					sessionId: record.sessionId,
+					at: record.at,
+					result: { xml },
+					clarifications: applied.list,
+				} as unknown as typeof next;
 			}
 			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {

@@ -78,7 +78,9 @@ export function readAnchorKeyFileBound(
 			if (n <= 0) return undefined;
 			off += n;
 		}
-		const key = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
+		const text = buf.toString("utf8", 0, off).trim();
+		if (!/^[0-9a-f]{64}$/.test(text)) return undefined;
+		const key = Buffer.from(text, "hex");
 		return key.length === 32 ? { key, dev: st.dev, ino: st.ino } : undefined;
 	} catch (error) {
 		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
@@ -102,6 +104,13 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 /** Loads the anchor key, creating it (0600, exclusive) when absent. On an operator reset (replaceCorrupt) any pre-existing key is ROTATED, never trusted (F-6): a well-formed key planted at the predictable path before first genuine anchoring is attacker-known, so trusting it would let the planter forge anchors later with only state-dir write access. A create race fails closed instead of trusting a racer's key. */
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
+	// F-4: never rotate over a live/corrupt key by rename alone: only a
+	// proven-absent target (existing === null, operator removed the key
+	// after verifying the dir, as ANCHOR_RECOVERY instructs) may be
+	// created fresh via the exclusive-link path below. Renaming over a
+	// present key would let any caller reaching the reset path rotate
+	// the trust root and would desync other processes' F-4 pins.
+	if (replaceCorrupt && existing !== null) return undefined;
 	if (existing && !replaceCorrupt) {
 		// F-9/F-10: return exactly the key readTrustedAnchorKey validated
 		// and pinned; a second bound read could adopt/re-pin a key file
@@ -118,7 +127,7 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 	// replaces the pathname — including a symlink itself — without an
 	// unlink gap and without following it).
 	const target = anchorKeyPath(lexical);
-	const rotating = replaceCorrupt;
+	const rotating = false;
 	const key = randomBytes(32);
 	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	let fd: number | undefined;
@@ -173,7 +182,9 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 				if (n <= 0) return undefined;
 				loff += n;
 			}
-			const landedKey = Buffer.from(landedBuf.toString("utf8", 0, loff).trim(), "hex");
+			const landedText = landedBuf.toString("utf8", 0, loff).trim();
+			if (!/^[0-9a-f]{64}$/.test(landedText)) return undefined;
+			const landedKey = Buffer.from(landedText, "hex");
 			if (landedKey.length !== 32 || !landedKey.equals(key)) return undefined;
 			trustedAnchorKeys.set(lexical, {
 				dev: kst.dev,
@@ -221,25 +232,33 @@ export interface OriginFields {
 
 /** Stable JSON with recursively sorted object keys (F-4): the canonical ship projection for the MAC, independent of key order. */
 export function canonicalShip(ship: unknown): unknown {
-	// F-4: undefined (only reachable at top level or as an array element, since
-	// object keys with undefined values are dropped below to match the JSON
-	// round-trip) and non-finite numbers get distinct sentinel encodings, so
-	// they never collapse onto null / each other under JSON.stringify.
+	// F-6: canonicalisation is exactly JSON.parse(JSON.stringify(x))
+	// semantics (Date via toJSON, NaN/Infinity -> null, functions/undefined
+	// dropped in objects and null in arrays, class instances by enumerable
+	// own keys), then recursively sorted keys - so an in-memory stamp
+	// verifies against its JSON re-read. Top-level undefined (a field
+	// absent from the persisted record) keeps a distinct sentinel, and
+	// values JSON cannot represent at all (bigint, cycles) get a sentinel
+	// no persisted record can produce, so the stamp honestly fails to
+	// verify instead of collapsing onto its round-trip.
 	if (ship === undefined) return { $undefined: true };
-	// F-9: non-finite numbers and undefined array elements become null under
-	// the JSON round-trip the on-disk record goes through, so canonicalise
-	// them to null here too - otherwise a stamp over an in-memory record
-	// never verifies against the re-read JSON form.
-	if (typeof ship === "number" && !Number.isFinite(ship)) return null;
-	if (ship === null || typeof ship !== "object") return ship;
-	if (Array.isArray(ship))
-		return ship.map((v) => (v === undefined ? null : canonicalShip(v)));
-	const out: Record<string, unknown> = {};
-	for (const key of Object.keys(ship as Record<string, unknown>).sort()) {
-		const value = (ship as Record<string, unknown>)[key];
-		if (value !== undefined) out[key] = canonicalShip(value);
+	let roundTripped: unknown;
+	try {
+		const text = JSON.stringify(ship);
+		if (text === undefined) return { $undefined: true };
+		roundTripped = JSON.parse(text);
+	} catch {
+		return { $nonJson: true };
 	}
-	return out;
+	const sort = (v: unknown): unknown => {
+		if (v === null || typeof v !== "object") return v;
+		if (Array.isArray(v)) return v.map(sort);
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(v as Record<string, unknown>).sort())
+			out[key] = sort((v as Record<string, unknown>)[key]);
+		return out;
+	};
+	return sort(roundTripped);
 }
 
 /**
