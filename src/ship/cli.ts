@@ -478,7 +478,17 @@ function authorOk(
 	// Bot/installation tokens have no user endpoint (authUser undefined):
 	// fail closed exactly as first bind; recorded-author continuity alone
 	// is not proof. A present-but-invalid login (null) also fails.
-	if (!authUser) return false;
+	// F-8: bot/installation tokens (authUser undefined, not the invalid-login
+	// null) have no user endpoint; recorded-author continuity is then the only
+	// available proof, so a recorded author matching GitHub's author verifies.
+	// An author-less legacy ref still fails here (nothing to continue), and an
+	// invalid login (null) fails closed as before.
+	if (!authUser)
+		return (
+			authUser === undefined &&
+			recordedAuthor !== undefined &&
+			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase()
+		);
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
@@ -2489,9 +2499,22 @@ function sessionsDirResetProven(
 	// sidecar only relaxes stray-file strictness (below) when allowed, and
 	// at least one record must still verify its seal under the key.
 	// F-5: a sidecar match never shortcuts stray/unverifiable records.
-	const sidecarShortcut = false;
-	void allowSidecarShortcut;
-	void candidate;
+	// F-6: honour allowSidecarShortcut - a MACed sidecar exactly naming THIS
+	// candidate dir shortcuts stray/unverifiable records on the missing-anchor
+	// path (still requiring proven>0 below), as ANCHOR_RECOVERY documents.
+	// Mismatched-anchor replaces pass allowSidecarShortcut=false and keep the
+	// strict recreatedDeletionProven && proven>0 && unsealed===0 rule.
+	const externalBefore = readExternalAnchor(lexical);
+	const sidecarShortcut =
+		allowSidecarShortcut &&
+		externalBefore !== null &&
+		externalBefore !== undefined &&
+		candidate !== undefined &&
+		externalBefore.dev === candidate.dev &&
+		externalBefore.ino === candidate.ino &&
+		externalBefore.real === candidate.real &&
+		externalBefore.pdev === candidate.pdev &&
+		externalBefore.pino === candidate.pino;
 	try {
 		let proven = 0;
 		let unsealed = 0;
@@ -2511,7 +2534,7 @@ function sessionsDirResetProven(
 			}
 			proven++;
 		}
-		const external = readExternalAnchor(lexical);
+		const external = externalBefore;
 		if (external === undefined) return false;
 		// F-6: authentic sidecar naming a DIFFERENT (deleted/recreated)
 		// inode passes only with boundary deletion proof plus seal proof;
@@ -2561,6 +2584,17 @@ function hasVerifyingSealedRecord(lexical: string): boolean {
 	}
 	return false;
 }
+/** F-4: establishment marker (state parent, beside key+sidecar): written only when production establishes the key (fresh bootstrap, proven reuse, or rotation). A key+anchor+sidecar planted before first genuine anchoring has no marker, so the matching-anchor path rotates it away even after genuine records were sealed under it - instead of pinning it as the permanent trust root. Once a production-established key carries the marker, matching anchors pin stably. */
+function establishedMarkerPath(lexical: string): string {
+	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established");
+}
+function hasEstablishedMarker(lexical: string): boolean {
+	try {
+		return lstatSync(establishedMarkerPath(lexical)).isFile();
+	} catch {
+		return false;
+	}
+}
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
 function writeAnchorWithBootstrapKey(
 	lexical: string,
@@ -2584,14 +2618,28 @@ function writeAnchorWithBootstrapKey(
 	// the permanent trust root (F-4).
 	const rotated = rotatePreexisting && existing !== null;
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) return false;
-	if (writeAnchor(lexical, candidate, true)) return true;
+	if (writeAnchor(lexical, candidate, true)) {
+		// F-4: record production establishment of this key (best effort; a
+		// missing marker only costs one later rotation, never a wrong pin).
+		try {
+			linkSync(anchorPath(lexical), establishedMarkerPath(lexical));
+		} catch {
+			/* marker already present or unlinkable - establishment is advisory */
+		}
+		return true;
+	}
 	// Roll back a fresh or rotated key with its anchor files: a rotated-away
 	// planted key is never restored, and no orphan key is left for a retry.
 	if (createdFresh || rotated) {
 		// F-9: writeAnchor lands .sessions-anchor.json before the sidecar, so
 		// also unlink both anchor files written under the fresh key; leaving
 		// the anchor would dead-end a retry as a corrupt anchor (key gone).
-		for (const path of [anchorKeyPath(lexical), anchorPath(lexical), externalAnchorPath(lexical)]) {
+		for (const path of [
+			anchorKeyPath(lexical),
+			anchorPath(lexical),
+			externalAnchorPath(lexical),
+			establishedMarkerPath(lexical),
+		]) {
 			try {
 				unlinkSync(path);
 			} catch {
@@ -2767,13 +2815,28 @@ function sessionsPin(): SessionsPin | undefined {
 				// before first genuine anchoring never becomes a permanent
 				// trust root.
 				anchorResetConsumed = true;
-				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
+				// F-5: rotate on a reset only when no genuine seal verifies under
+				// the existing key; otherwise reuse it (rotating would invalid-
+				// ate the very seals the reset proof relied on, and pruned
+				// writers now re-stamp only fresh observations - see F-9/F-10).
+				if (
+					!writeAnchorWithBootstrapKey(
+						lexical,
+						candidate,
+						!hasVerifyingSealedRecord(lexical),
+					)
+				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
 					fd = undefined;
 					return undefined;
 				}
-			} else if (!hasVerifyingSealedRecord(lexical)) {
+			// F-4: gate on production ESTABLISHMENT, not on verifying seals: a
+			// planted key+anchor+sidecar acquires a verifying genuine record as
+			// soon as host writers seal under it, so hasVerifyingSealedRecord
+			// must not be what keeps it pinned forever. No marker = never
+			// established by production = rotate once (and mark established).
+			} else if (!hasEstablishedMarker(lexical)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -2974,7 +3037,18 @@ function attemptHeadOk(
 	// attempt/entry pair corroborates by headsCompatible; a legacy
 	// non-hex entry head corroborates only when the attempt names
 	// GitHub's authoritative head (prefix-compatible with status).
-	if (headsCompatible(attemptHead, entryHead)) return true;
+	// F-12: attempt-vs-entry corroboration requires EXACT equality (both are
+	// stored heads; a shared 7-char prefix is a plantable collision). Prefix
+	// compatibility applies only below, stored-abbreviated vs GitHub's full
+	// status head. The headsCompatible guard keeps equal non-hex branch
+	// strings from corroborating (they name no GitHub head).
+	if (
+		typeof attemptHead === "string" &&
+		typeof entryHead === "string" &&
+		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
+		headsCompatible(attemptHead, entryHead)
+	)
+		return true;
 	if (
 		typeof entryHead === "string" &&
 		!/^[0-9a-f]{7,64}$/i.test(entryHead) &&
@@ -3560,7 +3634,15 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// making the gh-omission excuses below dead code and
 				// failing genuine legacy/older-gh entries. An author-less
 				// merged claim still fails: no bind-time author continuity.
-				if (liveOk && liveNeedsCorroboration && validatedLive.author === undefined)
+				// F-8: an author-less merged claim fails only when authorOk could
+				// not migrate it (no authenticated user to match status.author);
+				// with authUser present verifyEntry already required equality.
+				if (
+					liveOk &&
+					liveNeedsCorroboration &&
+					validatedLive.author === undefined &&
+					authUser === undefined
+				)
 					liveOk = false;
 				// F-8: a merged claim needs corroborated provenance, not ref fields alone.
 				// F-9: public mergedAt/mergeSha are not origin proof (the seal
@@ -3665,7 +3747,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// corroborate when gh names it (checks above/below); absent
 				// recorded or gh fields are excused, not fatal. An
 				// author-less merged claim fails (no author continuity).
-				if ((claimsMerged || status?.state === "MERGED") && h.pr.author === undefined)
+				// F-8: as the live slot - author-less fails only when no
+				// authenticated user could migrate it via status.author.
+				if (
+					(claimsMerged || status?.state === "MERGED") &&
+					h.pr.author === undefined &&
+					authUser === undefined
+				)
 					return false;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;

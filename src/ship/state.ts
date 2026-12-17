@@ -410,8 +410,12 @@ function writeRecordConfined(
 				// F-9: never sweep by prefix - a concurrent writer's temp/backup
 				// shares the prefix and must not be deleted mid-flight. Only
 				// this writer's own temp/backup names are cleaned up below.
+				// F-11: keep the rollback hardlink OUTSIDE the trusted sessions
+				// dir (in the state parent): a leaked .bak there polluted the
+				// sessions listing and its extra link kept the old record inode
+				// alive (nlink>0), defeating deleted-pin/record proofs.
 				backup = join(
-					dir,
+					dirname(dir),
 					`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
 				);
 				linkSync(statePath, backup);
@@ -1190,9 +1194,15 @@ export function markShipMerged(
 				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
 				// F-9: a legacy non-hex recorded head matches its own exact
 				// stamp (headsCompatible requires hex on both sides).
+				// F-13: a recorded GitHub hex head also corroborates a legacy
+				// branch-style pr.head (the CLI already verified that head on
+				// GitHub), instead of falling through and re-stamping the
+				// branch name over the GitHub head provenance.
 				if (
 					recorded &&
-					(headsCompatible(recorded.headSha, pr.head) || sameHead(recorded.headSha, pr.head))
+					(headsCompatible(recorded.headSha, pr.head) ||
+						sameHead(recorded.headSha, pr.head) ||
+						(isValidHead(recorded.headSha) && !isValidHead(pr.head)))
 				) {
 					const priorMergedAt =
 						typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)
@@ -1246,7 +1256,12 @@ export function markShipMerged(
 						{
 							at: now,
 							step: "merge",
-							headSha: pr.head,
+							// F-13: preserve the recorded GitHub hex head over a
+							// legacy branch-style pr.head (see detection above).
+							headSha:
+								isValidHead(pr.head) || !isValidHead(recorded.headSha)
+									? pr.head
+									: recorded.headSha,
 							outcome: "passed",
 							...(typeof effectiveDetail === "string" && effectiveDetail !== ""
 								? {

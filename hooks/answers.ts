@@ -116,7 +116,11 @@ async function main(): Promise<void> {
 					result: { xml },
 					clarifications: applied.list,
 				} as unknown as typeof next;
-				return rebuilt;
+				// F-9: stamp the rebuilt template (trusted live answers only, no
+				// carried tampered fields) when a key is present, so the next
+				// answer verifies instead of re-pruning this one forever.
+				const rebuiltSeal = sealForRecordWithKey(anchorKey, rebuilt, stem);
+				return rebuiltSeal === undefined ? rebuilt : { ...rebuilt, originSeal: rebuiltSeal };
 			}
 			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {

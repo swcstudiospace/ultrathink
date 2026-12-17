@@ -1456,7 +1456,11 @@ export function recordEditAttribution(
 			// F-5/F-6: uniform strip-detection - in a key-present dir every
 			// unverified prior prunes (sealed or stripped), never self-heals as-is.
 			const keyPresent = anchorKey !== null && anchorKey !== undefined;
-			const sealable = !verified && (record.originSeal !== undefined || keyPresent);
+			// F-10: seal-absent legacy priors in a key-present dir migrate
+			// (carry + stamp) instead of pruning forever; prune only a
+			// present-but-invalid seal or an unverified prior under a
+			// corrupt key (anchorKey undefined).
+			const sealable = !verified && (record.originSeal !== undefined || anchorKey === undefined);
 			const legacyKeyPresent = !verified && record.originSeal === undefined && keyPresent;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
@@ -1483,7 +1487,13 @@ export function recordEditAttribution(
 					// F-4: never stamp a fresh HMAC over an unverified prior, even
 					// pruned: write honestly unsealed (strip any stale seal).
 					const { originSeal: _staleSeal, ...unsealed } = pruned;
-					return unsealed as unknown as typeof record;
+					// F-5/F-9: stamp the pruned record (only this edit's observed
+					// repo survives) so it verifies next time instead of staying
+					// honestly unsealed - and pruned - forever.
+					const pruneSeal = sealForRecordWithKey(anchorKey, unsealed, stem);
+					return (pruneSeal === undefined
+						? unsealed
+						: { ...unsealed, originSeal: pruneSeal }) as unknown as typeof record;
 				}
 				if (!verified && !sealable) {
 					// F-9: no key and no seal: nothing can be stamped and
@@ -1538,7 +1548,13 @@ export function recordEditAttribution(
 					originSeal: _staleSeal,
 					...rest
 				} = next;
-				return rest as unknown as typeof next;
+				// F-5/F-9: stamp the pruned record (only this edit's observed
+				// repo survives) so it verifies next time instead of staying
+				// honestly unsealed - and pruned - forever.
+				const pruneSeal = sealForRecordWithKey(anchorKey, rest, stem);
+				return (pruneSeal === undefined
+					? rest
+					: { ...rest, originSeal: pruneSeal }) as unknown as typeof next;
 			}
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating

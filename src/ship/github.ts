@@ -529,6 +529,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
+						// F-7: baseRefName is the LAST probe (optional in the result):
+						// a gh rejecting only it must recover by dropping it alone.
+						"baseRefName",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {
@@ -549,6 +552,29 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 							break;
 						}
 					}
+					// F-7: no single drop worked - probe PAIRS before any permanent
+					// drop, so a two-culprit rejection drops exactly the culprits
+					// (e.g. mergeCommit+headRepository, or either + baseRefName)
+					// and never sacrifices innocent mergeable/statusCheckRollup.
+					if (!probed) {
+						for (let i = 0; i < candidates.length && !probed; i++) {
+							for (let j = i + 1; j < candidates.length && !probed; j++) {
+								const trial = fields.filter(
+									(f) => f !== candidates[i] && f !== candidates[j] && !dropped.has(f),
+								);
+								triedProbes.add(candidates[i]!);
+								triedProbes.add(candidates[j]!);
+								const probe = view(trial.join(","));
+								if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`))
+									return undefined;
+								if (probe.exitCode === 0) {
+									fields = trial;
+									r = probe;
+									probed = true;
+								}
+							}
+						}
+					}
 					if (probed) break;
 					// Multiple culprits: every single drop still contains
 					// another culprit. Permanently drop the lowest-priority
@@ -560,7 +586,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// never author/baseRefName, and pipeline fields
 					// (statusCheckRollup/mergeable) only after them, so an
 					// exhausted fallback retains checks/mergeable/author.
-					const drop = ["mergeCommit", "headRepository", "isCrossRepository", "mergedAt", "mergeable", "statusCheckRollup"].find((f) => candidates.includes(f));
+					const drop = ["mergeCommit", "headRepository", "isCrossRepository", "mergedAt", "mergeable", "statusCheckRollup", "baseRefName"].find((f) => candidates.includes(f));
 					if (!drop) {
 						// F-6: every droppable field is exhausted: degrade first
 						// to an expanded legacy set preserving checks/mergeable/
