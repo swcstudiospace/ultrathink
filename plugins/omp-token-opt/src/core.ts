@@ -456,16 +456,16 @@ const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605
 	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
 	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
 	const ESC = "(?:(?:\x1b\\[|\u009b)(?:[0-?]*[ -/]*[@-~]|[0-?]*[ -/]+[\x20-\x7e]*(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|(?:\x1b[\\]PX^_]|\u009d|\u0090|\u0098|\u009e|\u009f)[^\x00-\x1f\x7f-\u009f\x1b]*(?:\x07|\u009c|(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|\x1b[ -/]*[0-~])";
-	const D = `(?:${ESC}|${CF}|${BR}|\\t)*`;
+	const D = `(?:${ESC}|${CF}|${BR}|\\t|[^\x00-\x7f])*`;
 	const pat = new RegExp(`(${BR}+)(${D}…${D} ${D}o${D}m${D}i${D}t${D}t${D}e${D}d${D} (?:\\d${D}*)+c${D}*h${D}*a${D}*r${D}*s${D}* …${D}*)(${BR}+)`, "gu");
-	const droppableRe = new RegExp(`(?:${ESC}|${CF}|${BR}|\\t)`, "u");
+	// Droppable detection in the callback uses normalizeCheckedOutput as the oracle instead of a hand-listed class, so any point normalize drops unconditionally (including astral points absent from CF) breaks a split marker.
 	return s.replace(pat, (m: string, pre: string, mid: string, post: string) => {
 		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
 		const postOk = post.startsWith("\n");
-		if (preOk && postOk && !droppableRe.test(mid)) return m;
+		if (preOk && postOk && /^… omitted \d+ chars …$/.test(mid)) return m;
 		// Break same-length at the first internal droppable (x is neither stripped by balance nor normalize, so the folded shape can never recombine); a pure delimiter forge (contiguous text) gets the trailing-x break instead.
-		return droppableRe.test(mid) ? `${pre}${mid.replace(droppableRe, (m0: string) => "x" + " ".repeat(Math.max(0, m0.length - 1)))}${post}` : `${pre}${mid}x${post}`;
+		{ let breakAt = -1; let breakLen = 1; for (let i = 0; i < mid.length; ) { const cp = mid.codePointAt(i) ?? 0; const len = cp > 0xffff ? 2 : 1; const ch = mid.slice(i, i + len); i += len; if (ch === "…" || ch === " " || /[0-9a-z]/.test(ch)) continue; if (normalizeCheckedOutput(ch).text !== ch) { breakAt = i - len; breakLen = len; break; } } return breakAt >= 0 ? `${pre}${mid.slice(0, breakAt)}x${" ".repeat(Math.max(0, breakLen - 1))}${mid.slice(breakAt + breakLen)}${post}` : `${pre}${mid}x${post}`; }
 	});
 }
 /** Re-locates a genuine marker in `after` (post-normalize) by its claim from `before`, nearest the pre-normalize index (F-2): CRLF folding, TAB expansion and Cf stripping shift indices by more than the index/index+1 tolerance, so reusing the stale index misses the genuine marker. */
@@ -700,12 +700,12 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 			let curTokIdx = 0;
 			const expandShellPath = (tok: string): string | null => {
 				const assignedHere = new Set([...s.slice(0, curTokIdx).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string));
-				if ((assignedHere.has("HOME") || shellEnvOverrides.has("HOME")) && (tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\"))) return null;
+				if (tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) return null; // HOME provenance unrecorded: plugin process.env.HOME is not proof of host-shell HOME, so ~ expansion fails closed instead of resolving to a plugin-side decoy.
 				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
 				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${tok.slice(1)}` : tok;
 				let missing = false;
 				out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m: string, a: string | undefined, b: string | undefined) => {
-					const vn = (a ?? b) as string; if (assignedHere.has(vn) || shellEnvOverrides.has(vn)) { missing = true; return ""; } const v = process.env[vn];
+					const vn = (a ?? b) as string; if (assignedHere.has(vn) || shellEnvOverrides.has(vn) || vn === "HOME" || vn === "PATH") { missing = true; return ""; } const v = process.env[vn]; // HOME/PATH plugin-env fallback removed: unrecorded host HOME/PATH may differ, so expansion fails closed.
 					if (v === undefined) { missing = true; return ""; }
 					return v;
 				});
@@ -809,10 +809,10 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							let shellPathUnresolved = false;
 							if (shellPathVals.length > 0) {
 								const rawPathVal = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/^["']|["']$/g, "");
-								const inlineAssignedHere = new Set([...s.slice(0, tokMatch.index).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string)); const homeVal = shellEnvOverrides.get("HOME") ?? process.env.HOME ?? "";
-								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, shellEnvOverrides.get("PATH") ?? process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`);
+								const inlineAssignedHere = new Set([...s.slice(0, tokMatch.index).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string)); const homeVal = shellEnvOverrides.get("HOME") ?? ""; const recordedPath = shellEnvOverrides.has("PATH") ? shellEnvOverrides.get("PATH") : undefined;
+								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, recordedPath ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`); // No plugin process.env.PATH/HOME fallback: only recorded host-shell provenance may expand a shell PATH value.
 								// F-4: any $HOME/${HOME}/~ in a shell PATH value is unresolved here regardless of in-command assignments: the host shell's HOME may diverge from the plugin env (profile/persistent shell), so plugin-side expansion to a trusted bin proves nothing about host resolution.
-								if (expandedPath.includes("$") || /\$\{?HOME\}?/.test(rawPathVal) || /(^|:)~(?=\/|$|:)/.test(rawPathVal)) shellPathUnresolved = true;
+								if (expandedPath.includes("$") || /\$\{?HOME\}?/.test(rawPathVal) || /(^|:)~(?=\/|$|:)/.test(rawPathVal) || (/\$\{?PATH\}?/.test(rawPathVal) && (recordedPath === undefined || recordedPath === null))) shellPathUnresolved = true; // $PATH with no recorded host PATH provenance fails closed instead of falling back to plugin process.env.PATH.
 								else for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
 							}
 							if (shellPathVals.length === 0 && shellEnvOverrides.has("PATH")) { const pv = shellEnvOverrides.get("PATH"); if (pv === null || pv === undefined || pv.includes("$")) shellPathUnresolved = true; else for (const dirEnt of pv.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } } }
@@ -830,7 +830,7 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							// F-6: an allowlisted interpreter (bash/python/node/...) carrying a script argument must fall through to the same inspection/digest/post-run eviction as other script runs, even with no redirection in the segment; a bare interpreter flag-only invocation keeps the skip.
 							const segHasScriptArg = interpBase(scriptTok) !== "" && segRest.slice(scriptTok.length).split(/[\s"'`]+/).some((t) => t.length > 0 && !t.startsWith("-") && !t.includes("="));
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && !trustedSystemBin) scriptTok = resolvedOnPath;
-							else if (allowlisted && resolvedOnPath !== null && !underWorkspace && !segHasRedir && !segHasScriptArg) continue;
+							else if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && trustedSystemBin && !segHasRedir && !segHasScriptArg) continue; // Plugin-PATH-only resolution (shellResolved null, no recorded shell PATH) is not proof of host-shell resolution: fall through to script inspection and the post-run forgetStatLessSkim below instead of skipping uninspected.
 							else if (allowlisted && resolvedOnPath !== null && !underWorkspace) scriptTok = resolvedOnPath;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
 							else if (resolvedOnPath === null) { forgetStatLessSkim(); continue; }
@@ -2843,7 +2843,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text, genuineMarkerIndex);
 		if (repaired0.text !== text || hasLoneSurrogateIn(text)) {
-			const gi = closestMarkerIndex(repaired0.text);
+			const gi = repaired0.markerIndex >= 0 ? closestMarkerIndex(repaired0.text) : -1; // No provenance-trusted marker: never select a forged marker by closeness to the 60/40 split; adj stays at the known prior and bumpMarkerByPrior fails closed to its disclosure.
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repaired0.drops[gi] ?? 0) : 0);
 			// F-3: pre-bump the genuine marker by the known prior so a fits-cap finalizeChecked return (which ignores adj when nothing recuts) cannot drop it.
 			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, repaired0.markerIndex >= 0 ? repaired0.markerIndex : genuineMarkerIndex), cap, adj, repaired0.markerIndex >= 0 ? repaired0.markerIndex : genuineMarkerIndex);
@@ -2903,7 +2903,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const effectivePrior = recutApplied && recutClaim >= 0 ? Math.max(priorOmitted ?? 0, recutClaim) : (priorOmitted ?? 0);
 		const repairedDone = repairGraphemeBoundaries(done, doneMarkerIdx);
 		if (repairedDone.text !== done || hasLoneSurrogateIn(done)) {
-			const gi = closestMarkerIndex(repairedDone.text);
+			const gi = repairedDone.markerIndex >= 0 ? closestMarkerIndex(repairedDone.text) : -1; // No provenance-trusted marker: fail closed to effectivePrior instead of a closest-to-split forged marker.
 			// F-1: adj must start from the recut claim (already prior+recut increment), not prior alone on a trusted miss (drops 0), or finalizeChecked appends a prior-only marker understating omission by the recut increment.
 			const adj = effectivePrior + (gi >= 0 ? (repairedDone.drops[gi] ?? 0) : 0);
 			// Marker index in repaired text: repair shifts it only by head-tail drops before it; re-locate by expected claim (recutClaim+drops) when unique.
@@ -2975,7 +2975,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// F-2: no closest-to-60/40 fallback without provenance: a forged marker tuned to the split in retained clean text must fail closed (neutralize all below), never be kept/rewritten as genuine omission framing.
 				keepPos = exact.length === 1 ? (exact[0] as { om: RegExpExecArray; i: number }).i : -1;
 			}
-			if (keepPos < 0) return mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+			if (keepPos < 0) { const neutralized = mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"); return priorOmitted !== undefined && priorOmitted > 0 ? `${neutralized}\n… omitted ${priorOmitted} chars …\n` : neutralized; } // No verified/exact marker: fail closed to the known-prior disclosure, never a closest-to-split forged marker.
 			let rebuiltClean = "";
 			let prevClean = 0;
 			cleanMarkers.forEach((om, i) => {
