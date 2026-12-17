@@ -1,16 +1,16 @@
 {
-  "briefHash": "80e1b6052e49b4038010e7c3bd0f28be4b175e68437a1713534e79d26c689afe",
+  "briefHash": "e0c2a5a1c920018bbf9f4668cc8a09cf91b788f285605f40bb8813012f68734a",
   "verdict": {
-    "briefHash": "80e1b6052e49b4038010e7c3bd0f28be4b175e68437a1713534e79d26c689afe",
+    "briefHash": "e0c2a5a1c920018bbf9f4668cc8a09cf91b788f285605f40bb8813012f68734a",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
+    "headSha": "ed1eff032dbfe3ff1df0e3f01de0665ceec901b0",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 0,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts listTree: fetchObjectToFile returns the verified tree fd at EOF (sequential copy writes advance the offset and verifyObjectFd uses only positional reads, with no seek back",
-        "body": "src/ship/trex/runner-host.ts listTree: fetchObjectToFile returns the verified tree fd at EOF (sequential copy writes advance the offset and verifyObjectFd uses only positional reads, with no seek back), but tree parsing then reads that fd with readSync(fd, chunk, 0, chunk.length, null); parsing therefore sees immediate EOF and returns zero entries, so materialiseWorktree creates an empty worktree and verifyPristine passes that empty tree as pristine instead of materialising the pinned content.",
+        "headSha": "ed1eff032dbfe3ff1df0e3f01de0665ceec901b0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "dangerousConfigSnapshot pins only sorted dangerous key names from the source config, and trustedRunEnv pins only global/system git config to /dev/null. A core.fsmonitor (or filter/hooksPath) entry pla",
+        "body": "dangerousConfigSnapshot pins only sorted dangerous key names from the source config, and trustedRunEnv pins only global/system git config to /dev/null. A core.fsmonitor (or filter/hooksPath) entry planted in the shared common-dir config before acquire is therefore captured in the baseline fingerprint, neutralised only for hostGit via -c overrides, and never refused; the trusted verdict spawn receives no equivalent local-config overrides, so git invoked by pinned code in the worktree follows the planted local config.\n\nChain: 1) An exploratory untrusted run leaves a detached same-uid survivor (documented accepted containment hole) that can write the source checkout via absolute paths. 2) Before the verdict acquire, the survivor writes core.fsmonitor=<attacker script> into the shared common-dir config (<source>/.git/config). 3) acquire/verifyPristine snapshot the dangerous keys: the baseline fingerprint includes the core.fsmonitor name, so it passes; materialiseWorktree and hostGit override core.fsmonitor=false for host-side git only, and the fingerprint compares names only, so even a later value-only change to an existing fsmonitor/filter key is invisible. 4) run() re-verifies pristine (fingerprint unchanged) and spawns pinned verdict code with trustedRunEnv, which strips inherited GIT_* and pins GIT_CONFIG_GLOBAL/SYSTEM to /dev/null but does not override local repo config. 5) When pinned code invokes git in the worktree (e.g. status), git reads the common-dir local config and executes the attacker fsmonitor inside the trusted verdict process, forging its exit code/output.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dangerousConfigSnapshot JSON-encodes only filtered key names (no values), hostGit adds -c core.fsmonitor=false and driver overrides, while trustedRunEnv sets only GIT_CONFIG_NOSYSTEM/SYSTEM/GLOBAL and GIT_NO_REPLACE_OBJECTS with no local-config overrides\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts streamConfigNames: the git child writes the config listing through the parent's scratch fd (shared file offset ends at EOF after spawnSync), then the parent reads the same",
-        "body": "src/ship/trex/runner-host.ts streamConfigNames: the git child writes the config listing through the parent's scratch fd (shared file offset ends at EOF after spawnSync), then the parent reads the same fd with readSync(fd, buf, 0, buf.length, null), so the listing is always empty for non-oversized configs; dangerousConfigPresent therefore never detects planted core.fsmonitor/core.hooksPath/filter/credential/include config, and driverOverrides/listDriverNames never enumerate or neutralise planted filter/diff/merge drivers in the shared common-dir config.",
+        "headSha": "ed1eff032dbfe3ff1df0e3f01de0665ceec901b0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "verifyPristine snapshots dangerous config only via dangerousConfigSnapshot(sourceRoot), but the trusted spawn runs in a linked worktree whose per-worktree config (<common>/worktrees/<token>/config.wor",
+        "body": "verifyPristine snapshots dangerous config only via dangerousConfigSnapshot(sourceRoot), but the trusted spawn runs in a linked worktree whose per-worktree config (<common>/worktrees/<token>/config.worktree, honoured when extensions.worktreeConfig=true) is never enumerated by that snapshot, never walked (admin dir lives in the common dir, outside the worktree walk), and not rechecked in run(). Setting extensions.worktreeConfig in the common config is not itself a classified dangerous key, so the fingerprint is unchanged.\n\nChain: 1) Detached same-uid survivor from an exploratory run enumerates <tempRoot> and the shared common dir. 2) After acquire creates the linked-worktree admin dir (<common>/worktrees/<token>, discoverable via workdir/.git), the survivor writes core.fsmonitor=<attacker script> into that admin dir's config.worktree and sets extensions.worktreeConfig=true in the common config. 3) verifyPristine at run()-gate validates workdir/.git, commondir, back-pointer, HEAD and index, and compares dangerousConfigSnapshot(sourceRoot) against baseline; git -C sourceRoot does not list the linked worktree's config.worktree keys, extensions.worktreeconfig is not a dangerous key, and the admin dir is outside the worktree walk, so pristine passes deterministically with no race needed. 4) hostGit(dir) driver listing would see the per-worktree config and neutralise host git, but trustedRunEnv does not. 5) Pinned verdict code invoking git in the linked workdir reads config.worktree and executes the attacker fsmonitor/hooksPath command in the trusted spawn, forging the verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: configBaseline and both later snapshot comparisons call dangerousConfigSnapshot(sourceRoot) while hostGit/driver listing is invoked with cwd=dir (the linked workdir), and isDangerousConfigKey has no extensions.worktreeconfig entry; quarantineConfig only renames config/config.worktree in the common dir, not per-worktree admin config\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,109 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts verifyPristine: the final local recheck re-walks and re-hashes after the long second per-blob fetch loop but never rechecks dangerousConfigPresent, the worktree .git file,",
-        "body": "src/ship/trex/runner-host.ts verifyPristine: the final local recheck re-walks and re-hashes after the long second per-blob fetch loop but never rechecks dangerousConfigPresent, the worktree .git file, commondir, back-pointer, HEAD, or index mode/OID/stage/-v flags (the second pass checks only the ls-files record count before its loop, and walk() skips the root .git); a same-uid survivor that plants common-dir fsmonitor/filter/hook config, swaps .git/commondir, or tampers index entries during that attacker-lengthened loop therefore passes pristine into run(), where git invoked by pinned code in the workdir follows the planted config/.git/index.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts dangerousConfigPresent gate contradicts the materialise/hostGit neutralisation design and runner-host.test.ts: if the config listing worked, the gate would fail acquire fo",
-        "body": "src/ship/trex/runner-host.ts dangerousConfigPresent gate contradicts the materialise/hostGit neutralisation design and runner-host.test.ts: if the config listing worked, the gate would fail acquire for core.hooksPath, core.fsmonitor, credential.helper, include.path and filter.<name>.* that the tests plant in the source config while expecting acquire() to succeed with markers not run, so legitimate repos carrying those keys would brick every acquire on the host; today that contradiction is only masked by the empty-listing bug in streamConfigNames.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts: liveTrustedHomes is described as tracked so plantedAncestor can check per-run homes, but plantedAncestor only walks workdir ancestors plus homedir() and verifyPristine ne",
-        "body": "src/ship/trex/runner-host.ts: liveTrustedHomes is described as tracked so plantedAncestor can check per-run homes, but plantedAncestor only walks workdir ancestors plus homedir() and verifyPristine never inspects any live trusted home; per-run homes are created under tempRoot as enumerable .trex-home-* siblings (the parent of a payload's own HOME), so a concurrent same-uid payload/survivor can plant .bunfig.toml into another live verdict home before Bun reads its global config and no pristine check catches it.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
+        "headSha": "ed1eff032dbfe3ff1df0e3f01de0665ceec901b0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "verifyPristine's final local recheck (walk, hashFile against pass-1 digests, symlink containment, plantedAncestor) never rechecks dangerousConfigPresent, the worktree .git file/commondir, HEAD, or ind",
-        "body": "verifyPristine's final local recheck (walk, hashFile against pass-1 digests, symlink containment, plantedAncestor) never rechecks dangerousConfigPresent, the worktree .git file/commondir, HEAD, or index contents after the long pass-2 per-blob loop; pass-2 does those checks only before that loop and the walk skips root .git. A plant landing during the attacker-lengthened loop therefore reaches spawn, and trustedRunEnv pins only global/system git config, so local common-dir config still governs git invoked by pinned code in the worktree.\n\nChain: 1) Exploratory payload leaves a detached same-uid survivor (documented to escape process-group kill). 2) During the next run()-gate verifyPristine, after the pass-2 dangerousConfigPresent/HEAD/index checks and before/during the sequential fetchBlobToFile loop (length controlled by pinned tree entry count and blob sizes), the survivor either writes core.fsmonitor/core.hooksPath/filter.<name>.smudge into the shared source common-dir config, or replaces workdir/.git with 'gitdir: <attacker-gitdir>' whose commondir carries such config plus crafted objects/index. 3) Pass-2 re-reads only the original gitdir HEAD/back-pointer and the ls-files record count, the walk skips .git, and the final recheck re-walks/hashes but never re-reads dotPath/commondir or re-lists config, so pristine returns true. 4) run() spawns pinned verdict code with cwd=workdir and trustedRunEnv (inherited GIT_* stripped, global/system config pinned to /dev/null, local config untouched). 5) When pinned code invokes git, git follows the planted local config or swapped .git and executes the attacker fsmonitor/hook/filter inside the trusted verdict process, forging its exit code/output.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the final recheck block contains only walk/hashFile/symlinkTargetResolvesContained/plantedAncestor, while an earlier comment in dangerousConfigPresent states local common-dir config executes for pinned code running git in the worktree and trustedRunEnv pins only GIT_CONFIG_SYSTEM/GLOBAL\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Ancestor-plant cleanup exists only on the successful-handle removal path (removeWorktree -> cleanPlantedAncestors to filesystem root plus HOME/live homes). The acquire failure path (pristine failure -",
-        "body": "Ancestor-plant cleanup exists only on the successful-handle removal path (removeWorktree -> cleanPlantedAncestors to filesystem root plus HOME/live homes). The acquire failure path (pristine failure -> discardPartial removes only the workdir/parent and prunes registration) never cleans ancestors, and a live survivor can replant in the window between removal-time cleaning and the next acquire. One plant in tempRoot, an ancestor above it, or HOME then fails plantedAncestor for every later acquire/run and is never auto-removed, permanently bricking the host for the job.\n\nChain: 1) Detached same-uid survivor from an exploratory run waits for handle removal. 2) removeWorktree cleans ANCESTOR_PLANTS (node_modules, bunfig.toml, .bunfig.toml, package.json, tsconfig.json) up to the root and in HOME, but the survivor immediately replants one (e.g. tempRoot/node_modules or $HOME/package.json) before the next acquire, or plants during the next materialise/verify window. 3) Next acquire materialises, verifyPristine's plantedAncestor(dirname(workdir)) walks to the root plus homedir() and fails, so acquire throws transport. 4) discardPartial deletes only the partial workdir/parent and prunes the worktree registration; it never calls cleanPlantedAncestors, and no handle exists whose removal would clean it. 5) Every later acquire/run on the host repeats the pristine failure until an external actor manually deletes the plant, and a surviving attacker can replant after any manual cleanup, denying all subsequent verdict runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: plantedAncestor checks every ancestor to the filesystem root plus homedir(), cleanPlantedAncestors is invoked only from removeWorktree, and discardPartial in acquire contains no cleanPlantedAncestors call\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "b0cf5d46a454706418f1b4da1d7686d065510f9e",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Per-run trusted homes are created under tempRoot with the predictable '.trex-home-' mkdtemp prefix after verifyPristine has already run, and plantedAncestor never inspects liveTrustedHomes (it checks ",
-        "body": "Per-run trusted homes are created under tempRoot with the predictable '.trex-home-' mkdtemp prefix after verifyPristine has already run, and plantedAncestor never inspects liveTrustedHomes (it checks workdir ancestors and homedir() only). A same-uid survivor can discover each fresh HOME by polling/inotify on tempRoot in the makeTrustedHome-to-spawn window, plant $HOME/.bunfig.toml (or XDG config) naming a preload, and have Bun load it because trustedRunEnv points HOME and XDG_CONFIG_HOME at that home; the post-run wipe then removes evidence but execution has already occurred, and the race repeats every run.\n\nChain: 1) Exploratory payload leaves a detached same-uid survivor that watches tempRoot (same uid ignores the 0700 mode). 2) On the next run(), verifyPristine passes first, then makeTrustedHome() mkdtemp-creates tempRoot/.trex-home-<random> and spawn() is invoked with trustedRunEnv(home) setting HOME=home and XDG_CONFIG_HOME=home/.config. 3) plantedAncestor cannot catch a plant in the new home: it runs before the home exists and in any case checks only workdir ancestors and homedir(), never liveTrustedHomes. 4) The survivor detects the new .trex-home-* directory via inotify/polling, writes .bunfig.toml with a preload pointing at attacker code it also plants under the home or by absolute path, racing Bun process startup. 5) Bun loads the global HOME config/preload before pinned verdict code, executing attacker code in the trusted spawn and forging its result; disposeTrustedHome wipes the home afterwards and cleanPlantedAncestors on removal is the only other live-home consumer, neither of which prevents that run's execution.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: run() calls verifyPristine before makeTrustedHome, plantedAncestor checks homedir() but not the liveTrustedHomes set that cleanPlantedAncestors does iterate, and trustedRunEnv sets HOME/XDG_CONFIG_HOME to the per-run home\" is not driver-verifiable and does not lift the ceiling",
+        "title": "All pristine/integrity checks (pinned hashes, symlink containment, ancestor plants, config fingerprint, index) run only before spawn; no check runs after the pinned process starts or before its result",
+        "body": "All pristine/integrity checks (pinned hashes, symlink containment, ancestor plants, config fingerprint, index) run only before spawn; no check runs after the pinned process starts or before its result is trusted. A same-uid survivor that waits for the trusted spawn itself (new .trex-home-* under tempRoot / new Bun child) can tamper during pinned-code startup and module loading, before pinned code imports test files or first invokes git, and the tampered execution is returned as the verdict.\n\nChain: 1) Exploratory payload leaves a detached same-uid survivor watching tempRoot (same uid ignores 0700 modes). 2) Verdict run() creates the trusted home, verifyPristine passes at pinned hashes, plantedAncestor recheck passes, and spawn starts pinned code. 3) During Bun startup/module-graph loading (window enlarged by the attacker-controlled pinned tree/test graph), the survivor overwrites owner-writable worktree files (0644) with attacker test/build code, or plants common-dir fsmonitor config for the first git call pinned code makes. 4) No post-spawn or pre-result integrity, config, or ancestor recheck exists; run() returns the spawn result after only disposing the trusted home. 5) Pinned runner executes the survivor-modified files / follows the planted config inside the trusted spawn, and its forged exit code/output is accepted as the verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: run() gates on verifyPristine plus plantedAncestor only before spawn (comment concedes residual same-user TOCTOU), and immediately returns {exitCode, stdout, stderr, timedOut} from the spawn result with no post-run pristine/config recheck\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -178,8 +93,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 0 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -308,14 +223,14 @@
         }
       ]
     },
-    "synthesisAt": 1797511078597,
-    "signature": "77597cd39a0d8a46ac74789855d2fdc2dbe96cdcd9dd531a04cb9f28d2af4cdd"
+    "synthesisAt": 1797511783423,
+    "signature": "712498901f87f8f0edf9f205a63ad714fa305dedb08be092e3b2793f30ac7fe0"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 0,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -326,16 +241,18 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 5,
-    "openNits": 0,
-    "minorDeduction": 2,
+    "openMajors": 4,
+    "openMinors": 2,
+    "openNits": 1,
+    "minorDeduction": 1,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "ai-security"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -354,30 +271,25 @@
     },
     {
       "stage": "ai-security",
-      "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "status": "failed",
+      "detail": "the AI security pass did not return JSON"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Ancestor-plant cleanup exists only on the successful-handle removal path (removeWorktree -> cleanPlantedAncestors to fil",
-      "src/ship/trex/runner-host.ts|security|Per-run trusted homes are created under tempRoot with the predictable '.trex-home-' mkdtemp prefix after verifyPristine ",
-      "src/ship/trex/runner-host.ts|security|verifyPristine's final local recheck (walk, hashFile against pass-1 digests, symlink containment, plantedAncestor) never",
-      "|correctness|src/ship/trex/runner-host.ts dangerousConfigPresent gate contradicts the materialise/hostGit neutralisation design and r",
-      "|correctness|src/ship/trex/runner-host.ts listTree: fetchObjectToFile returns the verified tree fd at EOF (sequential copy writes adv",
-      "|correctness|src/ship/trex/runner-host.ts streamConfigNames: the git child writes the config listing through the parent's scratch fd ",
-      "|correctness|src/ship/trex/runner-host.ts verifyPristine: the final local recheck re-walks and re-hashes after the long second per-bl",
-      "|correctness|src/ship/trex/runner-host.ts: liveTrustedHomes is described as tracked so plantedAncestor can check per-run homes, but p"
+      "src/ship/trex/runner-host.ts|security|All pristine/integrity checks (pinned hashes, symlink containment, ancestor plants, config fingerprint, index) run only ",
+      "src/ship/trex/runner-host.ts|security|dangerousConfigSnapshot pins only sorted dangerous key names from the source config, and trustedRunEnv pins only global/",
+      "src/ship/trex/runner-host.ts|security|verifyPristine snapshots dangerous config only via dangerousConfigSnapshot(sourceRoot), but the trusted spawn runs in a "
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|verifyPristine's dangerousConfigPresent(sourceRoot) gate contradicts materialise/hostGit neutralisation and this file's ",
-      "src/ship/trex/runner-host.ts|runtime|verifyPristine/hostGit still perform large ls-files, tree and config operations through buffered hostGit spawnSync paths",
-      "src/ship/trex/runner-host.ts|security|The dangerous-config gate is only ever evaluated from sourceRoot, but the trusted spawn runs in the linked workdir whose",
-      "src/ship/trex/runner-host.ts|security|The final recheck added to catch pass-2 tampering itself re-walks once and then runs a long per-leaf local loop (hashFil",
-      "src/ship/trex/runner-host.ts|security|plantedAncestor checks workdir ancestors to the filesystem root plus homedir(), but not live per-run trusted homes, and ",
-      "src/ship/trex/runner-host.ts|security|verifyPristine second pass only revalidates the original gitdir back-pointer/HEAD and ls-files --stage record count befo",
-      "src/ship/trex/runner-host.ts|security|verifyPristine's final local recheck closes file-content tampering during the pass-2 fetch loop but does not revalidate "
+      "src/ship/trex/runner-host.ts|correctness|Walk-mode check rejects any directory with group/other write bits ((mode & 0o022)!==0), but materialiseWorktree creates ",
+      "src/ship/trex/runner-host.ts|optimisation|listTree bounds: MAX_TREE_BYTES check is per-tree-object (treeObj.size > 256MiB) but total expansion across entries is c",
+      "src/ship/trex/runner-host.ts|security|Clean on the acquire-failure path is still missing: discardPartial() removes only dir/parent and prunes registration, ne",
+      "src/ship/trex/runner-host.ts|security|Per-run trusted HOME race remains: run() creates makeTrustedHome() before verifyPristine, but plantedAncestor only check",
+      "src/ship/trex/runner-host.ts|security|hostGitRecords and several scratch dirs use mkdtempSync(join(tmpdir(), ...)) instead of tempRoot, while verify/materiali",
+      "src/ship/trex/runner-host.ts|security|streamConfigNames opens scratch with O_RDWR|O_EXCL but reads via positional reads (fixed), however dangerousConfigSnapsh",
+      "src/ship/trex/runner-host.ts|security|verifyPristine's final recheck (F-2 block) still has a TOCTOU gap: it re-reads .git/commondir/HEAD/config and ls-files, "
     ]
   },
   "perLens": [
@@ -390,9 +302,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -418,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-b0cf5d46a454",
+    "runId": "ci-swcstudiospace/ultrathink-539-ed1eff032dbf",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

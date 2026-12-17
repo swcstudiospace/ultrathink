@@ -385,7 +385,87 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * git, so HOME gitconfig and inherited GIT_CONFIG_* cannot plant
 	 * fsmonitor/hooks/filter execution inside the verdict process.
 	 */
-	function trustedRunEnv(home: string): Record<string, string> {
+	/**
+	 * F-6: command-scope config pairs neutralising every executing key
+	 * host git pins via `-c`, plus the enumerated filter/diff/merge
+	 * drivers from `driverOverrides`. Delivered to pinned-code git as
+	 * GIT_CONFIG_COUNT/KEY_n/VALUE_n (command scope beats local and
+	 * included config), so a source common-dir plant such as
+	 * core.fsmonitor cannot execute inside the verdict spawn merely
+	 * because verifyPristine fingerprint-pins rather than refuses it.
+	 */
+	function trustedConfigPairs(overrides: string[]): [string, string][] {
+		const pairs: [string, string][] = [
+			["core.hooksPath", devNull],
+			["core.fsmonitor", "false"],
+			["core.pager", "cat"],
+			["core.attributesFile", devNull],
+			["core.excludesFile", devNull],
+			["core.sshCommand", "false"],
+			["core.askPass", "false"],
+			["core.editor", "false"],
+			["credential.helper", ""],
+			["diff.external", "false"],
+		];
+		for (let i = 0; i + 1 < overrides.length; i += 2) {
+			const pair = overrides[i + 1] as string;
+			const eq = pair.indexOf("=");
+			if (eq > 0) pairs.push([pair.slice(0, eq), pair.slice(eq + 1)]);
+		}
+		return pairs;
+	}
+	/**
+	 * F-1: git location pinned to the host-created admin dir verified
+	 * by verifyPristine. GIT_DIR/GIT_COMMON_DIR/GIT_INDEX_FILE in the
+	 * spawn env make a workdir/.git or commondir swapped in after the
+	 * final check irrelevant to pinned-code git; the layout is
+	 * revalidated here (pure fs) so a swap before this point fails.
+	 */
+	function pinnedGitEnv(dir: string, sourceRoot: string): Record<string, string> | null {
+		try {
+			const canon = (p: string): string => {
+				try {
+					return realpathSync(p);
+				} catch {
+					return resolve(p);
+				}
+			};
+			const expectedCommon = commonDirFor(sourceRoot);
+			if (expectedCommon === null) return null;
+			const dotPath = join(dir, ".git");
+			const dotStat = lstatSync(dotPath);
+			if (!dotStat.isFile() || dotStat.isSymbolicLink()) return null;
+			const dotText = readFileSync(dotPath, "utf8").trim();
+			if (dotText.includes("\n")) return null;
+			const dotMatch = /^gitdir:\s*(.+)$/.exec(dotText);
+			if (dotMatch === null) return null;
+			const gitdir = resolve((dotMatch[1] as string).trim());
+			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees"))) return null;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(dotPath)
+			)
+				return null;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(expectedCommon)
+			)
+				return null;
+			return {
+				GIT_DIR: gitdir,
+				GIT_WORK_TREE: resolve(dir),
+				GIT_COMMON_DIR: resolve(expectedCommon),
+				GIT_INDEX_FILE: join(gitdir, "index"),
+			};
+		} catch {
+			return null;
+		}
+	}
+	function trustedRunEnv(
+		home: string,
+		configPairs: [string, string][],
+		pinnedGit: Record<string, string>,
+	): Record<string, string> {
 		const runEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(env)) {
 			if (value === undefined || key.startsWith("GIT_")) continue;
@@ -398,6 +478,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		runEnv.GIT_CONFIG_GLOBAL = devNull;
 		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		runEnv.GIT_TERMINAL_PROMPT = "0";
+		Object.assign(runEnv, pinnedGit);
+		runEnv.GIT_CONFIG_COUNT = String(configPairs.length);
+		configPairs.forEach(([key, value], i) => {
+			runEnv[`GIT_CONFIG_KEY_${i}`] = key;
+			runEnv[`GIT_CONFIG_VALUE_${i}`] = value;
+		});
 		return runEnv;
 	}
 	/**
@@ -862,8 +948,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		let outFd: number | undefined;
 		let inFd: number | undefined;
 		try {
+			// O_EXCL: a same-uid survivor replacing the scratch output
+			// with a symlink between mkdtemp and this open must fail
+			// closed instead of git writing through the link.
 			outFd =
-				hostOptions.outputFile !== undefined ? openSync(hostOptions.outputFile, "w") : undefined;
+				hostOptions.outputFile !== undefined
+					? openSync(
+							hostOptions.outputFile,
+							fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+							0o600,
+						)
+					: undefined;
 			inFd =
 				hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
 			const result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
@@ -885,13 +980,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 	/** Streams a host-git NUL-delimited listing to a temp file; records or null. */
 	function hostGitRecords(cwd: string, args: string[]): string[] | null {
-		const scratch = mkdtempSync(join(tmpdir(), "trex-hostgit-"));
+		const scratch = mkdtempSync(join(tempRoot, "trex-hostgit-"));
 		try {
 			const out = join(scratch, "out");
 			const res = hostGit(args, cwd, { outputFile: out });
 			if (res.error || res.status !== 0) return null;
 			const records: string[] = [];
-			const fd = openSync(out, "r");
+			const fd = openSync(out, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 			try {
 				const dec = new StringDecoder("utf8");
 				const buf = Buffer.alloc(65536);
@@ -974,7 +1069,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const MAX_TREE_DEPTH = 1024;
 		const MAX_TREE_BYTES = 256 * 1024 * 1024;
 		const MAX_ENTRY_BYTES = 1024 * 1024;
-		const scratch = mkdtempSync(join(tmpdir(), "trex-tree-"));
+		const scratch = mkdtempSync(join(tempRoot, "trex-tree-"));
 		try {
 			const commitObj = fetchObjectToFile(cwd, "commit", sha, scratch);
 			if (commitObj === null) return null;
@@ -994,6 +1089,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// repeat the same subtree OID under sibling directories);
 			// the entry/depth/expansion caps bound repeated expansion.
 			let expansions = 0;
+			// Aggregate bound across every expanded tree object in this
+			// listing, not only per-object: many 256MiB siblings must not
+			// sum to an unbounded verification.
+			let totalTreeBytes = 0;
 			const stack: { oid: string; prefix: string; ancestors: string[] }[] = [
 				{ oid: treeMatch[1] as string, prefix: "", ancestors: [] },
 			];
@@ -1008,7 +1107,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (expansions > MAX_TREE_ENTRIES) return null;
 				const treeObj = fetchObjectToFile(cwd, "tree", treeOid, scratch);
 				if (treeObj === null) return null;
-				if (treeObj.size > MAX_TREE_BYTES) {
+				totalTreeBytes += treeObj.size;
+				if (treeObj.size > MAX_TREE_BYTES || totalTreeBytes > MAX_TREE_BYTES) {
 					closeSync(treeObj.fd);
 					return null;
 				}
@@ -1610,7 +1710,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		for (const entry of entries) result.set(entry.path, {});
 		if (attrFiles.length === 0) return result;
 		const files: { dir: string; lines: string[] }[] = [];
-		const attrScratch = mkdtempSync(join(tmpdir(), "trex-attrs-"));
+		const attrScratch = mkdtempSync(join(tempRoot, "trex-attrs-"));
 		try {
 			for (const entry of attrFiles) {
 				const blobObj = fetchBlobToFile(cwd, entry.oid, attrScratch);
@@ -1881,7 +1981,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 		}
-		const scratchDir = mkdtempSync(join(tmpdir(), "trex-blobs-"));
+		const scratchDir = mkdtempSync(join(tempRoot, "trex-blobs-"));
 		const adminDir = join(commonDir, "worktrees", token);
 		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
 		mkdirSync(adminDir, { recursive: true, mode: 0o755 });
@@ -2076,7 +2176,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (flagPaths.length !== entries.length) return false;
 			const entryPaths = new Set(entries.map((entry) => entry.path));
 			if (flagPaths.some((path) => !entryPaths.has(path))) return false;
-			verifyScratch = mkdtempSync(join(tmpdir(), "trex-verify-"));
+			verifyScratch = mkdtempSync(join(tempRoot, "trex-verify-"));
 			const gitlinks = new Set(
 				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
 			);
@@ -2130,6 +2230,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 			const rootStat = lstatSync(dir);
 			if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false;
+			if ((rootStat.mode & 0o022) !== 0) return false;
 			if (!walk(dir, "")) return false;
 			const expectedLeaves = entries.filter((entry) => entry.mode !== "160000");
 			if (leaves.size !== expectedLeaves.length) return false;
@@ -2142,6 +2243,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d))) {
 				return false;
 			}
+			// F-4: dirModes must actually gate later passes, not only
+			// record: a chmod to writable landing during pass 2 then
+			// restoring counts is still caught by walk's writable-bit
+			// rejection, and a chmod to any other mode between passes
+			// is caught by this snapshot comparison.
+			const dirModesPass1 = new Map(dirModes);
+			const dirModesUnchanged = (): boolean =>
+				dirModes.size === dirModesPass1.size &&
+				[...dirModesPass1].every(([d, m]) => dirModes.get(d) === m);
 			const verified = new Map<string, string>();
 			const verifiedLinks = new Map<string, string>();
 			for (const entry of expectedLeaves) {
@@ -2224,6 +2334,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (leaves.size !== expectedLeaves.length) return false;
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d)))
 				return false;
+			if (!dirModesUnchanged()) return false;
 			for (const entry of expectedLeaves) {
 				const actual2 = leaves.get(entry.path);
 				if (!actual2) return false;
@@ -2263,6 +2374,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (leaves.size !== expectedLeaves.length) return false;
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d)))
 				return false;
+			if (!dirModesUnchanged()) return false;
 			for (const entry of expectedLeaves) {
 				const actual3 = leaves.get(entry.path);
 				if (!actual3) return false;
@@ -2585,6 +2697,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const driversBefore = driverSnapshot(sourceRoot);
 			if (driversBefore === null) {
 				rmSync(parent, { recursive: true, force: true });
+				cleanPlantedAncestors(dirname(resolve(parent)), tempRoot);
 				throw new SandboxError(
 					"transport",
 					"runner worktree materialisation failed: git driver configuration is unreadable; refusing acquisition",
@@ -2601,6 +2714,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				}
 				if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 				rmSync(parent, { recursive: true, force: true });
+				// F-2: no handle exists on this path, so removeWorktree
+				// will never clean a plant that made verifyPristine fail
+				// here; clean it now or every later acquire bricks.
+				cleanPlantedAncestors(dirname(resolve(parent)), tempRoot);
 				if (!removed) hostGit(["worktree", "prune", "--expire", "now"], sourceRoot);
 			};
 			// Plumbing-only materialisation (see materialiseWorktree):
@@ -2732,12 +2849,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// plantedAncestor (which now checks live trusted homes)
 			// covers the exact HOME trustedRunEnv will use, and
 			// re-check it immediately before spawn below.
-			const trustedHome = makeTrustedHome();
-			if (
-				!verifyPristine(record.workdir, record.pinnedSha, record.source) ||
-				plantedAncestor(dirname(resolve(record.workdir)))
-			) {
-				disposeTrustedHome(trustedHome);
+			if (!verifyPristine(record.workdir, record.pinnedSha, record.source)) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
@@ -2745,6 +2857,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree is no longer pristine at the pinned commit; refusing to run in a tampered checkout",
 				);
 			}
+			// F-6/F-1: build the neutralised pinned-git env BEFORE the
+			// trusted HOME exists; a null driver listing or a .git layout
+			// that no longer validates refuses the run unspawned.
+			const overrides = driverOverrides(record.source);
+			const pinnedGit = overrides === null ? null : pinnedGitEnv(record.workdir, record.source);
+			if (overrides === null || pinnedGit === null) {
+				live.delete(record.slot);
+				releaseRecord(record, true);
+				throw new SandboxError(
+					"transport",
+					"runner worktree git configuration is unsafe for a trusted spawn; refusing to run",
+				);
+			}
+			const configPairs = trustedConfigPairs(overrides);
 			const controller = new AbortController();
 			record.inFlight.add(controller);
 			// Proactively expire a run still in flight at lease end (no
@@ -2794,12 +2920,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 			record.expiryRearm.add(rearmExpiry);
 			armExpiry(record.expiresAt, startNow);
+			// F-1/F-3 final sync recheck with no await between it, the
+			// trusted-HOME creation, and the spawn call below (the IIFE
+			// runs synchronously to spawn()): ancestors and .git layout
+			// are revalidated, then the per-run HOME is created fresh
+			// and handed straight to spawn, so no verify-time window
+			// exists for a survivor to plant into it or swap .git.
+			if (
+				plantedAncestor(dirname(resolve(record.workdir))) ||
+				pinnedGitEnv(record.workdir, record.source) === null
+			) {
+				record.expiryRearm.delete(rearmExpiry);
+				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+				live.delete(record.slot);
+				releaseRecord(record, true);
+				throw new SandboxError(
+					"transport",
+					"runner worktree is no longer pristine at the pinned commit; refusing to run in a tampered checkout",
+				);
+			}
+			const trustedHome = makeTrustedHome();
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({
 						cmd: [...cmd],
 						cwd: record.workdir,
-						env: trustedRunEnv(trustedHome),
+						env: trustedRunEnv(trustedHome, configPairs, pinnedGit),
 						timeoutMs: runOptions.timeoutMs,
 						signal: controller.signal,
 						...(maxBytes === undefined

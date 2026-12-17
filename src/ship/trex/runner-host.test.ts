@@ -930,3 +930,65 @@ describe("review round-4 fixes (F1/F4)", () => {
 		}
 	});
 });
+
+describe("review round-5 fixes (F-1..F-7)", () => {
+	test("F-2: a tempRoot plant failing acquire is cleaned by discardPartial so the next acquire succeeds", () => {
+		const planted = join(tempRoot, "node_modules");
+		mkdirSync(join(planted, "evil"), { recursive: true });
+		const sandbox = host();
+		try {
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
+			expect(existsSync(planted)).toBe(false);
+			const handle = sandbox.acquire(source, { now: 1 });
+			sandbox.yield(handle);
+		} finally {
+			rmSync(planted, { recursive: true, force: true });
+		}
+	});
+	test("F-6/F-1: pinned-code git is neutralised and location-pinned in the trusted spawn", async () => {
+		const marker = join(tempRoot, "fsmonitor-ran.txt");
+		rmSync(marker, { force: true });
+		const evil = join(tempRoot, "evil-fsmonitor.sh");
+		writeFileSync(evil, `#!/bin/sh\ntouch ${marker}\n`);
+		chmodSync(evil, 0o755);
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		try {
+			git(source, ["config", "core.fsmonitor", evil]);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const {execFileSync}=require('child_process'); console.log(process.env.GIT_DIR||''); console.log(process.env.GIT_CONFIG_COUNT||''); execFileSync('git',['status','--porcelain'],{stdio:'pipe'});",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("worktrees");
+			expect(Number(result.stdout.trim().split("\n")[1])).toBeGreaterThan(0);
+			expect(existsSync(marker)).toBe(false);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			unset("core.fsmonitor");
+			rmSync(evil, { force: true });
+			rmSync(marker, { force: true });
+		}
+	});
+	test("F-4: a group/world-writable workdir root is refused on run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		chmodSync(handle.workdir, 0o777);
+		try {
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+		} finally {
+			chmodSync(handle.workdir, 0o755);
+			await sandbox.whenIdle().catch(() => undefined);
+		}
+	});
+});
