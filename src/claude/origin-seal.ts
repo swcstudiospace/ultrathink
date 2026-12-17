@@ -152,6 +152,9 @@ export interface OriginFields {
 	/** F-7: clarifications are MAC-covered too, so editing planted answers in a sealed file breaks verification. */
 	clarifications?: unknown;
 	plan?: { task?: { repo?: unknown } } | null;
+	/** F-6: the whole plan (not only its labelled repo), the result, and the decisions are MAC-covered too, so editing only their bodies in a sealed record breaks verification instead of surviving as host-recorded content. */
+	result?: unknown;
+	decisions?: unknown;
 	/** F-4: the ship section is MAC-covered too, so editing ship.pr/history/rounds in a genuinely sealed file breaks verification instead of laundering forged provenance through public GitHub data. */
 	ship?: unknown;
 }
@@ -201,8 +204,19 @@ export function originSealInput(
 	origins: string[],
 	ship?: unknown,
 	clarifications?: unknown,
+	plan?: unknown,
+	result?: unknown,
+	decisions?: unknown,
 ): string {
-	return JSON.stringify([stem, canonicalOrigins(origins), canonicalShip(ship), canonicalShip(clarifications)]);
+	return JSON.stringify([
+		stem,
+		canonicalOrigins(origins),
+		canonicalShip(ship),
+		canonicalShip(clarifications),
+		canonicalShip(plan),
+		canonicalShip(result),
+		canonicalShip(decisions),
+	]);
 }
 
 /** The seal over a record's effective origins and ship section under an explicit key (the test seeder's path; production goes through stampOriginSeal/verifyOriginSeal). */
@@ -213,7 +227,15 @@ export function computeOriginSeal(
 ): string {
 	return createHmac("sha256", key)
 		.update(
-			originSealInput(stem, effectiveOrigins(record), record?.ship, record?.clarifications),
+			originSealInput(
+				stem,
+				effectiveOrigins(record),
+				record?.ship,
+				record?.clarifications,
+				record?.plan,
+				record?.result,
+				record?.decisions,
+			),
 		)
 		.digest("hex");
 }

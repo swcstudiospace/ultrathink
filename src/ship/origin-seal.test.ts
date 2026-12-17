@@ -86,6 +86,20 @@ describe("origin seal stamp / verify", () => {
 					dir,
 				),
 			).toBe(false);
+			// F-6: editing only plan body / result / decisions breaks the seal.
+			expect(
+				verifyOriginSeal(
+					{ ...stamped, plan: { task: { repo: "o/r" }, body: "planted" } },
+					"s",
+					dir,
+				),
+			).toBe(false);
+			expect(
+				verifyOriginSeal({ ...stamped, result: { xml: "planted" } }, "s", dir),
+			).toBe(false);
+			expect(
+				verifyOriginSeal({ ...stamped, decisions: [{ planted: true }] }, "s", dir),
+			).toBe(false);
 			// F-4: editing only ship in a genuinely sealed record breaks the seal.
 			expect(
 				verifyOriginSeal(
@@ -151,7 +165,16 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 	const body = (source: string, marker: string) => {
 		const at = source.indexOf(marker);
 		expect(at).toBeGreaterThan(-1);
-		return source.slice(at, at + 6000);
+		// F-11: whole function (marker to the next top-level export), not a fixed 6000-char slice a new unstamped path could hide beyond.
+		const nextExport = source.indexOf("\nexport function", at + marker.length);
+		return nextExport === -1 ? source.slice(at) : source.slice(at, nextExport);
+	};
+	/** Every record-returning return in a writer body must be preceded by a stamp call in the same body. */
+	const assertReturnsStamped = (source: string, marker: string) => {
+		const fn = body(source, marker);
+		for (const m of fn.matchAll(/return\s+(?=\{|next\b|pruned\b|rest\b|merged\b)/g)) {
+			expect(fn.slice(0, m.index)).toContain("sealForRecord");
+		}
 	};
 
 	test("savePlanRecord stamps the final object; recordEditAttribution stamps and self-heals", () => {
@@ -161,6 +184,8 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 		const omp = body(read("host/omp.ts"), "export function recordEditAttribution");
 		expect(omp).toContain("sealForRecord");
 		expect(omp).toContain("stemOfPath(recordPath)");
+		assertReturnsStamped(read("claude/hook.ts"), "export function savePlanRecord");
+		assertReturnsStamped(read("host/omp.ts"), "export function recordEditAttribution");
 	});
 
 	test("no non-test source file touches workRepos outside the audited set", () => {
@@ -186,5 +211,41 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 		};
 		walk(srcRoot);
 		expect(offenders).toEqual([]);
+	});
+
+	test("no session-record writer of the other MAC fields (plan.task.repo, ship, clarifications, decisions) outside the audited set", () => {
+		const allowed = new Set([
+			"claude/hook.ts",
+			"claude/origin-seal.ts",
+			"claude/state.ts",
+			"host/omp.ts",
+			"ship/cli.ts",
+			"ship/state.ts",
+		]);
+		const writerPatterns = [
+			/workRepos\s*[:=]/,
+			/\.task\.repo\s*=/,
+			/task\s*:\s*\{\s*repo\s*:/,
+			/\.clarifications\s*=/,
+			/\.decisions\s*=/,
+			/\.ship\s*=/,
+		];
+		const sessionWriter = /SessionRecord|updateSession\(|writeSession\(|savePlanRecord|recordEditAttribution|stampRecord|writeShip\(/;
+		const bad: string[] = [];
+		const walk2 = (dir: string) => {
+			for (const name of readdirSync(dir)) {
+				const path = join(dir, name);
+				if (statSync(path).isDirectory()) walk2(path);
+				else if (name.endsWith(".ts") && !name.endsWith(".test.ts")) {
+					const rel = path.slice(srcRoot.length + 1);
+					if (allowed.has(rel)) continue;
+					const text = readFileSync(path, "utf8");
+					if (sessionWriter.test(text) && writerPatterns.some((re) => re.test(text)))
+						bad.push(rel);
+				}
+			}
+		};
+		walk2(srcRoot);
+		expect(bad).toEqual([]);
 	});
 });

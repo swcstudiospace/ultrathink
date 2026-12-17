@@ -4004,13 +4004,13 @@ describe("session↔PR binding commands", () => {
 			}),
 		);
 		expect(transferred.output).toMatchObject({ ok: false });
-		// Recorded-author continuity alone is insufficient: the authenticated user is always required.
+		// F-10: recorded-author continuity alone suffices (bot token, no user endpoint).
 		const noAuth = await runShip(
 			["mark-merged", "--state", bindPath()],
 			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: null }),
 		);
-		expect(noAuth.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
-		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		expect(noAuth.output).toMatchObject({ ok: true, done: true });
+		expect(readShip(bindPath())?.phase).toBe("merged");
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
@@ -4845,7 +4845,7 @@ describe("session↔PR binding commands", () => {
 			(
 				await runShip(
 					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-					deps(),
+					deps({ status: { state: "MERGED", headSha: "abc1234" } }),
 				)
 			).output,
 		).toMatchObject({ matches: [{ session: "s", where: "history" }] });
@@ -5103,7 +5103,7 @@ describe("session↔PR binding commands", () => {
 			(
 				await runShip(
 					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-					deps(),
+					deps({ status: { state: "MERGED", headSha: "abc1234" } }),
 				)
 			).output,
 		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });

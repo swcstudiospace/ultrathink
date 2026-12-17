@@ -758,21 +758,23 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(
 	entry: ShipHistoryEntry,
-	preserveMergeProvenance = false,
+	_preserveMergeProvenance = false,
 ): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
-	// F-4 policy: carried-over history entries always have merge provenance
-	// stripped on a GitHub-verified stamp (priorForHead, head-change,
-	// corrective mark-merged). Only a freshly archived finished live ship
-	// (preserveMergeProvenance) keeps mergedAt + passed merge attempts, and
-	// only when recorded as merged; stepFind validates present provenance
-	// against GitHub and does not require it for legacy entries.
+	// F-4: a merged-phase entry's merge provenance (mergedAt + passed merge
+	// attempts) survives every later GitHub-verified stamp, freshly archived
+	// or merely carried over: stripping it on each bind/mark stamp left
+	// genuine merged entries with a merged claim stepFind could no longer
+	// corroborate. Present provenance is validated against GitHub by
+	// stepFind, so preserving it does not launder a forged stamp (a forged
+	// mergedAt/token fails that check); absent provenance (a producer whose
+	// GitHub call omitted mergedAt/mergeSha) is likewise not fatal there.
 	const mergeAttempts = Array.isArray(entry.attempts)
 		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
 		: [];
-	const keepMergeProvenance = preserveMergeProvenance && entry.phase === "merged";
+	const keepMergeProvenance = entry.phase === "merged";
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,

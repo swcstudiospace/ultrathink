@@ -432,6 +432,21 @@ function authenticatedGhUser(github: Github): string | undefined {
 		: undefined;
 }
 
+/** F-10: authorship continuity. A recorded author matching GitHub's author is proof on its own (bot/installation tokens with no `gh api user` endpoint pass); an authenticated user, when available, must also match. Only a legacy author-less ref needs the authenticated-user equality. */
+function authorOk(
+	statusAuthor: string | undefined,
+	recordedAuthor: string | undefined,
+	authUser: string | undefined,
+): boolean {
+	if (!statusAuthor) return false;
+	if (recordedAuthor !== undefined)
+		return (
+			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
+			(authUser === undefined || statusAuthor.toLowerCase() === authUser.toLowerCase())
+		);
+	return authUser !== undefined && statusAuthor.toLowerCase() === authUser.toLowerCase();
+}
+
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
 function statusUrlRepo(url: unknown): string | undefined {
 	if (typeof url !== "string") return undefined;
@@ -2465,7 +2480,7 @@ function sessionsPin(): SessionsPin | undefined {
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
 				const mayReplace =
-					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, true) !== undefined;
+					deletionProven && sessionsAnchorReset() && ensureAnchorKey(lexical, false) !== undefined;
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2478,7 +2493,7 @@ function sessionsPin(): SessionsPin | undefined {
 				// the key (a pre-planted well-formed key+anchor pair must not
 				// survive the reset) and re-MAC the anchor under the fresh key.
 				if (
-					ensureAnchorKey(lexical, true) === undefined ||
+					ensureAnchorKey(lexical, false) === undefined ||
 					!writeAnchor(lexical, candidate, true)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -2501,7 +2516,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// predictable hashed path before first anchoring is attacker-known
 			// and must not become the permanent trust root after the reset
 			// meant to evict it. An absent key is created fresh by the same call.
-			!(ensureAnchorKey(lexical, true) !== undefined &&
+			!(ensureAnchorKey(lexical, false) !== undefined &&
 				writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
@@ -2697,8 +2712,9 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 		status.state !== "OPEN" ||
 		forkUnproven(status, pr.repo) ||
 		!status.author ||
-		!authUser ||
-		status.author.toLowerCase() !== authUser.toLowerCase() ||
+		// F-10: a bot token with no user endpoint may bind, recording GitHub's author; an authenticated user, when available, must still match.
+		(authUser !== undefined && status.author.toLowerCase() !== authUser.toLowerCase()) ||
+		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 		urlRepo === undefined ||
 		urlRepo.toLowerCase() !== pr.repo.toLowerCase() ||
 		!headVerified(status, pr.head)
@@ -2936,8 +2952,7 @@ function stepBound(ctx: Ctx): Output {
 		!headVerified(status, pr.head) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
-		authUser === undefined ||
-		status.author.toLowerCase() !== authUser.toLowerCase() ||
+		!authorOk(status.author, pr.author, authUser) ||
 		// F-7: when an author was recorded it must continue; a legacy/pre-existing-flow author-less ref (allowed by isValidPrRef, with no stamping path except stepBind) verifies on status.author === authenticatedUser above, as mark-merged/find accept it.
 		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase())
 	)
@@ -3051,11 +3066,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		// verify on GitHub (head + url repo) when a GitHub client is available.
 		let liveOk = false;
 		let historyOk = false;
+		let liveState: string | undefined;
 		if ((liveMatches || historyMatches) && github) {
 			// F-9: verify the matched entry's own head - the live PR's head when
 			// the live slot matches, else every matching history entry's head.
 			// A null/different live PR must neither skip nor spuriously fail it.
 			const { status, authUser } = cachedVerify();
+			liveState = status?.state;
 			const historyEntries: { entry: Record<string, unknown>; pr: PrRef }[] = [];
 			if (Array.isArray(ship?.history))
 				for (const entry of ship.history) {
@@ -3082,12 +3099,51 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				status !== undefined &&
 				headsCompatible(entry.head, status.headSha) &&
 				status.author !== undefined &&
-				authUser !== undefined &&
-				status.author.toLowerCase() === authUser.toLowerCase() &&
+				authorOk(status.author, entry.author, authUser) &&
 				// F-8: a legacy author-less entry has no bind-time author to continue;
 				// like mark-merged, head/url + status.author === authenticated user verifies it.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
 			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
+			// F-5: the live slot gets the same merge-provenance gate as history: a merged claim requires GitHub MERGED, and any present mergedAt / merge-SHA token must corroborate. Placement (live vs history) must not change the GitHub proof required.
+			if (liveOk && ship) {
+				const liveAttempts = Array.isArray(ship.attempts)
+					? (ship.attempts as Record<string, unknown>[])
+					: [];
+				const liveMergeAttempts = liveAttempts.filter(
+					(a) => a?.step === "merge" && a?.outcome === "passed",
+				);
+				const liveClaimsMerged =
+					ship.phase === "merged" || ship.mergedAt !== undefined || liveMergeAttempts.length > 0;
+				const liveGhMergedMs = status?.mergedAt ? Date.parse(status.mergedAt) : undefined;
+				const liveGhSha = status?.mergeSha ?? status?.mergeCommitSha;
+				if (liveClaimsMerged && status?.state !== "MERGED") liveOk = false;
+				if (
+					liveOk &&
+					ship.mergedAt !== undefined &&
+					(typeof ship.mergedAt !== "number" ||
+						!Number.isFinite(ship.mergedAt) ||
+						liveGhMergedMs === undefined ||
+						!Number.isFinite(liveGhMergedMs) ||
+						ship.mergedAt !== liveGhMergedMs)
+				)
+					liveOk = false;
+				if (liveOk)
+					for (const a of liveMergeAttempts) {
+						if (!validatedLive || !headsCompatible(a.headSha, validatedLive.head)) {
+							liveOk = false;
+							break;
+						}
+						const tok =
+							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+						if (
+							tok !== undefined &&
+							(!/^[0-9a-f]{7,64}$/i.test(tok) || !liveGhSha || !headsCompatible(tok, liveGhSha))
+						) {
+							liveOk = false;
+							break;
+						}
+					}
+			}
 			// F-9: verify the live slot and history independently - a live slot naming this PR but failing verification (stale/author-less) must not suppress a history entry that verifies; report whichever slot verified.
 			// F-5: a finished history entry's recorded merge provenance must match GitHub
 			// when present - a forged mergedAt/merge attempt copying a genuine PR ref
@@ -3123,8 +3179,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const claimsMerged =
 					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
 				if (claimsMerged && status?.state !== "MERGED") return false;
-				if (claimsMerged && (e.mergedAt === undefined || mergeAttempts.length === 0))
-					return false;
+				// F-4: absent mergedAt / passed attempt / SHA token is not fatal: a producer whose GitHub call omitted mergedAt/mergeCommit stamps a merged phase with a tokenless attempt and no mergedAt, and legacy stripped entries carry neither. Provenance that IS present must corroborate below.
 				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
 				// or merge attempts; absence of merge provenance is not a
 				// failure (author continuity + verifyEntry above are the gate).
@@ -3157,7 +3212,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
 						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
-					} else if (claimsMerged) return false;
+					}
 				}
 				return true;
 			};
@@ -3168,8 +3223,6 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				!entriesOk ||
 				forkUnproven(status, repo) ||
 				!status.author ||
-				!authUser ||
-				status.author.toLowerCase() !== authUser.toLowerCase() ||
 				originMismatch(record, repo, join(sessionsDir, name)) ||
 				statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase()
 			) {
@@ -3186,7 +3239,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 		const effectiveLive = github ? liveOk : liveMatches && sealOriginOk;
 		const effectiveHistory = github ? historyOk : historyMatches && sealOriginOk;
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
-		if (effectiveLive && ship && !isFinished(ship)) matches.push({ session, where: "current" });
+		if (effectiveLive && ship && !isFinished(ship) && liveState !== "MERGED")
+			matches.push({ session, where: "current" });
 		else if (effectiveLive || effectiveHistory) matches.push({ session, where: "history" });
 	}
 	return { ok: true, done: true, matches, ...(skipped > 0 ? { skipped } : {}) };
@@ -3244,9 +3298,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			originMismatch(boundRecord, boundRepo, ctx.statePath) ||
 			forkUnproven(status, boundRepo) ||
 			!status.author ||
-			authUser === undefined ||
-			status.author.toLowerCase() !== authUser.toLowerCase() ||
-			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
+			!authorOk(status.author, pr.author, authUser) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
 			!headMatches
@@ -3421,6 +3473,9 @@ async function runShipInner(
 			sessionsDir !== undefined ||
 			mergedAt !== undefined ||
 			mergeSha !== undefined ||
+			ignoreGsd ||
+			approve ||
+			strictPreflight ||
 			state !== undefined
 		)
 			return usageError(
@@ -3473,7 +3528,13 @@ async function runShipInner(
 			mergeSha !== undefined ||
 			repairPhase !== undefined ||
 			repairSession !== undefined ||
-			repairReason !== undefined
+			repairReason !== undefined ||
+			ignoreGsd ||
+			approve ||
+			strictPreflight ||
+			owner !== undefined ||
+			overrideReason !== undefined ||
+			evidence !== undefined
 		)
 			return usageError("find takes --sessions-dir, --repo and --pr only");
 		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");
@@ -3546,6 +3607,12 @@ async function runShipInner(
 			"--repo, --pr, --head, --base, --url, --replace, --sessions-dir, --merged-at and --merge-sha apply to bind, find and mark-merged",
 		);
 	}
+	// F-9: pipeline flags on bind/bound/mark-merged/resolve are usage errors, not silently ignored.
+	if (
+		(command === "bind" || command === "bound" || command === "mark-merged" || command === "resolve") &&
+		(ignoreGsd || approve || strictPreflight)
+	)
+		return usageError("--ignore-gsd, --approve and --strict-preflight apply to assess, pr, review, merge, run and status");
 	let resolution: Resolution | undefined;
 	if (command === "resolve") {
 		if (!present(phase))

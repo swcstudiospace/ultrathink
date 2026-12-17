@@ -1449,14 +1449,20 @@ export function recordEditAttribution(
 				// seal does not verify: carried workRepos/plan repo/ship may be
 				// planted. Prune to only the repo this edit observed (dropping
 				// ship and the unverified plan label) before stamping.
-				if (!verified && sealable) {
-					// F-6: drop unverified prior clarifications too, or planted answers seal.
+				// F-7: only a present-but-invalid seal is tampered prior content.
+				// A legacy unsealed record (no originSeal) in a key-present dir
+				// keeps its plan/result/decisions: the first post-anchoring edit
+				// must not destroy a pre-seal session's plan (hook.ts substitutes
+				// a fresh record instead of pruning the only copy).
+				if (!verified && sealable && record.originSeal !== undefined) {
+					// F-6: drop unverified prior clarifications/decisions too, or planted answers seal.
 					const {
 						ship: _ship,
 						repoMismatch: _mismatch,
 						clarifications: _clarifications,
 						plan: _plan,
 						result: _result,
+						decisions: _decisions,
 						...kept
 					} = record;
 					let pruned = { ...kept, workRepos: [edited] } as typeof record;
@@ -1499,25 +1505,20 @@ export function recordEditAttribution(
 			// stale edited set, or a `labelled` naming the unverified plan
 			// label stripped below; unauthenticated prior content must not
 			// drive mismatch warnings in the newly sealed record.
-			if (!verified && sealable) {
-				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
+			if (!verified && sealable && record.originSeal !== undefined) {
+				// F-6: drop unverified prior clarifications/decisions, as in hook.ts savePlanRecord.
 				const {
 					ship: _dropped,
 					repoMismatch: _mismatch,
 					clarifications: _clarifications,
 					plan: _plan,
 					result: _result,
+					decisions: _decisions,
 					...rest
 				} = next;
 				next = rest as typeof next;
 			}
-			// F-7: an unverified prior's plan label is likewise not observed
-			// origin proof - strip it from the sealed record (the mismatch
-			// warning above still names the original label).
-			if (!verified && sealable && next.plan?.task?.repo !== undefined) {
-				const { repo: _repo, ...task } = next.plan.task;
-				next = { ...next, plan: { ...next.plan, task } };
-			}
+			// F-7: no plan-label strip here: a tampered prior drops plan above, and a legacy unsealed prior keeps its plan (see already-included branch).
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating
 			// above under the single captured anchorKey is the prune.
