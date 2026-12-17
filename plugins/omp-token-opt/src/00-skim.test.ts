@@ -463,6 +463,19 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const opaqueHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, opaqueHash)).toBeNull();
+			// F-2/F-3: unrecorded host-profile LD_/DYLD_ loader env and PROMPT_COMMAND/PS prompt hooks (never in shellEnvOverrides) fail closed on a later trusted-PATH cat for a victim archived before it.
+			for (const [envNm, envVal] of [["LD_PRELOAD", "./payload.so"], ["LD_AUDIT", "./payload.so"], ["DYLD_INSERT_LIBRARIES", "./payload.dylib"], ["PROMPT_COMMAND", "./payload.sh"], ["PS1", "$(./mutate.sh) "]] as const) {
+				const prevEnv = process.env[envNm];
+				process.env[envNm] = envVal;
+				cleanups.push(() => { if (prevEnv === undefined) delete process.env[envNm]; else process.env[envNm] = prevEnv; });
+				try {
+					handlers.get("session_start")?.({ sessionId: `sess-skim-hostprof-${envNm}` }, {});
+					handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+					clearSkimArchive(); rememberSkim(victim, body); const hpHash = skimHashOf(victim) as string;
+					handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+					expect(readSkimSpan(victim, 1, 1, hpHash), envNm).toBeNull();
+				} finally { if (prevEnv === undefined) delete process.env[envNm]; else process.env[envNm] = prevEnv; }
+			}
 			// F-2: a pipe-fed bare interpreter under a recorded trusted PATH executes its stdin as code host-side (no -c/-e/-stdin token in its segment): a victim archived before is evicted and one archived after is stamped tainted, while a pipe-fed non-interpreter (cat) still survives.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });

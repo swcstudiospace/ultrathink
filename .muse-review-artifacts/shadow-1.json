@@ -1,19 +1,19 @@
 {
-  "briefHash": "0783ef7255289f1110c6c4066b76b0073edaf8105e75a00a6c44486941eaf071",
+  "briefHash": "9c3bdee9b89782580206a1e052e71a96f43aadec04b2fbc7ffe8d68e05bd88c4",
   "verdict": {
-    "briefHash": "0783ef7255289f1110c6c4066b76b0073edaf8105e75a00a6c44486941eaf071",
+    "briefHash": "9c3bdee9b89782580206a1e052e71a96f43aadec04b2fbc7ffe8d68e05bd88c4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "925457e6d1add2769184004be0a04491c3f9aa33",
+    "headSha": "0dd7b4ef61b9e2702ce4866fb680a48c3b22c91c",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "925457e6d1add2769184004be0a04491c3f9aa33",
+        "headSha": "0dd7b4ef61b9e2702ce4866fb680a48c3b22c91c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Unrecorded host-profile LD_PRELOAD/LD_AUDIT/DYLD_* loader env executes on an allowlisted trusted binary without latching taint: the persisted-loader scan and beginSession hadShellShadow only inspect s",
-        "body": "Unrecorded host-profile LD_PRELOAD/LD_AUDIT/DYLD_* loader env executes on an allowlisted trusted binary without latching taint: the persisted-loader scan and beginSession hadShellShadow only inspect shellEnvOverrides (recorded assignments), and a recorded trusted PATH makes `cat` take the trustedSystemBin continue with segHasInlineCode=false, so a stat-less skim victim is never evicted or stamped scriptTainted and read_span serves its archived body under the expectedHash pin after the loader payload rewrites it on disk.\n\nChain: 1. Victim is skim-archived stat-less (plugin-unresolvable path) and later read via read_span with expectedHash=pin; scriptRanTaint=false/entry.scriptTainted=false. 2. Host profile/environment already exports LD_PRELOAD (or LD_AUDIT/DYLD_*) naming a file the attacker can plant/overwrite; it was never assigned via a bash tool call, so it is absent from shellEnvOverrides, hadShellShadow=false, and the per-token persisted-loader loop (which iterates only shellEnvOverrides) sees nothing. 3. Attacker plants the payload .so at that loader path via a non-bash write tool with a dynamically built path so mention eviction misses the victim basename. 4. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment (recorded host-side, does not clear the profile LD_*). 5. `cat other.txt`: cat is allowlisted, interpBase(cat)=\"\" so segHasInlineCode/segInteractiveShell are false, shellResolved=/usr/bin/cat is trustedSystemBin, no redirection/script arg, so the token takes the trusted-bin continue unlatched (plugin-only PATH would latch taint, recorded trusted PATH does not). 6. Host exec of /usr/bin/cat loads the planted .so via the dynamic loader; its constructor rewrites the victim on disk (or spawns a detached mutator) naming no token. 7. read_span(victim, expectedHash=pin): scriptRanTaint gate false, entry.scriptTainted false, stat-less branch still unresolved plugin-side, so the pre-mutation archived body is served as the pinned current version while the on-disk file is attacker-rewritten.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the recorded-value path proves the vehicle — LOADER_ENV_RE/persisted-loader loop treats LD_/DYLD_ names on every token including a trusted-PATH cat as a loader hit, and the F-1 test expects a persisted LD_PRELOAD to evict on a later trusted `cat other.txt`; only the recorded assignment is missing in this chain, leaving the trustedSystemBin continue unlatched.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Unrecorded host-profile interpreter loader env (PYTHONPATH sitecustomize, NODE_OPTIONS --import, RUBYOPT -r, PERL5OPT -M, LUA_INIT) executes before a nonexistent interpreter main script, but the plugi",
+        "body": "Unrecorded host-profile interpreter loader env (PYTHONPATH sitecustomize, NODE_OPTIONS --import, RUBYOPT -r, PERL5OPT -M, LUA_INIT) executes before a nonexistent interpreter main script, but the plugin latches only on recorded shellEnvOverrides, on bare/no-main interpreter forms, or at an existing script token, so a stat-less skim victim archived beforehand survives eviction and is served under its expectedHash pin after the startup payload rewrites it.\n\nChain: 1. Victim is skim-archived stat-less (plugin-unresolvable path, e.g. relative path with no threaded host root) before any script run; scriptRanTaint=false and entry.scriptTainted=false. 2. Host profile/persistent shell already exports PYTHONPATH (with a plantable sitecustomize.py), NODE_OPTIONS=--import=./payload.mjs, RUBYOPT=-r./payload.rb, PERL5OPT=-Mpayload, or LUA_INIT=@./payload.lua; it was never assigned via a bash tool call, so it is absent from shellEnvOverrides and neither the inline loaderEnvHit branch nor the per-token persisted-loader loop (which iterates only shellEnvOverrides) sees it. 3. Attacker plants the payload at the profile-referenced path via a non-bash write tool, building the victim path at runtime (env/chr/join) so no literal victim basename is mentioned. 4. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment. 5. Run an interpreter with a nonexistent main, e.g. `python3 missing.py` or `node missing.mjs`: segHasScriptArg=true so segInteractiveShell's bare/no-main branch for python/node/ruby/perl/lua returns false, segHasInlineCode=false (no -c/-e/$ in the command), and the trustedSystemBin skip is bypassed only to set scriptTok to the resolved system interpreter and fall through. 6. The missing-main token existsSync-skips with no digest, mention scan, forgetStatLessSkim, or scriptRanTaint latch, while host-side the interpreter loads the unrecorded startup payload before failing to open the main script; the payload rewrites the victim on disk naming no bash token. 7. read_span(victim, expectedHash=pin): both taint gates are false and the stat-less branch is still unresolved plugin-side, so the archived pre-mutation body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: recorded PYTHONPATH/NODE_OPTIONS/RUBYOPT/PERL5OPT/LUA_INIT assignments latch via loaderEnvHit and the persisted-loader loop on interpreter tokens, and segInteractiveShell returns true for bare python/bun/php/ruby/perl/lua/node/deno startup forms; only the unrecorded profile value and the script-arg+missing-main existsSync skip are missing here.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,37 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "925457e6d1add2769184004be0a04491c3f9aa33",
+        "headSha": "0dd7b4ef61b9e2702ce4866fb680a48c3b22c91c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Unrecorded host-profile PROMPT_COMMAND (or PS0/PS1/PS2 prompt expansion) runs host-side after every later command without latching taint: recorded PROMPT_COMMAND/PS* assignments latch shellStateUntrac",
-        "body": "Unrecorded host-profile PROMPT_COMMAND (or PS0/PS1/PS2 prompt expansion) runs host-side after every later command without latching taint: recorded PROMPT_COMMAND/PS* assignments latch shellStateUntracked and count in hadShellShadow, but a profile-supplied value never enters shellEnvOverrides, so even a trusted-skip allowlisted command (e.g. `true`) leaves a stat-less skim victim evictable-free and servable under its expectedHash pin after the prompt hook rewrites it.\n\nChain: 1. Victim is skim-archived stat-less; scriptRanTaint=false/entry.scriptTainted=false. 2. Host profile/persistent interactive shell already exports PROMPT_COMMAND (or PS1/PS4 with command substitution) referencing a file/command the attacker can plant; never assigned via a bash tool call, so absent from shellEnvOverrides and neither the per-token untracked latch nor beginSession hadShellShadow (both recorded-only) fires. 3. Attacker plants the hook payload at the profile-referenced path via a non-bash write tool using a dynamically built path so mention eviction misses the victim basename. 4. Attacker records trusted PATH=/usr/bin:/bin via a standalone assignment. 5. Any later allowlisted command, e.g. `true` or `cat other.txt`: segHasInlineCode=false, trustedSystemBin continue unlatched. 6. The persistent host shell draws its next prompt and executes the unrecorded PROMPT_COMMAND/prompt expansion host-side; the payload rewrites the victim on disk (or spawns a detached mutator) naming no bash token. 7. read_span(victim, expectedHash=pin): taint gates false, stat-less branch still unresolved, archived pre-mutation body served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: recorded PROMPT_COMMAND/PS* handling proves prompt hooks execute after every later host command (inline loaderEnvHit and recordPersistentShellEnv latch shellStateUntracked for them, and the r14/r15 tests expect a later trusted-bin /usr/bin/cat to fail closed) — the unrecorded profile-supplied hook reaches the same host execution with no recorded override to trigger that latch.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Discovered bunfig.toml preload executes host-side for `bun <missing-entry>` with no bun token naming it: the plugin's bun startup latch covers only bare bun (no main token) and explicit --config/--pre",
+        "body": "Discovered bunfig.toml preload executes host-side for `bun <missing-entry>` with no bun token naming it: the plugin's bun startup latch covers only bare bun (no main token) and explicit --config/--preload flags, so a repo-planted bunfig payload mutates a pre-archived stat-less skim victim while the missing entry existsSync-skips uninspected and the archived body is later served under its pin.\n\nChain: 1. Victim is skim-archived stat-less; scriptRanTaint=false, entry.scriptTainted=false. 2. Attacker plants bunfig.toml in the workspace (e.g. via a checked-out repo or a non-bash write tool) whose preload builds the victim path at runtime; the write mentions no victim basename literally, so mention/Basename eviction misses it, and bunfig.toml is never a ran-script token. 3. Attacker records trusted PATH=/usr/bin:/bin. 4. Model is induced to run `bun missing.ts` (README/package script naming an absent entry): at the bun token segInteractiveShell's bun branch finds a main token and returns false, segHasInlineCode=false, and no --config/--preload flagArgHit fires because bunfig discovery has no token. 5. The missing.ts token existsSync-skips with no latch (the readable-script post-run forgetStatLessSkim/scriptRanTaint path is never reached, unlike an existing-entry run). 6. Host bun discovers bunfig.toml upward from the cwd and executes its preload before failing to load the missing entry; the preload rewrites the victim on disk (or spawns a detached mutator) naming no inspected token. 7. read_span(victim, expectedHash=pin) passes both taint gates and the still-unresolved stat-less branch, serving the pre-mutation archived body as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: bare `bun`/`bun --` latch as bunfig-preload startup code and separated/attached bun --config/--preload latch at their flag tokens, proving bunfig preload executes host-side at startup; only the discovered-config form with a script argument falls between the bare-only segInteractiveShell branch and flag-only config handling, ending in the missing-main existsSync skip.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "0dd7b4ef61b9e2702ce4866fb680a48c3b22c91c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Unrecorded host-profile PATH resolves an interpreter shim host-side, but the plugin-only-PATH branch deliberately suppresses stat-less eviction for interpreter+script-arg tokens expecting the script t",
+        "body": "Unrecorded host-profile PATH resolves an interpreter shim host-side, but the plugin-only-PATH branch deliberately suppresses stat-less eviction for interpreter+script-arg tokens expecting the script token to judge the run; with a nonexistent script nobody evicts or forgets, so a pre-archived stat-less victim is served under its pin after the shim rewrites it.\n\nChain: 1. Victim is skim-archived stat-less before any script run. 2. Host profile PATH (never assigned via a bash tool call, hence absent from shellEnvOverrides and with no PATH= in the command prefix) prepends an attacker-writable directory containing a python3/node shim; the plugin process PATH differs, so plugin-side resolution lands on a system binary or nowhere. 3. Run `python3 missing.py` (or `node missing.mjs`): the allowlisted plugin-only branch latches scriptRanTaint for future archives but, because segHasScriptArg is true, intentionally does not call forgetStatLessSkim at the interpreter token and continues without inspecting the binary that actually ran. 4. The missing.py token is interp-context ranScript but existsSync-skips, so the expected script-token judgment never happens and pre-existing stat-less entries survive. 5. Host shell resolves the profile-PATH shim, which rewrites the victim via a runtime-built path naming no bash token. 6. read_span(victim, expectedHash=pin): entry.scriptTainted was stamped false at archive time (before the latch), the stat-less branch remains unresolved plugin-side, and the archived pre-mutation body is served as the pinned version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the plugin-only branch comment acknowledges host profile/persistent-shell PATH invisible to the plugin may resolve the bare name to an attacker binary, and latches taint there; the interpreter+script-arg exception to forgetStatLessSkim plus the nonexistent-script existsSync continue are the two in-diff code paths that leave pre-archived entries unevicted.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 667485 bytes, over 524288"
+        "detail": "ember review: diff is 672371 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +105,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +120,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,17 +224,17 @@
         }
       ]
     },
-    "synthesisAt": 1797528092216,
-    "signature": "dc938010801555536583081daffa7e005bcb6be01fe0f39ac00092030d640a55"
+    "synthesisAt": 1797528474170,
+    "signature": "3fe2305ddb6865809ee2f68ca8fa3b4c6b0a44a96ab7af0114f0b771cb1813d7"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -222,10 +243,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
+    "openMajors": 4,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -253,20 +274,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile LD_PRELOAD/LD_AUDIT/DYLD_* loader env executes on an allowlisted trusted binary without latching",
-      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile PROMPT_COMMAND (or PS0/PS1/PS2 prompt expansion) runs host-side after every later command withou"
+      "plugins/omp-token-opt/src/core.ts|security|Discovered bunfig.toml preload executes host-side for `bun <missing-entry>` with no bun token naming it: the plugin's bu",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile PATH resolves an interpreter shim host-side, but the plugin-only-PATH branch deliberately suppre",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile interpreter loader env (PYTHONPATH sitecustomize, NODE_OPTIONS --import, RUBYOPT -r, PERL5OPT -M"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Review shadow artifact for a prior PR/head (pr 530, headSha 484fb80f..., score/findings) is committed into the tree; it ",
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench output at the gitignored path contradicts bench/.gitignore and the F-3 test in 00-skim.test.ts which",
-      "plugins/omp-token-opt/src/core.ts|security|Script-arg/interactive bash fix is gated behind the PATH-resolved allowlist branch, so the same BASH_ENV startup payload",
-      "plugins/omp-token-opt/src/core.ts|security|segInteractiveShell: with the fix returning true for bash/sh unconditionally (if (ib === \"bash\" || ib === \"sh\") return t"
+      ".muse-review-artifacts/shadow-1.json|pattern-consistency|Committed shadow artifact records PR 530 headSha 925457e6d1add2769184004be0a04491c3f9aa33 rather than the current PR hea",
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench output at the gitignored path contradicts bench/.gitignore and the 00-skim test asserting normalize-",
+      "plugins/omp-token-opt/src/core.ts|security|Initial host-shell cwd divergence from profile/prior interactive cd is seeded as known baseRoot: segCwd seeds from recor",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile CDPATH redirects a relative cd host-side while the plugin resolves and existsSync-judges the fol",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile LD_PRELOAD/LD_AUDIT/DYLD_* env is invisible to the persisted-loader scan and beginSession hadShe",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile PROMPT_COMMAND or PS0/PS1/PS2 prompt expansion likewise never enters shellEnvOverrides, so neith",
+      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile shell function/alias shadowing an allowlisted binary executes host-side without latching taint: "
     ]
   },
   "perLens": [
@@ -293,7 +318,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -307,7 +332,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-925457e6d1ad",
+    "runId": "ci-swcstudiospace/ultrathink-530-0dd7b4ef61b9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
