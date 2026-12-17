@@ -333,18 +333,32 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				!"[redacted]".includes(s.trim()) &&
 				!REDACT_FAIL_CLOSED.includes(s.trim()),
 		);
-		const crossesBoundary = (parts: readonly string[], s: string): boolean => {
-			const bounds = new Set<number>();
+		// F-70: binary-search sorted bounds per occurrence with deadline+yield checks -- a 1-4 char secret in a large artefact is O(occurrences log parts), never an unbounded synchronous O(occurrences x parts) spin starving heartbeat timers.
+		const crossesBoundary = async (parts: readonly string[], s: string): Promise<boolean> => {
+			const bounds: number[] = [];
 			let acc = 0;
 			for (const p of parts) {
 				acc += p.length;
-				bounds.add(acc);
+				bounds.push(acc);
 			}
 			const text = parts.join("");
+			let occurrences = 0;
 			let i = text.indexOf(s);
 			while (i !== -1) {
+				occurrences += 1;
+				if (occurrences % 256 === 0) {
+					if (Date.now() > redactState.deadline) return true; // fail closed, like fragmentCoverLeak
+					await yieldToLoop();
+				}
 				const end = i + s.length;
-				for (const b of bounds) if (i < b && end > b) return true;
+				let lo = 0;
+				let hi = bounds.length;
+				while (lo < hi) {
+					const mid = (lo + hi) >> 1;
+					if ((bounds[mid] as number) <= i) lo = mid + 1;
+					else hi = mid;
+				}
+				if (lo < bounds.length && (bounds[lo] as number) < end) return true;
 				i = text.indexOf(s, i + 1);
 			}
 			return false;
@@ -499,9 +513,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		const mergedAll = await overlapMerged(allStrings);
 		const mergedValue = await overlapMerged(valueStrings);
 		const isSplitLeak = async (s: string): Promise<boolean> =>
-			crossesBoundary(allStrings, s) ||
-			crossesBoundary(valueStrings, s) ||
-			crossesBoundary(keyStrings, s) ||
+			(await crossesBoundary(allStrings, s)) ||
+			(await crossesBoundary(valueStrings, s)) ||
+			(await crossesBoundary(keyStrings, s)) ||
 			mergedAll.includes(s) ||
 			mergedValue.includes(s) ||
 			(await splitAcrossStrings(allStrings, s)) ||

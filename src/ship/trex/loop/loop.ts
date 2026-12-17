@@ -5586,6 +5586,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// reproduction; prompt text alone is not enforcement.
 			// F-71: pre-session credential atime + own-fd snapshot (original refs captured before patching) -- a fixer using a captured original reference or a pre-opened fd leaves evidence here even though no patched property was called.
 			const origStatSyncForAudit = statSync;
+			const origFsPromisesOpenForAudit = (nodeFs.promises?.open)?.bind(nodeFs.promises) as ((...a: unknown[]) => Promise<{ close(): Promise<void> }>) | undefined;
 			const origReaddirForAudit = readdirSync;
 			const origReadlinkForAudit = readlinkSync;
 			const credTimesBefore = new Map<string, number>();
@@ -5626,10 +5627,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { if (typeof Buffer !== "undefined") protoTargets.push(Buffer.prototype); } catch { /* no Buffer */ }
 			const protoSnapshot = new Map<object, Map<string | symbol, PropertyDescriptor>>();
 			for (const t of protoTargets) { try { const d = origGetOwnPropertyDescriptors(t); const m = new Map<string | symbol, PropertyDescriptor>(); for (const k of origReflectOwnKeys(d)) m.set(k, d[k as string] as PropertyDescriptor); protoSnapshot.set(t, m); } catch { /* snapshot best-effort */ } }
+			// F-67: lock the FULL writable surface of every snapshotted prototype (String replace/slice/trim/... included -- the guards themselves use them), not a named subset a fixer could temporarily swap and restore before settle.
 			const protoLocked = new Map<object, Set<string>>();
-			for (const [p, n] of [[String.prototype, "includes"], [String.prototype, "indexOf"], [String.prototype, "startsWith"], [String.prototype, "endsWith"], [Array.prototype, "includes"], [Array.prototype, "indexOf"], [Array.prototype, "every"], [Array.prototype, "some"], [Array.prototype, "find"], [Array.prototype, "filter"], [Array.prototype, "map"], [Array.prototype, "join"], [Map.prototype, "get"], [Map.prototype, "has"], [Set.prototype, "has"], [RegExp.prototype, "test"], [RegExp.prototype, "exec"], [JSON, "parse"], [JSON, "stringify"]] as Array<[object, string]>) { try { const d = origGetOwnPropertyDescriptors(p)[n]; if (d && "writable" in d) { origDefineProperty(p, n, { ...d, writable: false }); if (!protoLocked.has(p)) protoLocked.set(p, new Set<string>()); protoLocked.get(p)?.add(n); } } catch { /* lockdown best-effort */ } }
+			const applyProtoLockdown = (): void => { protoLocked.clear(); for (const [p, snap] of protoSnapshot) { const locked = new Set<string>(); for (const [k, d] of snap) { if (typeof k === "string" && "value" in d && d.writable) { try { origDefineProperty(p, k, { ...d, writable: false }); locked.add(k); } catch { /* best-effort */ } } } if (locked.size > 0) protoLocked.set(p, locked); } };
 			const restorePrototypes = (): void => { for (const [t, snap] of protoSnapshot) { try { for (const k of origReflectOwnKeys(t)) if (!snap.has(k)) { try { delete (t as Record<string | symbol, unknown>)[k]; } catch { /* non-configurable */ } } } catch { /* ignore */ } for (const [k, d] of snap) { try { origDefineProperty(t, k, d); } catch { /* ignore */ } } } };
 			const prototypePolluted = (): boolean => { try { for (const [t, snap] of protoSnapshot) { const cur = origGetOwnPropertyDescriptors(t); if (origReflectOwnKeys(cur).length !== snap.size) return true; for (const [k, d] of snap) { const c = cur[k as string] as PropertyDescriptor | undefined; if (!c) return true; if ("value" in d || "value" in c) { if (c.value !== d.value) return true; if (!protoLocked.get(t)?.has(k as string) && c.writable !== d.writable) return true; } else if (c.get !== d.get || c.set !== d.set) return true; if (c.enumerable !== d.enumerable || c.configurable !== d.configurable) return true; } } } catch { return false; } return false; };
+			// F-67: snapshot-restore on EVERY guarded call -- temporary pollution (swap, use, restore) is caught and voided before the guard judges a path with a poisoned String/Array/Map surface.
+			const ensurePrototypesIntact = (): void => { if (prototypePolluted()) { mediationViolated = mediationViolated || "fixer temporarily polluted shared prototypes during session"; restorePrototypes(); applyProtoLockdown(); } };
+			applyProtoLockdown();
 			let mediationRestored = false;
 			const restoreMediation = (): void => {
 				if (mediationRestored) return;
@@ -5710,9 +5715,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					return !(t === fixerCwdEarly || t.startsWith(`${fixerCwdEarly}/`) || t.startsWith("/usr/"));
 				} catch { return false; }
 			};
+			// F-71: handle-based arguments (FileHandle/WriteStream/BunFile) carry their target inside the object -- extract path/fd props (path/name/filename/fd) so handle writes are judged like string paths.
+			const handlePaths = (arg: unknown): string[] => { if (!arg || typeof arg !== "object" || arg instanceof URL) return []; const out: string[] = []; const rec = arg as Record<string, unknown>; for (const k of ["path", "name", "filename"]) { try { const v = rec[k]; if (typeof v === "string" && v.length > 0) out.push(v); } catch { /* getter threw */ } } return out; };
+			const handleLike = (arg: unknown): boolean => { if (!arg || typeof arg !== "object" || arg instanceof URL || Buffer.isBuffer(arg) || arg instanceof Uint8Array) return false; const rec = arg as Record<string, unknown>; try { return typeof rec.write === "function" || typeof rec.writeFile === "function" || typeof rec.appendFile === "function" || (rec.constructor as { name?: string } | undefined)?.name === "FileHandle"; } catch { return false; } };
+			const handleFd = (arg: unknown): unknown => { if (!arg || typeof arg !== "object") return undefined; try { return (arg as Record<string, unknown>).fd; } catch { return undefined; } };
+			const handleOutsideRead = (arg: unknown): boolean => fdOutsideGuard(arg) || fdOutsideGuard(handleFd(arg)) || handlePaths(arg).some((p) => credPath(p) || outsideCwdPath(p)) || (handleLike(arg) && handlePaths(arg).length === 0 && typeof handleFd(arg) !== "number");
 			const guardFs = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (fdOutsideGuard(args[0]) || credPath(args[0]) || outsideCwdPath(args[0])) {
+					ensurePrototypesIntact(); // F-67: restore+flag any temporary pollution before judging paths with the guard's own String methods
+					if (handleOutsideRead(args[0]) || handleOutsideRead(args[1]) || credPath(args[0]) || outsideCwdPath(args[0])) {
 						mediationViolated = "fixer attempted to read host credential files during session";
 						throw new Error(mediationViolated);
 					}
@@ -5733,11 +5744,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				for (const n of names) patchMod(mod as unknown as Record<string, unknown>, n, guardNet(n));
 			patchMod((nodeNet as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, "connect", guardNet("socket.connect"));
 			patchMod(nodeDgram as unknown as Record<string, unknown>, "createSocket", guardNet("dgram.createSocket")); // F-67: fresh-imported node:dgram must not exfiltrate over UDP (a closed socket leaves no /proc/net ledger row, so refusal before any datagram is the only evidence)
-			for (const dn of ["bind", "connect", "send"]) patchMod((nodeDgram as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, dn, guardNet(`dgram.${dn}`)); // F-67: prototype-level refusal also covers sockets from a captured createSocket
+			for (const dn of ["bind", "connect", "send", "sendto"]) patchMod((nodeDgram as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, dn, guardNet(`dgram.${dn}`)); // F-67: prototype-level refusal also covers sockets from a captured createSocket (F-68: in-session sampler below audits bound-method captures that bypass prototype dispatch)
 			// F-70: fresh module instances via createRequire / workers are unpatched egress surfaces -- refuse Worker spawning and re-guard any builtin module a createRequire call returns; process.dlopen (native-code load) is refused outright. Dynamic import() of a builtin shares the patched builtin instance above in the supported runtimes; any other in-process surface remains a known residual of the closure seam (live fixers run as separate sessions, only ctx.runSandboxed executes code).
 			patchMod(nodeWorker as unknown as Record<string, unknown>, "Worker", guardNet("worker_threads.Worker"));
 			const sessionWorkers = new Set<unknown>(); // F-68: instances from a Worker binding captured before mediation bypass the module patch above -- record them via shared-prototype method wrappers so the settle sweep can terminate them before they survive finish/push
-			try { const W = (nodeWorker as unknown as { Worker?: { prototype: Record<string, unknown> } }).Worker; if (W?.prototype) for (const mName of ["postMessage", "terminate", "ref", "unref"]) { const origMeth = W.prototype[mName]; if (typeof origMeth === "function") patchMod(W.prototype, mName, (function (this: unknown, ...margs: unknown[]): unknown { sessionWorkers.add(this); return (origMeth as (...x: unknown[]) => unknown).apply(this, margs); }) as AnyFn); } } catch { /* best-effort */ }
+			try { const W = (nodeWorker as unknown as { Worker?: { prototype: Record<string, unknown> } }).Worker; if (W?.prototype) for (const mName of origReflectOwnKeys(W.prototype)) { if (typeof mName !== "string") continue; let origMeth: unknown; try { origMeth = W.prototype[mName]; } catch { continue; } if (typeof origMeth === "function") patchMod(W.prototype, mName, (function (this: unknown, ...margs: unknown[]): unknown { sessionWorkers.add(this); return (origMeth as (...x: unknown[]) => unknown).apply(this, margs); }) as AnyFn); } } catch { /* best-effort */ } // F-69: record `this` on ANY Worker.prototype method call, not only postMessage/terminate/ref/unref
 			patchMod(process as unknown as Record<string, unknown>, "dlopen", guardNet("process.dlopen"));
 			{
 				const mm = nodeModule as unknown as Record<string, unknown>;
@@ -5784,9 +5795,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (r.startsWith(tmpdir().replace(/\\/g, "/"))) return false;
 				return r.startsWith("/");
 			};
+			// F-71: a handle argument with no extractable path/fd cannot be proved in-cwd -- fail closed instead of passing guardWrite.
+			const handleOutsideWrite = (arg: unknown): boolean => fdOutsideGuard(arg) || fdOutsideGuard(handleFd(arg)) || handlePaths(arg).some((p) => credPath(p) || homeOutsideCwd(p) || writeOutsideCwd(p)) || (handleLike(arg) && handlePaths(arg).length === 0 && typeof handleFd(arg) !== "number");
 			const guardWrite = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (fdOutsideGuard(args[0]) || fdOutsideGuard(args[1]) || credPath(args[0]) || homeOutsideCwd(args[0]) || writeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1]) || writeOutsideCwd(args[1])) { // F-67: resolved symlink targets judged for both source and destination
+					ensurePrototypesIntact(); // F-67
+					if (handleOutsideWrite(args[0]) || handleOutsideWrite(args[1]) || credPath(args[0]) || homeOutsideCwd(args[0]) || writeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1]) || writeOutsideCwd(args[1])) { // F-67: resolved symlink targets judged for both source and destination; F-71: handle args judged by carried path/fd
 						mediationViolated = "fixer attempted to write credential/driver files outside cwd during session";
 						throw new Error(mediationViolated);
 					}
@@ -5798,6 +5812,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink", "rmdir", "symlink", "mkdtemp", "truncate", "ftruncate", "chmod", "fchmod", "chown", "fchown", "lchmod", "lchown", "utimes", "futimes", "lutimes"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn)); // F-69: promises truncate/ftruncate/chmod/chown/utimes-family guarded too
 			if (fsPromises) for (const k of ["watch"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardNet("fs.promises.watch")); // F-67
+			// F-71: prototype-level guards for streams/handles from captured pre-mediation bindings -- `this.path`/`this.fd` carry the target; a FileHandle with neither cannot be proved in-cwd and is refused.
+			{
+				const streamGuard = (orig: AnyFn): AnyFn => function (this: unknown, ...sargs: unknown[]): unknown { ensurePrototypesIntact(); const self = this as Record<string, unknown> | null; const p = self?.path; const bad = typeof p === "string" ? (credPath(p) || homeOutsideCwd(p) || writeOutsideCwd(p)) : typeof p === "number" ? fdOutsideGuard(p) : typeof self?.fd === "number" ? fdOutsideGuard(self.fd) : false; if (bad) { mediationViolated = "fixer attempted handle/stream write outside cwd during session"; throw new Error(mediationViolated); } return (orig as (...a: unknown[]) => unknown).apply(this, sargs); } as AnyFn;
+				const wsProto = (nodeFs as unknown as { WriteStream?: { prototype: Record<string, unknown> } }).WriteStream?.prototype;
+				if (wsProto) for (const k of ["write", "end"]) if (typeof wsProto[k] === "function") patchMod(wsProto, k, streamGuard(wsProto[k] as AnyFn));
+				const rsProto = (nodeFs as unknown as { ReadStream?: { prototype: Record<string, unknown> } }).ReadStream?.prototype;
+				if (rsProto) for (const k of ["read"]) if (typeof rsProto[k] === "function") patchMod(rsProto, k, streamGuard(rsProto[k] as AnyFn));
+				try { if (origFsPromisesOpenForAudit) { const fh = await origFsPromisesOpenForAudit("/dev/null", "r"); const fhProto = Object.getPrototypeOf(fh) as Record<string, unknown>; const fhGuard = (orig: AnyFn): AnyFn => function (this: unknown, ...hargs: unknown[]): unknown { ensurePrototypesIntact(); if (handleOutsideWrite(this)) { mediationViolated = "fixer attempted FileHandle write outside cwd during session"; throw new Error(mediationViolated); } return (orig as (...a: unknown[]) => unknown).apply(this, hargs); } as AnyFn; for (const k of ["write", "writeFile", "appendFile", "truncate", "read", "readFile"]) if (typeof fhProto[k] === "function") patchMod(fhProto, k, fhGuard(fhProto[k] as AnyFn)); try { await fh.close(); } catch { /* closed */ } } } catch { /* FileHandle prototype unavailable */ }
+			}
 			// F-68: fd-based reads/writes bypass path guards when the fd was opened before patching -- check the fd's /proc/self/fd target at call time.
 			{
 				const fdOutside = (fd: unknown): boolean => {
@@ -5811,7 +5834,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				};
 				const guardFd = (orig: AnyFn): AnyFn =>
 					function (this: unknown, ...args: unknown[]): unknown {
-						if (fdOutside(args[0])) {
+						ensurePrototypesIntact(); // F-67
+						if (fdOutside(args[0]) || handleOutsideRead(args[0])) { // F-71: FileHandle args judged by carried fd/path, unprovable handles refused
 							mediationViolated = "fixer attempted fd-based host file access during session";
 							throw new Error(mediationViolated);
 						}
@@ -5835,6 +5859,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			// F-72: track timers/microtasks scheduled during the session -- they are invisible to pid sweeps, fire after restore, and can edit the shared cwd during the caller's long awaits. Any scheduled deferred work voids trust and is cleared in finally below.
 			const origImmediateForDrain = globalThis.setImmediate.bind(globalThis) as typeof setImmediate;
+			const origSetIntervalForSampler = globalThis.setInterval.bind(globalThis) as typeof setInterval; // F-68: in-session sampler timer taken before wrapTimer patches the global
 			const origQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
 			const trackedTimers = new Set<unknown>();
 			const childUsageNow = (): { time: number; switches: number } | null => { const ru = (process as unknown as { resourceUsage?: (r?: string) => Record<string, unknown> }).resourceUsage; if (typeof ru !== "function") return null; const pick = (o: Record<string, unknown> | undefined): { time: number; switches: number } | null => { if (!o) return null; const u = typeof o.userTime === "number" ? o.userTime : typeof o.childrenUserTime === "number" ? o.childrenUserTime : undefined; const s = typeof o.systemTime === "number" ? o.systemTime : typeof o.childrenSystemTime === "number" ? o.childrenSystemTime : undefined; if (typeof u !== "number" || typeof s !== "number") return null; const v = typeof o.voluntaryContextSwitches === "number" ? o.voluntaryContextSwitches : typeof o.childrenVoluntaryContextSwitches === "number" ? o.childrenVoluntaryContextSwitches : 0; const iv = typeof o.involuntaryContextSwitches === "number" ? o.involuntaryContextSwitches : typeof o.childrenInvoluntaryContextSwitches === "number" ? o.childrenInvoluntaryContextSwitches : 0; return { time: u + s, switches: v + iv }; }; try { const children = ru.call(process, "children") as Record<string, unknown>; const self = ru.call(process) as Record<string, unknown>; if (children.userTime === self.userTime && children.systemTime === self.systemTime && children.maxrss === self.maxrss) return null; return pick(children) ?? pick(self); } catch { return null; } };
@@ -5857,9 +5882,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						if (!h || activeHandlesBefore.has(h) || trackedTimers.has(h)) continue;
 						const ctorName = (h as { constructor?: { name?: string } }).constructor?.name;
 						const onTimeout = (h as { _onTimeout?: unknown })._onTimeout;
-						const isWorkerHandle = ctorName === "Worker" || (typeof (h as { threadId?: unknown }).threadId === "number" && typeof (h as { terminate?: unknown }).terminate === "function" && typeof (h as { postMessage?: unknown }).postMessage === "function"); // F-68: a Worker from a captured constructor keeps an unpatched realm alive past restore -- flag and terminate it here so it cannot rewrite checkout state after finish/push
+						const isWorkerHandle = !!ctorName && (/work/i.test(ctorName) || ctorName === "MessagePort" || ctorName === "MessageChannel") || typeof (h as { threadId?: unknown }).threadId === "number" || (typeof (h as { terminate?: unknown }).terminate === "function" && (typeof (h as { postMessage?: unknown }).postMessage === "function" || typeof (h as { ref?: unknown }).ref === "function" || typeof (h as { unref?: unknown }).unref === "function")); // F-68/F-69: broadened -- a captured-Worker instance that never calls a patched method (SAB/file comms only) is still a new handle with threadId/terminate/ref shape
 						if (!isWorkerHandle && ctorName !== "Timeout" && ctorName !== "Immediate" && ctorName !== "FSWatcher" && ctorName !== "StatWatcher" && ctorName !== "Socket" && ctorName !== "Server" && onTimeout === undefined) continue;
-						if (isWorkerHandle) { mediationViolated = mediationViolated || "fixer spawned a worker thread during session (captured Worker audit)"; try { (h as { terminate(): void }).terminate(); } catch { /* terminated */ } } // F-67/F-68: watchers and captured-socket handles are deferred/egress surfaces too
+						if (isWorkerHandle) { sessionWorkers.add(h); mediationViolated = mediationViolated || "fixer spawned a worker thread during session (captured Worker audit)"; try { (h as { terminate(): void }).terminate(); } catch { /* terminated */ } } // F-67/F-68/F-69: watchers and captured-socket handles are deferred/egress surfaces too; recorded even if it never called a prototype method
 						deferredScheduled = true;
 						trackedTimers.add(h);
 					}
@@ -5933,6 +5958,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				};
 				for (const d of [join(homedir(), ".ssh"), join(homedir(), ".gnupg"), join(homedir(), ".aws"), join(homedir(), ".config", "git")]) scanCred(d, 3);
 				for (const cf of credTimesBefore.keys()) out.add(cf);
+				// F-71: fingerprint home/XDG-config top-level files (e.g. ~/.bashrc) too -- a captured-handle write there is neither a credential path nor a symlink target, so without this it was undetectable.
+				try { const homeTop = homedir(); for (const e of (origReaddirForAudit(homeTop, { withFileTypes: true }) as unknown) as AuditEnt[]) { const p = join(homeTop, e.name); if (e.isFile() && !inFixerCwd(resolveGuardPath(p))) out.add(p); if (out.size > 4000) break; } } catch { /* no home */ }
+				try { for (const xd of [savedEnv.XDG_CONFIG_HOME].filter((v): v is string => typeof v === "string" && v.length > 0)) for (const e of (origReaddirForAudit(xd, { withFileTypes: true }) as unknown) as AuditEnt[]) { const p = join(xd, e.name); if (e.isFile() && !inFixerCwd(resolveGuardPath(p))) out.add(p); } } catch { /* no xdg config */ }
 				const scanCwd = (dir: string, depth: number): void => {
 					if (depth < 0 || out.size > 4000) return;
 					let ents: AuditEnt[] = [];
@@ -5978,6 +6006,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			};
 			const outsideAuditBefore = new Map<string, string | null>();
 			try { for (const p of collectOutsideAuditPaths()) outsideAuditBefore.set(p, auditFingerprint(p)); } catch { /* completion audit best-effort: empty baseline flags any discovered target below */ }
+			// F-68/F-69: IN-SESSION sampler -- a captured-binding UDP send+close or DNS query (bound method) or a short-lived captured Worker leaves no post-session net-ledger row / active handle. Poll the OS net table, own socket fds, and active handles during the session and flag any row/inode/handle EVER seen.
+			const socketInodesBefore = new Set<string>();
+			try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:")) socketInodesBefore.add(t); } catch { /* raced */ } } } catch { /* no /proc */ }
+			const seenSocketInodes = new Set<string>(socketInodesBefore);
+			let sessionSampler: ReturnType<typeof setInterval> | undefined;
+			try { sessionSampler = origSetIntervalForSampler(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }, 10); (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; sandboxDepth += 1; try { return await runner(command, options); } finally { sandboxDepth -= 1; if (outermost && childBefore !== null) { const childAfter = childUsageNow(); if (childAfter !== null) { sanctionedChildUsage.time += Math.max(0, childAfter.time - childBefore.time); sanctionedChildUsage.switches += Math.max(0, childAfter.switches - childBefore.switches); } } } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
@@ -5996,6 +6030,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
+				if (sessionSampler !== undefined) { try { origClearIntervalForAudit(sessionSampler as ReturnType<typeof setInterval>); } catch { /* cleared */ } sessionSampler = undefined; } // F-68: stop in-session sampler before post-session audits/restore
 				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
 				sweepUntrackedTimers();
 				for (const h of trackedTimers) { try { (h as { close?: () => void }).close?.(); } catch { /* F-67: close FSWatcher/captured sockets */ } try { (h as { unref?: () => void }).unref?.(); } catch { /* StatWatcher */ } try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
