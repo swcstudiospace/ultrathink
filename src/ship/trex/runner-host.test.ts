@@ -1039,7 +1039,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and NOT deleted on removal", async () => {
+	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and deleted on removal", async () => {
 		// F-9: isolated parent/tempRoot so dirname(tempRoot) is fresh
 		// and guaranteed plant-free (no silent early-return pass).
 		const parent = mkdtempSync(join(tmpdir(), "trex-above-"));
@@ -1056,9 +1056,10 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// F-2: a plant above host-owned tempRoot is refused but
-			// never deleted (it may belong to an unrelated process).
-			expect(existsSync(planted)).toBe(true);
+			// F-4: a non-baseline plant above tempRoot made during
+			// the handle is deleted root-wide on removal so a
+			// survivor recreating it cannot brick later acquires.
+			expect(existsSync(planted)).toBe(false);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
 		}
@@ -1260,17 +1261,20 @@ describe("review round-6 fixes (F-1..F-4)", () => {
 });
 
 describe("review round-8 fixes (F-1..F-6)", () => {
-	test("F-8-F4: pinned-code git status succeeds despite index refresh; forged index still fails", async () => {
+	test("F-8-F4: read-only pinned git succeeds; forged or swap-and-restored index fails", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		const ok = await sandbox.run(
 			handle,
-			[BUN, "-e", "const {execFileSync}=require('child_process'); execFileSync('git',['status','--porcelain']); execFileSync('git',['update-index','--refresh']);"],
+			[BUN, "-e", "const {execFileSync}=require('child_process'); execFileSync('git',['ls-files','--stage']);"],
 			{ timeoutMs: 10_000, now: 1 },
 		);
 		expect(ok.exitCode).toBe(0);
+		// F-2: append then restore the original bytes within the run —
+		// the raw index/gitDir ctime fingerprint must still fail it
+		// even though indexDigest is unchanged afterwards.
 		await expect(
-			sandbox.run(handle, [BUN, "-e", "require('fs').appendFileSync(process.env.GIT_INDEX_FILE, 'x');"], { timeoutMs: 10_000, now: 2 }),
+			sandbox.run(handle, [BUN, "-e", "const fs=require('fs'); const p=process.env.GIT_INDEX_FILE; const orig=fs.readFileSync(p); fs.appendFileSync(p,'x'); fs.writeFileSync(p,orig);"], { timeoutMs: 10_000, now: 2 }),
 		).rejects.toThrow("transport");
 		await sandbox.whenIdle().catch(() => undefined);
 	});

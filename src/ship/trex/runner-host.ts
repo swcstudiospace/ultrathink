@@ -1171,6 +1171,34 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	 * that directory and plants a hook), /dev/null needs no secrecy:
 	 * same-user payload cannot replace it with a directory.
 	 */
+	// F-3: pure-fs check for a driver binding in info/attributes
+	// (which GIT_ATTR_SOURCE does not suppress). Checked as the last
+	// step before exec: a binding present then refuses the operation
+	// outright instead of executing host git with a possibly
+	// incomplete override set. Oversized/unreadable fails closed.
+	function infoAttrDriverBindingPresent(cwd: string): boolean {
+		try {
+			const common = commonDirFor(cwd);
+			if (common === null) return true;
+			let text: string;
+			try {
+				const st = lstatSync(join(common, "info", "attributes"));
+				if (!st.isFile() || st.size > 1024 * 1024) return true;
+				text = readFileSync(join(common, "info", "attributes"), "utf8");
+			} catch {
+				return false;
+			}
+			for (const line of text.split("\n")) {
+				const trimmed = line.trim();
+				if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
+				const tokens = trimmed.split(/\s+/).slice(1);
+				if (tokens.some((t) => /^-?(filter|textconv|merge|diff)(=|$)/.test(t))) return true;
+			}
+			return false;
+		} catch {
+			return true;
+		}
+	}
 	function hostGit(
 		args: string[],
 		cwd: string,
@@ -1304,8 +1332,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			hostOptions.inputFile !== undefined ||
 			hostOptions.outputFd !== undefined;
 		if (!streamed) {
-			// F-3: last-moment recheck immediately before exec.
-			if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
+			// F-3: last-moment recheck immediately before exec, plus a
+			// pure-fs info/attributes binding check as the final step:
+			// a driver planted after enumeration must not execute
+			// inside this child, so refuse instead of running.
+			if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
 			return guardResult(spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
@@ -1340,8 +1371,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const devNullOutFd = outFd === undefined ? openSync(devNull, "w") : undefined;
 			let result: ReturnType<typeof spawnSync<string>>;
 			try {
-				// F-3: last-moment recheck immediately before exec.
-				if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
+				// F-3: last-moment recheck immediately before exec, plus
+				// the pure-fs info/attributes binding check (see above).
+				if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 					timeout: hostGitTimeoutMs,
@@ -2294,22 +2326,20 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// source root, any such plant refuses. node_modules dirs
 			// must match their pinned content stamp.
 			if (known !== undefined && known.has(canon)) {
-				// F-2: any plant type above tempRoot that existed at
-				// acquire is tolerated iff its pin is unchanged; a
-				// changed/missing pin (incl. a survivor-recreated
-				// node_modules, F-1) refuses.
+				// F-2: a plant above tempRoot that existed at acquire is
+				// tolerated iff its baseline pin is unchanged and it is
+				// tracked-and-intact repo content (e.g. the repo's own
+				// package.json when tempRoot is nested under it); such
+				// baseline plants are never deleted by cleanup. Only
+				// baseline plants (pinned at first acquire, before any
+				// payload ran) can reach this pass — pinPlantPaths
+				// never pins non-baseline plants, so a missing pin, a
+				// changed pin, or an untracked plant (node_modules
+				// included) still refuses.
 				const pin = fast ? plantFastPins.get(canon) : plantPins.get(canon);
 				if (pin === undefined) return true;
 				if (pin !== (fast ? plantStampFast(path) : plantStamp(path))) return true;
-				// F-5: a pre-existing plant is tolerated only when it is
-				// tracked-and-intact repo content; an untracked same-uid
-				// plant (package.json/node_modules/bunfig.toml) above
-				// tempRoot would be loaded by the pinned process via
-				// upward resolution and could forge its output.
-				// F-1: tracked status is planter-satisfiable (git-init+commit
-				// in the ancestor dir), for pre-planted and survivor-created
-				// plants alike; no tracked exemption above tempRoot.
-				return true;
+				return !isTrackedAncestorPlant(path);
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -4435,9 +4465,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 					indexDigestAtSpawn = indexBaselineOk ? indexDigest(join(gitDir, "index"), record.pinnedSha.length) : null;
 					
-					parents.delete(gitDir);
+					// F-2: gitDir and the raw index stay fingerprinted —
+					// a swapped-in forged index restored within one poll
+					// slice still moves index/gitDir ctime, so the
+					// post-run fingerprint check catches it even when
+					// indexDigest is unchanged at every poll.
 					const required = [
 						join(record.workdir, ".git"),
+						join(gitDir, "index"),
 						join(gitDir, "HEAD"),
 						
 						join(gitDir, "commondir"),
