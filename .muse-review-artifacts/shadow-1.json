@@ -1,10 +1,10 @@
 {
-  "briefHash": "eac4e952ed1af124e8df0ef110dcda1facc64c54c470322c187f9e3859d2f11a",
+  "briefHash": "527e136ad4bc8205bafa60aaacecb98cb18f667d19a9991af181063ff996c997",
   "verdict": {
-    "briefHash": "eac4e952ed1af124e8df0ef110dcda1facc64c54c470322c187f9e3859d2f11a",
+    "briefHash": "527e136ad4bc8205bafa60aaacecb98cb18f667d19a9991af181063ff996c997",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "e8a80f32eff7e12da08446c8732006aa8c650863",
+    "headSha": "962e51572332078c422729cd1139f0b1bbf4cb6f",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "e8a80f32eff7e12da08446c8732006aa8c650863",
+        "headSha": "962e51572332078c422729cd1139f0b1bbf4cb6f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-side and leave a detached mutator alive across the session boundary. The new evict",
-        "body": "Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-side and leave a detached mutator alive across the session boundary. The new evictSkimForInput pre-phase is supposed to record digests/taint before execution, but its fish coverage is split across inlineHit, INTERP_FLAG_ARGS, flagArgHit and the attached-flag latch with inconsistent prefix sets. A spelling that misses the pre-phase inline/flag-arg latch (e.g. a separated long form consumed as a generic flag argument, or an abbreviated/attached form enumerated in only one latch) runs fish inline code host-side with no scriptRanTaint/skimStatLessTainted latch. That code spawns a detached child that rewrites a stat-less victim archived before or after the call. beginSession then clears the archive and resets skim-level taint, restoring only taint that was latched, so the surviving detached mutator faces a clean stamp in the next session. read_span with the victim expectedHash then passes the handler taint check (scriptRanTaint false, skimEntryIsStatLess branch in skim.ts serves only under pin while unresolved, skimStat null) and serves the pre-mutation archived body as the pinned current version.\n\nChain: 1. Victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under expectedHash while unresolved; scriptRanTaint/skimStatLessTainted clear. 2. Attacker runs fish with a --command spelling that executes inline code but is missed by at least the pre-phase inlineHit/flagArgHit/attached latch for that spelling, spawning a detached mutator that overwrites the victim with no mention token. 3. Plugin records no taint in pre or post phase for that spelling, so entries archived before are never evicted/stamped and entries archived after are stamped scriptTainted=false. 4. Session boundary clears archive/skims taint reset; beginSession restores no taint because none was latched, detached child survives. 5. read_span(expectedHash): handler check scriptRanTaint && skimEntryIsStatLess passes (false), entry hash matches pin, skimStat is null in stat-less branch, so pre-mutation body is served as current.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: fish --command/--comman forms are enumerated inconsistently across INTERP_FLAG_ARGS, inlineHit fish regex, flagArgHit fish clause and attached-flag latch, and skim.ts stat-less branch serves under expectedHash pin when skimStat is null and scriptTainted is false\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Pipe-fed trusted interpreter executes stdin code host-side under a recorded trusted PATH but takes the trusted-system-bin skip with no script-taint latch, leaving stat-less skim victims stamped clean ",
+        "body": "Pipe-fed trusted interpreter executes stdin code host-side under a recorded trusted PATH but takes the trusted-system-bin skip with no script-taint latch, leaving stat-less skim victims stamped clean for a surviving detached mutator to stale-serve under their hash pin.\n\nChain: 1. Attacker first records a trusted PATH (e.g. export PATH=/usr/bin:/bin) in the persistent host shell, then skim-archives a stat-less victim (absolute path, or relative under a set workspace root) servable only under its expectedHash pin while unresolved; scriptRanTaint/skimStatLessTainted are clear. 2. Attacker runs a pipe-fed interpreter with dynamically built victim path and no mention token, e.g. printf '<code spawning a detached child that later overwrites the victim>' | /usr/bin/python3 (or bash with no argument token, reading the script from stdin). 3. In both pre and post evictSkimForInput phases, inlineHit does not fire (no heredoc, here-string, -c/-e/--eval, or '-' stdin token in that segment), and top-level mention eviction finds no victim token because the path is built at runtime. 4. The token loop judges only same-segment tokens: segHasScriptArg is false (no argument token), segHasInlineCode is false (it scans segRestAfterTok tokens for -c/-e/$/`/'-' but never the preceding pipe segment feeding stdin), and segHasRedir is false, so the recorded-PATH shell resolution lands in a trusted system bin and the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch and no forgetStatLessSkim. 5. Host-side python3/bash executes the stdin code and spawns/orders a detached mutator; victims archived before are never evicted and victims archived after are stamped scriptTainted=false, and beginSession restores no taint (hadScriptTaint false, no shell shadow) while the detached child survives the boundary. 6. read_span(victim, expectedHash=skim pin): handler check scriptRanTaint && skimEntryIsStatLess passes (false), skim.ts stat-less branch sees entry.hash == pin, skimStat null while unresolved, scriptTainted false, and serves the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: trustedSystemBin skip branch in core.ts continues without any scriptRanTaint/noteSkimScriptRan latch, while segHasInlineCode/segHasScriptArg inspect only same-segment argument tokens and never a preceding pipe/stdin producer; the shadow artifact incumbentOnly entry likewise names a pipe-fed trusted interpreter under a recorded trusted PATH taking the trusted-bin skip\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 641380 bytes, over 524288"
+        "detail": "ember review: diff is 641526 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797522763478,
-    "signature": "b9492cd1126055392f37b7746c1de7028731eaed7a3c959e6428db6286adbb2c"
+    "synthesisAt": 1797522996050,
+    "signature": "df55a91747098e2b8c30c6d0aff6b016cb6502f2688f308ff7c29ddf94367231"
   },
   "panelScore": {
     "score": 4,
@@ -205,14 +205,16 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 1,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
-    "caps": [],
+    "caps": [
+      "1 open blocker(s): capped at 2/5"
+    ],
     "missingStages": [
       "opengrep"
     ],
@@ -242,12 +244,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Chained stat-less skim stale-serve via fish --command variants that escape the pre-phase latch but still execute host-si"
+      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed trusted interpreter executes stdin code host-side under a recorded trusted PATH but takes the trusted-system-bi"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Review-artifact committed with stale headSha f581f46b / pr 530 panel results while current head is e8a80f32; artifact re",
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty tracked placeholder is committed at bench/normalize-ab-results.json, the exact path bench/.gitignore lists as gene",
-      "plugins/omp-token-opt/src/core.ts|security|A pipe-fed trusted interpreter under a recorded trusted PATH executes stdin code host-side but takes the trusted-bin ski"
+      ".muse-review-artifacts/shadow-1.json|correctness|Committed shadow review artifact is stale for this head: it records pr 530 headSha e8a80f32eff7e12da08446c8732006aa8c650",
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty tracked placeholder normalize-ab-results.json is added at the exact path bench/.gitignore lists as generated outpu",
+      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed interpreter stdin bypasses skim protection under a recorded trusted PATH: in `echo <code> | python3` (likewise ",
+      "plugins/omp-token-opt/src/core.ts|security|Pipe-fed trusted interpreter escapes taint: segHasInlineCode in evictSkimForInput only inspects tokens after the interpr"
     ]
   },
   "perLens": [
@@ -288,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-e8a80f32eff7",
+    "runId": "ci-swcstudiospace/ultrathink-530-962e51572332",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
