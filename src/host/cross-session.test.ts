@@ -154,13 +154,15 @@ describe("edit attribution", () => {
 
 		expect(warning).toBeUndefined();
 		const record = readSession(dir, "s1");
-		expect(record?.result).toBeUndefined();
+		// F-4: the prune rebuilds from the trusted fallback template and stamps it
+		// (only this edit's observed repo survives), so the record verifies next time.
+		expect(record?.result).toEqual({ xml: "", original: "", root: "", source: "fallback" });
 		expect(record?.plan).toBeUndefined();
 		expect(record?.workRepos).toEqual(["acme/other"]);
-		expect(record?.originSeal).toBeUndefined();
-		// Still unsealed in a key-present dir: a second edit observes only its repo.
+		expect(record?.originSeal).toEqual(expect.any(String));
+		// The pruned record verifies under its stamp, so a second edit appends to it.
 		recordEditAttribution(dir, "s1", join(root, "acme-widgets", "src", "widget.ts"));
-		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/widgets"]);
+		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/other", "acme/widgets"]);
 	});
 
 	test("a held session lock falls back to the unlocked write without a line on stderr (Omp TUI)", () => {

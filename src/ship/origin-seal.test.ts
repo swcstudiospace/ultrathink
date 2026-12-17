@@ -158,6 +158,27 @@ describe("origin seal stamp / verify", () => {
 		}
 	});
 
+	test("F-7: a persisted sentinel-shaped junk field does not verify against an absent-field seal", () => {
+		const dir = tempStateDir();
+		try {
+			const stamped = withOriginSeal({ workRepos: ["o/r"] }, "s", dir);
+			expect(verifyOriginSeal(stamped, "s", dir)).toBe(true);
+			const roundTripped = JSON.parse(JSON.stringify({ $undefined: true }));
+			expect(
+				verifyOriginSeal({ ...stamped, ship: roundTripped } as typeof stamped, "s", dir),
+			).toBe(false);
+			expect(
+				verifyOriginSeal(
+					{ ...stamped, plan: JSON.parse(JSON.stringify({ $nonJson: true })) } as typeof stamped,
+					"s",
+					dir,
+				),
+			).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("a valid seal over an empty origin set verifies - and proves no repo", () => {
 		const dir = tempStateDir();
 		try {

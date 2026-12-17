@@ -276,14 +276,19 @@ export function canonicalShip(ship: unknown): unknown {
 	// values JSON cannot represent at all (bigint, cycles) get a sentinel
 	// no persisted record can produce, so the stamp honestly fails to
 	// verify instead of collapsing onto its round-trip.
-	if (ship === undefined) return { $undefined: true };
+	// F-7: every present value is wrapped in a tagged envelope, so the absent /
+	// non-JSON sentinels below are distinct from ANY persisted JSON value: a
+	// stored object of exactly {$undefined:true} (or {$nonJson:true}) round-trips
+	// to ["$present",{$undefined:true}], never to the absent sentinel, so adding
+	// that junk object to a sealed record with an absent field breaks the seal.
+	if (ship === undefined) return ["$absent"];
 	let roundTripped: unknown;
 	try {
 		const text = JSON.stringify(ship);
-		if (text === undefined) return { $undefined: true };
+		if (text === undefined) return ["$nonJson"];
 		roundTripped = JSON.parse(text);
 	} catch {
-		return { $nonJson: true };
+		return ["$nonJson"];
 	}
 	const sort = (v: unknown): unknown => {
 		if (v === null || typeof v !== "object") return v;
@@ -293,7 +298,7 @@ export function canonicalShip(ship: unknown): unknown {
 			out[key] = sort((v as Record<string, unknown>)[key]);
 		return out;
 	};
-	return sort(roundTripped);
+	return ["$present", sort(roundTripped)];
 }
 
 /**
