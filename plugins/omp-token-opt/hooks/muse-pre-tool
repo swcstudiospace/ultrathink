@@ -251,10 +251,13 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# F-7: required-pin coverage dropped -- present pins must hash-match (loop
-# above) but an empty/comment-only pin set disables pinning instead of
-# bricking the plugin; ownership/mode, manifest parse and
-# targetsPluginSource remain the anchors.
+# Required-pin coverage is unconditional: every executed file must be
+# pinned above, so an empty/comment-only pin set fails closed (ask) instead
+# of silently disabling pinning; ownership/mode, manifest parse and
+# targetsPluginSource remain additional anchors.
+[ -n "$_seen" ] || { printf '%s' "$ask"; exit 0; }
+for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "$_seen" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+for _f in "$root"/src/*.ts "$root"/src/host/*.ts; do _rel=${_f#"$root"/}; case "$_rel" in *.test.ts|*/index-test-helpers.ts|*/contract.ts|*/fake-host.ts) continue ;; esac; case "$_seen" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

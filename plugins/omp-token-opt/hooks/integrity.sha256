@@ -1,17 +1,15 @@
-# Defence-in-depth only, never the sole trust anchor (F-5/F-6): this file
-# shares the writable plugin tree, so a same-user rewrite can re-pin forged
-# files -- ownership/mode, the manifest-launcher parse, and
-# targetsPluginSource remain the anchors.
+# Defence-in-depth only, never the sole trust anchor: this file shares the
+# writable plugin tree, so a same-user rewrite can re-pin forged files --
+# ownership/mode, the manifest-launcher parse, and targetsPluginSource
+# remain additional anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Every entry must hash-match its file (any malformed/short/non-hex/
-# traversal/extra-field entry or mismatch fails closed in the hooks).
-# F-7: required-pin coverage dropped in both hooks -- every entry
-# present here must hash-match or the hook fails closed, but an
-# empty/comment-only set disables pinning instead of bricking the
-# plugin. Ownership/mode, the manifest-launcher parse, and
-# targetsPluginSource remain the anchors. Entries, when populated,
-# should cover hooks/muse-pre-tool, hooks/muse-prompt,
-# .muse-plugin/plugin.json, and every executed TypeScript module
-# (src/*.ts and src/host/*.ts except *.test.ts,
-# index-test-helpers.ts, host/contract.ts and host/fake-host.ts),
-# regenerated with sha256sum after any pinned-file change.
+# Required-pin coverage is unconditional in both hooks: every entry must
+# hash-match its file, every executed file must be pinned, and an
+# empty/comment-only pin set fails closed. Pins must cover
+# hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json, and
+# every executed TypeScript module (src/*.ts and src/host/*.ts except
+# *.test.ts, index-test-helpers.ts, host/contract.ts and
+# host/fake-host.ts), regenerated with sha256sum after any pinned-file
+# change. NOTE: no pins are populated yet in this checkout (no shell was
+# available to compute them); regenerate before shipping or the hooks
+# fail closed by design.
