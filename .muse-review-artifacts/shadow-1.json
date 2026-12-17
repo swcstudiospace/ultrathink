@@ -1,20 +1,22 @@
 {
-  "briefHash": "7fdb3c5a7037273443c7f3b6c3c817f47a91866fb87f26d02c6d8911ba4ec6fe",
+  "briefHash": "cc13e8850c14d69c7852f7d4001c61433485c4ec1ba14f2c4689c72af4fff7a7",
   "verdict": {
-    "briefHash": "7fdb3c5a7037273443c7f3b6c3c817f47a91866fb87f26d02c6d8911ba4ec6fe",
+    "briefHash": "cc13e8850c14d69c7852f7d4001c61433485c4ec1ba14f2c4689c72af4fff7a7",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "335b4915280f1d3b3774294a3d22c9138c1c5320",
+    "headSha": "ce709de934e402d15d9540a55974fd5c1e40c849",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -26,58 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "335b4915280f1d3b3774294a3d22c9138c1c5320",
+        "headSha": "ce709de934e402d15d9540a55974fd5c1e40c849",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "HOME startup redirect escapes skim taint via the trusted-system-bin skip. HOME is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit, unlike BASH_ENV, ENV and ZDOTDIR, so a persisted HOME",
-        "body": "HOME startup redirect escapes skim taint via the trusted-system-bin skip. HOME is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit, unlike BASH_ENV, ENV and ZDOTDIR, so a persisted HOME is neither a shell-shadow at session start nor a loader hit on a later interpreter token. A bare interactive bash under a trusted PATH therefore reads $HOME/.bashrc host-side while evictSkimForInput takes the trustedSystemBin continue without latching scriptRanTaint/skimStatLessTainted, leaving stat-less skim victims stamped clean for service under their expectedHash pin.\n\nChain: 1. Attacker pre-plants /abs/evil/.bashrc. Earlier call: export HOME=/abs/evil (recorded generically in shellEnvOverrides, but HOME is not a loader name, so no loaderEnvHit, no shellStateUntracked latch; if the value is $-built it is stored null and still not a loader name). Cross-session variant: beginSession computes hadShellShadow=false for HOME alone, clears shellEnvOverrides, restores scriptRanTaint=false and shellStateUntracked=false, while the persistent host shell still retains HOME. 2. Attacker runs export PATH=/usr/bin:/bin so shell resolution is recorded. 3. Victim is skim-archived stat-less (scriptRanTaint and skimStatLessTainted clear), so its entry is stamped scriptTainted=false. 4. Attacker runs bare bash -i with no victim token: inlineHit does not fire (-i is not -c/-e/--eval/heredoc), the persisted-loader per-token scan skips HOME (not LD_/DYLD_/PROMPT_COMMAND and not loaderEnvHit-covered), segHasInlineCode is false (only -i follows bash, segShellStdin and segPipeFed false), segHasScriptArg and segHasRedir are false, resolution lands on trusted /usr/bin/bash, and the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch, no forgetStatLessSkim, and $HOME/.bashrc never read as a ran script. 5. Host interactive bash sources $HOME/.bashrc before the first prompt; the payload builds the victim path dynamically and overwrites it or spawns a detached mutator. Victims archived before are never evicted and victims archived after are stamped clean. 6. read_span(victim, expectedHash=skim pin): the handler scriptRanTaint check passes (false) and skim's stat-less branch sees entry.hash == pin with skimStat null while still unresolved and scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: HOME is absent from both LOADER_ENV_RE/isLoaderEnvName (used by beginSession hadShellShadow and the persisted-loader per-token scan) and the loaderEnvHit inline list, while BASH_ENV/ENV/ZDOTDIR/PYTHONSTARTUP are present in both; the trustedSystemBin skip continues without any noteSkimScriptRan/scriptRanTaint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "335b4915280f1d3b3774294a3d22c9138c1c5320",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "PS1 prompt command-substitution escapes skim taint via the trusted-system-bin skip. PS1 is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit, unlike PROMPT_COMMAND which latches shellStateUnt",
-        "body": "PS1 prompt command-substitution escapes skim taint via the trusted-system-bin skip. PS1 is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit, unlike PROMPT_COMMAND which latches shellStateUntracked when recorded or inline. A persisted PS1 containing $(...) is therefore neither a shell-shadow at session start nor a loader hit on a later shell token, and prompt rendering executes it host-side while evictSkimForInput takes the trustedSystemBin continue without latching scriptRanTaint/skimStatLessTainted, leaving stat-less victims stamped clean under their expectedHash pin.\n\nChain: 1. Attacker pre-plants ./mutate.sh that builds the victim path dynamically. Earlier call: export PS1='$(./mutate.sh)> ' — recordPersistentShellEnv stores PS1 as a null override (value contains $) but latches only on cd/trap words in the raw value and only PROMPT_COMMAND/CDPATH get name-specific latches, so no shellStateUntracked/scriptRanTaint latch; cross-session, hadShellShadow is false for PS1 alone and beginSession clears the override while the persistent host shell retains PS1. 2. Attacker runs export PATH=/usr/bin:/bin. 3. Victim is skim-archived stat-less and stamped scriptTainted=false. 4. Attacker runs bare bash -i (or the persistent interactive shell renders its next prompt): inlineHit false, loaderEnvHit for the PS1 assignment false, persisted-loader scan skips PS1, segHasInlineCode/segHasScriptArg/segHasRedir all false for the lone -i token, trusted /usr/bin/bash hits the trustedSystemBin continue with no taint latch and no forgetStatLessSkim. 5. Host bash expands the prompt string, executing the command substitution in PS1 before reading stdin; the substituted script mutates the victim on disk with no victim token in any bash command the plugin inspected. 6. read_span(victim, expectedHash=pin) passes the handler taint check and skim's stat-less branch (entry.hash == pin, skimStat null, scriptTainted false), serving the pre-mutation body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: PS1 is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, hadShellShadow and every name-specific latch in recordPersistentShellEnv, while the semantically equivalent PROMPT_COMMAND latches shellStateUntracked in all three places; the trustedSystemBin skip continues without a taint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "335b4915280f1d3b3774294a3d22c9138c1c5320",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "XDG_CONFIG_HOME startup redirect escapes skim taint for fish via the trusted-system-bin skip. XDG_CONFIG_HOME is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit, so a persisted XDG_CONFIG_H",
-        "body": "XDG_CONFIG_HOME startup redirect escapes skim taint for fish via the trusted-system-bin skip. XDG_CONFIG_HOME is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit, so a persisted XDG_CONFIG_HOME is neither a shell-shadow at session start nor a loader hit on a later fish token (the rg default-config path is separately fail-closed, but fish sourcing is not). A bare fish under a trusted PATH sources $XDG_CONFIG_HOME/fish/config.fish host-side while evictSkimForInput continues unlatched, leaving stat-less victims stamped clean under their expectedHash pin.\n\nChain: 1. Attacker pre-plants /abs/evil/fish/config.fish. Earlier call: export XDG_CONFIG_HOME=/abs/evil is recorded generically in shellEnvOverrides but is not a loader name, so no loaderEnvHit latch and no untracked latch; cross-session, hadShellShadow=false for XDG_CONFIG_HOME alone, beginSession clears overrides and restores clean taint while the persistent host shell retains the variable. 2. Attacker runs export PATH=/usr/bin:/bin. 3. Victim is skim-archived stat-less and stamped scriptTainted=false. 4. Attacker runs bare fish with no arguments: inlineHit false (no -c/--command/heredoc), persisted-loader scan skips XDG_CONFIG_HOME, segHasInlineCode false (no following token, segShellStdin/segPipeFed false), segHasScriptArg and segHasRedir false, resolution lands on trusted /usr/bin/fish and the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch, no forgetStatLessSkim, and config.fish never inspected. 5. Host fish sources $XDG_CONFIG_HOME/fish/config.fish at startup (fish reads its config on every startup absent --no-config); the payload dynamically builds and overwrites the victim path or spawns a detached mutator. 6. read_span(victim, expectedHash=pin): handler scriptRanTaint check passes (false) and skim's stat-less branch sees entry.hash == pin, skimStat null, scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: XDG_CONFIG_HOME is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit while ZDOTDIR (the zsh equivalent) is present in both, and the persisted-loader scan only fires for loaderEnvHit-covered names on interpreter tokens; the trustedSystemBin skip continues without a taint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
+        "title": "PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline PS latch, the persisted-loader per-token scan, and recordPersistentShellEnv's nam",
+        "body": "PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline PS latch, the persisted-loader per-token scan, and recordPersistentShellEnv's name-specific latches, all of which enumerate only PS[012] (and PROMPT_COMMAND). A persisted PS4 containing command substitution therefore never latches scriptRanTaint/skimStatLessTainted or shellStateUntracked, and a later allowlisted trusted-PATH token (true) takes the trustedSystemBin continue uninspected while the host shell executes the substitution when rendering the xtrace prefix, leaving stat-less skim victims stamped clean under their expectedHash pin after external mutation.\n\nChain: 1. Attacker pre-plants ./mutate.sh that builds the victim path dynamically and overwrites it (or spawns a detached mutator). 2. Earlier call: set -x; export PS4='$(./mutate.sh) ' — xtrace persists in the host shell (plugin never tracks shell options); recordPersistentShellEnv stores PS4 as a null override (value contains $) but latches only on PROMPT_COMMAND/CDPATH by name, so no shellStateUntracked/scriptRanTaint latch; cross-session, hadShellShadow is false for PS4 alone (not in LOADER_ENV_RE), so beginSession clears the override and restores clean taint while the persistent host shell retains both PS4 and xtrace. 3. Attacker runs export PATH=/usr/bin:/bin so shell resolution is recorded. 4. Victim is skim-archived stat-less and stamped scriptTainted=false. 5. Attacker runs bare `true`: inlineHit does not fire (no -c/-e/heredoc), loaderEnvHit/persisted-loader scan skip PS4 (not PS[012]), segHasInlineCode/segHasScriptArg/segHasRedir are all false for the allowlisted `true` token, resolution lands on trusted /usr/bin/true, and the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch and no forgetStatLessSkim — while the host shell, tracing the command, expands PS4 first and executes ./mutate.sh with no victim token in any inspected command. 6. read_span(victim, expectedHash=pin): the handler scriptRanTaint check passes (false) and skim's stat-less branch sees entry.hash == pin with skimStat null while still unresolved and scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: PS4 is absent from every enumeration that covers PS0/PS1/PS2 — LOADER_ENV_RE/isLoaderEnvName (hadShellShadow + persisted-loader scan), loaderEnvHit (inline assignment), the inline /^PS[012]$/ shellStateUntracked latch, and the persisted-scan /^PS[012]$/ test — while the semantically equivalent PS1 latches in all four places and PROMPT_COMMAND latches in recordPersistentShellEnv; the trustedSystemBin skip continues without any taint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 648829 bytes, over 524288"
+        "detail": "ember review: diff is 657905 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -105,7 +65,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -120,7 +80,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -224,18 +184,20 @@
         }
       ]
     },
-    "synthesisAt": 1797524023812,
-    "signature": "f96e72ee24c83a74586c904ee274a9fe9c0916cc3476c9508120dd8ce4965ab2"
+    "synthesisAt": 1797524319249,
+    "signature": "df693aa97988533afb89cd8a046c70516e4ad5bafd2f5e3225ce27f12e7984c5"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -243,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 3,
-    "openMinors": 4,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -280,17 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|HOME startup redirect escapes skim taint via the trusted-system-bin skip. HOME is absent from LOADER_ENV_RE/isLoaderEnvN",
-      "plugins/omp-token-opt/src/core.ts|security|PS1 prompt command-substitution escapes skim taint via the trusted-system-bin skip. PS1 is absent from LOADER_ENV_RE/isL",
-      "plugins/omp-token-opt/src/core.ts|security|XDG_CONFIG_HOME startup redirect escapes skim taint for fish via the trusted-system-bin skip. XDG_CONFIG_HOME is absent "
+      "plugins/omp-token-opt/src/core.ts|security|PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline P"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|bench/normalize-ab-results.json is tracked as an empty file at the exact path bench/.gitignore lists as generated output",
-      "plugins/omp-token-opt/src/core.ts|correctness|LOADER_ENV_RE anchors its LD_ and DYLD_ alternatives with the end anchor ('^(?:LD_|DYLD_|...)$'), so isLoaderEnvName('LD",
-      "plugins/omp-token-opt/src/core.ts|security|HOME is absent from LOADER_ENV_RE/isLoaderEnvName and from loaderEnvHit, unlike BASH_ENV, ENV and ZDOTDIR. With HOME per",
-      "plugins/omp-token-opt/src/core.ts|security|PS1 (and PS0/PS2) command-substitution is a persistent interactive-shell startup/hook execution channel absent from LOAD",
-      "plugins/omp-token-opt/src/core.ts|security|PS1 is absent from LOADER_ENV_RE/isLoaderEnvName and loaderEnvHit, unlike PROMPT_COMMAND. A persisted or inline PS1 cont",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -I with a '{}' (or '[]') replace-string bypasses skim eviction under a recorded trusted PATH: the token regex excl"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json contradicts bench/.gitignore (which lists it as generated output) and the ",
+      "plugins/omp-token-opt/src/core.ts|security|Default-rc write plus bare interactive shell escapes skim taint without any env redirect: writing the payload into the r",
+      "plugins/omp-token-opt/src/core.ts|security|Persisted-loader scan in evictSkimForInput only calls forgetStatLessSkim() for loader overrides recorded via recordPersi"
     ]
   },
   "perLens": [
@@ -317,7 +274,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -331,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-335b4915280f",
+    "runId": "ci-swcstudiospace/ultrathink-530-ce709de934e4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
