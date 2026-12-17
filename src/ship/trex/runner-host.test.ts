@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
@@ -103,6 +103,12 @@ describe("acquire and run", () => {
 		await expect(sandbox.run(handle, [], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
 			"bad-command",
 		);
+		await expect(sandbox.run(handle, [""], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"bad-command",
+		);
+		await expect(
+			sandbox.run(handle, [BUN, ""], { timeoutMs: 1_000, now: 1 }),
+		).rejects.toThrow("bad-command");
 		await expect(sandbox.run(handle, ["x"], { timeoutMs: 0, now: 1 })).rejects.toThrow(
 			"bad-command",
 		);
@@ -199,9 +205,54 @@ describe("lease expiry and cleanup", () => {
 		await sandbox.whenIdle();
 		expect(existsSync(handle.workdir)).toBe(false);
 		const again = sandbox.acquire(source, { now: 2_000 });
-		await expect(sandbox.run(again, ["true"], { timeoutMs: 1_000, now: 3_000 })).rejects.toThrow(
+		await expect(sandbox.run(again, ["true"], { timeoutMs: 1_000, now: 3_001 })).rejects.toThrow(
 			"expired",
 		);
+		await sandbox.whenIdle();
+	});
+
+	test("heartbeat preserves issuedAt and the stored lease duration", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 1_000 });
+		const handle = sandbox.acquire(source, { now: 0, leaseMs: 500 });
+		const hb1 = sandbox.heartbeat(handle, { now: 100 });
+		expect(hb1.issuedAt).toBe(0);
+		expect(hb1.expiresAt).toBe(600);
+		const hb2 = sandbox.heartbeat(hb1, { now: 200, leaseMs: 100 });
+		expect(hb2.issuedAt).toBe(0);
+		expect(hb2.expiresAt).toBe(300);
+		expect(sandbox.heartbeat(hb2, { now: 250 }).expiresAt).toBe(350);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("lease expiry aborts a run started before expiry, with no sweep", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 150 });
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(handle, [BUN, "-e", "setTimeout(() => {}, 30_000)"], {
+			timeoutMs: 30_000,
+			now: 10,
+		});
+		expect(result.exitCode).toBeNull();
+		expect(sandbox.liveHandles(200)).toBe(0);
+		await sandbox.whenIdle();
+		expect(existsSync(handle.workdir)).toBe(false);
+	});
+
+	test("acquire resolves a subdirectory to the repo root and rejects non-repos", async () => {
+		const sandbox = host();
+		mkdirSync(join(source, "sub"));
+		writeFileSync(join(source, "sub", "dirty.txt"), "uncommitted\n");
+		const handle = sandbox.acquire(join(source, "sub"), { now: 0 });
+		expect(existsSync(join(handle.workdir, "file.txt"))).toBe(true);
+		expect(existsSync(join(handle.workdir, "dirty.txt"))).toBe(false);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+		const plain = mkdtempSync(join(tmpdir(), "trex-runner-plain-"));
+		try {
+			expect(() => sandbox.acquire(plain, { now: 0 })).toThrow("transport");
+		} finally {
+			rmSync(plain, { recursive: true, force: true });
+		}
 	});
 
 	test("yield removes the worktree registration and leaves the source untouched", async () => {
@@ -217,6 +268,67 @@ describe("lease expiry and cleanup", () => {
 		expect(worktrees).not.toContain(handle.workdir);
 		expect(readFileSync(join(source, "file.txt"), "utf8")).toBe("source-v1\n");
 		expect(existsSync(join(source, "scratch.txt"))).toBe(false);
+	});
+});
+
+describe("deferred removal races and failures", () => {
+	test("slot is not reusable while its deferred removal is pending", async () => {
+		let releaseRun: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseRun = resolve;
+		});
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "race",
+			spawn: async () => {
+				await gate;
+				return {
+					code: 0,
+					signal: null,
+					stdout: "",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
+			},
+		});
+		const first = sandbox.acquire(source, { now: 0 });
+		const running = sandbox.run(first, ["x"], { timeoutMs: 10_000, now: 1 });
+		sandbox.yield(first);
+		const idle = sandbox.whenIdle();
+		expect(() => sandbox.acquire(source, { now: 2 })).toThrow("no-slots");
+		releaseRun();
+		await running;
+		await idle;
+		expect(existsSync(first.workdir)).toBe(false);
+		const second = sandbox.acquire(source, { now: 3 });
+		expect(existsSync(join(second.workdir, "file.txt"))).toBe(true);
+		sandbox.yield(second);
+		await sandbox.whenIdle();
+	});
+
+	test("a failed removal is retained and re-reported by whenIdle", async () => {
+		const other = mkdtempSync(join(tmpdir(), "trex-runner-other-"));
+		git(other, ["init", "--quiet"]);
+		git(other, ["config", "user.email", "trex-runner@test.invalid"]);
+		git(other, ["config", "user.name", "trex-runner-test"]);
+		writeFileSync(join(other, "file.txt"), "other\n");
+		git(other, ["add", "file.txt"]);
+		git(other, ["commit", "--quiet", "-m", "other"]);
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "fail",
+		});
+		const handle = sandbox.acquire(other, { now: 0 });
+		rmSync(other, { recursive: true, force: true });
+		sandbox.yield(handle);
+		await expect(sandbox.whenIdle()).rejects.toThrow("transport");
+		await expect(sandbox.whenIdle()).rejects.toThrow("transport");
+		expect(existsSync(handle.workdir)).toBe(false);
 	});
 });
 

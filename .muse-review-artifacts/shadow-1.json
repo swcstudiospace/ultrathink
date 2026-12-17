@@ -1,38 +1,185 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "30c9e7557fd19a54433c8cf79611fd39f9906de3850a0fe11c46a2fb026a59e0",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "30c9e7557fd19a54433c8cf79611fd39f9906de3850a0fe11c46a2fb026a59e0",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 539,
+    "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 5,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Deferred-removal slot-reuse race deletes the new handle's worktree: release() deletes the live entry and frees the slot immediately while scheduleRemoval() defers removeWorktree() until in-flight runs",
+        "body": "Deferred-removal slot-reuse race deletes the new handle's worktree: release() deletes the live entry and frees the slot immediately while scheduleRemoval() defers removeWorktree() until in-flight runs settle, but handleDir(slot) is deterministic per slot. A re-acquire() on the same slot rmSync()s the still-running old worktree, git-worktree-adds the same path, and the stale deferred removal then runs `git worktree remove --force <dir>`/rmSync(<dir>) on the new handle's live worktree, contradicting the comment claiming removal is keyed to the exact record.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Token is predictable (`runner-${tokenCounter}` starting at 1), so the token check is forgeable by guessing slot 0 / `runner-1` to heartbeat, run in, yield, or kill another handle; the forged-token tes",
+        "body": "Token is predictable (`runner-${tokenCounter}` starting at 1), so the token check is forgeable by guessing slot 0 / `runner-1` to heartbeat, run in, yield, or kill another handle; the forged-token test only tries an obviously wrong string.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Crash-recovery and fallback removal are broken by `git worktree prune` without `--expire now`: after rmSync() of a registered worktree dir, default prune keeps registrations younger than 3 months, so ",
+        "body": "Crash-recovery and fallback removal are broken by `git worktree prune` without `--expire now`: after rmSync() of a registered worktree dir, default prune keeps registrations younger than 3 months, so the stale registration remains in the source and the next `git worktree add --detach <same-dir>` for that slot fails with already-registered/exists, in both acquire() and removeWorktree()'s fallback.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "whenIdle() drops all but the first removal failure (splice destructures only `[first]`) and only awaits removalsInFlight present at call time, so later failures/additional removals scheduled during th",
+        "body": "whenIdle() drops all but the first removal failure (splice destructures only `[first]`) and only awaits removalsInFlight present at call time, so later failures/additional removals scheduled during the await are silently lost despite the documented never-swallowed guarantee.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Output bound is applied with String.slice(0, maxBytes) (UTF-16 code units, can split surrogates) instead of byte length, so a custom spawn seam returning multi-byte output can exceed maxBytes in bytes",
+        "body": "Output bound is applied with String.slice(0, maxBytes) (UTF-16 code units, can split surrogates) instead of byte length, so a custom spawn seam returning multi-byte output can exceed maxBytes in bytes; correctness depends entirely on runChild's own truncation.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Delayed worktree removal is keyed only by the slot directory path, not by the acquiring record, while release frees the slot immediately. A re-acquired slot reuses the identical directory, so a stale ",
+        "body": "Delayed worktree removal is keyed only by the slot directory path, not by the acquiring record, while release frees the slot immediately. A re-acquired slot reuses the identical directory, so a stale deferred cleanup can delete the new handle's worktree, and the still-running old command can write into the freshly materialised checkout before the new handle runs.\n\nChain: 1. A run is in flight for slot 0 (the default slots=1 guarantees reuse). 2. kill/yield releases the handle: the slot is deleted from the live map at once, abort is asynchronous, and removeWorktree is deferred until pendingRuns settle. 3. acquire reuses slot 0, rmSync's the same directory out from under the old process and runs git worktree add into it. 4. The old (PR-controlled) process is still alive during the abort grace window and can write attacker files into the new clean checkout. 5. When the old run settles, the deferred removeWorktree(oldRecord) runs against the same path string and removes the new handle's worktree while its token is still considered live.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the comment claims removal is keyed to the exact record so a re-acquired slot is never removed by stale cleanup, but removeWorktree uses only record.workdir (identical for the reused slot) and release() deletes the slot before deferred removal.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Timeout/kill containment relies on the child process group, which PR-controlled code can escape by spawning a detached (new-session) grandchild. pendingRuns only track the direct child, so removal and",
+        "body": "Timeout/kill containment relies on the child process group, which PR-controlled code can escape by spawning a detached (new-session) grandchild. pendingRuns only track the direct child, so removal and whenIdle report a clean drain while the detached survivor persists and can write into the reused slot directory, contaminating the next handle's checkout.\n\nChain: 1. run() executes PR-controlled argv in the worktree. 2. The payload spawns a detached grandchild (setsid / detached:true) with a delayed write to the worktree path, exactly the pattern the tests use for a non-detached grandchild. 3. Timeout/kill/abort terminates only the direct child's process group, so the detached process survives. 4. The direct run settles, deferred removal deletes the worktree, and whenIdle resolves as drained. 5. The survivor fires later, after the next acquire has recreated the same slot-0 directory, and plants modified files into the supposedly pristine HEAD checkout that the next run executes.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the test suite demonstrates the delayed-write grandchild pattern and asserts group kill only for a non-detached spawn, while scheduleRemoval/removalsInFlight track only the direct runPromise in pendingRuns — nothing tracks or kills descendants that leave the group.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "8032abd95429d15ec24d84e3631ec3e329b4b90e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Code executed in the worktree shares the source checkout's git common directory, so the run can persistently tamper with host-side state that worktree removal never cleans: writing hooks or config int",
+        "body": "Code executed in the worktree shares the source checkout's git common directory, so the run can persistently tamper with host-side state that worktree removal never cleans: writing hooks or config into the source .git (resolvable via git rev-parse --git-common-dir), or editing source files directly. The next host-initiated git worktree add on the source can then execute planted hook code host-side, after kill/yield/whenIdle have supposedly contained the run.\n\nChain: 1. run() spawns the PR-controlled command as a plain child of the driver user with filesystem access to the source checkout through the shared git common dir. 2. The payload writes an executable hook (e.g. post-checkout) or hooksPath config into the source .git directory, or modifies source files directly. 3. yield/kill removes only the worktree directory and prunes its registration; the source .git hooks/config and any source edits persist. 4. The next acquire() host-side spawns git -C <source> worktree add, which fires post-checkout hooks from the common hooks directory as the driver process, outside run()'s timeout/abort/output controls. 5. The hook runs with driver privileges in the job workspace and can tamper with subsequent verdict steps or read job credentials from the environment/filesystem.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the diff's acquire/removeWorktree host-side spawnSync('git', ['-C', record.source, 'worktree', ...]) calls operate on the shared source repository, and the yield test asserts the source is untouched only against cooperative code writing a scratch file — removeWorktree never inspects or restores source .git hooks/config.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "1 parts across 2 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "detail": "score 2 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -42,7 +189,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +199,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +308,31 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797491958059,
+    "signature": "bac303e4036e29c60f9409988017942f95854c132d2b9b4f40d255a9fb7f6872"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
-    "openNits": 0,
-    "minorDeduction": 1,
+    "openMajors": 3,
+    "openMinors": 6,
+    "openNits": 3,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +350,40 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|Code executed in the worktree shares the source checkout's git common directory, so the run can persistently tamper with",
+      "src/ship/trex/runner-host.ts|security|Delayed worktree removal is keyed only by the slot directory path, not by the acquiring record, while release frees the ",
+      "src/ship/trex/runner-host.ts|security|Timeout/kill containment relies on the child process group, which PR-controlled code can escape by spawning a detached (",
+      "|correctness|Crash-recovery and fallback removal are broken by `git worktree prune` without `--expire now`: after rmSync() of a regis",
+      "|correctness|Deferred-removal slot-reuse race deletes the new handle's worktree: release() deletes the live entry and frees the slot ",
+      "|correctness|Output bound is applied with String.slice(0, maxBytes) (UTF-16 code units, can split surrogates) instead of byte length,",
+      "|correctness|Token is predictable (`runner-${tokenCounter}` starting at 1), so the token check is forgeable by guessing slot 0 / `run",
+      "|correctness|whenIdle() drops all but the first removal failure (splice destructures only `[first]`) and only awaits removalsInFlight"
+    ],
+    "incumbentOnly": [
+      "src/ship/trex/runner-host.test.ts|test-quality|Test 'an expired handle throws on use' acquires again at now=2000 then runs with now=3000 expecting expired, but leaseMs",
+      "src/ship/trex/runner-host.ts|correctness|acquire() runs git worktree prune before add but ignores its error/status, and worktree add uses HEAD from source. If so",
+      "src/ship/trex/runner-host.ts|correctness|acquire() unconditionally rmSync(dir) for the free slot even when that dir belongs to a previous handle from a different",
+      "src/ship/trex/runner-host.ts|correctness|heartbeat resets issuedAt to now and derives fallback lease as expiresAt-issuedAt, so repeated heartbeats with default l",
+      "src/ship/trex/runner-host.ts|correctness|kill() sets record.killed=true then release() looks up live.get(slot) and token match — if release fails token check it ",
+      "src/ship/trex/runner-host.ts|correctness|liveValid() on expiry deletes from live and releaseRecord(record,true) which aborts in-flight runs, but run() already ca",
+      "src/ship/trex/runner-host.ts|correctness|removeWorktree() checks removed.error only after rmSync fallback and prune, and ignores removed.status. If git worktree ",
+      "src/ship/trex/runner-host.ts|correctness|run() checks cmd elements are strings but allows empty strings, including empty argv[0]. spawn will fail and be wrapped ",
+      "src/ship/trex/runner-host.ts|correctness|synchronous removal failures in scheduleRemoval are swallowed into removalFailures but whenIdle() only throws them if th",
+      "src/ship/trex/runner-host.ts|correctness|whenIdle() snapshots removalsInFlight at entry; removals scheduled after the snapshot (e.g. concurrent yield during awai",
+      "src/ship/trex/runner-host.ts|security|Deferred worktree removal races slot reuse on the identical deterministic path: handleDir(slot) gives every acquisition ",
+      "src/ship/trex/runner-host.ts|security|sanitiseRunId strips leading dots but allows '..' inside and trailing dots and names like 'a..b'; join(tempRoot, `trex-$"
+    ]
   },
   "perLens": [
     {
@@ -228,9 +395,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -242,9 +409,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +423,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-539-8032abd95429",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
