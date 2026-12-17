@@ -665,6 +665,38 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const trapSameHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "trap './hook.sh' EXIT" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, trapSameHash)).toBeNull();
+			// F-3/F-4/F-5/F-6 (round+4): unreadable/oversize/self-deleted scripts and the 8-script overflow taint stat-less victims archived afterwards; opaque CDPATH writers latch cwd-unknown; spliced/array trap values latch at assignment.
+			{
+				handlers.get("session_start")?.({ sessionId: "sess-r16-unreadable" }, {});
+				writeFileSync(join(dir, "unreadable.sh"), "#!/bin/sh\ntrue\n");
+				chmodSync(join(dir, "unreadable.sh"), 0o000);
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./unreadable.sh" }, content: [{ type: "text", text: "ok" }] });
+				chmodSync(join(dir, "unreadable.sh"), 0o644);
+				clearSkimArchive(); rememberSkim(victim, body); const unrHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, unrHash)).toBeNull();
+			}
+			{
+				handlers.get("session_start")?.({ sessionId: "sess-r16-cap" }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./no1.sh ./no2.sh ./no3.sh ./no4.sh ./no5.sh ./no6.sh ./no7.sh ./no8.sh ./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const capHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, capHash)).toBeNull();
+			}
+			for (const [sess, cmd] of [
+				["sess-r16-cdpath-printf", `printf -v CDPATH ${join(dir, "cdpath-evil")}`],
+				["sess-r16-cdpath-declare", `x=CDPATH; declare $x=${join(dir, "cdpath-evil")}`],
+				["sess-r16-trap-spliced", "t=tr''ap; $t './hook.sh' EXIT"],
+				["sess-r16-trap-array", "a=(trap); ${a} './hook.sh' EXIT"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				mkdirSync(join(dir, "cdpath-evil", "sub"), { recursive: true });
+				writeFileSync(join(dir, "cdpath-evil", "sub", "only.sh"), "#!/bin/sh\ntrue\n");
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r16Hash = skimHashOf(victim) as string;
+				const probe = cmd.includes("CDPATH") ? "cd sub; ./only.sh" : "/usr/bin/cat other.txt";
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: probe }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r16Hash)).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

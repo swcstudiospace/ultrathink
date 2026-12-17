@@ -1,20 +1,22 @@
 {
-  "briefHash": "45bc8eacd09dc7106430ab494420dd74b0497df79debc93234d282d6e20bfedf",
+  "briefHash": "7d6a04159157c9d076ea7aad4e46559b13e7293e2c10e93387155716174b5d72",
   "verdict": {
-    "briefHash": "45bc8eacd09dc7106430ab494420dd74b0497df79debc93234d282d6e20bfedf",
+    "briefHash": "7d6a04159157c9d076ea7aad4e46559b13e7293e2c10e93387155716174b5d72",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "9aa20b2659b702420b9af117ab77907f03b3954f",
+    "headSha": "020cfe81d87b98bc4fbcf18874cc5a8629e801c4",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -26,37 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "9aa20b2659b702420b9af117ab77907f03b3954f",
+        "headSha": "020cfe81d87b98bc4fbcf18874cc5a8629e801c4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Unreadable/oversize/self-deleted scripts evict pre-existing stat-less skim entries but never latch the detached-child taint, so a victim archived afterwards is stamped scriptTainted=false and its pinn",
-        "body": "Unreadable/oversize/self-deleted scripts evict pre-existing stat-less skim entries but never latch the detached-child taint, so a victim archived afterwards is stamped scriptTainted=false and its pinned span serves the pre-mutation body. noteSkimScriptRan/scriptRanTaint are set only in the readable-script post-phase branch; the catch (unreadable), oversize-script branch, and existsSync-deleted-with-pre-run-digest branch in core.ts call forgetStatLessSkim/forgetSkim/markUntrustedScript without noteSkimScriptRan, and skim.ts rememberSkim stamps scriptTainted solely from skimStatLessTainted.\n\nChain: 1. Attacker plants an execute-only (0111) or >SKIM_SCAN_MAX script that spawns a detached child which mutates the victim path built at runtime, so no mention token exists. 2. Victim is not yet archived; attacker runs the script via bash. 3. Plugin post-phase tries the bounded fd read: open fails / size exceeds scriptReadBudget / script deleted itself after a pre-run digest, so it forgets current stat-less entries but exits the branch without noteSkimScriptRan(), leaving skimStatLessTainted and core scriptRanTaint false. Host executes the script anyway and the detached child survives. 4. Only now the victim is read host-side (benign body) and archived stat-less via rememberSkim, stamped scriptTainted=(stat===null && skimStatLessTainted)=false. 5. Detached child mutates the victim on disk. 6. read_span with expectedHash passes readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null, scriptTainted false, core scriptRanTaint false) and serves the archived benign body as current. Alone, the unreadable-script eviction protects already-archived victims and the detached-child taint assumes a readable ran script sets it; chained, victims archived after the mechanism was installed are unprotected.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim stamps scriptTainted only from skimStatLessTainted (set by noteSkimScriptRan) and readSkimSpan trusts that stamp, while core.ts calls noteSkimScriptRan only inside the readable-script post-phase branch (if phase!==pre), not in the unreadable catch, oversize branch, or deleted-after-pre-run branch. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "9aa20b2659b702420b9af117ab77907f03b3954f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The 8-distinct-script per-call cap can be filled with nonexistent tokens so the real script overflows uninspected and never latches the detached-child taint, defeating the session taint for victims ar",
-        "body": "The 8-distinct-script per-call cap can be filled with nonexistent tokens so the real script overflows uninspected and never latches the detached-child taint, defeating the session taint for victims archived afterwards even though overflow fails closed for already-archived entries.\n\nChain: 1. Attacker runs one bash call: eight nonexistent script tokens (./a1.sh … ./a8.sh) followed by ./evil.sh, where evil.sh spawns a detached child that mutates a not-yet-archived victim via a runtime-built path. 2. Plugin token loop adds each nonexistent canonTok to seenScriptToks before its existsSync check and continues, calling noteSkimScriptRan on none of them. 3. At evil.sh, seenScriptToks.size>=8 triggers forgetStatLessSkim(), scriptTokOverflow=true and break before any digest, mention scan, or noteSkimScriptRan(); the after-loop flush latches shellStateUntracked/shellCwdUnknown but not skimStatLessTainted/scriptRanTaint. Host runs evil.sh and leaves the detached child. 4. Victim is read (benign) and archived stat-less afterwards, stamped scriptTainted=false; no intervening bash token is needed. 5. Detached child mutates the victim. 6. read_span with expectedHash passes the stat-less branch (stat null, skimStat still null, scriptTainted false) and core's scriptRanTaint check, serving the pre-mutation body. Alone, overflow eviction protects current entries and per-token shellStateUntracked fails closed on later bash tokens; chained with the archive-time taint snapshot and a direct read_span, later-archived victims are served stale.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts seenScriptToks is incremented before the existsSync continue and the >=8 overflow breaks with only forgetStatLessSkim/shellStateUntracked, while skim.ts scriptTainted depends solely on skimStatLessTainted from noteSkimScriptRan in the readable-script branch and core read_span checks only its own scriptRanTaint local set in that same branch. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Inline-code and lifecycle executions evict current stat-less skim entries without latching either detached-child taint. skim.ts stamps later entries scriptTainted solely from skimStatLessTainted, set ",
+        "body": "Inline-code and lifecycle executions evict current stat-less skim entries without latching either detached-child taint. skim.ts stamps later entries scriptTainted solely from skimStatLessTainted, set only by noteSkimScriptRan, and core.ts read_span trusts its own scriptRanTaint local; both are set only in the readable-script post-phase branch. The inlineHit branch (python/node -c/-e, heredocs, eval), and likewise bun install/test, deno test/bench and loader-specifier branches, call forgetStatLessSkim() and continue/break without noteSkimScriptRan() or scriptRanTaint=true, so a victim archived stat-less afterwards is stamped scriptTainted=false and served under its expectedHash pin after a detached child mutates it host-side.\n\nChain: 1. Attacker runs inline code (e.g. python3 -c) that spawns a detached child which will mutate a victim via a runtime-built path, so no script file or mention token exists for the victim. 2. Plugin evictSkimForInput detects inlineHit and calls forgetStatLessSkim() (protecting already-archived victims) then breaks, never calling noteSkimScriptRan() and never setting scriptRanTaint; the token loop then existsSync-skips the quoted code token as a nonexistent script. 3. Host executes the inline code anyway and the detached child survives the bash call. 4. The victim is now read host-side (benign body) and archived stat-less via rememberSkim, stamped scriptTainted=false because skimStatLessTainted is still false. 5. Detached child mutates the victim on disk/host-side. 6. read_span with expectedHash passes readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null, scriptTainted false) and core's scriptRanTaint check (false), serving the pre-mutation archived body as the pinned current version. Alone, inline eviction protects current entries and the readable-script taint protects later entries; chained, victims archived after inline/lifecycle execution are unprotected.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim stamps scriptTainted only from skimStatLessTainted (set by noteSkimScriptRan) and readSkimSpan trusts that stamp, while core.ts sets noteSkimScriptRan/scriptRanTaint only inside the readable-script post-phase branch (if phase!==pre), not in the inlineHit branch which calls forgetStatLessSkim() and breaks. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 581776 bytes, over 524288"
+        "detail": "ember review: diff is 582377 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +65,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +80,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,18 +184,20 @@
         }
       ]
     },
-    "synthesisAt": 1797513988412,
-    "signature": "92a3ce2d6207249696cef217b18de2915dc7b8e131f142777bdba645d78e92b6"
+    "synthesisAt": 1797514262316,
+    "signature": "b4a808b66367178e281d4dbecb0dced1f6266bca76c32d4828c3789c36601d8d"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -225,10 +208,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 6,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -253,22 +236,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|The 8-distinct-script per-call cap can be filled with nonexistent tokens so the real script overflows uninspected and ne",
-      "plugins/omp-token-opt/src/core.ts|security|Unreadable/oversize/self-deleted scripts evict pre-existing stat-less skim entries but never latch the detached-child ta"
+      "plugins/omp-token-opt/src/core.ts|security|Inline-code and lifecycle executions evict current stat-less skim entries without latching either detached-child taint. "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked empty file while bench/.gitignore lists norm",
-      "plugins/omp-token-opt/src/core.ts|correctness|In rewrite()'s flag-off branch, sanitizeFlagOff is called with priorOmittted (three t's) instead of the priorOmitted par",
-      "plugins/omp-token-opt/src/core.ts|security|Inline-code, unreadable-script, oversize-script and loader/lifecycle executions call forgetStatLessSkim() for already-ar",
-      "plugins/omp-token-opt/src/core.ts|security|Opaque-writer CDPATH (declare-$x/printf-v/read) latches shellStateUntracked but never shellCwdUnknown or the CDPATH-spec",
-      "plugins/omp-token-opt/src/core.ts|security|Trap installation via a spliced or array-built variable is not latched: recordPersistentShellEnv stores assignment value",
-      "plugins/omp-token-opt/src/core.ts|security|neutralizeMixedDelimiterMarkers builds a repeated droppable group between every literal of the marker shape from overlap"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty normalize-ab-results.json defeats the new bench/.gitignore entry and fails the added assertion in 00-skim.",
+      "plugins/omp-token-opt/src/core.ts|correctness|rewrite flag-off branch calls sanitizeFlagOff with the misspelled priorOmittted variable instead of priorOmitted, so the",
+      "plugins/omp-token-opt/src/core.ts|runtime|neutralizeMixedDelimiterMarkers builds the repeated droppable group D* between every literal of the marker shape; with o",
+      "plugins/omp-token-opt/src/core.ts|security|A trap installed through an array-built or spliced variable is never latched as persistent host state, so a later truste",
+      "plugins/omp-token-opt/src/core.ts|security|An opaque writer (printf -v, read, for-loop variable, or declare/local with a $-built name) that installs CDPATH latches",
+      "plugins/omp-token-opt/src/core.ts|security|Inline-code and loader/lifecycle executions evict already-archived stat-less skim entries but never latch the detached-c",
+      "plugins/omp-token-opt/src/core.ts|security|The 8-distinct-script cap counts nonexistent tokens in seenScriptToks before existsSync and, on overflow at the real scr",
+      "plugins/omp-token-opt/src/core.ts|security|Trap installation via a spliced/array-built variable stored value is not latched at assignment time in all paths; the la",
+      "plugins/omp-token-opt/src/core.ts|security|Unreadable, oversize, and self-deleted-after-pre-run scripts call forgetStatLessSkim/markUntrustedScript but never noteS",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv latches shellStateUntracked for opaque CDPATH writers (declare-$x, printf -v, read) but does no"
     ]
   },
   "perLens": [
@@ -295,7 +281,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -309,7 +295,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-9aa20b2659b7",
+    "runId": "ci-swcstudiospace/ultrathink-530-020cfe81d87b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
