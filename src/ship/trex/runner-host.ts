@@ -494,6 +494,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// could otherwise replace the real host git binary that
 				// hostGit() spawns through the leaf.
 				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
+				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
+				if (s.isSymbolicLink() && ![...trustedGitDirs, interpreterDir].some((d) => { try { return realpathSync(d) === realpathSync(dirname(real)); } catch { return resolve(d) === resolve(dirname(real)); } })) continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
 				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
@@ -680,6 +682,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * final check irrelevant to pinned-code git; the layout is
 	 * revalidated here (pure fs) so a swap before this point fails.
 	 */
+	function readBoundedBuffer(p: string, maxBytes: number): Buffer | null {
+		let fd: number;
+		try { fd = openSync(p, "r"); } catch { return null; }
+		try {
+			const fst = fstatSync(fd);
+			if (!fst.isFile() || fst.size > maxBytes) return null;
+			const buf = Buffer.alloc(fst.size);
+			let off = 0;
+			while (off < fst.size) { const n = readSync(fd, buf, off, fst.size - off, off); if (n <= 0) return null; off += n; }
+			return off === fst.size ? buf : null;
+		} catch { return null; } finally { closeSync(fd); }
+	}
 	function readBoundedText(p: string, maxBytes = 1024 * 1024): string {
 		const fd = openSync(p, "r");
 		try {
@@ -741,7 +755,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 */
 	function indexDigest(indexPath: string, oidHexLen: number): string {
 		let buf: Buffer;
-		try { buf = readFileSync(indexPath); } catch { return "absent"; }
+		try { const bb = readBoundedBuffer(indexPath, 256 * 1024 * 1024); if (bb === null) return "absent"; buf = bb; } catch { return "absent"; }
 		const hashLen = oidHexLen === 64 ? 32 : 20;
 		const algo = oidHexLen === 64 ? "sha256" : "sha1";
 		const bad = (): string => `bad:${createHash("sha256").update(buf).digest("hex")}`;
@@ -850,8 +864,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				const ts = statSync(path, { bigint: true });
 				stamp += `:target:${ts.dev}:${ts.ino}:${ts.mode}:${ts.size}:${ts.mtimeNs}:${ts.ctimeNs}`;
-				if (ts.isFile() && ts.size <= 2n * 1024n * 1024n)
-					stamp += `:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+				if (ts.isFile() && ts.size <= 2n * 1024n * 1024n) {
+					const bounded = readBoundedBuffer(path, 2 * 1024 * 1024);
+					if (bounded === null) throw new Error("bounded read refused");
+					stamp += `:${createHash("sha256").update(bounded).digest("hex")}`;
+				}
 			} catch { stamp += ":target-absent"; }
 		}
 		return stamp;
@@ -1032,6 +1049,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				candidates.add(m[1] as string);
 			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
 				if (tok.length > 0) candidates.add(tok);
+			if (/\bcreateRequire\s*\(/.test(arg) || /\.\s*(?:require|import)\s*\(/.test(arg)) overflow = true;
+			for (const am of arg.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(arg)) overflow = true; }
 			for (const hm of arg.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 				const hexpr = ((hm[1] ?? "") as string).trim();
 				if (hexpr.length === 0) continue;
@@ -1181,6 +1200,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
+				if (/\bcreateRequire\s*\(/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) overflow = true;
+				for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) overflow = true; }
+				if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) overflow = true;
 				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 					const expr = ((m[1] ?? "") as string).trim();
 					if (expr.length === 0) continue;
@@ -1534,7 +1556,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			try {
 				const st = statSync(p);
 				if (!st.isFile() || st.size > 10 * 1024 * 1024) return null;
-				parts.push(`${rel}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`);
+				const bounded = readBoundedBuffer(p, 10 * 1024 * 1024);
+				if (bounded === null) return null;
+				parts.push(`${rel}:${createHash("sha256").update(bounded).digest("hex")}`);
 			} catch (e) {
 				const code = (e as NodeJS.ErrnoException | undefined)?.code;
 				if (code === "ENOENT" || code === "ENOTDIR") parts.push(`${rel}:absent`);
@@ -1554,7 +1578,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const p = join(common, "info", "exclude");
 				const st = statSync(p);
 				if (!st.isFile() || st.size > 10 * 1024 * 1024) return false;
-				for (const line of readFileSync(p, "utf8").split("\n")) { const t = line.trim(); if (t.length > 0 && !t.startsWith("#")) return false; }
+				const boundedEx = readBoundedBuffer(p, 10 * 1024 * 1024);
+				if (boundedEx === null) return false;
+				for (const line of boundedEx.toString("utf8").split("\n")) { const t = line.trim(); if (t.length > 0 && !t.startsWith("#")) return false; }
 			} catch (e) { const c = (e as NodeJS.ErrnoException | undefined)?.code; if (c !== "ENOENT" && c !== "ENOTDIR") return false; }
 			if (infoAttrDriverBindingPresent(cwd)) return false;
 			return true;
@@ -1928,7 +1954,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					try { rmSync(p, { recursive: true, force: true }); } catch { /* guard fails on stamp */ }
 					try { lstatSync(p); sentinelSwapped = true; } catch { /* gone */ }
 				};
-				for (const e of [...hiddenInputs].reverse()) {
+				for (const e of [...hiddenInputs]) {
 					try {
 						const st = lstatSync(e.path);
 						if (st.ino === e.sentinelIno) {
@@ -2947,9 +2973,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// at the root keep checking the remaining plant names
 					continue;
 				}
-				// F-4: tracked exemptions above the source root are
-				// self-satisfiable (git-init + commit by the planter);
-				// any plant above the pinned source root fails closed.
+				if (name !== "node_modules" && isTrackedInPinnedSource(canonPlantPath(p))) continue;
+				if (name !== "node_modules" && isTrackedAncestorPlant(p)) continue;
 				return true;
 			}
 			const parent = dirname(anc);
@@ -3003,15 +3028,20 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			}
 			let inInclude = false;
 			const logicalLines: string[] = [];
-			for (const rawPart of text.split("\n")) {
-				const prevLine = logicalLines[logicalLines.length - 1];
-				if (prevLine !== undefined) {
-					const noTrail = prevLine.replace(/[ \t]+$/, "");
+			{
+				let cur = "";
+				let continuing = false;
+				for (const rawPart of text.split("\n")) {
+					cur = continuing ? cur + rawPart : rawPart;
+					const noTrail = cur.replace(/[ \t\r]+$/, "");
 					let trailingBs = 0;
 					while (trailingBs < noTrail.length && noTrail[noTrail.length - 1 - trailingBs] === "\\") trailingBs += 1;
-					if (trailingBs % 2 === 1) { logicalLines[logicalLines.length - 1] = noTrail.slice(0, -1) + rawPart; continue; }
+					if (trailingBs % 2 === 1) { cur = noTrail.slice(0, -1); continuing = true; continue; }
+					logicalLines.push(cur);
+					cur = "";
+					continuing = false;
 				}
-				logicalLines.push(rawPart);
+				if (continuing) logicalLines.push(cur);
 			}
 			for (const rawLine of logicalLines) {
 				let stripped = "";
@@ -3111,8 +3141,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (stack.has(real) || depth > 8) return `${base}:${target}:cycle`;
 				return `${base}:${target}:${plantStampInner(real, fast, stack, depth + 1)}`;
 			}
-			if (st.isFile())
-				return fast || st.size > 10n * 1024n * 1024n ? base : `${base}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`;
+			if (st.isFile()) {
+				if (fast || st.size > 10n * 1024n * 1024n) return base;
+				const pb = readBoundedBuffer(p, 10 * 1024 * 1024);
+				return pb === null ? `${base}:err` : `${base}:${createHash("sha256").update(pb).digest("hex")}`;
+			}
 			if (st.isDirectory()) {
 				let real = p;
 				try { real = realpathSync(p); } catch { /* keep p */ }
@@ -4755,9 +4788,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 				let fst: ReturnType<typeof lstatSync>;
 				try { fst = lstatSync(file); } catch { continue; }
-				if (fst.isSymbolicLink() || !fst.isFile() || fst.size > 64 * 1024 * 1024) continue;
 				let ftext: string;
-				try { ftext = readFileSync(file, "utf8"); } catch { continue; }
+				try { const fb = readBoundedBuffer(file, 64 * 1024 * 1024); if (fb === null) continue; ftext = fb.toString("utf8"); } catch { continue; }
 				let fsection = "";
 				let fcont = "";
 				for (const raw0 of ftext.split("\n")) {
@@ -4791,10 +4823,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// F-6: a file that cannot be stripped (broken symlink,
 			// oversized, non-file) is recorded unscanned and fails the
 			// end check below — never silently skipped/miscounted.
-			if (st.isSymbolicLink()) { unscanned.push(file); symlinkUnscanned.push(file); continue; }
+			if (st.isSymbolicLink()) {
+				try { stripTarget = realpathSync(file); const tst = statSync(stripTarget); if (!tst.isFile() || tst.size > 64 * 1024 * 1024) { unscanned.push(file); continue; } } catch { unscanned.push(file); symlinkUnscanned.push(file); continue; }
+			}
 			else if (!st.isFile() || st.size > 64 * 1024 * 1024) { unscanned.push(file); continue; }
 			let text: string;
-			try { text = readFileSync(stripTarget, "utf8"); } catch (readErr) { if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue; unscanned.push(file); continue; }
+			try { const tb = readBoundedBuffer(stripTarget, 64 * 1024 * 1024); if (tb === null) { unscanned.push(file); continue; } text = tb.toString("utf8"); } catch (readErr) { if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue; unscanned.push(file); continue; }
 			let section = "";
 			let dropping = false;
 			let changed = false;
@@ -4837,7 +4871,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const attrBase = record.infoAttrsBaseline ?? null;
 			let attrCur: string | null = null;
 			try { const ast = statSync(attrPath); if (ast.isFile() && ast.size <= 10 * 1024 * 1024) attrCur = readFileSync(attrPath).toString("base64"); } catch { attrCur = null; }
-			if (attrBase === INFO_ATTRS_UNBASELINABLE) { /* could not be baselined at acquire (oversized/non-file/unreadable): leave untouched */ } else if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
+			if (attrBase === INFO_ATTRS_UNBASELINABLE) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); try { lstatSync(attrPath); unscanned.push(attrPath); } catch { /* gone */ } } catch { /* absent */ } } else if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
 			else if (attrCur !== attrBase) { mkdirSync(dirname(attrPath), { recursive: true }); const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`); writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" }); renameSync(atmp, attrPath); }
 		} catch { unscanned.push(join(common, "info", "attributes")); }
 		// symlinked files are deferred to the re-snapshot check below (like oversized files): pass only when no excess remains visible to git
@@ -5408,7 +5442,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								inWorkdir ||
 								(realKey === execRealPath
 									? (!anchoredWritableFile(execRealPath) && !anchoredWritableDir(dirname(execRealPath)))
-									: !anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)));
+									: expectedHeadSha === undefined && !anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
 						}
