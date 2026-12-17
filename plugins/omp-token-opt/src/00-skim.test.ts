@@ -63,6 +63,42 @@ describe("tokenOpt", () => {
 		expect((await statusOf(commands, { cwd: root })).endsWith("graph ready")).toBe(true);
 	}, 30_000);
 
+	// F-2: a ~user PATH entry expands host-side ahead of the trusted system binary plugin-side resolution lands on, so the unseen binary latches script taint for a victim archived afterwards. This runs before any other bash script in the process: script taint is monotonic across sessions, so placing it later in the long test below masks the assertion.
+	test("PATH=~user entry fails closed for a later stat-less victim (F-2)", () => {
+		useHome();
+		const { handlers } = mount();
+		handlers.get("session_start")?.({ sessionId: "sess-tilde-user-first" }, {});
+		const dir = tempDir("token-opt-tilde-user-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		try {
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "PATH=~tokenoptattacker:/usr/bin:/bin cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const h = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, h)).toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
+	// F-1: a plain cd in a previous session persists in the host shell, so the next session must seed from it: a script existing only there is inspected (and evicts by mention) instead of existsSync-skipping at baseRoot. A stat-pinned victim is used so monotonic script taint latched by earlier tests cannot mask the assertion.
+	test("plain cd in a previous session persists into the next session (F-1)", () => {
+		useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-cd-session-");
+		const sub = join(dir, "sub");
+		mkdirSync(sub, { recursive: true });
+		writeFileSync(join(sub, "subonly.sh"), "#!/bin/sh\n# victim.ts\ntrue\n");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		writeFileSync(victim, body);
+		try {
+			handlers.get("session_start")?.({ sessionId: "sess-cd-prev" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("session_start")?.({ sessionId: "sess-cd-next" }, {});
+			rememberSkim(victim, body); const h = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, h)).toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
 	test("bash loader/specifier forms evict stat-less skim entries (F-1..F-7)", () => {
 		useHome();
 		const { handlers } = mount();
