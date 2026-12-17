@@ -88,6 +88,13 @@ describe("tokenOpt", () => {
 				"PERL5OPT=-Mpayload perl dummy",
 				"PERL5OPT=-ecode perl dummy",
 				"PERL5OPT=-Ecode perl dummy",
+				"RUBYOPT=-necode ruby dummy",
+				"RUBYOPT=-pecode ruby dummy",
+				"RUBYOPT=-S ruby dummy",
+				"PERL5OPT=-necode perl dummy",
+				"PERL5OPT=-pecode perl dummy",
+				"PERL5OPT=-nEcode perl dummy",
+				"PERL5OPT=-S perl dummy",
 				"LUA_INIT=@./payload.lua lua dummy",
 				"LUA_INIT_5_4=@./payload.lua lua dummy",
 				"LD_PRELOAD=./payload.so node dummy",
@@ -109,6 +116,31 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, hash)).toBeNull();
 			}
+			// F-1: persisted LD_PRELOAD hijacks every dynamic executable, so a later trusted-PATH cat (no script token, trusted-bin skip) must still evict; persisted JAVA_TOOL_OPTIONS likewise on a java token, while persisted PYTHONPATH alone must not evict a trusted cat.
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export LD_PRELOAD=./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			for (const command of ["cat other.txt", "/usr/bin/cat other.txt"]) {
+				clearSkimArchive();
+				rememberSkim(victim, body);
+				const hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, hash)).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-skim-java" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export JAVA_TOOL_OPTIONS=-Xcheck" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive();
+			rememberSkim(victim, body);
+			const javaHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "java dummy" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, javaHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-skim-py-path" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PYTHONPATH=/tmp/evil" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive();
+			rememberSkim(victim, body);
+			const pyHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, pyHash)).not.toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
