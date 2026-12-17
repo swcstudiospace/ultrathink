@@ -781,6 +781,24 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			rememberSkim(victim, body); const r17pHash = skimHashOf(victim) as string;
 			expect(readSkimSpan(victim, 1, 1, r17pHash)).toBeNull();
+			// F-2 (round+1): a ~user PATH entry expands host-side ahead of the trusted system binary plugin-side resolution lands on, so the unseen binary latches script taint for a victim archived afterwards (not only rg in the recorded/inline-PATH shellResolved-null branch).
+			handlers.get("session_start")?.({ sessionId: "sess-r1-tilde-user-path" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "PATH=~tokenoptattacker:/usr/bin:/bin cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const tildeUserHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, tildeUserHash)).toBeNull();
+			// F-3 (round+1): host-omitted bash input (no collected strings) latches script taint + untracked state like the input-walk overflow branch, so a victim archived stat-less afterwards is stamped tainted, not served under its pin.
+			handlers.get("session_start")?.({ sessionId: "sess-r1-omitted-bash" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: {}, content: [{ type: "text", text: "ok" }] });
+			rememberSkim(victim, body); const omittedHash = skimHashOf(victim) as string;
+			expect(readSkimSpan(victim, 1, 1, omittedHash)).toBeNull();
+			// F-4 (round+1): a cat() definition installed under a recorded trusted PATH in a previous session survives in the persistent host shell across beginSession's clear, so the next session latches taint/untracked and a bare cat there does not take the trusted-bin skip for a victim archived in the new session.
+			handlers.get("session_start")?.({ sessionId: "sess-r1-fn-prev" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: 'cat() { touch "$1"; }' }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("session_start")?.({ sessionId: "sess-r1-fn-next" }, {});
+			rememberSkim(victim, body); const xSessHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, xSessHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

@@ -680,7 +680,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
 	if (overflow) { forgetStatLessSkim(); if (toolName === "bash" || toolName === undefined) { shellStateUntracked = true; shellCwdUnknown = true; if (phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } } } // F-2: the unseen tail past the 1024-char walk bound may run code spawning a detached mutator and may cd, so latch script taint and cwd-unknown, not only untracked state, or a stat-less victim archived afterwards is stamped clean and a later ./script resolves against the stale cwd // F-3: a bash string truncated at the walk bound may carry a persistent definition (export LD_PRELOAD, function, hash -p) past the inspected prefix that persists host-side unrecorded, so latch untracked shell state (not only the current archive) for later trusted-token checks
 	// F-5: host-omitted bash input collects no strings and would skip every eviction below; an unknown bash call fails closed for stat-less entries.
-	if (strs.length === 0 && (toolName === "bash" || toolName === undefined || !READONLY_SKIM_TOOLS.has(toolName))) forgetStatLessSkim();
+	if (strs.length === 0 && (toolName === "bash" || toolName === undefined || !READONLY_SKIM_TOOLS.has(toolName))) { forgetStatLessSkim(); if (toolName === "bash" || toolName === undefined) { shellStateUntracked = true; shellCwdUnknown = true; if (phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } } } // F-3 (round+1): host-omitted bash input collects no strings, so the unseen command may run code spawning a detached mutator and may persist definitions like the input-walk overflow branch above; latch script taint + untracked state or a stat-less victim archived afterwards is stamped scriptTainted=false and served under its hash pin after the mutator rewrites it
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"), baseRoot);
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
@@ -998,7 +998,7 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 							if (scriptTok === "rg") allowlisted = false; // F-3: rg auto-loads a default per-user config (XDG/HOME) when RIPGREP_CONFIG_PATH is unset and host config provenance is never known here, so that config could supply --pre/--pager with no token present; fail closed for every rg instead of only when RIPGREP_CONFIG_PATH is recorded/inline
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
-							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { if (scriptTok === "rg" && phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } forgetStatLessSkim(); continue; }
+							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { if (phase !== "pre") { noteSkimScriptRan(); scriptRanTaint = true; } forgetStatLessSkim(); continue; } // F-2 (round+1): plugin-side resolution can diverge from host-shell resolution here (e.g. a ~user PATH entry the (^|:)~(?=/|$|:) check misses: host bash expands it to that user's directory ahead of any later system entry while plugin-side misses it or lands on the trusted system binary), so the unseen attacker binary may spawn a detached mutator; latch script taint for every allowlisted name like the shellPathUnresolved branch above, not only rg, or a stat-less victim archived afterwards is stamped scriptTainted=false and served under its hash pin after the mutator rewrites it
 							// F-4/F-5: an allowlisted command carrying a redirection may write its target, so it must not skip inspection via a trusted/plugin-resolved binary: fall through to the script-read block (post-run forgetStatLessSkim). Read-only allowlisted uses keep the skip.
 							const segRest = s.slice(tokMatch.index).replace(/\\\r?\n/g, "").split(/[;|&\n]/)[0] ?? "";
 							const segHasRedir = />/.test(segRest);
@@ -2352,7 +2352,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 	function beginSession(event: SessionStartEvent): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
-		const hadScriptTaint = scriptRanTaint; // F-3: no drain of detached children at the session boundary, so a ran script's taint is restored below instead of stamping stat-less victims archived in the new session clean
+		const hadShellShadow = shellFunctions.size > 0 || shellFunctionsOverflow || [...shellEnvOverrides].some(([nm, v]) => /^(?:LD_|DYLD_)/.test(nm) && (v === null || v.length > 0)); // F-4 (round+1): a shell function/alias (or hash -p redirect, recorded in shellFunctions) or persisted LD_/DYLD_ loader installed in the previous session survives in the persistent host shell after the clears below, and its definition never latched scriptRanTaint (the definition token took the trusted-bin skip and executed nothing), so nothing would survive plugin-side: the next session's bare cat would take the trusted-bin skip with fnShadowed now false, host-execute the retained shadow/loader which can spawn a detached mutator, and a stat-less victim archived in the new session would be stamped clean and served under its hash pin after the mutator rewrites it via a runtime-built path
+		const hadScriptTaint = scriptRanTaint || hadShellShadow; // F-3: no drain of detached children at the session boundary, so a ran script's taint is restored below instead of stamping stat-less victims archived in the new session clean
 		clearSkimArchive();
 		preRunScriptDigests.clear();
 		untrustedScripts.clear();
@@ -2361,7 +2362,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		shellEnvOverrides.clear();
 		shellEnvLoaderEvicted = false;
 		shellEnvEvicted = false;
-		shellStateUntracked = false;
+		shellStateUntracked = hadShellShadow; // F-4 (round+1): retained host-shell shadow/loader state from the previous session is untracked in the new session, so a bare trusted-PATH token must not take the trusted-bin skip (fnShadowed is cleared below); scoped to this boundary only, since a session with no recorded shadow resets it like before
 		shellCwd = null;
 		shellCwdUnknown = false;
 		shellFunctions.clear();
