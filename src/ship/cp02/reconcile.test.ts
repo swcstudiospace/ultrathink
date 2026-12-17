@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Cp02Export } from "./types.ts";
-import { reconcileCp02 } from "./reconcile.ts";
+import { quantiseDecimal, reconcileCp02 } from "./reconcile.ts";
 import { Cp02Invalid } from "./validate.ts";
 
 function fixture<T>(name: string): T {
@@ -14,6 +14,21 @@ function fixture<T>(name: string): T {
 function example(): Cp02Export {
 	return fixture<Cp02Export>("CP02_example.json");
 }
+
+describe("quantiseDecimal - exact dp rendering", () => {
+	test("dp=0 renders no decimal point or fractional part", () => {
+		expect(quantiseDecimal(5n, 1n, 0)).toBe("5");
+		expect(quantiseDecimal(0n, 1n, 0)).toBe("0");
+		expect(quantiseDecimal(-5n, 1n, 0)).toBe("-5");
+		expect(quantiseDecimal(15n, 10n, 0)).toBe("2");
+		expect(quantiseDecimal(25n, 10n, 0)).toBe("2");
+	});
+
+	test("dp>0 still renders exactly dp fractional digits", () => {
+		expect(quantiseDecimal(5n, 1n, 2)).toBe("5.00");
+		expect(quantiseDecimal(1n, 3n, 6)).toBe("0.333333");
+	});
+});
 
 describe("reconcileCp02 - CP02 example fixture", () => {
 	test("reconcile output deep-equals the pilot's shipped result", () => {

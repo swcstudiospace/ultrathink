@@ -47,7 +47,9 @@ export function quantiseDecimal(numerator: bigint, denominator: bigint, dp: numb
 	if (twice > denominator || (twice === denominator && q % 2n === 1n)) q += 1n;
 	const intPart = q / scale;
 	const fracPart = q % scale;
-	return `${negative ? "-" : ""}${intPart.toString()}.${fracPart.toString().padStart(dp, "0")}`;
+	const sign = negative ? "-" : "";
+	if (dp === 0) return `${sign}${intPart.toString()}`;
+	return `${sign}${intPart.toString()}.${fracPart.toString().padStart(dp, "0")}`;
 }
 
 export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
