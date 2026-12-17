@@ -102,7 +102,7 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less body is archived but served only pinned and while unresolved, so a later-appearing file is not served the pre-mutation body (F-1)", () => {
+	test("a stat-less body is archived and served while unresolved (pin enforced when supplied, legacy unpinned fallback), so a later-appearing file is not served the pre-mutation body (F-1/F-2)", () => {
 		clearSkimArchive();
 		const dir = mkdtempSync(join(tmpdir(), "token-opt-skim-"));
 		try {
@@ -110,7 +110,8 @@ describe("skimSource", () => {
 			rememberSkim(p, "export const a = 1;\nbody\n");
 			const hash = skimHashOf(p);
 			expect(hash).not.toBeNull();
-			expect(rawReadSkimSpan(p, 1, 1)).toBeNull();
+			expect(rawReadSkimSpan(p, 1, 1)).toBe("export const a = 1;"); // F-2: unpinned legacy callers keep serving the current entry
+			expect(rawReadSkimSpan(p, 1, 1, "35:other")).toBeNull();
 			expect(rawReadSkimSpan(p, 1, 1, hash as string)).toBe("export const a = 1;");
 			writeFileSync(p, "export const changed = 2;\n");
 			expect(rawReadSkimSpan(p, 1, 1, hash as string)).toBeNull();
@@ -128,7 +129,7 @@ describe("skimSource", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less path is archived and served only under its hash pin, never blind (F-1)", () => {
+	test("a stat-less path is archived and served while unresolved (pin enforced when supplied, legacy unpinned fallback) (F-1/F-2)", () => {
 		clearSkimArchive();
 		const abs = join(tmpdir(), "token-opt-virtual-only-9f3.ts");
 		rememberSkim(abs, "export const a = 1;\nbody\n");
@@ -136,7 +137,7 @@ describe("skimSource", () => {
 		expect(hash).not.toBeNull();
 		expect(skimEntryIsStatLess(abs)).toBe(true); // F-4: archived stat-less entry via the shared skimLookup
 		expect(skimEntryIsStatLess(`${abs}.missing`)).toBe(false); // F-4: no archive entry is not stat-less (undefined !== null), and the same lookup serves readSkimSpan below
-		expect(rawReadSkimSpan(abs, 1, 1)).toBeNull();
+		expect(rawReadSkimSpan(abs, 1, 1)).toBe("export const a = 1;"); // F-2: legacy unpinned fallback serves the current entry; a supplied wrong pin still fails closed below
 		expect(rawReadSkimSpan(abs, 1, 1, "35:other")).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, hash as string)).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
@@ -145,9 +146,9 @@ describe("skimSource", () => {
 		const relHash = skimHashOf("virtual-only-rel.ts");
 		expect(relHash).not.toBeNull();
 		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, "35:x")).toBeNull();
-		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1)).toBeNull();
-		// F-6: a relative path with no threaded host root can never be statted, so its stat-less entry must fail closed instead of serving the archived body under the pin.
-		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBeNull();
+		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1)).toBe("export const a = 1;"); // F-2: unpinned relative fallback while unresolved
+		// F-2/F-6: a relative path with no threaded host root serves under its pin (and unpinned) while the canonical key still does not exist on disk; skimStat stays null so no decoy validates it.
+		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, relHash as string)).toBe("export const a = 1;");
 		clearSkimArchive();
 	});
 
@@ -319,11 +320,12 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
-	test("a stat-less span is archived and served only under its hash pin (F-1)", () => {
+	test("a stat-less span is archived and served while unresolved (pin enforced when supplied, legacy unpinned fallback) (F-1/F-2)", () => {
 		clearSkimArchive();
 		const vp = join(tmpdir(), "token-opt-virtual-kept-9f3.ts");
 		rawRememberSkim(vp, "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan(vp, 1, 1)).toBeNull();
+		expect(rawReadSkimSpan(vp, 1, 1)).toBe("export const a = 1;"); // F-2: unpinned legacy fallback
+		expect(rawReadSkimSpan(vp, 1, 1, "35:other")).toBeNull();
 		expect(rawReadSkimSpan(vp, 1, 1, skimHashOf(vp) as string)).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
 		clearSkimArchive();

@@ -3183,7 +3183,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!/\n… omitted \d+ chars …\n/.test(mixed)) return capClean(mixed, priorOmitted !== undefined && priorOmitted > 0 ? priorOmitted : -1, -1);
 			const cleanMarkers = [...mixed.matchAll(/\n… omitted (\d+) chars …\n/g)];
 			let keepPos = -1;
-			let keepIncludesPrior = false;
 			if (genuineMarkerIndex >= 0) {
 				let adjGenuine = genuineMarkerIndex;
 				for (const mm of text.matchAll(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g)) {
@@ -3194,7 +3193,6 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				keepPos = cleanMarkers.findIndex((om) => om.index === adjGenuine || om.index + 1 === adjGenuine);
 			} else if (priorOmitted !== undefined && priorOmitted > 0) {
 				// F-6: never keep/bump an unverified marker in the clean branch, even a sole marker whose claim exactly equals priorOmitted: without provenance it has no markerSplitPlausible/markedSplitRangeAccepts verification, so a forged marker tuned to the prior would frame following lines as genuine tail. keepPos stays -1; all markers neutralize and the fail-closed disclosure (prior+maxClaim) is appended below.
-				void keepIncludesPrior;
 			}
 			if (keepPos < 0) { const neutralized = mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"); if (priorOmitted !== undefined && priorOmitted > 0) { const maxClaim = cleanMarkers.reduce((mx, om) => Math.max(mx, Number(om[1])), 0); const disc = `\n… omitted ${priorOmitted + maxClaim} chars …\n`; return capClean(neutralized + disc, priorOmitted + maxClaim, neutralized.length); } return capClean(neutralized, priorOmitted ?? -1, -1); } // No verified marker: fail-closed disclosure covers prior + the largest claim present, never understating a genuine shifted claim (F-3).
 			let rebuiltClean = "";
@@ -3203,7 +3201,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let keepClaim = 0;
 			cleanMarkers.forEach((om, i) => {
 				rebuiltClean += mixed.slice(prevClean, om.index);
-				const claim = priorOmitted !== undefined && priorOmitted > 0 ? (genuineMarkerIndex < 0 ? (keepIncludesPrior ? Number(om[1]) : Number(om[1]) + priorOmitted) : Math.max(Number(om[1]), priorOmitted)) : Number(om[1]); // F-3: a shifted genuine claim plus the prior, never prior-only.
+				// Only a verified genuine marker reaches here (keepPos >= 0 implies genuineMarkerIndex >= 0 above); an unverified marker is neutralized in the keepPos < 0 branch and never bumped by the prior.
+				const claim = priorOmitted !== undefined && priorOmitted > 0 ? Math.max(Number(om[1]), priorOmitted) : Number(om[1]); // F-3: a shifted genuine claim plus the prior, never prior-only.
 				if (i === keepPos) { keepIndex = rebuiltClean.length; keepClaim = claim; }
 				rebuiltClean += i === keepPos ? `\n… omitted ${claim} chars …\n` : `\n… omitted ${om[1]} chars … \n`;
 				prevClean = om.index + om[0].length;
