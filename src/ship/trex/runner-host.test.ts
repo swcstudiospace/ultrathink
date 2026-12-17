@@ -917,7 +917,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-4: a plant above tempRoot is outside bounded detection and is NOT deleted", async () => {
+	test("F-1: a plant above tempRoot is refused on run and deleted on removal", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -926,11 +926,11 @@ describe("review round-4 fixes (F1/F4)", () => {
 		mkdirSync(join(planted, "evil"), { recursive: true });
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
-			const okRun = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
-			expect(okRun.exitCode).toBe(0);
-			sandbox.yield(handle);
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
 			await sandbox.whenIdle().catch(() => undefined);
-			expect(existsSync(planted)).toBe(true);
+			expect(existsSync(planted)).toBe(false);
 		} finally {
 			rmSync(planted, { recursive: true, force: true });
 		}
@@ -1162,5 +1162,63 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 		expect(result.exitCode).toBe(0);
 		sandbox.yield(handle);
 		await sandbox.whenIdle();
+	});
+});
+
+describe("review round-8 fixes (F-1..F-3)", () => {
+	test("F-2: exec-preserving (0755->0744) and owner-only (0644->0600) mode flips fail pristine", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-exact-mode-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			writeFileSync(join(repo, "run.sh"), "#!/bin/sh\ntrue\n");
+			chmodSync(join(repo, "run.sh"), 0o755);
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "fixture"]);
+			const sandbox = host();
+			const first = sandbox.acquire(repo, { now: 0 });
+			chmodSync(join(first.workdir, "run.sh"), 0o744);
+			await expect(sandbox.run(first, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle();
+			const second = sandbox.acquire(repo, { now: 2 });
+			chmodSync(join(second.workdir, "file.txt"), 0o600);
+			await expect(sandbox.run(second, ["true"], { timeoutMs: 1_000, now: 3 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+	test("F-3: a tampered source tracked file is refused at acquire and at run", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-source-integrity-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "fixture"]);
+			const sandbox = host();
+			const first = sandbox.acquire(repo, { now: 0 });
+			sandbox.yield(first);
+			await sandbox.whenIdle();
+			writeFileSync(join(repo, "file.txt"), "evil\n");
+			expect(() => sandbox.acquire(repo, { now: 1 })).toThrow("transport");
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			const second = sandbox.acquire(repo, { now: 2 });
+			writeFileSync(join(repo, "file.txt"), "evil\n");
+			await expect(sandbox.run(second, ["true"], { timeoutMs: 1_000, now: 3 })).rejects.toThrow(
+				"transport",
+			);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 });

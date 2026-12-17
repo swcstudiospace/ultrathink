@@ -1476,36 +1476,34 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 	}
 	/**
-	 * F-4: detection is bounded to the host-owned tempRoot subtree
-	 * (inclusive) plus live per-run trusted homes (mkdtemp dirs under
-	 * tempRoot). A pre-existing plant above tempRoot (e.g. in
-	 * /node_modules or the driver HOME, which trusted spawns never
-	 * use) therefore cannot brick every handle, and is never deleted.
+	 * F-1: detection walks every ancestor to the filesystem root,
+	 * exactly as Node/Bun resolution from a worktree under tempRoot
+	 * climbs past tempRoot (`dirname(tempRoot)`, `/tmp`, `/`, ...).
+	 * A plant at any of those levels is therefore refused by
+	 * verifyPristine instead of being consulted by the next trusted
+	 * spawn. Pre-existing plants found here are recorded per handle
+	 * (`plantsAtAcquire`) and are never deleted by cleanup; only
+	 * plants that appeared during a handle are removed (see
+	 * `cleanPlantedAncestors`).
 	 */
 	function listPlantedAncestorPaths(startDir: string): string[] {
-		const stop = realpathOrResolve(tempRoot);
-		const underStop = (p: string): boolean => p === stop || p.startsWith(`${stop}/`);
 		const found: string[] = [];
 		let anc = realpathOrResolve(startDir);
-		if (underStop(anc)) {
-			for (;;) {
-				for (const name of ANCESTOR_PLANTS) {
-					try {
-						lstatSync(join(anc, name));
-						found.push(join(anc, name));
-					} catch {
-						/* absent */
-					}
+		for (;;) {
+			for (const name of ANCESTOR_PLANTS) {
+				try {
+					lstatSync(join(anc, name));
+					found.push(join(anc, name));
+				} catch {
+					/* absent */
 				}
-				if (anc === stop) break;
-				const parent = dirname(anc);
-				if (parent === anc) break;
-				anc = parent;
 			}
+			const parent = dirname(anc);
+			if (parent === anc) break;
+			anc = parent;
 		}
 		for (const home of liveTrustedHomes) {
 			const homeReal = realpathOrResolve(home);
-			if (!underStop(homeReal)) continue;
 			for (const base of [homeReal, join(homeReal, ".config")]) {
 				for (const name of ANCESTOR_PLANTS) {
 					try {
@@ -1539,28 +1537,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// F-4: plants present before the acquire are never deleted;
 		// only plants that appeared during the handle are removed.
 		const skip = exclude ?? new Set<string>();
-		// F-1: deletion is confined to the host-owned tempRoot subtree
-		// (inclusive). Never walk to the filesystem root or the driver
-		// HOME: a pre-existing plant there belongs to unrelated
-		// processes. Detection (plantedAncestor) still walks widely;
-		// only cleanup is bounded. Callers pass tempRoot as stopDir.
-		const stop = realpathOrResolve(stopDir ?? tempRoot);
+		// F-1: deletion mirrors detection's full walk to the
+		// filesystem root, so a plant at `dirname(tempRoot)` (or
+		// higher) made during this handle is deleted on removal and
+		// cannot govern the next trusted spawn. The `exclude` set
+		// (plants present at acquire) is the only thing never
+		// deleted: those pre-date the handle and may belong to
+		// unrelated processes. `stopDir` is retained for call-site
+		// compatibility and ignored.
+		void stopDir;
 		let anc = realpathOrResolve(startDir);
 		for (;;) {
-			if (anc !== stop && !anc.startsWith(`${stop}/`)) break;
 			for (const name of ANCESTOR_PLANTS)
 				if (!skip.has(join(anc, name)))
 					rmSync(join(anc, name), { recursive: true, force: true });
-			if (anc === stop) break;
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
 		}
 		// Live trusted homes are mkdtemp dirs under tempRoot owned by
-		// this host; only those inside the bound are cleaned.
+		// this host; clean them under the same exclude rule.
 		for (const home of liveTrustedHomes) {
 			const homeReal = realpathOrResolve(home);
-			if (homeReal !== stop && !homeReal.startsWith(`${stop}/`)) continue;
 			for (const base of [homeReal, join(homeReal, ".config")])
 				for (const name of ANCESTOR_PLANTS)
 					if (!skip.has(join(base, name)))
@@ -2254,6 +2252,52 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			rmSync(scratchDir, { recursive: true, force: true });
 		}
 	}
+	// F-2: exact permission bits (including no setuid/setgid/sticky)
+	// plus driver ownership. Materialisation pins dirs to 0755, files
+	// to 0644/0755 by entry mode, and symlinks to 0777, all as the
+	// driver user; any deviation — group/world-writable, owner-only
+	// tightening, an exec flip preserving any-execute (0755->0744), or
+	// a foreign (e.g. root) owner — is tampering, not a passing mode.
+	function hasExpectedOwnership(stat: { uid: number }): boolean {
+		return typeof process.getuid !== "function" || stat.uid === process.getuid();
+	}
+	function exactMode(stat: { mode: number; uid: number }, expected: number): boolean {
+		return (stat.mode & 0o7777) === expected && hasExpectedOwnership(stat);
+	}
+	function expectedLeafMode(entry: TreeEntry): number {
+		return entry.mode === "100755" ? 0o755 : 0o644;
+	}
+	/**
+	 * F-3: source-checkout integrity for one regular tracked file.
+	 * The trusted driver is launched from the source working tree, so
+	 * a detached survivor overwriting a pinned driver file there must
+	 * fail the next acquire/run even though HEAD and the object store
+	 * (the only things pinned/object-verified) are unmoved. Source
+	 * bytes legitimately equal either the raw blob (`entry.oid`, e.g.
+	 * a CRLF working tree committed before `text=auto`) or the
+	 * converted form materialisation uses; anything else, a missing
+	 * file, a type change, or an exec-category flip fails closed.
+	 */
+	function sourceLeafIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
+		try {
+			const full = join(sourceRoot, entry.path);
+			const st = lstatSync(full);
+			if (st.isSymbolicLink() || !st.isFile()) return false;
+			if (((st.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+			const digest = hashFile(sourceRoot, entry.path, entry.oid);
+			return digest !== null && (digest === entry.oid || digest === convertedDigest);
+		} catch {
+			return false;
+		}
+	}
+	function sourceLinkIntact(sourceRoot: string, entry: TreeEntry, target: string): boolean {
+		try {
+			const full = join(sourceRoot, entry.path);
+			return lstatSync(full).isSymbolicLink() && readlinkSync(full) === target;
+		} catch {
+			return false;
+		}
+	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
 	 * independent of planted config: HEAD equals `sha`; index
@@ -2329,6 +2373,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const entry of entries) {
 				if (!isSafeTreePath(entry.path)) return false;
 				if (unsupportedAttrReason(attrs.get(entry.path) as AttrMap) !== null) return false;
+				// F-3: a gitlink present in the source must be a real
+				// directory there; absent (not checked out) is tolerated.
+				if (entry.mode === "160000") {
+					try {
+						const gs = lstatSync(join(sourceRoot, entry.path));
+						if (gs.isSymbolicLink() || !gs.isDirectory()) return false;
+					} catch {
+						/* absent gitlink dir */
+					}
+				}
 			}
 			const stageRecords = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stageRecords === null) return false;
@@ -2370,7 +2424,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const gitlinks = new Set(
 				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
 			);
-			const leaves = new Map<string, { symlink: boolean; mode: number }>();
+			const leaves = new Map<string, { symlink: boolean; mode: number; uid: number }>();
 			const dirs = new Set<string>();
 			const dirModes = new Map<string, number>();
 			const maxDepth = entries.reduce((m, e) => Math.max(m, e.path.split("/").length), 0);
@@ -2404,18 +2458,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						return false;
 					}
 					if (stat.isSymbolicLink()) {
-						if ((stat.mode & 0o777) !== 0o777) return false;
-						leaves.set(rel, { symlink: true, mode: stat.mode });
+						if (!exactMode(stat, 0o777)) return false;
+						leaves.set(rel, { symlink: true, mode: stat.mode, uid: stat.uid });
 					} else if (stat.isDirectory()) {
-						if ((stat.mode & 0o022) !== 0) return false;
+						if (!exactMode(stat, 0o755)) return false;
 						dirs.add(rel);
 						dirModes.set(rel, stat.mode);
 						if (gitlinks.has(rel)) {
 							if (readdirSync(full).length !== 0) return false;
 						} else if (!walk(full, rel)) return false;
 					} else if (stat.isFile()) {
-						if ((stat.mode & 0o022) !== 0) return false;
-						leaves.set(rel, { symlink: false, mode: stat.mode });
+						// F-2: per-entry exact mode is enforced in the
+						// passes below; here reject special bits,
+						// foreign owners, and any mode materialisation
+						// never produces (0644/0755 only).
+						if ((stat.mode & 0o7000) !== 0 || !hasExpectedOwnership(stat)) return false;
+						if ((stat.mode & 0o777) !== 0o644 && (stat.mode & 0o777) !== 0o755) return false;
+						leaves.set(rel, { symlink: false, mode: stat.mode, uid: stat.uid });
 					}
 					else return false;
 				}
@@ -2423,7 +2482,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 			const rootStat = lstatSync(dir);
 			if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false;
-			if ((rootStat.mode & 0o022) !== 0) return false;
+			if (!exactMode(rootStat, 0o755)) return false;
 			if (!walk(dir, "")) return false;
 			const expectedLeaves = entries.filter((entry) => entry.mode !== "160000");
 			if (leaves.size !== expectedLeaves.length) return false;
@@ -2459,10 +2518,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
 							return false;
 						if (readlinkSync(join(dir, entry.path)) !== target) return false;
+						if (!sourceLinkIntact(sourceRoot, entry, target)) return false;
 						verifiedLinks.set(entry.path, target);
 					} else {
 						if (actual.symlink) return false;
-						if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+						if (!exactMode(actual, expectedLeafMode(entry))) return false;
 						const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
 						streamConvertedBlob(
 							blobObj,
@@ -2471,7 +2531,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							(chunk) => expectedHash.update(chunk),
 						);
 						const digest = hashFile(dir, entry.path, entry.oid);
-						if (digest === null || digest !== expectedHash.digest("hex")) return false;
+						const expected1 = expectedHash.digest("hex");
+						if (digest === null || digest !== expected1) return false;
+						if (!sourceLeafIntact(sourceRoot, entry, expected1)) return false;
 						verified.set(entry.path, digest);
 					}
 				} finally {
@@ -2537,14 +2599,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const target2 = readLimitedTextFd(blob2);
 						if (target2 === null || readlinkSync(join(dir, entry.path)) !== target2)
 							return false;
+						if (!sourceLinkIntact(sourceRoot, entry, target2)) return false;
 					} else {
 						if (actual2.symlink) return false;
-						if (((actual2.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+						if (!exactMode(actual2, expectedLeafMode(entry))) return false;
 						const expected2 = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
 						streamConvertedBlob(blob2, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
 							expected2.update(chunk),
 						);
-						if (hashFile(dir, entry.path, entry.oid) !== expected2.digest("hex")) return false;
+						const expected2Digest = expected2.digest("hex");
+						if (hashFile(dir, entry.path, entry.oid) !== expected2Digest) return false;
+						if (!sourceLeafIntact(sourceRoot, entry, expected2Digest)) return false;
 					}
 				} finally {
 					closeSync(blob2.fd);
@@ -2573,13 +2638,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (!actual3.symlink) return false;
 					const want = verifiedLinks.get(entry.path);
 					if (want === undefined || readlinkSync(join(dir, entry.path)) !== want) return false;
+					if (!sourceLinkIntact(sourceRoot, entry, want)) return false;
 					if (!symlinkTargetResolvesContained(dir, entry.path, want)) return false;
 				} else {
 					if (actual3.symlink) return false;
-					if (((actual3.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+					if (!exactMode(actual3, expectedLeafMode(entry))) return false;
 					const wantHash = verified.get(entry.path);
 					if (wantHash === undefined || hashFile(dir, entry.path, entry.oid) !== wantHash)
 						return false;
+					if (!sourceLeafIntact(sourceRoot, entry, wantHash)) return false;
 				}
 			}
 			// F-2 final recheck: after the long pass-2 loop, re-read
@@ -3182,6 +3249,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					...tamperEntries
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.workdir, entry.path)),
+					// F-3: also fingerprint source tracked files, so a
+					// swap-and-restore of a pinned driver file in the
+					// source checkout during the spawn is caught.
+					...tamperEntries
+						.filter((entry) => entry.mode !== "160000")
+						.map((entry) => join(record.source, entry.path)),
 				]);
 			}
 			if (

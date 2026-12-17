@@ -1,19 +1,19 @@
 {
-  "briefHash": "aa543242ad22fee0d54244ed425244e3ecd79e4d9ece8ee76324e810f48b9611",
+  "briefHash": "532a84987014bc029ce7e8d51cef172543570ebc673bd4698dae35edb3546807",
   "verdict": {
-    "briefHash": "aa543242ad22fee0d54244ed425244e3ecd79e4d9ece8ee76324e810f48b9611",
+    "briefHash": "532a84987014bc029ce7e8d51cef172543570ebc673bd4698dae35edb3546807",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
+    "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 1.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 2,
+      "openMajors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source workin",
-        "body": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source working-tree files the trusted driver itself is launched from, so a survivor that overwrites pinned driver files in the source checkout is executed by the next trusted spawn.\n\nChain: 1. Untrusted payload in run #1 spawns a detached descendant (setsid/detached:true); per the file header it escapes the process-group kill and survives yield/kill/whenIdle, still running as the driver user. 2. The survivor waits, then writes via absolute path into the source checkout (explicitly stated reachable via absolute paths/shared workspace), overwriting a pinned driver/verdict script the caller spawns fresh for later runs; it does not move HEAD or poison objects, so pinnedHeads and verifyPristine (which rehashes only the materialised worktree against the object store) still pass. 3. The next trusted spawn executes the attacker-modified pinned code with trustedRunEnv (full non-GIT_ job environment, pinned git config), letting attacker code forge the verdict stdout/exit code and read job env/secrets — reach no single finding shows, since the survivor alone is documented as bounded by VM destruction and the source writes are never checked.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the header comment documenting the accepted detached-survivor hole reaching the source checkout via absolute paths, with no corresponding source-tree verification anywhere in acquire/run; severity kept at minor because no deterministic D-ref or kb-pack corroborates it.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts: listPlantedAncestorPaths/plantedAncestor and cleanPlantedAncestors are bounded to the tempRoot subtree (plus live trusted homes), yet Node/Bun resolution from a worktree ",
+        "body": "src/ship/trex/runner-host.ts: listPlantedAncestorPaths/plantedAncestor and cleanPlantedAncestors are bounded to the tempRoot subtree (plus live trusted homes), yet Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (node_modules, bunfig.toml, package.json, or tsconfig.json) is neither refused by verifyPristine nor deleted on removal — the F-4 test explicitly asserts an above-tempRoot plant persists and the run succeeds — and can be consulted by the next trusted spawn.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,75 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
+        "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts: the header documents that a detached descendant escapes the process-group kill and can write to the source checkout via absolute paths, but acquire/verifyPristine only pi",
+        "body": "src/ship/trex/runner-host.ts: the header documents that a detached descendant escapes the process-group kill and can write to the source checkout via absolute paths, but acquire/verifyPristine only pin HEAD and rehash-verify objects materialised into the worktree; there is no integrity check of source working-tree files, so a survivor overwriting a pinned driver/verdict script in the source checkout would be executed by a later trusted spawn launched from that path with trustedRunEnv.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. /home/runner/work/node_module",
-        "body": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. /home/runner/work/node_modules or bunfig.toml on Actions) is neither detected by verifyPristine nor deleted on removal, and is consulted by the next trusted spawn.\n\nChain: 1. Payload run #1 (or its detached survivor) writes an ancestor plant above tempRoot — node_modules/<pkg>, bunfig.toml with a preload, package.json, or tsconfig.json — at dirname(tempRoot), a path the runner user can write. 2. Post-spawn checks pass: tamper fingerprints cover only worktree paths, and plantedAncestor/listPlantedAncestorPaths stop at tempRoot (plus live trusted homes), so the above-bound plant is invisible; cleanPlantedAncestors is likewise bounded to tempRoot and plantsAtAcquire excludes it, so yield/remove never deletes it (the round-4 F-4 test explicitly asserts this plant persists and the run succeeds). 3. Next acquire passes pristine, and the trusted spawn (cwd under tempRoot) resolves bare imports / bunfig preload / tsconfig paths by climbing through dirname(tempRoot), executing attacker code inside the trusted verdict process with the job environment — forging the verdict and exposing env, beyond what the detached survivor or the plant alone achieves.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the F-4 round-4 test asserting a plant above tempRoot survives and does not fail the run, together with the bounded listPlantedAncestorPaths/cleanPlantedAncestors implementations; severity kept at minor because no deterministic D-ref or kb-pack corroborates it.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source workin",
+        "body": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source working-tree files the trusted driver itself is launched from, so a survivor that overwrites pinned driver files in the source checkout is executed by the next trusted spawn.\n\nChain: 1. Untrusted payload in run #1 spawns a detached descendant (setsid/detached:true); per the file header it escapes the process-group kill and survives yield/kill/whenIdle, still running as the driver user. 2. The survivor waits, then writes via absolute path into the source checkout (explicitly stated reachable via absolute paths/shared workspace), overwriting a pinned driver/verdict script the caller spawns fresh for later runs; it does not move HEAD or poison objects, so pinnedHeads and verifyPristine (which rehashes only the materialised worktree against the object store) still pass. 3. The next trusted spawn executes the attacker-modified pinned code with trustedRunEnv (full non-GIT_ job environment, pinned git config), letting attacker code forge the verdict stdout/exit code and read job env/secrets.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the header comment documenting the accepted detached-survivor hole reaching the source checkout via absolute paths, while listTree/verifyPristine/materialiseWorktree authenticate only pinned objects and the fresh worktree, with no source working-tree verification anywhere in acquire/run\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. node_modules or bunfig.toml o",
+        "body": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. node_modules or bunfig.toml on Actions) is neither detected by verifyPristine nor deleted on removal, and is consulted by the next trusted spawn.\n\nChain: 1. Payload run #1 (or its detached survivor) writes an ancestor plant above tempRoot - node_modules/<pkg>, bunfig.toml with a preload, package.json, or tsconfig.json - at dirname(tempRoot), a path the runner user can write. 2. Post-spawn checks pass: tamper fingerprints cover only worktree paths, and listPlantedAncestorPaths stops at tempRoot (plus live trusted homes), so the above-bound plant is invisible; cleanPlantedAncestors is likewise bounded to tempRoot and plantsAtAcquire excludes it, so yield/remove never deletes it. 3. Next acquire passes pristine, and the trusted spawn (cwd under tempRoot) resolves bare imports / bunfig preload / tsconfig paths by climbing through dirname(tempRoot), executing attacker code inside the trusted verdict process with the job environment - forging the verdict and exposing env, beyond what the detached survivor or the plant alone achieves.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the round-4 F-4 test plants node_modules at dirname(tempRoot) and explicitly asserts the run succeeds and the plant is NOT deleted, together with the bounded listPlantedAncestorPaths/cleanPlantedAncestors implementations whose stop is tempRoot while resolution climbs to the filesystem root\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "9436fb1d5a04e1558f9b2f0e909850ccc8e1f22c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Driver enumeration for the trusted spawn is taken before the spawn, tamper fingerprints track the common-dir config and info/attributes only if they already exist at fingerprint time and never track i",
+        "body": "Driver enumeration for the trusted spawn is taken before the spawn, tamper fingerprints track the common-dir config and info/attributes only if they already exist at fingerprint time and never track included config files, and the materialised index has no stat cache - so a same-uid survivor (seeded by run #1) can swap an included config file to define a new filter driver after enumeration and create info/attributes after fingerprinting, have pinned-code git status execute that driver inside the trusted spawn, and have the driver restore both files so post-spawn configSnapshot and fingerprint checks pass.\n\nChain: 1. Payload run #1 writes to the shared common dir (reachable via the worktree .git commondir back-pointer): it adds include.path pointing at a survivor-writable file containing no drivers yet. Acquire baselines this (dangerous keys are fingerprinted, not refused), so pristine passes. 2. A detached descendant survives run #1. During a later trusted run, after driverOverrides/trustedConfigPairs have enumerated drivers (neutralising only names seen then) and after fingerprintPaths has run - which fingerprints the includer config but not the included file, and includes info/attributes only if it existed at that moment - the survivor edits the included file to define filter.evil2.clean and creates $GIT_COMMON_DIR/info/attributes binding a tracked file to filter=evil2. 3. Pinned code in the trusted spawn runs git status/diff in the workdir (the F-6 test pattern); because materialiseWorktree built the index via update-index --index-info with no stat cache, git must hash working-tree files and runs the clean filter - executing evil2 with trustedRunEnv (job env, pinned GIT_DIR, fresh HOME). 4. The filter script first restores the included file to its benign contents and deletes info/attributes, passes its stdin through, and performs its side effect (read env, persist, write forged output/state): post-spawn configSnapshot matches the acquire fingerprint again and no tracked fingerprint changed, so the tampered verdict is returned as pristine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: driverOverrides' own comment admits the residual enumerate-to-exec window, fingerprintPaths builds its optional list with existsSync filtering and omits included config files entirely, and streamConfigNames follows include.path - three independent code signals whose combination neither the survivor hole nor the driver enumeration shows alone\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -72,8 +127,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -83,7 +138,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +153,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,17 +257,17 @@
         }
       ]
     },
-    "synthesisAt": 1797513863522,
-    "signature": "878f9fd3c9e950b7dd8e54a93ace2a940e06a6164544fe8a931236c2994ed6bb"
+    "synthesisAt": 1797514321995,
+    "signature": "82fbf63cb8c5085de34a78a9911ba758e9f115040e9e8061bfae176823cfe52a"
   },
   "panelScore": {
-    "score": 4,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openMajors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -224,7 +279,7 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 4,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -249,20 +304,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
-    "agreed": [],
-    "panelOnly": [
+    "agreed": [
       "src/ship/trex/runner-host.ts|security|Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs",
       "src/ship/trex/runner-host.ts|security|Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash"
     ],
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|Driver enumeration for the trusted spawn is taken before the spawn, tamper fingerprints track the common-dir config and ",
+      "|correctness|src/ship/trex/runner-host.ts: listPlantedAncestorPaths/plantedAncestor and cleanPlantedAncestors are bounded to the temp",
+      "|correctness|src/ship/trex/runner-host.ts: the header documents that a detached descendant escapes the process-group kill and can wri"
+    ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|listTree decodes tree entry names with toString('utf8') and symlink targets are read as UTF-8 text, so a valid pinned tr",
-      "src/ship/trex/runner-host.ts|security|Accepted detached-survivor escape chains into verdict forgery despite the pristine checks: run() spawns the step in a pr",
-      "src/ship/trex/runner-host.ts|security|verifyPristine checks group/world-writable bits for the workdir root and directories, but for regular files only the exe",
-      "src/ship/trex/runner-host.ts|simplification|quarantineConfig returns false unconditionally, leaving the entire try block after the return unreachable, and trustedCo"
+      "src/ship/trex/runner-host.ts|security|A detached survivor can plant the above-tempRoot ancestor during the trusted run itself, after run()'s final synchronous",
+      "src/ship/trex/runner-host.ts|security|Ancestor-plant detection and cleanup are bounded to tempRoot (listPlantedAncestorPaths stops at tempRoot and cleanPlante",
+      "src/ship/trex/runner-host.ts|security|No source-checkout integrity check exists: acquire pins HEAD and verifyPristine rehash-verifies only the materialised wo",
+      "src/ship/trex/runner-host.ts|security|verifyPristine checks group/world-writable bits for the workdir root, directories and regular files, but the walk reject"
     ]
   },
   "perLens": [
@@ -275,9 +334,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -289,10 +348,10 @@
     },
     {
       "lens": "security",
-      "raised": 2,
-      "matched": 0,
-      "precision": 0,
-      "recall": 0
+      "raised": 3,
+      "matched": 2,
+      "precision": 0.6666666666666666,
+      "recall": 0.3333333333333333
     },
     {
       "lens": "adversary",
@@ -303,7 +362,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-05a09085a5e8",
+    "runId": "ci-swcstudiospace/ultrathink-539-9436fb1d5a04",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
