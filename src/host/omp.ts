@@ -43,7 +43,7 @@ import {
 	OMP_LOCK,
 	updateSession,
 } from "../claude/state.ts";
-import { sealForRecord, stemOfPath } from "../claude/origin-seal.ts";
+import { sealForRecord, stemOfPath, verifyOriginSeal } from "../claude/origin-seal.ts";
 import { writeFileAtomic, type LockOptions } from "../claude/atomic.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import type { LegacyModelProvenance, UltrathinkConfig } from "../config.ts";
@@ -1432,6 +1432,16 @@ export function recordEditAttribution(
 		(record, recordPath) => {
 			const previous = record.workRepos ?? [];
 			if (previous.includes(edited)) {
+				// F-5: self-heal must not launder an unverified ship section.
+				// A missing/invalid seal over a ship-bearing record means the
+				// on-disk ship (possibly planted in a mirror) was never
+				// authenticated - re-stamping would seal forged provenance
+				// under the anchor key without the planter knowing it.
+				if (
+					record.ship !== undefined &&
+					!verifyOriginSeal(record, stemOfPath(recordPath), dir)
+				)
+					return undefined;
 				// F-1 (V2-6): workRepos unchanged, but a missing/invalid seal still
 				// re-stamps, so pre-seal records self-heal on any later edit in a
 				// repo they already proved. No key (or a seal already valid):
@@ -1456,6 +1466,17 @@ export function recordEditAttribution(
 					}
 					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
 				}
+			}
+			// F-5: never stamp an unverified carried ship section. When the
+			// prior seal does not verify, drop ship so the new seal covers
+			// only origins this writer observed (the edited repo); the ship
+			// flow re-establishes ship under GitHub verification.
+			if (
+				next.ship !== undefined &&
+				!verifyOriginSeal(record, stemOfPath(recordPath), dir)
+			) {
+				const { ship: _dropped, ...rest } = next;
+				next = rest;
 			}
 			// F-1: stamp the seal over the record actually written (V3-4); with
 			// no anchor key the record is written unsealed (V2-2).

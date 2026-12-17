@@ -158,7 +158,7 @@ import {
 	type TodoSnapshotItem,
 	updateRecall,
 } from "./state.ts";
-import { stemOfPath, withOriginSeal } from "./origin-seal.ts";
+import { stemOfPath, verifyOriginSeal, withOriginSeal } from "./origin-seal.ts";
 
 export interface PromptSubmitInput {
 	session_id?: string;
@@ -672,7 +672,19 @@ export function savePlanRecord(
 			const late = (prior?.clarifications ?? []).filter(
 				(c) => c.answer && c.source !== "knowledge",
 			);
-			let merged = carryRepoAttribution(prior, record);
+			// F-5: do not carry (and then seal-stamp) repo attribution or ship
+			// from a prior record whose seal is present but invalid - that
+			// prior may be a planted mirror record. A seal-absent legacy
+			// prior keeps the existing carry behaviour.
+			const priorUnverified =
+				prior !== undefined &&
+				prior.originSeal !== undefined &&
+				!verifyOriginSeal(prior, stemOfPath(statePath), stateDir);
+			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
+			if (priorUnverified && merged.ship !== undefined) {
+				const { ship: _dropped, ...rest } = merged;
+				merged = rest;
+			}
 			if (late.length > 0) {
 				const byQuestion = new Map<string, Clarification>(
 					late.map((c) => [normalizeQuestion(c.question), c]),

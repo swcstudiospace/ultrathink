@@ -150,6 +150,21 @@ export function macEqual(a: unknown, b: string): boolean {
 export interface OriginFields {
 	workRepos?: unknown;
 	plan?: { task?: { repo?: unknown } } | null;
+	/** F-4: the ship section is MAC-covered too, so editing ship.pr/history/rounds in a genuinely sealed file breaks verification instead of laundering forged provenance through public GitHub data. */
+	ship?: unknown;
+}
+
+/** Stable JSON with recursively sorted object keys (F-4): the canonical ship projection for the MAC, independent of key order. */
+export function canonicalShip(ship: unknown): unknown {
+	if (ship === undefined) return null;
+	if (ship === null || typeof ship !== "object") return ship;
+	if (Array.isArray(ship)) return ship.map((v) => canonicalShip(v));
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(ship as Record<string, unknown>).sort()) {
+		const value = (ship as Record<string, unknown>)[key];
+		if (value !== undefined) out[key] = canonicalShip(value);
+	}
+	return out;
 }
 
 /**
@@ -178,19 +193,19 @@ export function canonicalOrigins(origins: string[]): string[] {
 	return [...new Set(origins.filter((r) => isValidRepo(r)).map((r) => r.toLowerCase()))].sort();
 }
 
-/** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. */
-export function originSealInput(stem: string, origins: string[]): string {
-	return JSON.stringify([stem, canonicalOrigins(origins)]);
+/** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. F-4: the canonical ship projection is a MAC input too, so editing only ship.pr/history/rounds in a sealed file breaks the seal. */
+export function originSealInput(stem: string, origins: string[], ship?: unknown): string {
+	return JSON.stringify([stem, canonicalOrigins(origins), canonicalShip(ship)]);
 }
 
-/** The seal over a record's effective origins under an explicit key (the test seeder's path; production goes through stampOriginSeal/verifyOriginSeal). */
+/** The seal over a record's effective origins and ship section under an explicit key (the test seeder's path; production goes through stampOriginSeal/verifyOriginSeal). */
 export function computeOriginSeal(
 	key: Buffer,
 	stem: string,
 	record: OriginFields | undefined,
 ): string {
 	return createHmac("sha256", key)
-		.update(originSealInput(stem, effectiveOrigins(record)))
+		.update(originSealInput(stem, effectiveOrigins(record), record?.ship))
 		.digest("hex");
 }
 

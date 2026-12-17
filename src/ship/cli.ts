@@ -34,6 +34,7 @@ import {
 	readTrustedAnchorKey,
 	stemOfPath,
 	verifyOriginSeal,
+	withOriginSeal,
 } from "../claude/origin-seal.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { createDecisions } from "../decisions/gate.ts";
@@ -292,7 +293,13 @@ function writeReviewRound(
 					: current.map((entry, i) => (i === index ? result : entry));
 			const ship: ShipState = { phase: "not-done", ...prior, ...patch, rounds, updatedAt: now };
 			try {
-				writeFileAtomic(statePath, `${JSON.stringify({ ...record, ship }, null, 2)}\n`);
+				// F-4: re-stamp over the new ship (seal MAC-covers ship).
+				const stamped = withOriginSeal(
+					{ ...record, ship } as ShipRecord & { originSeal?: string },
+					stemOfPath(statePath),
+					dirname(dirname(resolve(statePath))),
+				);
+				writeFileAtomic(statePath, `${JSON.stringify(stamped, null, 2)}\n`);
 				return true;
 			} catch {
 				return false;
@@ -2463,6 +2470,17 @@ function sessionsPin(): SessionsPin | undefined {
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
+			// F-5: the missing-anchor reset pins only an EMPTY sessions dir.
+			// A non-empty unanchored dir may be a pre-planted mirror; pinning
+			// it would anchor forged records that host writers then launder
+			// under the fresh key. Legit fresh installs start empty.
+			(() => {
+				try {
+					return readdirSync(lexical).length > 0;
+				} catch {
+					return true;
+				}
+			})() ||
 			// F-6: never ROTATE an existing anchor key on the missing-anchor
 			// reset path - rotation would pin whatever sits at the pathname
 			// (including a swapped mirror with cloned proofs) under a fresh
@@ -3071,29 +3089,43 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				if (status.author.toLowerCase() !== h.pr.author.toLowerCase()) return false;
 				if (!verifyEntry(h.pr)) return false;
 				const e = h.entry;
-				if (e.phase === "merged" && status?.state !== "MERGED") return false;
-				if (e.phase === "merged" && e.mergedAt === undefined) return false;
-				if (e.mergedAt !== undefined) {
-					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
-					if (
-						typeof e.mergedAt !== "number" ||
-						!Number.isFinite(e.mergedAt) ||
-						!Number.isFinite(ghMs) ||
-						e.mergedAt !== ghMs
-					)
-						return false;
+				// F-4/F-7: phase is unauthenticated file content, so it never
+				// selects the corroboration required. Any claim of merge
+				// provenance (phase merged, mergedAt present, or a passed
+				// merge attempt) - and any entry for a PR GitHub reports
+				// MERGED - requires full corroboration regardless of the
+				// stored phase: MERGED state, mergedAt exactly equal to
+				// GitHub's, and a passed merge attempt for this head whose
+				// recorded merge SHA (when present, and when GitHub names
+				// one) matches GitHub's. A non-merged entry for a PR GitHub
+				// does not report merged must carry no merge provenance.
+				const attempts = Array.isArray(e.attempts) ? (e.attempts as Record<string, unknown>[]) : [];
+				const mergeAttempts = attempts.filter(
+					(a) => a?.step === "merge" && a?.outcome === "passed",
+				);
+				const claimsMerge =
+					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
+				if (!claimsMerge && status?.state !== "MERGED") {
+					return e.mergedAt === undefined && mergeAttempts.length === 0;
 				}
-				if (Array.isArray(e.attempts)) {
-					const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
-					for (const a of e.attempts as { detail?: unknown }[]) {
-						const tok =
-							typeof a?.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-						if (
-							tok !== undefined &&
-							/^[0-9a-f]{7,64}$/i.test(tok) &&
-							(!ghSha || !headsCompatible(tok, ghSha))
-						)
-							return false;
+				if (status?.state !== "MERGED") return false;
+				const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
+				if (
+					typeof e.mergedAt !== "number" ||
+					!Number.isFinite(e.mergedAt) ||
+					!Number.isFinite(ghMs) ||
+					e.mergedAt !== ghMs
+				)
+					return false;
+				if (mergeAttempts.length === 0) return false;
+				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
+				for (const a of mergeAttempts) {
+					if (!a || typeof a !== "object") return false;
+					if (!headsCompatible(a.headSha, h.pr.head)) return false;
+					const tok =
+						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
+					if (tok !== undefined && /^[0-9a-f]{7,64}$/i.test(tok)) {
+						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
 					}
 				}
 				return true;

@@ -342,7 +342,7 @@ describe("bindShip", () => {
 		expect(result.ship?.pr).toEqual(PR8);
 	});
 
-	test("re-binding the same PR at the same head keeps rounds, phase and attempts", () => {
+	test("F-6: re-binding the same PR at the same head strips review provenance but keeps phase", () => {
 		const round = {
 			source: "cli" as const,
 			status: "completed" as const,
@@ -363,11 +363,11 @@ describe("bindShip", () => {
 		const result = bindShip(statePath, { ...PR7 }, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.phase).toBe("needs-fixes");
-		expect(result.ship?.attempts).toEqual([attempt(1)]);
-		expect(result.ship?.rounds).toEqual([round]);
+		expect(result.ship?.attempts).toBeUndefined();
+		expect(result.ship?.rounds).toEqual([]);
 	});
 
-	test("re-binding the same commit as an uppercase/short head keeps rounds, waiver and phase", () => {
+	test("F-6: re-binding the same commit as an uppercase/short head strips rounds, waiver and waits but keeps phase", () => {
 		const full = "ABCDEF1234567890abcdef1234567890abcdef12";
 		const round = {
 			source: "cli" as const,
@@ -392,10 +392,10 @@ describe("bindShip", () => {
 		const result = bindShip(statePath, { ...PR7, head: full.toUpperCase() }, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.phase).toBe("needs-fixes");
-		expect(result.ship?.rounds).toEqual([round]);
-		expect(result.ship?.reviewWaiver?.headSha).toBe(full);
-		expect(result.ship?.waiting?.headSha).toBe(full);
-		expect(result.ship?.pending?.headSha).toBe(full);
+		expect(result.ship?.rounds).toEqual([]);
+		expect(result.ship?.reviewWaiver).toBeUndefined();
+		expect(result.ship?.waiting).toBeUndefined();
+		expect(result.ship?.pending).toBeUndefined();
 	});
 
 	test("a different head sharing only the 7-char prefix is a head change: review state resets", () => {

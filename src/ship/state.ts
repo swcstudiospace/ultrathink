@@ -20,7 +20,24 @@ import {
 import { basename, dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
-import { canonicalOrigins, effectiveOrigins } from "../claude/origin-seal.ts";
+import {
+	canonicalOrigins,
+	effectiveOrigins,
+	stemOfPath,
+	withOriginSeal,
+} from "../claude/origin-seal.ts";
+
+/** F-4: ship writers re-stamp after writing ship, since the seal now MAC-covers ship; derived stateDir is the sessions dir's parent. No key -> honestly unsealed (writers never create/rotate the key). */
+function stampRecord(
+	record: Record<string, unknown>,
+	statePath: string,
+): Record<string, unknown> {
+	return withOriginSeal(
+		record as unknown as Record<string, unknown> & { originSeal?: string },
+		stemOfPath(statePath),
+		dirname(dirname(statePath)),
+	) as Record<string, unknown>;
+}
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
 import type { PrRef, ShipAttempt, ShipHistoryEntry, ShipState } from "./types.ts";
 
@@ -79,6 +96,7 @@ export function readShip(statePath: string): ShipState | undefined {
 
 /** Atomically replaces the state file's record (owner-only); false when the write fails. */
 function writeRecord(statePath: string, record: Record<string, unknown>): boolean {
+	record = stampRecord(record, statePath);
 	try {
 		writeFileAtomic(statePath, `${JSON.stringify(record, null, 2)}\n`);
 		return true;
@@ -191,6 +209,9 @@ function writeRecordConfined(
 	confine: ((statePath: string) => boolean) | undefined,
 	bound: BoundRecord | undefined,
 ): boolean {
+	// F-4: confined GitHub-verified ship stamps re-stamp the seal over the
+	// new ship (cleaned provenance only - see stripProvenance callers).
+	record = stampRecord(record, statePath);
 	try {
 		if (confine && !confine(statePath)) return false;
 		if (bound) {
@@ -650,15 +671,21 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	const mergeAttempts = Array.isArray(entry.attempts)
 		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
 		: [];
+	// F-7: merge provenance is preserved only for an entry recorded as
+	// merged; a phase-edited or blocked/in-flight entry must not carry
+	// mergedAt/merge attempts into verified history.
+	const keepMergeProvenance = entry.phase === "merged";
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
-		...(typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt)
+		...(keepMergeProvenance &&
+		typeof entry.mergedAt === "number" &&
+		Number.isFinite(entry.mergedAt)
 			? { mergedAt: entry.mergedAt }
 			: {}),
-		...(mergeAttempts.length > 0 ? { attempts: mergeAttempts } : {}),
+		...(keepMergeProvenance && mergeAttempts.length > 0 ? { attempts: mergeAttempts } : {}),
 	};
 }
 
@@ -748,17 +775,23 @@ export function bindShip(
 				priorRepo === incomingRepo;
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
-					// Same PR at the same head: an idempotent re-bind keeps the ship's own
-					// review state (phase, rounds, attempts, waiver, pending/waiting):
-					// nothing about the reviewed head changed. Two exceptions: the merge
-					// stamp never carries (markShipMerged alone sets it, under GitHub
-					// verification), and history is carried stripped like every other
-					// path (priorForHead).
-					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
+					// F-6: same-PR/same-head re-bind strips review provenance
+					// exactly like every other GitHub-verified stamp path.
+					// Prior rounds/attempts/reviewWaiver/pending/waiting are
+					// unauthenticated file content: the locked rechecks only
+					// prove PrRef/origins against the pre-GitHub snapshot, so
+					// spreading prior verbatim would launder forged passing
+					// review provenance planted before that snapshot under
+					// the verified ref. Keep only the cleaned prior fields
+					// (phase/block stamps) and stripped history.
+					const ship: ShipState = {
+						phase: "not-done",
+						rounds: [],
+						...priorForHead(prior, pr.head, pr),
+						pr,
+						updatedAt: now,
+					};
 					delete ship.mergedAt;
-					const keptHistory = priorForHead(prior, pr.head, pr).history;
-					if (keptHistory) ship.history = keptHistory;
-					else delete ship.history;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };

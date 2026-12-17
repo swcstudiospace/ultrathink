@@ -69,6 +69,17 @@ describe("origin seal stamp / verify", () => {
 			expect(
 				verifyOriginSeal({ ...stamped, plan: { task: { repo: "evil/repo" } } }, "s", dir),
 			).toBe(false);
+			// F-4: editing only ship in a genuinely sealed record breaks the seal.
+			expect(
+				verifyOriginSeal(
+					{
+						...stamped,
+						ship: { phase: "merged", rounds: [], pr: { number: 7 }, history: [], updatedAt: 1 },
+					},
+					"s",
+					dir,
+				),
+			).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
