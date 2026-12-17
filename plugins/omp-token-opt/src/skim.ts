@@ -340,7 +340,8 @@ export function cachedScriptMentions(canon: string, fp: string, text?: string): 
 /** Populate the script-inspection cache after a fresh scan (F-6), bounded like the per-call script cap. */
 export function rememberScriptMentions(canon: string, fp: string, text: string, m: { canonical: Set<string>; basenames: Set<string>; overflow: boolean }): void {
 	if (typeof canon !== "string" || canon.length === 0) return;
-	if (scriptTextCache.size >= 8 && !scriptTextCache.has(canon)) scriptTextCache.delete(scriptTextCache.keys().next().value as string);
+	// F-6: evicting a cached script scan by flooding ephemeral scripts must fail closed for stat-less entries, never let the eviction rehabilitate a self-rewriting script.
+	if (scriptTextCache.size >= 8 && !scriptTextCache.has(canon)) { scriptTextCache.delete(scriptTextCache.keys().next().value as string); forgetStatLessSkim(); }
 	scriptTextCache.set(canon, { fp, text, canonical: m.canonical, basenames: m.basenames, overflow: m.overflow });
 }
 

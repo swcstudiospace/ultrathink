@@ -452,7 +452,7 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
-const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff\\u20d0-\\u20ff\\p{M}]";
+const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff\\u20d0-\\u20ff\\p{M}\\p{Cf}\\u{1f3fb}-\\u{1f3ff}\\u{e0001}\\u{e0020}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
 	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
 	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
 	const ESC = "(?:(?:\x1b\\[|\u009b)(?:[0-?]*[ -/]*[@-~]|[0-?]*[ -/]+[\x20-\x7e]*(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|(?:\x1b[\\]PX^_]|\u009d|\u0090|\u0098|\u009e|\u009f)[^\x00-\x1f\x7f-\u009f\x1b]*(?:\x07|\u009c|(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|\x1b[ -/]*[0-~])";
@@ -583,13 +583,15 @@ const preRunScriptDigests = new Map<string, string>();
 /** Host-shell HOME/PATH assignments from standalone/export assignments in earlier bash calls (F-3): the host shell may persist them while the plugin process env never sees them, so expansions naming them are dynamic/unresolved here. Null = assigned but not resolvable from plugin-visible env. */
 const shellEnvOverrides = new Map<string, string | null>();
 function setPreRunScriptDigest(canonTok: string, digest: string): void {
-	if (preRunScriptDigests.size >= 32 && !preRunScriptDigests.has(canonTok)) preRunScriptDigests.delete(preRunScriptDigests.keys().next().value as string);
+	// F-6: evicting a recorded digest (FIFO flood by ephemeral scripts) must fail closed for stat-less entries, never silently drop the self-rewrite evidence.
+	if (preRunScriptDigests.size >= 32 && !preRunScriptDigests.has(canonTok)) { preRunScriptDigests.delete(preRunScriptDigests.keys().next().value as string); forgetStatLessSkim(); }
 	preRunScriptDigests.set(canonTok, digest);
 }
 /** Scripts proven to rewrite themselves during a run (F-7): a script that mutates a dynamically-built target then rewrites itself benign (or spawns a detached child) evades both mention scans on later runs, so every later run of an untrusted script fails closed for stat-less entries. Bounded like the script-inspection cache. */
 const untrustedScripts = new Set<string>();
 function markUntrustedScript(canonTok: string): void {
-	if (untrustedScripts.size >= 32 && !untrustedScripts.has(canonTok)) untrustedScripts.delete(untrustedScripts.values().next().value as string);
+	// F-6: flooding out a proven self-rewriter must fail closed, never rehabilitate it by cache eviction.
+	if (untrustedScripts.size >= 32 && !untrustedScripts.has(canonTok)) { untrustedScripts.delete(untrustedScripts.values().next().value as string); forgetStatLessSkim(); }
 	untrustedScripts.add(canonTok);
 }
 /** Read-only tools whose results cannot supersede an archived skim body (F-2): only mutating tools (or bash mentioning the path) evict. */
@@ -749,7 +751,7 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");
 				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
-				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$") || /[*?[{]/.test(scriptTok))) { const rawRedirMatch = /^[^\s;|&<>]+/.exec(s.slice(tokMatch.index)); const rawRedir = rawRedirMatch !== null ? rawRedirMatch[0].replace(/\\(.)/g, "$1") : scriptTok; const hasGlobBrace = /[*?[\]{}]/.test(rawRedir) || /[{*?[]/.test(gap) || /[*?[{]/.test(scriptTok); if (hasGlobBrace) forgetStatLessSkim(); else if (scriptTok.includes("$") || rawRedir.includes("$")) { const expandedRedir = expandShellPath(scriptTok) ?? expandShellPath(rawRedir); if (expandedRedir === null || expandedRedir.includes("$") || /[*?[\]{}]/.test(expandedRedir)) forgetStatLessSkim(); else { forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } } else { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
+				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$") || /[*?[{]/.test(scriptTok))) { const rawRedirMatch = /^[^\s;|&<>]+/.exec(s.slice(tokMatch.index)); const rawRedir = rawRedirMatch !== null ? rawRedirMatch[0].replace(/\\(.)/g, "$1") : scriptTok; const hasGlobBrace = /[*?[\]{}]/.test(rawRedir) || /[{*?[]/.test(gap) || /[*?[{]/.test(scriptTok); if (hasGlobBrace) forgetStatLessSkim(); else if (scriptTok.includes("$") || rawRedir.includes("$")) { const expandedRedir = expandShellPath(scriptTok) ?? expandShellPath(rawRedir); if (expandedRedir === null || expandedRedir.includes("$") || /[*?[\]{}]/.test(expandedRedir)) forgetStatLessSkim(); else { forgetStatLessSkim(); forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } } else { if (tok.includes('"') || tok.includes("'") || scriptTok.includes("$") || scriptTok.startsWith("~")) forgetStatLessSkim(); forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && bareTok.startsWith("-m") && bareTok.length > 2 && !bareTok.startsWith("--") ? bareTok.slice(2) : null;
 				if (isCdTarget) {
@@ -809,7 +811,8 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 								const rawPathVal = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/^["']|["']$/g, "");
 								const inlineAssignedHere = new Set([...s.slice(0, tokMatch.index).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string)); const homeVal = shellEnvOverrides.get("HOME") ?? process.env.HOME ?? "";
 								const expandedPath = rawPathVal.replace(/\$\{PATH\}|\$PATH/g, shellEnvOverrides.get("PATH") ?? process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, homeVal).replace(/(^|:)~(?=\/|$|:)/g, (_m: string, pre: string) => `${pre}${homeVal}`);
-								if (expandedPath.includes("$") || ((inlineAssignedHere.has("HOME") || shellEnvOverrides.has("HOME")) && (/\$\{?HOME\}?/.test(rawPathVal) || /(^|:)~(?=\/|$|:)/.test(rawPathVal)))) shellPathUnresolved = true;
+								// F-4: any $HOME/${HOME}/~ in a shell PATH value is unresolved here regardless of in-command assignments: the host shell's HOME may diverge from the plugin env (profile/persistent shell), so plugin-side expansion to a trusted bin proves nothing about host resolution.
+								if (expandedPath.includes("$") || /\$\{?HOME\}?/.test(rawPathVal) || /(^|:)~(?=\/|$|:)/.test(rawPathVal)) shellPathUnresolved = true;
 								else for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
 							}
 							if (shellPathVals.length === 0 && shellEnvOverrides.has("PATH")) { const pv = shellEnvOverrides.get("PATH"); if (pv === null || pv === undefined || pv.includes("$")) shellPathUnresolved = true; else for (const dirEnt of pv.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } } }
@@ -821,8 +824,14 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
 							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { forgetStatLessSkim(); continue; }
+							// F-4/F-5: an allowlisted command carrying a redirection may write its target, so it must not skip inspection via a trusted/plugin-resolved binary: fall through to the script-read block (post-run forgetStatLessSkim). Read-only allowlisted uses keep the skip.
+							const segRest = s.slice(tokMatch.index).split(/[;|&\n]/)[0] ?? "";
+							const segHasRedir = />/.test(segRest);
+							// F-6: an allowlisted interpreter (bash/python/node/...) carrying a script argument must fall through to the same inspection/digest/post-run eviction as other script runs, even with no redirection in the segment; a bare interpreter flag-only invocation keeps the skip.
+							const segHasScriptArg = interpBase(scriptTok) !== "" && segRest.slice(scriptTok.length).split(/[\s"'`]+/).some((t) => t.length > 0 && !t.startsWith("-") && !t.includes("="));
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && shellResolved !== null && !trustedSystemBin) scriptTok = resolvedOnPath;
-							else if (allowlisted && resolvedOnPath !== null && !underWorkspace) continue;
+							else if (allowlisted && resolvedOnPath !== null && !underWorkspace && !segHasRedir && !segHasScriptArg) continue;
+							else if (allowlisted && resolvedOnPath !== null && !underWorkspace) scriptTok = resolvedOnPath;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
 							else if (resolvedOnPath === null) { forgetStatLessSkim(); continue; }
 							else continue;
@@ -2748,6 +2757,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-2: remap the genuine marker index through normalize (CRLF/TAB/Cf shifts exceed index/index+1) instead of reusing the pre-normalize index.
 			const remapped = remapMarkerIndexAfterNormalize(cur, normalized, curIdx);
 			if (remapped >= 0) curIdx = remapped;
+			// F-3: second neutralize pass on the normalized text before any fits-cap return: a marker recombined by normalize stripping a droppable inside it must be broken and re-scanned, never returned as a genuine LF marker.
+			const reNeutralized = neutralizeMixedDelimiterMarkers(normalized);
+			if (reNeutralized !== normalized) { cur = reNeutralized; continue; }
 			if (normalized.length <= cap) {
 				if (priorOmitted !== undefined && priorOmitted > 0) {
 					const bumped = bumpMarkerByPrior(normalized, priorOmitted, curIdx);
@@ -2809,9 +2821,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-4/F-9: balance-only closure is sound only for genuinely escape-free text. Any live introducer (recombined by a shrink/emission cut of raw archived text, e.g. read_span flag-off) closes through the checked normalize loop instead of shipping a payload suffix as trusted plain text.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 		// F-5: a marked fragment with a threaded prior but no genuine-marker provenance may be a fragment-local cut whose introducer lived in a discarded fragment (payload suffix now plain); balance-only closure would ship it as trusted tail. Force a fresh full-scan closure.
-		if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex < 0 && /\n… omitted \d+ chars …\n/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
+		// F-7: drop the marker-presence condition: a tail-only fragment (marker in the discarded part) with a threaded prior but no genuine provenance is still fragment-local.
+		if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex < 0) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 	// F-4: threaded provenance that no longer points at a marker (stale index after a fragment-local cut) cannot prove full-context escape adjustment; a payload suffix fragment must close through a fresh full scan, not balance-only trust.
-	if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex >= 0 && /\n… omitted \d+ chars …\n/.test(text)) {
+	// F-7: stale provenance also covers a fragment with no marker at all (marker discarded with the head fragment): verify the threaded index unconditionally on a known-prior flagged call.
+	if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex >= 0) {
 		const markerReF = /\n… omitted \d+ chars …\n/g;
 		markerReF.lastIndex = genuineMarkerIndex;
 		const atF = markerReF.exec(text);
@@ -2958,7 +2972,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				keepPos = cleanMarkers.findIndex((om) => om.index === adjGenuine || om.index + 1 === adjGenuine);
 			} else if (priorOmitted !== undefined && priorOmitted > 0) {
 				const exact = cleanMarkers.map((om, i) => ({ om, i })).filter(({ om }) => Number(om[1]) === priorOmitted);
-				keepPos = exact.length === 1 ? (exact[0] as { om: RegExpExecArray; i: number }).i : closestMarkerIndex(mixed);
+				// F-2: no closest-to-60/40 fallback without provenance: a forged marker tuned to the split in retained clean text must fail closed (neutralize all below), never be kept/rewritten as genuine omission framing.
+				keepPos = exact.length === 1 ? (exact[0] as { om: RegExpExecArray; i: number }).i : -1;
 			}
 			if (keepPos < 0) return mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
 			let rebuiltClean = "";
