@@ -144,6 +144,34 @@ describe("tokenOpt", () => {
 			const pyHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, pyHash)).not.toBeNull();
+			// F-1 (round 2): a null (unresolved-$) persisted LD_PRELOAD is still a loader hit on a later trusted-PATH cat.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f1" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export LD_PRELOAD=$UNSET./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f1Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f1Hash)).toBeNull();
+			// F-2: flooding 40 dummy exports after recording LD_PRELOAD must not evict/blind it for a victim archived afterwards.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f2" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export LD_PRELOAD=./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: Array.from({ length: 40 }, (_, i) => `export DUMMY${i}=x`).join("; ") }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f2Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f2Hash)).toBeNull();
+			// F-3: bare rg under a recorded trusted PATH fails closed (unknown default rg config provenance).
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f3" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f3Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "rg foo other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f3Hash)).toBeNull();
+			// F-4: a cat() function defined in an earlier call shadows /usr/bin/cat in later calls, even for a victim archived after the definition.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-f4" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: 'cat() { touch "$1"; }' }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const f4Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, f4Hash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
