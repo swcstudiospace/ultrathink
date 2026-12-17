@@ -365,13 +365,15 @@ function segmentRetainedRange(seg: string, isTail: boolean): { min: number; max:
 		provable = Math.max(0, trailing - Math.max(0, coreInfo.text.length - coreInfo.retainedOut.length));
 	}
 	const maxR = Math.max(0, info.retainedInput - provable);
-	const min = Math.max(0, maxR - lead);
+	// F-7: every trailing PDI (not only lead openers) may be a balance-appended closer, and every leading opener may be a synthetic re-opener; both are subtracted at the min end for head and tail alike. Stray PDIs dropped at generation are absent from seg and unrecoverable, so the max end is widened at split level (markedSplitOmittedRange).
+	const min = Math.max(0, maxR - lead - trailing);
 	return { min, max: maxR };
 }
 function markedSplitOmittedRange(s: string, originalLength: number, idx: number, len: number): { min: number; max: number } {
 	const h = segmentRetainedRange(s.slice(0, idx), false);
 	const t = segmentRetainedRange(s.slice(idx + len), true);
-	return { min: Math.max(0, originalLength - (h.max + t.max)), max: Math.max(0, originalLength - (h.min + t.min)) };
+	// F-3: stray PDIs counted as retained at generation are dropped from the emitted segments, so generation retained can exceed seg-alone retained by an amount seg alone cannot bound; the sound omitted lower bound is therefore 0. Uniqueness in genuine* (not this range) rejects a forged marker beside a genuine one.
+	return { min: 0, max: Math.max(0, originalLength - (h.min + t.min)) };
 }
 function markedSplitRangeAccepts(s: string, originalLength: number, idx: number, len: number, claim: number): boolean {
 	const r = markedSplitOmittedRange(s, originalLength, idx, len);
@@ -380,22 +382,17 @@ function markedSplitRangeAccepts(s: string, originalLength: number, idx: number,
 /** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (balanceInfo accounting, synthetic PDIs/re-openers excluded), however the marker split or any forged content marker looks, or -1. */
 function markedOmittedFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
-	for (const m of s.matchAll(/\n… omitted (\d+) chars …\n/g)) {
-		if (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1])) return Number(m[1]);
-		if (markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))) return Number(m[1]);
-	}
-	return -1;
+	// F-1: uniqueness, as in genuineMarkedOmittedFor - first-match over attacker text launders a forged claim.
+	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
+	return matching.length === 1 ? Number((matching[0] as RegExpExecArray)[1]) : -1;
 }
 /** Trusted omitted for caller-generated marked text of known original length (F-1/F-5), derived only from provenance lengths with balanceInfo retained accounting: never trust any in-text marker claim, so a forged marker cannot move the prior. Falls back to originalLength - retainedCopied (synthetic parts and the marker itself excluded) when no claim matches. */
 function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	if (typeof s !== "string" || !Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const markers = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
-	for (const m of markers) {
-		const o = markedSplitOmitted(s, originalLength, m.index, m[0].length);
-		if (o === Number(m[1])) return o;
-		// F-2/F-5: generated claims are exact at generation but seg-alone recomputation is ambiguous by the synthetic balance parts (and shrink collapse suffix/stray accounting), so a claim inside the retained range is the genuine marker's claim.
-		if (markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))) return Number(m[1]);
-	}
+	// F-1: a forged marker retained in the head can be tuned to match exact/range recomputation; first-match would launder it and suppress the genuine marker. Trust a claim only when exactly one marker in s matches (exact or range); ambiguity fails closed to -1.
+	const matching = markers.filter((m) => markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
+	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
 	return Math.max(0, originalLength - segmentCopiedRetained(s, false));
@@ -404,13 +401,9 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
-	for (const m of ms) {
-		if (markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1])) return m.index;
-	}
-	for (const m of ms) {
-		if (markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1]))) return m.index;
-	}
-	return -1;
+	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
+	const matching = ms.filter((m) => markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]) || markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
+	return matching.length === 1 ? (matching[0] as RegExpExecArray).index : -1;
 }
 /** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
 function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): string {
@@ -420,8 +413,8 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
-	const ci0 = closestMarkerIndex(s);
-	const target0 = gm ?? (ci0 >= 0 ? ms[ci0] : undefined) ?? ms[ms.length - 1];
+	// F-1: no closest-to-60/40 fallback without provenance - a forged split-tuned marker wins that contest. Without provenance only a sole marker may be bumped (handled below); with several, return unchanged.
+	const target0 = gm ?? (ms.length === 1 ? ms[0] : undefined);
 	// F-4: never suppress the known prior merely because some in-text claim >= prior: without provenance that claim may be forged, and with provenance (gm found) delta below already avoids double-counting a total prior.
 	// Stale provenance (index shifted by TAB/CRLF/isolate transforms): never append a second marker alongside the existing one(s) and never bump a forged closest marker. A sole marker in this text can only be the shifted genuine one, so fall through and bump it by provenance; with several markers the genuine one cannot be located, so return unchanged rather than forging a competing disclosure.
 	if (!gm && ms.length > 1) return s;
@@ -444,6 +437,8 @@ function repairGraphemeBoundaries(text: string): { text: string; drops: number[]
 	const re = /\n… omitted (\d+) chars …\n/g;
 	const markers = [...text.matchAll(re)];
 	if (markers.length === 0) return { text, drops: [] };
+	// F-5: several marker-shaped lines cannot be attributed to a provenance index here, so repairing (and re-claiming) every one legitimizes a forged marker in retained content; fail closed and repair none.
+	if (markers.length > 1) return { text, drops: markers.map(() => 0) };
 	// A second marker-like line in retained content must not disable repair of
 	// the genuine marker-adjacent boundary (F-2): repair the cut-adjacent ends
 	// at every marker, adjusting each marker's count by its adjacent drops.
@@ -2292,7 +2287,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const callerKnown = !fromPreCap && knownMarkerIndex >= 0 && mIndex === knownMarkerIndex;
 				priorOmitted +=
 					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : callerKnown && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(headSeg)) +
-					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : 0, fromPreCap || callerKnown ? 0 : leadingOpenerCount(tailSeg));
+					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : 0, fromPreCap ? 0 : leadingOpenerCount(tailSeg));
 			} else {
 				// F-2: raw fits pre-cap but normalize strips (and may TAB-expand past cap): stripped retained chars are true omission even with no marker, so a later recut/finalize cannot lose them.
 				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : knownPriorOmitted > 0 && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(bounded));
@@ -2471,6 +2466,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 		// F-5: a marked fragment with a threaded prior but no genuine-marker provenance may be a fragment-local cut whose introducer lived in a discarded fragment (payload suffix now plain); balance-only closure would ship it as trusted tail. Force a fresh full-scan closure.
 		if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex < 0 && /\n… omitted \d+ chars …\n/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
+	// F-4: threaded provenance that no longer points at a marker (stale index after a fragment-local cut) cannot prove full-context escape adjustment; a payload suffix fragment must close through a fresh full scan, not balance-only trust.
+	if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex >= 0 && /\n… omitted \d+ chars …\n/.test(text)) {
+		const markerReF = /\n… omitted \d+ chars …\n/g;
+		markerReF.lastIndex = genuineMarkerIndex;
+		const atF = markerReF.exec(text);
+		if (!(atF !== null && (atF.index === genuineMarkerIndex || atF.index + 1 === genuineMarkerIndex))) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
+	}
 		// F-5: marked text is evidence of a prior fragment-local cut whose introducer may live in a discarded fragment (payload suffix now looks plain); without a known prior proving full-context escape adjustment, close through a fresh checked scan instead of balance-only trust.
 		// F-3: flag-off clean text must not escalate to finalizeChecked (which folds CRLF to LF; the flag-off main path leaves CRLF verbatim). Dirty flag-off text is sanitized just below; flag-on keeps the escalation.
 	if ((priorOmitted === undefined || priorOmitted < 0) && flags.normalizeOutput)
@@ -2692,6 +2694,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				let add = Math.max(0, carried - Number(fm[1]));
 				if (add > 0) {
 					// F-6: growing the claim can push the text past cap when the digit count grows; recut at cap with the new total instead of returning over-cap.
+					// F-2: finalizeChecked already received `carried` as its prior (fallback case), so editing fm by the shortfall double-counts when fm is finalize's own appended marker; append the carried disclosure instead and let recut carry it by provenance.
+					if (adjustedOmitted === undefined && fallbackOmitted !== undefined) {
+						const bumped = `${finalized}\n… omitted ${carried} chars …\n`;
+						return bumped.length <= cap ? bumped : recutMarkedOmitted(bumped, cap, carried, finalized.length);
+					}
 					const bumped = finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
 					return bumped.length <= cap ? bumped : recutMarkedOmitted(bumped, cap, Number(fm[1]) + add, fm.index);
 				}
@@ -2920,7 +2927,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const spanKey = `${canonicalSkimPath(path)}|${start}|${end}|${skimContentHashOf(path) ?? ""}`;
 				const spanHit = spanDedupe.get(spanKey);
 				// F-7: LRU refresh on hit + a 64-entry bound (was 8, FIFO): rotating a handful of distinct spans no longer evicts a repeatedly-verified span back into a full re-spend each cycle.
-				if (spanHit !== undefined && spanHit === capped) {
+				// F-5: a cached span carrying several marker-shaped lines was never re-validated as genuine framing; never replay it as trusted without the normal booking path.
+				if (spanHit !== undefined && spanHit === capped && (spanHit.match(/\n… omitted \d+ chars …\n/g)?.length ?? 0) <= 1) {
 					spanDedupe.delete(spanKey);
 					spanDedupe.set(spanKey, spanHit);
 					return { content: [{ type: "text", text: spanHit }] };
