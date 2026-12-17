@@ -450,7 +450,7 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const ps4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "true" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, ps4Hash)).toBeNull();
-			for (const cmd of ["bash -i", "sh -i", "fish", "zsh", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell", "python3", "python", "python3 -u", "bun" /* F-1/F-2: bare python imports sitecustomize at startup and bare bun executes bunfig preload at startup, so neither may take the trusted-bin skip unlatched */]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise; F-1: bare zsh sources .zshenv host-side even non-interactive, so it must not take the trusted-bin skip unlatched under a trusted PATH
+			for (const cmd of ["bash -i", "sh -i", "fish", "zsh", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell", "python3", "python", "python3 -u", "bun", "python3 --", "bun --", "python3 -u --", "env python3 --", "timeout 5 python3 --", "sudo python3 --" /* F-1/F-2: bare python imports sitecustomize at startup and bare bun executes bunfig preload at startup, so neither may take the trusted-bin skip unlatched; F-2: a trailing -- (incl. wrapper-prefixed env/timeout/sudo python3 --) is still that bare no-script startup, so it must latch likewise */]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise; F-1: bare zsh sources .zshenv host-side even non-interactive, so it must not take the trusted-bin skip unlatched under a trusted PATH
 				handlers.get("session_start")?.({ sessionId: `sess-skim-r-int-${cmd}` }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 				clearSkimArchive(); rememberSkim(victim, body); const intHash = skimHashOf(victim) as string;
@@ -482,7 +482,7 @@ describe("tokenOpt", () => {
 			// F-1/F-2: bare python3/python (incl. flag-only -u) and bare bun under a recorded trusted PATH latch taint for a victim archived afterwards (clear first so the skim stamp starts clean; the bare invocation itself must re-latch it).
 			handlers.get("session_start")?.({ sessionId: "sess-skim-bare-startup-after" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
-			for (const command of ["python3", "python3 -u", "bun"]) {
+			for (const command of ["python3", "python3 -u", "bun", "python3 --", "bun --", "env python3 --", "timeout 5 python3 --", "sudo python3 --"]) { // F-2: trailing -- forms latch taint for a victim archived afterwards like bare python3/bun (site/bunfig startup runs host-side before stdin/REPL)
 				clearSkimArchive();
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				rememberSkim(victim, body); const bareAfterHash = skimHashOf(victim) as string;

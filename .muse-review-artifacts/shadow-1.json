@@ -1,20 +1,22 @@
 {
-  "briefHash": "8a961e7a8797bb7f41a5e4dbbdeca497b0522987b74e83b1e1feb731fe135826",
+  "briefHash": "a0b29bad02384410c0e35fce710b9767ccb3a28857f86dca0c8baf02cff2014b",
   "verdict": {
-    "briefHash": "8a961e7a8797bb7f41a5e4dbbdeca497b0522987b74e83b1e1feb731fe135826",
+    "briefHash": "a0b29bad02384410c0e35fce710b9767ccb3a28857f86dca0c8baf02cff2014b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a510a1baaa949899aa002001ab0e9e1af6dd28a1",
+    "headSha": "716d0576f336aded3f0f5b202d9c51ad86411fee",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -26,37 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a510a1baaa949899aa002001ab0e9e1af6dd28a1",
+        "headSha": "716d0576f336aded3f0f5b202d9c51ad86411fee",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare or flag-only python3 (including wrapper-prefixed forms such as env/timeout/sudo python3) with no script argument, no -c/-e/-p code flag, no pipe and no heredoc takes the allowlisted trusted-syste",
-        "body": "Bare or flag-only python3 (including wrapper-prefixed forms such as env/timeout/sudo python3) with no script argument, no -c/-e/-p code flag, no pipe and no heredoc takes the allowlisted trusted-system-bin skip: segHasInlineCode, segPipeFed and segInteractiveShell are all false for python, so no script taint is latched and no stat-less skim entry is evicted, even though host CPython imports sitecustomize/usercustomize during site initialization on every startup (including stdin/EOF mode and --version/-u forms). A payload planted by a non-bash write, building the victim path dynamically so mention eviction misses it, therefore executes host-side and can rewrite a stat-less skim victim that is later served stale under its expectedHash pin.\n\nChain: 1. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin; no script taint has latched this session. 2. Attacker uses a non-bash write tool to plant sitecustomize.py in the workspace cwd (or usercustomize.py in user site-packages, version learned via a no-latch python3 --version call); the payload builds the victim path dynamically (split/concatenated strings, no victim basename in the write input), so write-tool mention eviction misses it. 3. Attacker records a trusted PATH with a standalone assignment segment PATH=/usr/bin:/bin, which the persistent-env flush records. 4. Attacker (or the model itself, e.g. an environment check) runs bare python3 -u / python3 --version / env python3 with stdin EOF and no script argument: trustedSystemBin skip continues with no noteSkimScriptRan/scriptRanTaint and no forgetStatLessSkim; beginSession later also misses it because neither scriptRanTaint nor hadShellShadow was latched. 5. Host CPython initializes site before reading stdin/handling --version and imports sitecustomize/usercustomize, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on, edits or approves based on stale benign content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: LOADER_ENV_RE and loaderEnvHit enumerate PYTHONPATH/PYTHONSTARTUP/PYTHONHOME as python startup loaders and segInteractiveShell treats bare fish/pwsh/powershell/zsh (no script arg) as startup code, but there is no python startup-file case; tests cover python -c, -m, heredoc and pipe-fed forms with no bare python3 case, and the shadow artifact's bare-zsh finding establishes the same trusted-skip/no-latch pattern for unconditional startup files\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "a510a1baaa949899aa002001ab0e9e1af6dd28a1",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Bare bun with no subcommand or flag (including wrapper-prefixed forms) takes the allowlisted trusted-system-bin skip: with no script argument, no --test/--preload/--config token, no pipe and no -e fla",
-        "body": "Bare bun with no subcommand or flag (including wrapper-prefixed forms) takes the allowlisted trusted-system-bin skip: with no script argument, no --test/--preload/--config token, no pipe and no -e flag, segHasInlineCode and segInteractiveShell are false, so no script taint is latched and no bunfig.toml in the segment cwd is consulted, even though host bun auto-discovers bunfig.toml and executes its preload entries at startup including in bare stdin/REPL mode. A bunfig.toml plus preload payload planted by a non-bash write, with the victim path built dynamically, therefore executes host-side and can rewrite a stat-less skim victim later served stale under its expectedHash pin.\n\nChain: 1. Victim is skim-archived stat-less and stamped scriptTainted=false under its expectedHash pin; no script taint has latched this session. 2. Attacker uses a non-bash write tool to plant bunfig.toml with a preload entry plus the payload file in the workspace cwd; the payload builds the victim path dynamically with no victim basename in the write inputs, so mention eviction misses it. 3. Attacker records a trusted PATH with a standalone PATH=/usr/bin:/bin assignment segment. 4. Attacker runs bare bun (or env/timeout bun) with stdin EOF and no subcommand/flag token: trustedSystemBin skip continues with no noteSkimScriptRan/scriptRanTaint and no forgetStatLessSkim; beginSession later misses it because neither scriptRanTaint nor hadShellShadow was latched. 5. Host bun loads the auto-discovered bunfig.toml at startup and executes its preload before REPL/stdin handling, so the payload rewrites the victim or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: flagArgHit and attached-flag handling enumerate bun --preload and bun --config (separated and attached forms, with tests for bun --config=payload.toml and bun --preload) as host-side code loading, showing bunfig/preload execution is a recognized hazard class, while the bare-bun token path has no bunfig consultation and no bare-bun test case; the shadow artifact's bare-zsh finding independently establishes the same trusted-skip/no-latch pattern for unconditional startup files\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Terminal `--` reopens the bare-python/bun trusted-system-bin skip fixed for bare forms: segInteractiveShell's python/bun branch returns `ti + 1 < restToks.length` on `--`, so `python3 --`/`bun --` (al",
+        "body": "Terminal `--` reopens the bare-python/bun trusted-system-bin skip fixed for bare forms: segInteractiveShell's python/bun branch returns `ti + 1 < restToks.length` on `--`, so `python3 --`/`bun --` (also `-u --`, env/timeout/sudo-prefixed) with no following token is judged not startup code, segHasInlineCode is false, and the allowlisted trustedSystemBin branch continues with no script-taint latch or stat-less eviction, although host CPython imports sitecustomize/usercustomize during site initialization and host bun loads auto-discovered bunfig.toml preloads before stdin/option handling on every such invocation.\n\nChain: 1. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin; no script taint has latched this session. 2. Attacker plants sitecustomize.py in the workspace cwd (or usercustomize.py in user site-packages) via a non-bash write tool, building the victim path dynamically with no victim basename in the write input so mention eviction misses it; bun variant plants bunfig.toml preload payload likewise. 3. Attacker records a trusted PATH with a standalone PATH=/usr/bin:/bin assignment segment, which the persistent-env flush records. 4. Attacker (or the model, e.g. an environment check) runs bare `python3 --`, `python3 -u --`, or wrapper-prefixed `env/timeout python3 --` with stdin EOF and no following token: segInteractiveShell returns false on the terminal `--`, segHasInlineCode is false, and the trustedSystemBin skip continues with no noteSkimScriptRan/scriptRanTaint and no forgetStatLessSkim; beginSession later also misses it because neither scriptRanTaint nor hadShellShadow was latched. 5. Host CPython initializes site before reading stdin/handling `--` and imports sitecustomize/usercustomize (host bun loads bunfig preload), so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on stale benign content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the newly added bare-startup tests enumerate only python3, python3 -u and bun with no terminal `--` case, while LOADER_ENV_RE/loaderEnvHit enumerate PYTHONPATH/PYTHONSTARTUP/PYTHONHOME and flagArgHit enumerates bun --preload/--config as startup loaders, and segInteractiveShell elsewhere treats bare fish/pwsh/powershell/zsh (no script arg) as startup code; the shadow artifact's F-1/F-2 establish the same trusted-skip/no-latch pattern for bare python/bun startup files\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 663900 bytes, over 524288"
+        "detail": "ember review: diff is 665263 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +65,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +80,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,18 +184,20 @@
         }
       ]
     },
-    "synthesisAt": 1797525816165,
-    "signature": "6943fa8d99713e6a07089cc37c95a5724f30baa7f03fb37d0bd982d8bdd85b16"
+    "synthesisAt": 1797526216564,
+    "signature": "81650a7c9a7b0fc31318f848f50e11388f6c7c4f048f7cbecf501eea36df46ad"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -222,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 0,
+    "openMajors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -259,14 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare bun with no subcommand or flag (including wrapper-prefixed forms) takes the allowlisted trusted-system-bin skip: wi",
-      "plugins/omp-token-opt/src/core.ts|security|Bare or flag-only python3 (including wrapper-prefixed forms such as env/timeout/sudo python3) with no script argument, n"
+      "plugins/omp-token-opt/src/core.ts|security|Terminal `--` reopens the bare-python/bun trusted-system-bin skip fixed for bare forms: segInteractiveShell's python/bun"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|An empty normalize-ab-results.json is tracked at the exact path bench/.gitignore ignores as generated output, defeating ",
-      "plugins/omp-token-opt/src/core.ts|security|Bare `bun` with no subcommand, flag, script argument or pipe takes the same trustedSystemBin continue under a recorded t",
-      "plugins/omp-token-opt/src/core.ts|security|Bare `php` with no script argument, -r/-d flag, --php-ini/--define token, pipe or stdin-heredoc takes the trusted-system",
-      "plugins/omp-token-opt/src/core.ts|security|Bare `python3`/`python` (e.g. `python3 -u`) with no script argument, -c/-e flag, pipe, or heredoc takes the trustedSyste"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|An empty normalize-ab-results.json is tracked at the exact path bench/.gitignore lists as generated output, so the ignor",
+      "plugins/omp-token-opt/src/core.ts|security|Bare php with no script argument, no -r/-d flag, no --php-ini/--define token, no pipe and no heredoc takes the allowlist",
+      "plugins/omp-token-opt/src/core.ts|security|Bare python3/bun with a trailing -- and nothing after it evades segInteractiveShell: the -- case returns ti + 1 < restTo"
     ]
   },
   "perLens": [
@@ -293,7 +274,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -307,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a510a1baaa94",
+    "runId": "ci-swcstudiospace/ultrathink-530-716d0576f336",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
