@@ -84,15 +84,17 @@ function stripDispositionMarkerLines(text: string): string {
 
 /**
  * Neutralises reviewer-controlled prose for the verdict: drops marker /
- * HTML-comment lines, replaces any remaining comment or ledger-marker
- * fragments, and collapses whitespace to one line. Applied to every
+ * HTML-comment lines, replaces any remaining comment delimiters (the
+ * opener and both comment ends: the standard --> and the --!>
+ * incorrectly-closed form) or ledger-marker fragments, and collapses
+ * whitespace to one line. Applied to every
  * interpolated field so no field can forge a trailing ledger block -
  * including on the ledger-undefined path, where a forged block would be
  * the only (hence last) blob parseLedgerFromComment adopts.
  */
 function safeVerdictText(text: string): string {
 	return stripDispositionMarkerLines(text)
-		.replace(/<!--|-->|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
