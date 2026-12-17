@@ -604,7 +604,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (version < 2 || version > 4) return bad();
 			let pos = 12;
 			const parts: string[] = [];
-			let prevName = "";
+			let prevName = Buffer.alloc(0);
 			for (let i = 0; i < count; i += 1) {
 				if (pos + 40 + hashLen + 2 > buf.length) return bad();
 				const mode = buf.readUInt32BE(pos + 24);
@@ -618,21 +618,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					ext = `:${buf.readUInt16BE(p)}`;
 					p += 2;
 				}
-				let name: string;
+				let nameBuf: Buffer;
 				if (version === 4) {
 					if (p >= buf.length) return bad();
+					// F-2: git decode_varint (varint.c, used by read-cache.c
+					// for v4): val=c&127; while(c&128){val+=1;c=next;val=(val<<7)+(c&127)}
 					let strip = (buf[p] as number) & 0x7f;
 					let b = buf[p] as number;
 					while ((b & 0x80) !== 0) {
 						p += 1;
 						if (p >= buf.length) return bad();
 						b = buf[p] as number;
-						strip = ((strip + 1) << 7) | (b & 0x7f);
+						strip = ((strip + 1) << 7) + (b & 0x7f);
 					}
 					p += 1;
 					const nul = buf.indexOf(0, p);
 					if (nul < 0) return bad();
-					name = prevName.slice(0, Math.max(0, prevName.length - strip)) + buf.toString("utf8", p, nul);
+					// F-2: strip is a BYTE count into the previous name
+					// (bytes, not JS UTF-16 units — multi-byte names were
+					// mis-sliced and could collide). Over-strip (incl. any
+					// strip on the first entry, prevName empty) is forged.
+					if (strip > prevName.length) return bad();
+					nameBuf = Buffer.concat([prevName.subarray(0, prevName.length - strip), buf.subarray(p, nul)]);
 					p = nul + 1;
 				} else {
 					let actual = flags & 0x0fff;
@@ -642,12 +649,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						actual = nul - p;
 					}
 					if (p + actual > buf.length) return bad();
-					name = buf.toString("utf8", p, p + actual);
+					nameBuf = Buffer.from(buf.subarray(p, p + actual));
 					p = pos + (((p - pos) + actual + 8) & ~7);
 					if (p > buf.length) return bad();
 				}
-				parts.push(`${mode.toString(8)}:${oid}:${stage}${ext}:${name}`);
-				prevName = name;
+				parts.push(`${mode.toString(8)}:${oid}:${stage}${ext}:${nameBuf.toString("hex")}`);
+				prevName = nameBuf;
 				pos = p;
 			}
 			const end = buf.length - hashLen;
@@ -1090,10 +1097,25 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// name (`a,b`) must never collide with two names (`a`, `b`).
 		return JSON.stringify([names.filters, names.diffs, names.merges]);
 	}
-	/** One-shot driver-name snapshot for `cwd`, or null when listing fails. */
+	/** One-shot driver snapshot for `cwd`, or null when listing fails. */
 	function driverSnapshot(cwd: string): string | null {
 		const names = listDriverNames(cwd);
-		return names === null ? null : driverSnapshotOf(names);
+		if (names === null) return null;
+		// F-4: snapshot dangerous driver VALUES, not names only — a
+		// value-only rewrite of an already-baselined driver between
+		// enumeration and exec must change the guard snapshot.
+		const entries = streamConfigNames(cwd, true);
+		if (entries === null) return null;
+		const values: [string, string][] = [];
+		for (const entry of entries) {
+			const nl = entry.indexOf("\n");
+			const key = (nl < 0 ? entry : entry.slice(0, nl)).trim().toLowerCase();
+			if (key.length === 0 || /[\x00-\x1f\x7f="\\[\]]/.test(key)) return null;
+			if (/^(filter\..+\.(clean|smudge|process|required)|diff\..+\.(textconv|command|binary)|merge\..+\.driver)$/.test(key))
+				values.push([key, nl < 0 ? "" : entry.slice(nl + 1)]);
+		}
+		values.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+		return JSON.stringify([driverSnapshotOf(names), values]);
 	}
 	/**
 	 * `-c` overrides neutralising every enumerated driver. Enumerating
@@ -1304,8 +1326,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const m = new Map<string, string>();
 				for (const line of s.split("\n")) {
 					if (line.length === 0) continue;
-					const ci = line.lastIndexOf(":");
-					m.set(line.slice(0, ci), line);
+					// F-1: key by the file path (first field), not by the
+					// stamp prefix minus ctime: a tampered ino/mode/size/
+					// mtime changes the prefix and would miss the lookup,
+					// masking the change as "only ctime" on hidden files.
+					const ci = line.indexOf(":");
+					m.set(ci < 0 ? line : line.slice(0, ci), line);
 				}
 				return m;
 			};
@@ -1314,7 +1340,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (a.size !== b.size) return false;
 			for (const [path, line] of a) {
 				const other = b.get(path);
-				if (other === undefined || other === line) continue;
+				if (other === undefined) return false;
+				if (other === line) continue;
 				if (!hidden.has(resolve(path))) return false;
 				const stripCtime = (l: string): string => l.slice(0, l.lastIndexOf(":"));
 				if (stripCtime(line) !== stripCtime(other)) return false;
@@ -2352,18 +2379,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				else if (value.startsWith("~/"))
 					target = join(gitHome || resolve(file, ".."), value.slice(2));
 				else if (/^~[^/]/.test(value)) {
-					const slashIdx = value.indexOf("/");
-					const user = slashIdx < 0 ? value.slice(1) : value.slice(1, slashIdx);
-					const rest = slashIdx < 0 ? "" : value.slice(slashIdx + 1);
-					let pwHome: string | null = null;
-					try { for (const l of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = l.split(":"); if (f[0] === user && f[5]) { pwHome = f[5] as string; break; } } } catch { /* no passwd db */ }
-					// F-5: an unknown ~user fails closed. Git may resolve
-					// it through a non-/etc/passwd source (or not at all);
-					// fingerprinting a guessed literal relative path
-					// would miss the file git actually reads, so refuse
-					// (null) instead of escaping the guard sets.
-					if (pwHome === null) return null;
-					target = rest ? join(pwHome, rest) : pwHome;
+					// F-5: ~user fails closed unconditionally. Git resolves
+					// it via getpwuid/NSS (LDAP/SSSD/...), not only
+					// /etc/passwd, so a passwd-derived path is not proven
+					// to be the file git reads; refuse instead.
+					return null;
 				}
 				else target = resolve(dirname(key), value);
 				found.push(target);
@@ -2447,7 +2467,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	// acquire (before any payload ran). Only baseline plants may be
 	// pinned/tolerated above tempRoot; a plant a survivor recreates
 	// between handles is never pinned as trusted.
-	let baselinePlants: Set<string> | null = null;
+	// F-6: baseline is pinned at host CREATION (before any payload/acquire
+	// on this host), not at first acquire — a survivor plant created above
+	// tempRoot during an earlier handle on a previous host and git-init+
+	// committed is therefore never baseline/pinned trusted on this host.
+	let baselinePlants: Set<string> | null = new Set(
+		listPlantedAncestorPaths(dirname(tempRootReal)).map((p) => canonPlantPath(p)),
+	);
 	function pinPlantPaths(paths: Iterable<string>): void {
 		// F-1: pin once, never re-pin — overwriting at a later acquire
 		// would trust whatever a detached survivor recreated there
@@ -4796,7 +4822,19 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						const key = realpathOrResolve(fp.path);
 						const pin = commandPins.get(key);
 						if (pin !== undefined && pin !== fp.stamp) { commandFingerprints = null; break; }
-						if (pin === undefined) commandPins.set(key, fp.stamp);
+						if (pin === undefined) {
+							// F-3: no first-use self-baselining of a same-uid-
+							// writable executable/script. Trusted without a pin
+							// only: the host interpreter location itself, a file
+							// inside the pristine workdir (pinned by tree
+							// fingerprints), or a file+dir not same-uid writable.
+							const trusted =
+								key === realpathOrResolve(process.execPath) ||
+								key.startsWith(`${resolve(record.workdir)}/`) ||
+								(!sameUidWritableDir(key) && !sameUidWritableDir(dirname(key)));
+							if (!trusted) { commandFingerprints = null; break; }
+							commandPins.set(key, fp.stamp);
+						}
 					}
 				}
 			}
