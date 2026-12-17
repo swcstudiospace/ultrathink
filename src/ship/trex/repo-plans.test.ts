@@ -102,8 +102,14 @@ describe("resolveTrexHost", () => {
 		expect(resolved.host).toBeDefined();
 	});
 
-	test("GITHUB_ACTIONS=true with no socket or seams resolves the runner host", async () => {
-		const resolved = await resolveTrexHost({ GITHUB_ACTIONS: "true" });
+	const eligibleRunnerEnv = {
+		GITHUB_ACTIONS: "true",
+		RUNNER_ENVIRONMENT: "github-hosted",
+		ULTRATHINK_TREX_RUNNER_HOST: "true",
+	};
+
+	test("an opted-in GitHub-hosted runner with no socket or seams resolves the runner host", async () => {
+		const resolved = await resolveTrexHost({ ...eligibleRunnerEnv });
 		expect(resolved.reason).toBe("runner-host");
 		const host = resolved.host;
 		if (!host) throw new Error("expected a host");
@@ -111,6 +117,77 @@ describe("resolveTrexHost", () => {
 		expect(host.limits.slots).toBe(1);
 		expect(resolved.drain).toBeDefined();
 		await resolved.drain?.();
+	});
+
+	test("GITHUB_ACTIONS=true alone never resolves the runner host (no auto-select)", async () => {
+		for (const env of [
+			{ GITHUB_ACTIONS: "true" },
+			{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+			{ GITHUB_ACTIONS: "true", ULTRATHINK_TREX_RUNNER_HOST: "true" },
+			{ ...eligibleRunnerEnv, RUNNER_ENVIRONMENT: "self-hosted" },
+			{ ...eligibleRunnerEnv, GITHUB_ACTIONS: "false" },
+		]) {
+			const resolved = await resolveTrexHost(env);
+			expect(resolved.host).toBeUndefined();
+			expect(resolved.reason).toBe("realm-transport-missing");
+		}
+	});
+
+	test("a fork pull request never resolves the runner host; a same-repo PR may", async () => {
+		const writeEvent = (headRepo: string): string => {
+			const path = join(tmpRepo(), "event.json");
+			writeFileSync(
+				path,
+				JSON.stringify({
+					pull_request: {
+						head: { repo: { full_name: headRepo } },
+						base: { repo: { full_name: "acme/app" } },
+					},
+				}),
+			);
+			return path;
+		};
+		const fork = await resolveTrexHost({
+			...eligibleRunnerEnv,
+			GITHUB_EVENT_NAME: "pull_request",
+			GITHUB_EVENT_PATH: writeEvent("contributor/app"),
+		});
+		expect(fork.host).toBeUndefined();
+		expect(fork.reason).toBe("realm-transport-missing");
+		// A PR event with no readable payload fails closed the same way.
+		const noPayload = await resolveTrexHost({
+			...eligibleRunnerEnv,
+			GITHUB_EVENT_NAME: "pull_request",
+		});
+		expect(noPayload.host).toBeUndefined();
+		const sameRepo = await resolveTrexHost({
+			...eligibleRunnerEnv,
+			GITHUB_EVENT_NAME: "pull_request",
+			GITHUB_EVENT_PATH: writeEvent("acme/app"),
+		});
+		expect(sameRepo.reason).toBe("runner-host");
+		await sameRepo.drain?.();
+	});
+
+	test("an eligible runner falls through an unusable REALM_SOCKET to the runner host", async () => {
+		// No bundled daemon client in this checkout: the socket rung fails,
+		// and the runner rung must still resolve instead of skipping TREX.
+		const resolved = await resolveTrexHost({
+			...eligibleRunnerEnv,
+			REALM_SOCKET: "/tmp/realm.sock",
+		});
+		expect(resolved.reason).toBe("runner-host");
+		expect(resolved.host).toBeDefined();
+		await resolved.drain?.();
+	});
+
+	test("an unusable REALM_SOCKET on a non-eligible runner still reports the socket failure", async () => {
+		const resolved = await resolveTrexHost({
+			GITHUB_ACTIONS: "true",
+			REALM_SOCKET: "/tmp/realm.sock",
+		});
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toContain("REALM_SOCKET is set but no Realm daemon client");
 	});
 
 	test("GITHUB_ACTIONS=true with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {

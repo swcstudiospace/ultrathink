@@ -15,14 +15,18 @@
  * only from an explicitly injected transport/host seam, from
  * `REALM_SOCKET` paired with a real Realm daemon client
  * (`connectDaemon`/`selectionOf` from the sibling agent-realm client,
- * loaded dynamically when this checkout bundles one), or - inside
- * GitHub Actions, where the runner itself is the sandbox - from the
- * runner host. Anything else is `realm-transport-missing`, recorded as
- * a skipped TREX stage.
+ * loaded dynamically when this checkout bundles one), or - where a
+ * trusted workflow has explicitly opted in (see `runnerHostEligible`)
+ * on a GitHub-hosted Actions runner, where the runner itself is the
+ * sandbox - from the runner host. Anything else is
+ * `realm-transport-missing`, recorded as a skipped TREX stage.
  *
  * Env read here: `REALM_SOCKET` (path of the per-workspace Realm daemon
- * socket) and `GITHUB_ACTIONS` (set by the Actions runner itself). No
- * other environment is consulted.
+ * socket), `GITHUB_ACTIONS`, `RUNNER_ENVIRONMENT`,
+ * `ULTRATHINK_TREX_RUNNER_HOST`, and - for pull-request events only -
+ * `GITHUB_EVENT_NAME`/`GITHUB_EVENT_PATH`, all set by the Actions
+ * runner itself or by the (trusted) review workflow. No other
+ * environment is consulted.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -160,22 +164,78 @@ async function loadBundledRealmClientFactory(): Promise<
 }
 
 /**
+ * Whether this pull-request event comes from a fork (head repo differs
+ * from the base repo), read from the runner-written event payload at
+ * `GITHUB_EVENT_PATH`. Fail-closed: a PR event whose payload is
+ * missing, unreadable, or shapeless counts as a fork, so the runner
+ * rung stays unavailable rather than guessing. Non-PR events are
+ * never forks.
+ */
+function isForkPullRequestEvent(env: Record<string, string | undefined>): boolean {
+	if (!env.GITHUB_EVENT_NAME?.trim().startsWith("pull_request")) return false;
+	const eventPath = env.GITHUB_EVENT_PATH?.trim();
+	if (!eventPath) return true;
+	try {
+		const payload: unknown = JSON.parse(readFileSync(eventPath, "utf8"));
+		if (!isRecord(payload)) return true;
+		const pr = payload.pull_request;
+		if (!isRecord(pr) || !isRecord(pr.head) || !isRecord(pr.base)) return true;
+		const headRepo = pr.head.repo;
+		const baseRepo = pr.base.repo;
+		if (!isRecord(headRepo) || !isRecord(baseRepo)) return true;
+		const headName = headRepo.full_name;
+		const baseName = baseRepo.full_name;
+		if (typeof headName !== "string" || typeof baseName !== "string") return true;
+		return headName.toLowerCase() !== baseName.toLowerCase();
+	} catch {
+		return true;
+	}
+}
+
+/**
+ * Whether the runner-host rung may execute TREX run plans directly on
+ * this host. `GITHUB_ACTIONS` alone is never sufficient: any Actions
+ * environment - including long-lived customer/self-hosted runners -
+ * sets it, and this code cannot verify a workflow's fork exclusion,
+ * `persist-credentials: false`, or single-job VM teardown. The rung
+ * therefore requires facts the runner itself supplies plus an
+ * explicit opt-in from the trusted review workflow:
+ *
+ * - `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is
+ *   `github-hosted` (self-hosted/persistent runners excluded; only
+ *   GitHub-hosted runners are single-use VMs destroyed at job end);
+ * - the workflow sets `ULTRATHINK_TREX_RUNNER_HOST=true`, recording
+ *   that it accepts the design-§6 trade (confinement at the per-job
+ *   VM boundary instead of Realm's per-process boundary) for plans
+ *   it runs;
+ * - the event is not a fork pull request (checked against the
+ *   runner-written payload, fail-closed).
+ */
+function runnerHostEligible(env: Record<string, string | undefined>): boolean {
+	return (
+		env.GITHUB_ACTIONS === "true" &&
+		env.RUNNER_ENVIRONMENT === "github-hosted" &&
+		env.ULTRATHINK_TREX_RUNNER_HOST === "true" &&
+		!isForkPullRequestEvent(env)
+	);
+}
+
+/**
  * Resolves the live TREX sandbox host, in order: an injected seam, a
  * real Realm transport built over the daemon client named by
- * `REALM_SOCKET`, then - on a GitHub Actions runner (`GITHUB_ACTIONS`
- * is `true`) - the runner host, for which the single-use runner VM is
- * itself the sandbox. The runner host is a real host; the echo host
- * remains test-only and is never substituted for live claims.
+ * `REALM_SOCKET`, then - where `runnerHostEligible` holds - the
+ * runner host, for which the single-use runner VM is itself the
+ * sandbox. The runner host is a real host; the echo host remains
+ * test-only and is never substituted for live claims.
  *
- * The runner rung is the TREX-offload design's deliberate isolation
- * trade (design §6): confinement moves from Realm's per-process
- * boundary to the per-job VM boundary. The runner VM is single-job,
- * single-PR and destroyed at job end; run plans are committed,
- * reviewed code; fork PRs are excluded by the review workflow's
- * head-repo condition; and checkout credentials are not persisted
- * into the checkout (`persist-credentials: false`). TREX stays
- * advisory: this rung changes where TREX executes, never what its
- * verdict does.
+ * A `REALM_SOCKET` that is set but unusable (no daemon client
+ * available in this checkout, or client/host construction throws)
+ * does not mask the runner rung: the failure is remembered and the
+ * runner rung is tried next, so a stray/stale socket on an eligible
+ * runner cannot silently skip TREX. When no rung resolves, the
+ * remembered socket failure is the reported reason. TREX stays
+ * advisory: the runner rung changes where TREX executes, never what
+ * its verdict does.
  */
 export async function resolveTrexHost(
 	env: Record<string, string | undefined>,
@@ -186,29 +246,29 @@ export async function resolveTrexHost(
 		const host = createRealmSandboxHost({ transport: seams.realmTransport });
 		return { host, reason: "injected-transport", drain: () => host.whenIdle() };
 	}
+	let socketFailure: string | undefined;
 	const socket = env.REALM_SOCKET?.trim();
 	if (socket) {
 		const clientForWorkdir = seams.realmClientForWorkdir ?? (await loadBundledRealmClientFactory());
 		if (!clientForWorkdir) {
-			return {
-				reason:
-					"realm-transport-missing: REALM_SOCKET is set but no Realm daemon client is available in this checkout (inject realmTransport or realmClientForWorkdir)",
-			};
-		}
-		try {
-			const transport = createRealmTransportFromClient((workdir) =>
-				clientForWorkdir(socket, workdir),
-			);
-			const host = createRealmSandboxHost({ transport });
-			return { host, reason: "realm-socket", drain: () => host.whenIdle() };
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
-			return { reason: `realm-transport-missing: ${short(detail)}` };
+			socketFailure =
+				"realm-transport-missing: REALM_SOCKET is set but no Realm daemon client is available in this checkout (inject realmTransport or realmClientForWorkdir)";
+		} else {
+			try {
+				const transport = createRealmTransportFromClient((workdir) =>
+					clientForWorkdir(socket, workdir),
+				);
+				const host = createRealmSandboxHost({ transport });
+				return { host, reason: "realm-socket", drain: () => host.whenIdle() };
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				socketFailure = `realm-transport-missing: ${short(detail)}`;
+			}
 		}
 	}
-	if (env.GITHUB_ACTIONS === "true") {
+	if (runnerHostEligible(env)) {
 		const host = createRunnerSandboxHost({ env });
 		return { host, reason: "runner-host", drain: () => host.whenIdle() };
 	}
-	return { reason: "realm-transport-missing" };
+	return { reason: socketFailure ?? "realm-transport-missing" };
 }

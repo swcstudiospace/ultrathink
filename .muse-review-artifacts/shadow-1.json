@@ -1,20 +1,22 @@
 {
-  "briefHash": "5ee5e618aecd4369fe59012bd7c7a97a789548a8cf0f612dcc6de98643005534",
+  "briefHash": "901875b2b5945cb1c226261eb4f4a9dea073466a148481993cd851312262eed5",
   "verdict": {
-    "briefHash": "5ee5e618aecd4369fe59012bd7c7a97a789548a8cf0f612dcc6de98643005534",
+    "briefHash": "901875b2b5945cb1c226261eb4f4a9dea073466a148481993cd851312262eed5",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 539,
-    "headSha": "da118e700f4995676f661f2f27436aec6c3cde89",
+    "pr": 541,
+    "headSha": "07e283727321480f9ff8351cf63bc16372fb3679",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 4,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 2,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -24,80 +26,17 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "da118e700f4995676f661f2f27436aec6c3cde89",
+        "pr": 541,
+        "headSha": "07e283727321480f9ff8351cf63bc16372fb3679",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/runner-host.ts"
+          "path": "src/ship/trex/repo-plans.ts"
         },
-        "title": "Blob rehashing and the HEAD pin do not authenticate commit/tree objects: listTree/rev-parse parse the shared object store without rehashing the pinned commit or its trees against their OIDs, so a same",
-        "body": "Blob rehashing and the HEAD pin do not authenticate commit/tree objects: listTree/rev-parse parse the shared object store without rehashing the pinned commit or its trees against their OIDs, so a same-uid survivor can shadow a pinned commit/tree with a crafted loose object and have attacker-chosen entries materialised and re-verified as pristine.\n\nChain: 1. A detached survivor from an exploratory run (documented to escape process-group kill/yield/whenIdle) writes, via the shared common dir, a loose commit object at objects/<pinnedSha[0:2]>/<pinnedSha[2:]> containing 'commit <len>\\0tree <attackerTree>...' (valid zlib/format, hash does not match the pinned OID; loose lookup precedes packs and the survivor owns the store as same uid), or equivalently poisons a subtree loose object. 2. Next acquire: rev-parse HEAD^{commit} returns the pinned OID string from the ref (expectedHeadSha, when set, is also only this string), and listTree (ls-tree -r) parses the poisoned commit/tree entries without any rehash of commit/tree objects against their OIDs - verifyBlobFile/fetchBlobToFile rehash only blobs. 3. fetchBlob verifies the attacker-chosen blob OIDs (genuine blobs for the chosen contents), materialiseWorktree writes them and builds the index via update-index --index-info from the poisoned ls-tree entries. 4. verifyPristine re-lists the same poisoned tree, compares index OIDs/modes to that listing and file bytes to expectedBytes from the same listing, and HEAD string equals the pin, so pristine passes. 5. The trusted repro/verdict run executes files that are not in the pinned commit, certified as a pristine pinned checkout.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: verifyBlobFile rehashes only fetched blobs against pinned OIDs, while listTree, the HEAD^{commit} string comparison in verifyPristine/acquire, and update-index --index-info all consume ls-tree/rev-parse output with no commit/tree hash verification anywhere.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "da118e700f4995676f661f2f27436aec6c3cde89",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "Pinned-tree symlinks are materialised with no target containment and verifyPristine never follows them: a survivor can modify the symlink target outside the workdir at any time and every pristine re-v",
-        "body": "Pinned-tree symlinks are materialised with no target containment and verifyPristine never follows them: a survivor can modify the symlink target outside the workdir at any time and every pristine re-verification still passes, so trusted runs deterministically execute survivor-controlled external bytes through the link.\n\nChain: 1. The pinned tree contains a symlink, e.g. 'shared -> /tmp/trex-shared' or a relative link escaping the workdir; materialiseWorktree calls symlinkSync(blob) with no check that the target is absolute-safe or stays inside the workdir. 2. During a first run a detached survivor plants/modifies the target outside the workdir (a persistent predictable /tmp path, or by polling tempRoot for the next handle when the link is relative). 3. verifyPristine's walk lstats symlinks as leaves, checks only the 0777 mode and that readlink equals the blob string, and never resolves, follows, or inspects target contents or location. 4. Every-run re-verification therefore passes deterministically regardless of target contents - unlike regular tracked files, whose tampering the re-check catches. 5. The trusted run imports or reads through the symlink and executes survivor-modified external code that no verification ever examined.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: materialiseWorktree creates symlinks directly from unverified blob targets with no containment check, while verifyPristine's walk treats symlinks as terminal leaves (no recursion, no realpath containment) and only string-compares the link target.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "da118e700f4995676f661f2f27436aec6c3cde89",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "The ancestor node_modules check and cleanup stop at tempRoot, but Node/Bun module resolution from the workdir continues through ancestors above tempRoot; a survivor can plant node_modules in tempRoot'",
-        "body": "The ancestor node_modules check and cleanup stop at tempRoot, but Node/Bun module resolution from the workdir continues through ancestors above tempRoot; a survivor can plant node_modules in tempRoot's parent (e.g. /tmp or the RUNNER_TEMP parent) where it is neither detected by verifyPristine nor removed by removeWorktree, and later trusted runs resolve it.\n\nChain: 1. During a first run, a detached survivor plants <parent-of-tempRoot>/node_modules/<pkg>/index.js (same-uid writable ancestor above tempRoot, outside both the workdir and tempRoot). 2. verifyPristine's ancestor loop breaks when anc === tempRoot, so it never lstats node_modules above tempRoot; removeWorktree's ancestor cleanup likewise stops at tempRoot, so the plant persists across handles. 3. The next acquire materialises a clean workdir and pristine verification passes. 4. A trusted run in that workdir importing a bare specifier absent from the workdir walks workdir, workdirParent, and tempRoot node_modules, then continues above tempRoot and loads the planted package. 5. Survivor code executes inside the trusted repro/verdict step despite a passing pristine check.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: both the verifyPristine ancestor loop and the removeWorktree ancestor cleanup explicitly break at tempRoot, while spawn cwd is the workdir nested under tempRoot, leaving the resolution chain above tempRoot outside both detection and cleanup.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "da118e700f4995676f661f2f27436aec6c3cde89",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "The quarantine repair covers only oversized (ENOBUFS) driver listings; a small equals-bearing or control-bearing driver name planted in the shared config makes listDriverNames return null on every cal",
-        "body": "The quarantine repair covers only oversized (ENOBUFS) driver listings; a small equals-bearing or control-bearing driver name planted in the shared config makes listDriverNames return null on every call with no quarantine path, and because acquire and removal both depend on the refused hostGit, one payload run permanently bricks the host for the job.\n\nChain: 1. A payload/survivor writes a small driver entry such as [filter \"a=b\"] smudge=... (or continuously toggles driver names) into the shared common-dir config via .git/commondir during run(); it persists after yield. 2. listDriverNames rejects any entry containing '=' or control characters (doubles-listing disagreement likewise exhausts driverOverrides retries) and returns null; quarantineOversizedConfig is invoked only on ENOBUFS, so this plant is never quarantined or repaired. 3. driverOverrides returns null and hostGit fabricates a refusal error for every operation, including acquire's rev-parse --show-toplevel and removal's worktree prune/HEAD re-verification. 4. removeWorktree's rmSync fallback deletes the workdir but prune/HEAD still fail through the same refused hostGit and the planted config is untouched, so no recovery path exists. 5. Every later acquire fails at its first hostGit call: one bounded run permanently denies all remaining TREX handles in the job.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: listDriverNamesAttempt quarantines/retries only on ENOBUFS while invalid-name and double-listing failures return null, and acquire, discardPartial, and removeWorktree all route recovery through the same driverOverrides-gated hostGit with no other config-repair path.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "resolveTrexHost now falls back to createRunnerSandboxHost whenever env.GITHUB_ACTIONS==='true' and no REALM_SOCKET/injected seam exists. That replaces the Realm per-process sandbox with direct executi",
+        "body": "resolveTrexHost now falls back to createRunnerSandboxHost whenever env.GITHUB_ACTIONS==='true' and no REALM_SOCKET/injected seam exists. That replaces the Realm per-process sandbox with direct execution on the Actions runner. The safety of this rung depends entirely on out-of-diff assumptions stated in the comment (fork PRs excluded by the workflow head-repo condition, persist-credentials:false, plans are reviewed code); the code here enforces none of them — it does not check PR origin, token permissions, credential persistence, or whether the plan/code under test is trusted. GITHUB_ACTIONS is a plain, spoofable-by-any-parent-process env var, not a proof of a single-use unprivileged VM.\n\nChain: 1) An untrusted or semi-trusted PR/branch (fork if the workflow condition is absent, bypassed, or a same-repo branch from a less-trusted contributor, or any PR whose TREX run-plan/code is attacker-influenced) triggers the TREX review workflow on GitHub Actions. 2) resolveTrexHost finds no REALM_SOCKET and no injected seam, sees GITHUB_ACTIONS=true (set by the runner), and returns the runner host instead of realm-transport-missing. 3) TREX executes the suspect reproduction/run-plan directly on the runner host with no Realm confinement, where the process can read runner environment, cloud/OIDC credentials, any persisted checkout credentials, and other secrets in scope, and can tamper with the checkout/verdict files. 4) Result: code that TREX exists to safely reproduce achieves credential exfiltration and verdict manipulation on the CI runner — an impact the previous fail-closed realm-transport-missing path prevented. The same downgrade is reachable outside Actions by any caller able to set GITHUB_ACTIONS=true in the environment of a process that would otherwise fail closed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code comment in the diff itself acknowledges confinement moves from Realm per-process boundary to VM boundary and relies on unenforced external workflow conditions (head-repo condition, persist-credentials)\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,7 +49,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 4 files"
+        "detail": "1 parts across 2 files"
       },
       {
         "stage": "ember",
@@ -125,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -135,12 +74,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -244,31 +183,33 @@
         }
       ]
     },
-    "synthesisAt": 1797500471564,
-    "signature": "e62f701a1575f349b8937f016837f08de024ea22a7324a347850f5ebf12969f0"
+    "synthesisAt": 1797505007650,
+    "signature": "8cb359ecd6d9284aea92a46112e2ff2769280efa759bab0e8d4aea81591da139"
   },
   "panelScore": {
-    "score": 3,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 4,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 6,
+    "openMajors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -286,33 +227,23 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Blob rehashing and the HEAD pin do not authenticate commit/tree objects: listTree/rev-parse parse the shared object stor",
-      "src/ship/trex/runner-host.ts|security|Pinned-tree symlinks are materialised with no target containment and verifyPristine never follows them: a survivor can m",
-      "src/ship/trex/runner-host.ts|security|The ancestor node_modules check and cleanup stop at tempRoot, but Node/Bun module resolution from the workdir continues ",
-      "src/ship/trex/runner-host.ts|security|The quarantine repair covers only oversized (ENOBUFS) driver listings; a small equals-bearing or control-bearing driver "
+      "src/ship/trex/repo-plans.ts|security|resolveTrexHost now falls back to createRunnerSandboxHost whenever env.GITHUB_ACTIONS==='true' and no REALM_SOCKET/injec"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|driverOverrides() fails closed (hostGit refuses every operation) whenever the two driver listings disagree after 3 attem",
-      "src/ship/trex/runner-host.ts|correctness|globToRegExp() builds a validation RegExp from the class body outside its try/catch, so a class containing '(' (or other",
-      "src/ship/trex/runner-host.ts|correctness|materialiseWorktree() validation throws on every mode-160000 gitlink before the later gitlink handling, contradicting th",
-      "src/ship/trex/runner-host.ts|correctness|verifyPristine() caps the walk at maxVisited = entries.length*2+64. A valid tree with a single deep path (e.g. one leaf ",
-      "src/ship/trex/runner-host.ts|runtime|fetchBlob() streams a blob to a file and rehashes it (good), but then readFileSync() loads the entire blob into memory a",
-      "src/ship/trex/runner-host.ts|security|Ancestor module-resolution check stops at tempRoot, but Node/Bun resolution does not: verifyPristine's ancestor loop bre",
-      "src/ship/trex/runner-host.ts|security|Blob fetching migrated to files but kept a fixed predictable filename in a shared-tmpdir scratch directory and split the",
-      "src/ship/trex/runner-host.ts|security|The oversized-config quarantine repair is undoable by the same-uid survivor it is meant to recover from. quarantineOvers",
-      "src/ship/trex/runner-host.ts|security|treeAttrs() skips dir-only .gitattributes rules for every ls-tree -r leaf: directories are never listed and isDir is onl",
-      "src/ship/trex/runner-host.ts|security|verifyPristine's ancestor defence checks only for a node_modules entry in workdir ancestors. It does not check for bunfi"
+      "src/ship/trex/repo-plans.ts|correctness|Correctness/regression: when `REALM_SOCKET` is set but no bundled/injected daemon client is available, or client constru",
+      "src/ship/trex/repo-plans.ts|security|In GitHub Actions, resolveTrexHost now falls back to createRunnerSandboxHost when GITHUB_ACTIONS=true and no REALM_SOCKE",
+      "src/ship/trex/repo-plans.ts|security|Security regression: adding `GITHUB_ACTIONS === \"true\"` as a live-host rung means any GitHub Actions environment (includ"
     ]
   },
   "perLens": [
@@ -339,7 +270,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -353,7 +284,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-da118e700f49",
+    "runId": "ci-swcstudiospace/ultrathink-541-07e283727321",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
