@@ -1320,8 +1320,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				? [
 						...new Set(
 							ledger.appliedDispositionCommentIds.filter(
-								(id): id is number =>
-									typeof id === "number" && Number.isInteger(id) && id > 0,
+								(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
 							),
 						),
 					]
