@@ -479,7 +479,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// (fail closed) when no candidate passes at spawn time.
 	const resolveTrustedGit = (allowFirstPin = expectedHeadSha === undefined): string | null => {
 		for (const dir of trustedGitDirs) {
-			if (sameUidWritableDir(dir)) continue;
+			// F-45: a trusted dir that is only owner-(same-uid)-writable no
+			// longer bricks resolution; group/world writability still skips.
+			if (nonOwnerWritableDir(dir)) continue;
 			const cand = join(dir, "git");
 			try {
 				const s = lstatSync(cand);
@@ -490,20 +492,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// same-uid-writable target (or its directory): a survivor
 				// could otherwise replace the real host git binary that
 				// hostGit() spawns through the leaf.
-				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
 				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
-				// F-24/F-34: the leaf, target, and target dir must also
-				// NOT be same-uid owned (checked just below, both modes)
-				// — a survivor can chmod its own forged git/dir read-only
-				// momentarily, defeating point-in-time writability alone.
-				// F-34: the owner-identity guard applies in BOTH modes —
-				// an unanchored first-pin of a same-uid-owned forged git
-				// (chmodded read-only to defeat point-in-time writability
-				// checks) must never become the pinned oracle either.
-				if (typeof process.getuid === "function") {
-					const uid240 = process.getuid();
-					try { if (ts.uid === uid240 || s.uid === uid240 || lstatSync(dirname(real)).uid === uid240) continue; } catch { continue; }
-				}
+				// F-45: same-uid-owned git (user-local or version-manager
+				// installs in a trusted dir) is eligible via the
+				// fingerprint pin below instead of an owner-identity brick:
+				// it must not be group/world writable, its stamp is pinned
+				// on first use (at creation in anchored mode), and any later
+				// replacement mismatching that stamp fail-closes.
 				// F-34: a symlinked git target must live in a system
 				// trusted dir — never the interpreter directory, whose
 				// leaf trust does not extend to a git oracle reached
@@ -1056,10 +1051,39 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// readFileSync+eval/Function/vm loads execute bytes no literal
 		// fingerprint scan can pin. Applied to queued script text AND to
 		// -e/--eval argv code (previously never scanned as a script).
-		const hasUnpinnedDynamicLoad = (text: string): boolean => {
-			if (/\bcreateRequire\b/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) return true;
-			if (/\beval\b/.test(text) || /\bFunction\b/.test(text)) return true;
-			if (/\brunIn(?:This|New)?Context\b/.test(text) || /\bcompileFunction\b/.test(text) || /\bSourceTextModule\b/.test(text) || /\bdlopen\b/.test(text)) return true;
+		// F-38/F-41: blank comments and string/template bodies (template ${} code kept) before scanning, so mere mentions in comments/strings and benign member calls like obj.require(...) do not overflow; only actual call forms below do.
+		const stripCodeForScan = (src: string): string => {
+			let out = ""; let mode = "code"; const tmplBraces: number[] = [];
+			for (let i = 0; i < src.length; i += 1) {
+				const ch = src[i] as string; const nx = src[i + 1] ?? "";
+				if (mode === "code") {
+					if (ch === "/" && nx === "/") { mode = "line"; out += "  "; i += 1; continue; }
+					if (ch === "/" && nx === "*") { mode = "block"; out += "  "; i += 1; continue; }
+					if (ch === "'") { mode = "sq"; out += " "; continue; }
+					if (ch === '"') { mode = "dq"; out += " "; continue; }
+					if (ch === "`") { mode = "tpl"; out += " "; continue; }
+					if (ch === "{" && tmplBraces.length > 0) tmplBraces[tmplBraces.length - 1] = (tmplBraces[tmplBraces.length - 1] as number) + 1;
+					if (ch === "}" && tmplBraces.length > 0) { const top = tmplBraces[tmplBraces.length - 1] as number; if (top === 0) { tmplBraces.pop(); mode = "tpl"; out += " "; continue; } tmplBraces[tmplBraces.length - 1] = top - 1; }
+					out += ch; continue;
+				}
+				if (mode === "line") { out += ch === "\n" ? "\n" : " "; if (ch === "\n") mode = "code"; continue; }
+				if (mode === "block") { if (ch === "*" && nx === "/") { out += "  "; i += 1; mode = "code"; } else out += ch === "\n" ? "\n" : " "; continue; }
+				if (ch === "\\") { out += " "; if (i + 1 < src.length) { out += src[i + 1] === "\n" ? "\n" : " "; i += 1; } continue; }
+				if (mode === "sq" && ch === "'") { mode = "code"; out += " "; continue; }
+				if (mode === "dq" && ch === '"') { mode = "code"; out += " "; continue; }
+				if (mode === "tpl") {
+					if (ch === "$" && nx === "{") { tmplBraces.push(0); mode = "code"; out += "  "; i += 1; continue; }
+					if (ch === "`") { mode = "code"; out += " "; continue; }
+				}
+				out += ch === "\n" ? "\n" : " ";
+			}
+			return out;
+		};
+		const hasUnpinnedDynamicLoad = (text0: string): boolean => {
+			const text = stripCodeForScan(text0);
+			if (/\bcreateRequire\s*\(/.test(text) || /\bcreateRequire\s+as\s+[A-Za-z_$][\w$]*/.test(text) || /\bcreateRequire\s*:/.test(text)) return true;
+			if (/\beval\s*\(/.test(text) || /\bFunction\s*\(/.test(text) || /\bglobalThis\s*\.\s*(?:eval|Function)\s*\(/.test(text)) return true;
+			if (/\brunIn(?:This|New)?Context\s*\(/.test(text) || /\bcompileFunction\s*\(/.test(text) || /\bSourceTextModule\s*\(/.test(text) || /\bdlopen\s*\(/.test(text)) return true;
 			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\b(?:eval|Function|runIn|compileFunction)\b/.test(text)) return true;
 			if (/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(text)) return true;
 			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) return true; }
@@ -1084,7 +1108,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch { return null; }
 		exeHolder.exe = exe;
 		addFile(exe);
+		const isInterpreterExe = realpathOrResolve(exe) === execRealPath || realpathOrResolve(exe) === realpathOrResolve(process.execPath);
+		let entrySeen = false;
+		let prevWasFileFlag = false;
+		let codeNext = false;
+		const fileFlagNames = new Set(["-r", "--require", "--import", "--preload", "--loader", "--config", "--tsconfig"]);
+		const scanInlineCode = (code: string): void => {
+			if (hasUnpinnedDynamicLoad(code)) overflow = true;
+			for (const hm of code.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) { const hj = joinLiteralExpr(((hm[1] ?? "") as string).trim()); if (hj !== null) addFileExpanded(resolve(cwd, hj)); }
+		};
 		for (const arg of cmd.slice(1)) {
+			// F-41: dynamic-load scan applies only to -e/--eval/-p code, never to data/flag/exe argv.
+			if (codeNext) { codeNext = false; entrySeen = true; prevWasFileFlag = false; scanInlineCode(arg); continue; }
+			if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") { codeNext = true; prevWasFileFlag = false; continue; }
+			if (arg.startsWith("-e") && arg.length > 2 && !arg.startsWith("--")) { entrySeen = true; prevWasFileFlag = false; scanInlineCode(arg.slice(2)); continue; }
+			const eqPos = arg.indexOf("=");
+			const isFileFlagArg = arg.startsWith("-") && eqPos > 0 && (fileFlagNames.has(arg.slice(0, eqPos)) || /preload|require|import|config|script|entry|input|file/i.test(arg.slice(0, eqPos)) || isScriptLike(arg.slice(eqPos + 1)));
+			let entryExists = false;
+			if (!arg.startsWith("-") && !entrySeen && isInterpreterExe) { const base0 = resolve(cwd, arg); try { entryExists = statSync(base0).isFile() || statSync(base0).isDirectory(); } catch { try { entryExists = statSync(`${base0}.ts`).isFile(); } catch { entryExists = false; } } }
+			const isEntryArg = entryExists && !prevWasFileFlag;
+			const driverPosition = prevWasFileFlag || isFileFlagArg || isEntryArg;
+			if (isEntryArg) entrySeen = true;
+			prevWasFileFlag = fileFlagNames.has(arg);
+			// F-39: only driver-position argv (entry script, file-flag values) is treated as command files; ordinary data arguments are never fingerprinted/walked.
+			if (!driverPosition) continue;
 			// F-1/F-3: dash-prefixed arguments are scanned too: the value
 			// after the first `=` (`--flag=/path/to/script`, `--preload=…`)
 			// and flag values in the following argv slot resolve as
@@ -1094,22 +1141,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// tokens; script paths containing spaces resolve as whole
 			// arguments/quoted substrings (no whitespace skip). Inline
 			// code that names no existing file simply never resolves.
+			// F-39: in driver position only the whole argument (or its --flag= value) is a candidate file; quoted/path/token fragments are not.
 			const candidates = new Set<string>([arg]);
 			if (arg.includes("=")) candidates.add(arg.slice(arg.indexOf("=") + 1));
-			for (const m of arg.matchAll(/'([^']+)'|"([^"]+)"|`([^`]+)`/g))
-				candidates.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
-			for (const m of arg.matchAll(/((?:\/|\.\/|\.\.\/)[^\s'"`;,()\[\]{}<>]+)/g))
-				candidates.add(m[1] as string);
-			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
-				if (tok.length > 0) candidates.add(tok);
-			if (hasUnpinnedDynamicLoad(arg)) overflow = true;
 			for (const hm of arg.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 				const hexpr = ((hm[1] ?? "") as string).trim();
 				if (hexpr.length === 0) continue;
 				if (/^(['"])[^'"]*\1$/.test(hexpr) || /^`[^`$]*`$/.test(hexpr)) continue;
 				const hj = joinLiteralExpr(hexpr);
+				// F-40: resolvable fragments are fingerprinted; unresolvable non-literal loads no longer refuse.
 				if (hj !== null) addFileExpanded(resolve(cwd, hj));
-				else overflow = true;
 			}
 			for (const cand of candidates) {
 				if (cand.length === 0) continue;
@@ -1239,8 +1280,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// F-5: ANY queued oversized file fails closed —
 					// Bun/Node can load oversized JSON/helpers, so an
 					// unscanned >10MiB file must never be skipped.
-					if (!statSync(scriptReal).isFile()) { overflow = true; break; }
-					if (statSync(scriptReal).size > 10 * 1024 * 1024) { overflow = true; break; }
+					if (!statSync(scriptReal).isFile()) continue;
+					// F-40: oversized queued files are already fingerprinted via `files`; skip scanning instead of refusing.
+					if (statSync(scriptReal).size > 10 * 1024 * 1024) continue;
 					text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
 				// Binary payloads (non-interpreter executables queued
@@ -1258,11 +1300,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const expr = ((m[1] ?? "") as string).trim();
 					if (expr.length === 0) continue;
 					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
-					// F-1: ANY non-literal dynamic load fails closed — a
-					// fragment-less load (import(name)) adds no spec, and a
-					// resolvable fragment ('./' -> index) pins only one of
-					// the files the expression can actually load.
-					overflow = true;
+					// F-40: resolvable non-literal loads are fingerprinted via joinLiteralExpr; unresolvable variable loads no longer refuse the run.
+					const hj2 = joinLiteralExpr(expr);
+					if (hj2 !== null) addFileExpanded(resolve(dirname(scriptReal), hj2));
 				}
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
@@ -1325,9 +1365,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (found) { specFound = true; break; }
 						if (spec.startsWith(".") || spec.startsWith("/")) break;
 					}
-					// F-10: an unfingerprinted load path fails closed (except
-					// runtime builtins, which load no file).
-					if (!specFound && !spec.startsWith("node:") && !/^(fs|path|os|util|events|stream|crypto|http|https|url|buffer|process|child_process|cluster|net|tls|zlib|readline|tty|timers|perf_hooks|worker_threads|module|assert|test)(\/|$)/.test(spec)) overflow = true;
+					// F-40: an unfound specifier (optional/peer deps, exports conditions not enumerated) no longer refuses; resolvable targets above are fingerprinted.
 					if (overflow) break;
 				}
 				if (files.size > 65536) overflow = true;
@@ -1841,7 +1879,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					cur = p;
 				}
 			}
-			const inc = collectConfigIncludes([join(common, "config")], undefined, true);
+			// F-44: strict (non-tolerant) so an oversized/unreadable included
+			// config fails the stamp closed instead of being silently skipped.
+			const inc = collectConfigIncludes([join(common, "config")], undefined, false);
 			if (inc === null) return null;
 			files.push(...inc);
 			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
@@ -2064,7 +2104,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 				} catch { /* no worktrees dir */ }
 				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
-				const included = collectConfigIncludes(seeds, undefined, true);
+				// F-44: strict (non-tolerant) so an oversized/unreadable included
+				// config refuses the hide instead of leaving it readable by git.
+				const included = collectConfigIncludes(seeds, undefined, false);
 				if (included === null) return false;
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
@@ -4884,30 +4926,31 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			let text: string;
 			try { const tb = readBoundedBuffer(stripTarget, 64 * 1024 * 1024); if (tb === null) { unscanned.push(file); continue; } text = tb.toString("utf8"); } catch (readErr) { if ((readErr as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue; unscanned.push(file); continue; }
 			let section = "";
-			let dropping = false;
 			let changed = false;
 			const out: string[] = [];
-			for (const line of text.split("\n")) {
+			// F-43: group backslash-continued physical lines into logical lines first, so a planted entry split across a continuation matches the excess multiset (computed on joined lines) and is stripped whole.
+			const groups43: string[][] = [];
+			{ let cur43: string[] = []; for (const pl of text.split("\n")) { cur43.push(pl); const nt43 = pl.replace(/[ \t\r]+$/, ""); let tb43 = 0; while (tb43 < nt43.length && nt43[nt43.length - 1 - tb43] === "\\") tb43 += 1; if (tb43 % 2 === 1) continue; groups43.push(cur43); cur43 = []; } if (cur43.length > 0) groups43.push(cur43); }
+			for (const grp of groups43) {
+				let line = "";
+				grp.forEach((pl, idx) => { line += idx < grp.length - 1 ? pl.replace(/[ \t\r]+$/, "").replace(/\\$/, "") : pl; });
 				const hdr = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(line);
 				if (hdr) {
 					let sec = (hdr[1] as string).toLowerCase();
 					let sub = hdr[2] !== undefined ? (hdr[2] as string).replace(/\\(.)/g, "$1") : "";
 					if (hdr[2] === undefined && sec.includes(".")) { const i = sec.indexOf("."); sub = sec.slice(i + 1); sec = sec.slice(0, i); }
 					section = sub ? `${sec}.${sub.toLowerCase()}` : sec;
-					dropping = false;
-					out.push(line);
+					out.push(...grp);
 					continue;
 				}
-				if (dropping) { changed = true; if (!/\\\s*$/.test(line)) dropping = false; continue; }
 				const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
 				const excessId = kv ? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}` : "";
 				if (kv && (excess.get(excessId) ?? 0) > 0) {
 					excess.set(excessId, (excess.get(excessId) as number) - 1);
 					changed = true;
-					dropping = /\\\s*$/.test(line);
 					continue;
 				}
-				out.push(line);
+				out.push(...grp);
 			}
 			if (!changed) continue;
 			const tmp = join(dirname(stripTarget), `.trex-config-${randomUUID()}`);
@@ -5472,7 +5515,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						const wdReal = realpathOrResolve(record.workdir);
 						const pinInWorkdir = realKey.startsWith(`${wdReal}/`) || leafKey.startsWith(`${wdReal}/`) || realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
 						if (pin !== undefined && realKey === execRealPath && (anchoredWritableFile(execRealPath) || anchoredWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
-						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (anchoredWritableFile(fp.path) || anchoredWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
+						// F-42: pin-present recheck for external files uses the mode's writability test — same-uid (owner-inclusive) only in anchored mode; unanchored, a normal 0644 owner-writable script pinned on run 1 must pass run 2 (stamp governs, group/world writability still refuses).
+						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (expectedHeadSha !== undefined ? (anchoredWritableFile(fp.path) || anchoredWritableDir(dirname(realKey))) : (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey))))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5497,7 +5541,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								inWorkdir ||
 								(realKey === execRealPath
 									? (!anchoredWritableFile(execRealPath) && !anchoredWritableDir(dirname(execRealPath)))
-									: expectedHeadSha === undefined && !anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)));
+									: expectedHeadSha === undefined && !writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey)));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
 						}

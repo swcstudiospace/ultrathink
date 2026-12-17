@@ -1840,7 +1840,7 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
-	test("F-2: dynamic import and a >512-entry directory argument fail closed (overflow refuses the run)", async () => {
+	test("F-39/F-40: variable dynamic import and a >512-entry data directory argument no longer refuse", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-dyn-"));
 		try {
 			writeFileSync(join(ext, "dyn.ts"), "const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n");
@@ -1850,9 +1850,12 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			for (let i = 0; i < 600; i += 1) writeFileSync(join(bigDir, `f${i}.txt`), "x");
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			await expect(sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			const dyn = await sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(dyn.stdout).toContain("42");
 			const handle2 = sandbox.acquire(source, { now: 1 });
-			await expect(sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			const data = await sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 });
+			expect(data.exitCode).toBe(0);
+			expect(data.stdout).toContain("ok");
 			sandbox.yield(handle2);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
@@ -2001,5 +2004,70 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 			rmSync(plant, { force: true });
 			await sandbox.whenIdle().catch(() => undefined);
 		}
+	});
+});
+
+describe("review round-5 fixes (F-38..F-45)", () => {
+	test("F-38/F-41: mentions in comments/strings and obj.require do not refuse (file or -e)", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-benign-"));
+		try {
+			writeFileSync(join(ext, "driver.ts"), "// eval Function createRequire\nconst obj = { require: (x) => x };\nconsole.log('Function eval', obj.require('v'));\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const fromFile = await sandbox.run(handle, [BUN, join(ext, "driver.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(fromFile.exitCode).toBe(0);
+			expect(fromFile.stdout).toContain("Function eval v");
+			const inline = await sandbox.run(handle, [BUN, "-e", "console.log('eval Function'); const o = { require: (x) => x }; console.log(o.require('ok'))"], { timeoutMs: 10_000, now: 2 });
+			expect(inline.exitCode).toBe(0);
+			expect(inline.stdout).toContain("ok");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+	test("F-42: 0644 owner-writable external script passes first and second run", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-owner-writable-"));
+		try {
+			const script = join(ext, "driver.ts");
+			writeFileSync(script, "console.log('v1');\n");
+			chmodSync(script, 0o644);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const first = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 1 });
+			expect(first.stdout).toContain("v1");
+			const second = await sandbox.run(handle, [BUN, script], { timeoutMs: 10_000, now: 2 });
+			expect(second.stdout).toContain("v1");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+	test("F-40: unresolvable import does not refuse the run", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-missing-"));
+		try {
+			writeFileSync(join(ext, "missing.ts"), "try { await import('missing-pkg-xyz-123'); } catch { console.log('caught-missing'); }\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(handle, [BUN, join(ext, "missing.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toContain("caught-missing");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+	test("F-43: planted dangerous entry split by backslash continuation is stripped on cleanup", async () => {
+		const cfg = join(source, ".git", "config");
+		const orig = readFileSync(cfg, "utf8");
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			writeFileSync(cfg, `${orig}[filter "evil"]\n\tsmudge = /bin/tr\\\nue\n`);
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			const again = sandbox.acquire(source, { now: 2 });
+			const ok = await sandbox.run(again, ["true"], { timeoutMs: 1_000, now: 3 });
+			expect(ok.exitCode).toBe(0);
+			sandbox.yield(again);
+			await sandbox.whenIdle();
+		} finally { try { writeFileSync(cfg, orig); } catch { /* already restored by cleanup */ } }
 	});
 });
