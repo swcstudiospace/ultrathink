@@ -409,6 +409,31 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r10eHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r10eHash)).toBeNull();
+			// F-2: a plain cd to a directory outside the call root in an earlier call persists host-side, so a later ./mutate.sh (existing only there) is inspected against that outside cwd, not discarded to baseRoot where it does not exist.
+			handlers.get("session_start")?.({ sessionId: "sess-r11-outside-cwd" }, {});
+			const outside = tempDir("token-opt-outside-cwd-");
+			writeFileSync(join(outside, "mutate.sh"), "#!/bin/sh\ntrue\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `cd ${outside}` }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r11Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r11Hash)).toBeNull();
+			// F-3: an unrecorded $VAR script/env -C target must not expand from plugin process.env to a decoy, so it fails closed instead of existsSync-skipping uninspected.
+			handlers.get("session_start")?.({ sessionId: "sess-r11-plugin-env" }, {});
+			const decoy = tempDir("token-opt-env-decoy-");
+			const prevScriptDir = process.env.TOKEN_OPT_TEST_SCRIPTDIR_XYZ;
+			process.env.TOKEN_OPT_TEST_SCRIPTDIR_XYZ = decoy;
+			cleanups.push(() => { if (prevScriptDir === undefined) delete process.env.TOKEN_OPT_TEST_SCRIPTDIR_XYZ; else process.env.TOKEN_OPT_TEST_SCRIPTDIR_XYZ = prevScriptDir; });
+			for (const command of ["$TOKEN_OPT_TEST_SCRIPTDIR_XYZ/mutate.sh", "env -C $TOKEN_OPT_TEST_SCRIPTDIR_XYZ ./mutate.sh"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r11eHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r11eHash)).toBeNull();
+			}
+			// F-4: a package.json padded past 262144 bytes (valid JSON within the bound, trailing space past it) is found by the bounded config read, so bun run build still evicts without reading the whole file.
+			handlers.get("session_start")?.({ sessionId: "sess-r11-huge-config" }, {});
+			writeFileSync(join(dir, "package.json"), `${JSON.stringify({ scripts: { build: "true" } })}${" ".repeat(300_000)}`);
+			clearSkimArchive(); rememberSkim(victim, body); const r11cHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r11cHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
