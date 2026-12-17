@@ -104,6 +104,11 @@ describe("tokenOpt", () => {
 				"bun test",
 				"node --test",
 				"bun --test",
+				"node --loader payload-loader",
+				"node --experimental-loader payload-loader",
+				"bun --preload ./payload.ts",
+				"node --te" + String.fromCharCode(92, 10) + "st",
+				"python3 -" + String.fromCharCode(92, 10) + "c 'x'",
 				"node --test tests/",
 				"pwsh -File=./payload.ps1 dummy",
 				"pwsh -File:./payload.ps1 dummy",
@@ -172,6 +177,22 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const f4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, f4Hash)).toBeNull();
+			// F-3: glob/brace forms expanding to --test under a recorded trusted PATH must not take the trusted-bin skip.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r3" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			for (const command of ["node --te?t", "node --te{st,foo}", "node --{test,foo}"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r3Hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r3Hash)).toBeNull();
+			}
+			// F-4: a PATH assignment inside a closed subshell must not resolve a later outer token (trusted inside the subshell, fail-closed after it).
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r4" }, {});
+			clearSkimArchive(); rememberSkim(victim, body); const r4InHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "(PATH=/usr/bin:/bin; cat other.txt)" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r4InHash)).not.toBeNull();
+			clearSkimArchive(); rememberSkim(victim, body); const r4Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "(PATH=/usr/bin:/bin); cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r4Hash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
