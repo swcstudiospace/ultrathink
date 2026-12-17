@@ -29,8 +29,10 @@ import {
 	constants,
 	fstatSync,
 	fsyncSync,
+	linkSync,
 	openSync,
 	readSync,
+	renameSync,
 	unlinkSync,
 	writeSync,
 } from "node:fs";
@@ -102,16 +104,23 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 	const existing = readTrustedAnchorKey(lexical);
 	if (existing && !replaceCorrupt) return existing;
 	if (existing === undefined && !replaceCorrupt) return undefined;
-	try {
-		unlinkSync(anchorKeyPath(lexical));
-	} catch {
-		/* already gone */
-	}
+	// F-10: never unlink the live key at its predictable hashed path before
+	// creating the replacement (a state-parent writer could win the gap and
+	// plant a known key that a later fresh process trusts). Write the fresh
+	// key to a unique sibling temp, fsync it, then land it atomically: an
+	// exclusive link for a first creation (a racer's key is never adopted by
+	// this call), or a rename over the target for a rotation on reset (rename
+	// replaces the pathname — including a symlink itself — without an
+	// unlink gap and without following it).
+	const target = anchorKeyPath(lexical);
+	const rotating = replaceCorrupt;
 	const key = randomBytes(32);
+	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	let fd: number | undefined;
+	let landed = false;
 	try {
 		fd = openSync(
-			anchorKeyPath(lexical),
+			tmp,
 			(constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
 			0o600,
 		);
@@ -123,18 +132,52 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 			off += n;
 		}
 		fsyncSync(fd);
-		// F-4: a rotation/creation re-pins trust to the fresh key this process generated.
-		const kst = fstatSync(fd);
-		trustedAnchorKeys.set(lexical, {
-			dev: kst.dev,
-			ino: kst.ino,
-			hash: createHash("sha256").update(key).digest("hex"),
-		});
+		closeSync(fd);
+		fd = undefined;
+		if (rotating) {
+			renameSync(tmp, target);
+		} else {
+			linkSync(tmp, target);
+			unlinkSync(tmp);
+		}
+		landed = true;
+		try {
+			const dfd = openSync(dirname(target), constants.O_RDONLY ?? 0);
+			try {
+				fsyncSync(dfd);
+			} catch {
+				/* best effort */
+			}
+			closeSync(dfd);
+		} catch {
+			/* best effort */
+		}
+		// F-4/F-10: re-pin trust to the fresh key this process generated, by
+		// the identity of the file actually landed at the target.
+		let kfd: number | undefined;
+		try {
+			kfd = openSync(target, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+			const kst = fstatSync(kfd);
+			trustedAnchorKeys.set(lexical, {
+				dev: kst.dev,
+				ino: kst.ino,
+				hash: createHash("sha256").update(key).digest("hex"),
+			});
+		} finally {
+			if (kfd !== undefined) closeSync(kfd);
+		}
 		return key;
 	} catch {
 		return undefined;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
+		if (!landed) {
+			try {
+				unlinkSync(tmp);
+			} catch {
+				/* temp already gone */
+			}
+		}
 	}
 }
 

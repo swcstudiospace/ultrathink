@@ -1455,20 +1455,21 @@ export function recordEditAttribution(
 				// must not destroy a pre-seal session's plan (hook.ts substitutes
 				// a fresh record instead of pruning the only copy).
 				if (!verified && sealable) {
-					// F-6: drop unverified prior clarifications too, or planted answers seal.
-					// F-7: keep plan/result/decisions (consumers require record.result);
-					// only the unverified plan label is stripped below.
+					// F-6/F-4: drop unverified prior clarifications, ship, and the
+					// MAC-covered plan/result/decisions bodies too: a seal failure
+					// signals tampering, and re-stamping those bodies verbatim
+					// would launder them into host-attested content. Only the
+					// repo this edit observed (workRepos) is sealed.
 					const {
 						ship: _ship,
 						repoMismatch: _mismatch,
 						clarifications: _clarifications,
+						plan: _plan,
+						result: _result,
+						decisions: _decisions,
 						...kept
 					} = record;
-					let pruned = { ...kept, workRepos: [edited] } as typeof record;
-					if (pruned.plan?.task?.repo !== undefined) {
-						const { repo: _repo, ...task } = pruned.plan.task;
-						pruned = { ...pruned, plan: { ...pruned.plan, task } };
-					}
+					const pruned = { ...kept, workRepos: [edited] } as unknown as typeof record;
 					const seal = sealForRecordWithKey(anchorKey, pruned, stem);
 					return seal !== undefined ? { ...pruned, originSeal: seal } : pruned;
 				}
@@ -1505,19 +1506,19 @@ export function recordEditAttribution(
 			// label stripped below; unauthenticated prior content must not
 			// drive mismatch warnings in the newly sealed record.
 			if (!verified && sealable) {
-				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
-				// F-7: keep plan/result/decisions; strip only the unverified plan label below.
+				// F-6/F-4: drop unverified clarifications and the MAC-covered
+				// plan/result/decisions bodies (not only the plan label), or the
+				// stamp below launders tampered bodies into attested content.
 				const {
-					ship: _dropped,
+					ship: _droppedShip,
 					repoMismatch: _mismatch,
 					clarifications: _clarifications,
+					plan: _plan,
+					result: _result,
+					decisions: _decisions,
 					...rest
 				} = next;
-				next = rest as typeof next;
-				if (next.plan?.task?.repo !== undefined) {
-					const { repo: _repo, ...task } = next.plan.task;
-					next = { ...next, plan: { ...next.plan, task } };
-				}
+				next = rest as unknown as typeof next;
 			}
 			// F-9: the former stamp-time recheck was dead code (!sealable yet the
 			// same sealForRecordWithKey call succeeding); the snapshot gating

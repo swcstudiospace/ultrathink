@@ -927,7 +927,11 @@ export function bindShip(
 										if (entryRepo === undefined || incomingRepo === undefined) return false;
 										return entryRepo !== incomingRepo;
 									})
-									.map((entry) => cleanPriorEntry(entry)),
+									// F-8: preserve genuine merged provenance across
+									// stamps, so a later gh that drops mergedAt/mergeSha
+									// does not erase it (stepFind excuses gh-omitted
+									// fields against present recorded values).
+									.map((entry) => cleanPriorEntry(entry, true)),
 							}
 						: {}),
 					updatedAt: now,
@@ -947,7 +951,7 @@ export function bindShip(
 			// pre-GitHub snapshot, so verbatim rounds/attempts/mergedAt from that snapshot
 			// would be laundered into verified history (stepFind checks refs alone).
 			const priorHistory = Array.isArray(prior.history)
-				? prior.history.map((entry) => cleanPriorEntry(entry))
+				? prior.history.map((entry) => cleanPriorEntry(entry, true))
 				: [];
 			let history = priorHistory;
 			let displaced: PrRef | undefined;

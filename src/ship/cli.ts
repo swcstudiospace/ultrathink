@@ -276,7 +276,14 @@ function writeReviewRound(
 		() => {
 			const record = readRecord(statePath);
 			if (!record) return false;
-			const prior: Partial<ShipState> = record.ship ?? {};
+			// F-9: verify the prior record before carrying anything from it:
+			// only a verified prior may contribute rounds/ship fields to the
+			// resealed record; an unverified prior (tampered or seal-stripped
+			// in a key-present dir) contributes only the fresh round/patch.
+			const dir = dirname(dirname(resolve(statePath)));
+			const stem = stemOfPath(statePath);
+			const priorVerified = verifyOriginSeal(record, stem, dir);
+			const prior: Partial<ShipState> = priorVerified ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
 			const index =
@@ -294,23 +301,19 @@ function writeReviewRound(
 					: current.map((entry, i) => (i === index ? result : entry));
 			const ship: ShipState = { phase: "not-done", ...prior, ...patch, rounds, updatedAt: now };
 			try {
-				// F-4/F-8: re-stamp over the new ship only when the prior seal
-				// verifies; an unverified prior (tampered ship, or stripped seal in
-				// a key-present dir) is written honestly unsealed, never re-sealed.
-				const dir = dirname(dirname(resolve(statePath)));
-				const stem = stemOfPath(statePath);
+				// F-4/F-8/F-9: reseal only over a verified prior (whose carried
+				// fields were included above); every other prior — tampered,
+				// or seal-stripped in a key-present dir — is written honestly
+				// unsealed, never resealed over carried provenance. The
+				// no-key legacy case is the same strip: withOriginSeal would
+				// only have returned the record unchanged anyway.
 				const mergedRecord = { ...record, ship } as ShipRecord & { originSeal?: string };
-				const priorVerified = verifyOriginSeal(record, stem, dir);
-				const stamped =
-					priorVerified ||
-					(record.originSeal === undefined &&
-						!mergedRecord.originSeal &&
-						sealForRecord(mergedRecord, stem, dir) === undefined)
-						? withOriginSeal(mergedRecord, stem, dir)
-						: (() => {
-								const { originSeal: _dropped, ...rest } = mergedRecord;
-								return rest;
-							})();
+				const stamped = priorVerified
+					? withOriginSeal(mergedRecord, stem, dir)
+					: (() => {
+							const { originSeal: _dropped, ...rest } = mergedRecord;
+							return rest;
+						})();
 				writeFileAtomic(statePath, `${JSON.stringify(stamped, null, 2)}\n`);
 				return true;
 			} catch {
@@ -433,19 +436,19 @@ function authenticatedGhUser(github: Github): string | undefined | null {
 		: null;
 }
 
-/** F-10: authorship continuity. A recorded author matching GitHub's author is proof on its own (bot/installation tokens with no `gh api user` endpoint pass); an authenticated user, when available, must also match. Only a legacy author-less ref needs the authenticated-user equality. */
+/** F-10/F-5: authorship continuity requires an authenticated user. With no user endpoint (bot/installation token, authUser undefined) a recorded author matching GitHub's author is self-referential — the recorded author can certify itself for a third-party PR — so it fails closed, exactly as first bind does. A present-but-invalid login (null) also fails. */
 function authorOk(
 	statusAuthor: string | undefined,
 	recordedAuthor: string | undefined,
 	authUser: string | undefined | null,
 ): boolean {
-	if (!statusAuthor || authUser === null) return false;
+	if (!statusAuthor || authUser === undefined || authUser === null) return false;
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
-			(authUser === undefined || statusAuthor.toLowerCase() === authUser.toLowerCase())
+			statusAuthor.toLowerCase() === authUser.toLowerCase()
 		);
-	return authUser !== undefined && statusAuthor.toLowerCase() === authUser.toLowerCase();
+	return statusAuthor.toLowerCase() === authUser.toLowerCase();
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -2344,7 +2347,19 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
  */
 function sessionsDirResetProven(lexical: string): boolean {
 	const key = readTrustedAnchorKey(lexical);
-	if (key === null || key === undefined) return true;
+	// F-6: with no usable key there is no trust root to prove the directory
+	// against, so the proof is vacuous for a non-empty dir: an attacker who
+	// deleted anchor+key and swaps in a planted mirror (plus the reset env in
+	// a fresh agent-invoked process) must not re-anchor it by rotating in a
+	// fresh key. An empty dir has no planted records to attest and may still
+	// bootstrap first anchoring on an operator reset.
+	if (key === null || key === undefined) {
+		try {
+			return !readdirSync(lexical).some((name) => name.endsWith(".json"));
+		} catch {
+			return false;
+		}
+	}
 	try {
 		for (const name of readdirSync(lexical)) {
 			if (!name.endsWith(".json")) continue;
@@ -3146,7 +3161,25 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					ship.phase === "merged" || ship.mergedAt !== undefined || liveMergeAttempts.length > 0;
 				const liveGhMergedMs = status?.mergedAt ? Date.parse(status.mergedAt) : undefined;
 				const liveGhSha = status?.mergeSha ?? status?.mergeCommitSha;
-				if (liveClaimsMerged && status?.state !== "MERGED") liveOk = false;
+				// F-7: a merged claim (or a MERGED report) requires corroborated
+				// merge provenance in the record itself — mergedAt plus a passed
+				// merge attempt — not merely absence of contradicting fields.
+				// F-8: when gh omits mergedAt/mergeSha those present recorded
+				// values are excused below, never erased or refuted.
+				const liveNeedsCorroboration = liveClaimsMerged || status?.state === "MERGED";
+				if (liveNeedsCorroboration && status?.state !== "MERGED") liveOk = false;
+				if (liveOk && liveNeedsCorroboration && ship.mergedAt === undefined) liveOk = false;
+				if (liveOk && liveNeedsCorroboration && liveMergeAttempts.length === 0) liveOk = false;
+				if (
+					liveOk &&
+					liveGhSha !== undefined &&
+					liveNeedsCorroboration &&
+					!liveMergeAttempts.some(
+						(a) =>
+							typeof a.detail === "string" && /^merge\s+[0-9a-f]{7,64}$/i.test(a.detail),
+					)
+				)
+					liveOk = false;
 				if (
 					liveOk &&
 					ship.mergedAt !== undefined &&
@@ -3209,6 +3242,24 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const claimsMerged =
 					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
 				if (claimsMerged && status?.state !== "MERGED") return false;
+				// F-7: absent provenance never verifies a merged claim: a merged
+				// claim (or a MERGED report) requires a recorded mergedAt AND a
+				// passed merge attempt in the entry itself — a planted entry for
+				// a genuine public victim PR must not verify on head/author/url
+				// alone. F-8: gh omitting mergedAt/mergeSha excuses present
+				// recorded values (checked below), it does not supply absent ones.
+				const needsCorroboration = claimsMerged || status?.state === "MERGED";
+				if (needsCorroboration && e.mergedAt === undefined) return false;
+				if (needsCorroboration && mergeAttempts.length === 0) return false;
+				if (
+					needsCorroboration &&
+					(status?.mergeSha ?? status?.mergeCommitSha) !== undefined &&
+					!mergeAttempts.some(
+						(a) =>
+							typeof a.detail === "string" && /^merge\s+[0-9a-f]{7,64}$/i.test(a.detail),
+					)
+				)
+					return false;
 				// F-4: absent mergedAt / passed attempt / SHA token is not fatal: a producer whose GitHub call omitted mergedAt/mergeCommit stamps a merged phase with a tokenless attempt and no mergedAt, and legacy stripped entries carry neither. Provenance that IS present must corroborate below.
 				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
 				// or merge attempts; absence of merge provenance is not a
