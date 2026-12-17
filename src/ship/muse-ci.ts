@@ -445,17 +445,24 @@ function readDispositionCommentsWithGh(input: {
 		const comments: DispositionComment[] = [];
 		for (const line of found.stdout.split("\n")) {
 			if (!line.trim()) continue;
+			// F-24: a partial or corrupt page is a FAILED read (undefined),
+			// never a successful-but-incomplete comment list: rederive
+			// treats a successful read as complete and prunes one-shot
+			// history against it, so silently skipping a truncated line
+			// would prune/reopen against evidence never actually seen.
+			let parsed: { id?: unknown; author?: unknown; body?: unknown };
 			try {
-				const parsed = JSON.parse(line) as { id?: unknown; author?: unknown; body?: unknown };
-				if (
-					typeof parsed.id === "number" &&
-					typeof parsed.author === "string" &&
-					typeof parsed.body === "string"
-				)
-					comments.push({ id: parsed.id, author: parsed.author, body: parsed.body });
+				parsed = JSON.parse(line) as { id?: unknown; author?: unknown; body?: unknown };
 			} catch {
-				/* skip unparseable line */
+				return undefined;
 			}
+			if (
+				typeof parsed.id !== "number" ||
+				typeof parsed.author !== "string" ||
+				typeof parsed.body !== "string"
+			)
+				return undefined;
+			comments.push({ id: parsed.id, author: parsed.author, body: parsed.body });
 		}
 		return comments;
 	} catch {
@@ -643,15 +650,29 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		} catch {
 			// F-3/F-6 fail-closed: never score or re-emit imported closures
 			// or applied ids that could not be re-derived.
+			// F-10: a reopened closure's cited comment id drops with it
+			// (the same rule rederive's own reopen() applies), so the
+			// genuine marker can re-apply on the next successful read
+			// instead of being suppressed forever by its preserved
+			// one-shot id. Uncited ids stay preserved (F-7): clearing
+			// them on a throw would invite replay of consumed ignored
+			// markers.
+			const citedIds = new Set<number>();
 			for (const finding of ledger.findings) {
 				if (finding.disposition.status !== "open") {
+					const cited = /^disposition marker in comment (\d+) by /.exec(
+						finding.disposition.evidence ?? "",
+					);
+					if (cited) citedIds.add(Number(cited[1]));
 					const round = finding.disposition.round;
 					finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
 					delete finding.roundResolved;
 				}
 			}
-			// F-7: preserve one-shot history even here; clearing it on a
-			// throw would invite replay of consumed ignored markers.
+			if (citedIds.size > 0 && ledger.appliedDispositionCommentIds)
+				ledger.appliedDispositionCommentIds = ledger.appliedDispositionCommentIds.filter(
+					(id) => !citedIds.has(id),
+				);
 		}
 		// F-8: defer application to first reconcile, where reviewedHead is
 		// known; stamping run-start `head` here mis-provenances markers when

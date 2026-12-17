@@ -1400,7 +1400,55 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(h.verdicts.at(-1)?.body ?? "").not.toContain("Re-adjudicated this run:");
 	});
 
-	test("default gh marker reader: @json lines across pages, non-JSON skipped, author case-insensitive (F-6/F-7/F-10)", async () => {
+	test("default gh marker reader: a non-JSON line fails the whole read (F-24)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const page1 = JSON.stringify({
+			id: 401,
+			author: "Acme",
+			body: "muse-disposition: F-1 waived accepted risk",
+		});
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "pr")
+				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
+				return { exitCode: 0, stdout: `${page1}\nnot-json-line\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({ reviews: [pass], priorVerdict, statuses: [status({ headSha: SHA_B })] });
+		await runMuseCiReview({ ...base, run, ...h });
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		// The read failed closed (undefined): the marker on the valid
+		// first page was never seen, so nothing was applied or recorded.
+		expect(parsed?.findings[0]?.disposition.status).toBe("open");
+		expect(parsed?.appliedDispositionCommentIds ?? []).not.toContain(401);
+	});
+
+	test("default gh marker reader: @json lines across pages, author case-insensitive (F-6/F-7/F-10)", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1435,7 +1483,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			if (argv[0] === "gh" && argv[1] === "pr")
 				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
-				return { exitCode: 0, stdout: `${page1}\nnot-json-line\n${page2}\n`, stderr: "" };
+				return { exitCode: 0, stdout: `${page1}\n${page2}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/files"))
 				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
 			return { exitCode: 0, stdout: "", stderr: "" };
@@ -1495,6 +1543,62 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
 	});
 
+	test("F-10: a rederive throw reopens imported closures and drops only their cited applied ids", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const imported = prior.findings[0];
+		if (!imported) throw new Error("expected one imported finding");
+		imported.disposition = {
+			status: "waived",
+			round: 1,
+			by: "acme",
+			reason: "accepted risk after review",
+			headSha: SHA_A,
+			evidence: "disposition marker in comment 920 by acme",
+		};
+		imported.roundResolved = 1;
+		// 920 (cited by the imported closure) comes first, so rederive's
+		// successful-read prune throws on its malformed body before it can
+		// touch 910 (uncited one-shot history, which must survive).
+		prior.appliedDispositionCommentIds = [920, 910];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [
+				{ id: 920, author: "acme", body: undefined as unknown as string },
+			],
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/c.ts"],
+				treeFiles: new Set(["src/c.ts"]),
+			}),
+		});
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		const reopened = parsed?.findings.find((f) => f.id === imported.id);
+		expect(reopened?.disposition.status).toBe("open");
+		expect(parsed?.appliedDispositionCommentIds).toContain(910);
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(920);
+	});
+
 	test("F-4: failed disposition read (undefined) preserves one-shot applied ids; no prune", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
@@ -1534,7 +1638,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.appliedDispositionCommentIds).toContain(910);
 	});
 
-	test("F-5: empty successful disposition read preserves one-shot applied ids (no prune)", async () => {
+	test("F-5: empty successful disposition read drops unproven imported applied ids (rederive successful-read prune)", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1568,7 +1672,11 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			}),
 		});
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
-		// F-6: uncited imported ids are dropped at parse; none survive here.
+		// A successful read is rederive's prune point: imported ids it
+		// cannot prove (no present comment carrying a visible marker
+		// line) are dropped, so 910 - never applied to any finding -
+		// does not survive. Parse itself preserves ids (see F-4: a
+		// FAILED read preserves them all); only a successful read prunes.
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
 	});
 });
