@@ -2543,8 +2543,12 @@ function sessionsDirResetProven(
 			external.pino === candidate.pino;
 		if (external !== null && !sidecarNamesCandidate) return false;
 		if (sidecarShortcut) return true;
-		// F-7: on the missing-anchor path (allowSidecarShortcut) seal proof with no contrary sidecar suffices; unsealed records already blocked above (F-8).
-		if (allowSidecarShortcut) return true;
+		// F-7: on the missing-anchor path seal proof alone never suffices:
+		// seals bind stem+content, not candidate dev/ino/real, so a
+		// replacement dir holding one copied genuine sealed record (with no
+		// contrary sidecar) must not re-anchor. Require the MACed sidecar
+		// to name THIS candidate, exactly as on the mismatched-anchor path.
+		if (allowSidecarShortcut) return sidecarNamesCandidate;
 		// F-6: on the mismatched-anchor path boundary deletion proof + copied sealed records alone never suffices (seals bind stem+content, not candidate dev/ino/real): also require the MACed state-parent sidecar to name THIS candidate dir.
 		return recreatedDeletionProven && sidecarNamesCandidate;
 	} catch {
@@ -2623,22 +2627,40 @@ function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	} catch { return undefined; }
 	finally { if (fd !== undefined) closeSync(fd); if (!landed) { try { unlinkSync(tmp); } catch { /* gone */ } } }
 }
-function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	const pin = productionEstablishedMarkerKeys.get(lexical);
-	if (!pin) return undefined;
+/** Bound read of the marker key file (0600, nlink 1, exact hex); null = absent, undefined = corrupt. */
+function readEstablishedMarkerKeyFileBound(
+	lexical: string,
+): { key: Buffer; dev: number; ino: number } | null | undefined {
 	let fd: number | undefined;
 	try {
 		fd = openSync(establishedMarkerKeyPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
 		const st = fstatSync(fd);
-		if (!st.isFile() || st.dev !== pin.dev || st.ino !== pin.ino || st.nlink !== 1 || (st.mode & 0o077) !== 0 || (st.size !== 64 && st.size !== 65)) return undefined;
+		if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0 || (st.size !== 64 && st.size !== 65)) return undefined;
 		const buf = Buffer.alloc(st.size);
 		let off = 0;
 		while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) return undefined; off += n; }
 		const k = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
-		if (k.length !== 32 || createHash("sha256").update(k).digest("hex") !== pin.hash) return undefined;
-		return k;
-	} catch { return undefined; }
+		if (k.length !== 32) return undefined;
+		return { key: k, dev: st.dev, ino: st.ino };
+	} catch (error) {
+		return (error as { code?: string })?.code === "ENOENT" ? null : undefined;
+	}
 	finally { if (fd !== undefined) closeSync(fd); }
+}
+function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
+	// F-4: a fresh process must verify the on-disk marker left by a prior
+	// establishing process, so the first bound read TOFU-pins the marker key
+	// (mirroring readTrustedAnchorKey); later reads in this process must
+	// match that pin exactly. Genuine establishment always overwrites any
+	// pre-existing marker key (ensureEstablishedMarkerKey), so a marker
+	// surviving under the pinned key is production-established.
+	const bound = readEstablishedMarkerKeyFileBound(lexical);
+	if (!bound) return undefined;
+	const hash = createHash("sha256").update(bound.key).digest("hex");
+	const pin = productionEstablishedMarkerKeys.get(lexical);
+	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)) return undefined;
+	if (!pin) productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
 	return createHmac("sha256", markerKey)
@@ -2729,12 +2751,17 @@ function writeAnchorWithBootstrapKey(
 	// the permanent trust root (F-4).
 	const rotated = rotatePreexisting && existing !== null;
 	const keyTarget = anchorKeyPath(lexical);
-	const backupTargets = [keyTarget, anchorPath(lexical), externalAnchorPath(lexical), establishedMarkerPath(lexical)];
+	// F-5: the marker key is backed up too: ensureEstablishedMarkerKey
+	// rename-overwrites it, so without a backup rollback would restore the
+	// old marker file under a new unrelated marker key that never verifies.
+	const markerKeyTarget = establishedMarkerKeyPath(lexical);
+	const backupTargets = [keyTarget, anchorPath(lexical), externalAnchorPath(lexical), establishedMarkerPath(lexical), markerKeyTarget];
 	const backupSuffix = `.bak-${process.pid}-${randomBytes(4).toString("hex")}`;
 	const backups = new Map<string, string>();
 	const preExisting = new Map<string, { dev: number; ino: number } | null>();
 	const landed = new Map<string, { dev: number; ino: number }>();
 	const boundKey = existing !== null ? readAnchorKeyFileBound(lexical) : null;
+	const boundMarkerKey = readEstablishedMarkerKeyFileBound(lexical);
 	for (const target of backupTargets) {
 		const pre = fileIdentity(target);
 		if (pre === undefined) {
@@ -2753,19 +2780,26 @@ function writeAnchorWithBootstrapKey(
 		try {
 			// F-9: never hardlink the key file (nlink=2 breaks every concurrent
 			// nlink===1 key reader for the whole rotation); back it up by copy.
-			if (target === keyTarget && boundKey) {
-				// F-6: track the backup path BEFORE the copy and verify it landed
-				// 0600 with the exact key bytes before proceeding; a failed/partial
-				// copy must not leave an untracked (possibly world-readable) secret.
+			const secretHex =
+				target === keyTarget && boundKey
+					? boundKey.key.toString("hex")
+					: target === markerKeyTarget && boundMarkerKey
+						? boundMarkerKey.key.toString("hex")
+						: null;
+			if (secretHex !== null) {
+				// F-6/F-5: key files (anchor + marker) are backed up by verified
+				// 0600 copy, never hardlink (nlink=2 would break nlink===1 key
+				// readers mid-rotation); a failed/partial copy must not leave an
+				// untracked (possibly world-readable) secret.
 				try {
-					writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`, { mode: 0o600 });
+					writeFileAtomic(backup, `${secretHex}\n`, { mode: 0o600 });
 					const bst = lstatSync(backup);
 					const text = readFileSync(backup, "utf8").trim();
 					if (
 						bst.isSymbolicLink() ||
 						!bst.isFile() ||
 						(bst.mode & 0o077) !== 0 ||
-						text !== boundKey.key.toString("hex")
+						text !== secretHex
 					)
 						throw new Error("key backup verification failed");
 				} catch (error) {
@@ -2839,8 +2873,24 @@ function writeAnchorWithBootstrapKey(
 			if (restored && restored.key.equals(existing))
 				pinTrustedAnchorKey(lexical, existing, restored.dev, restored.ino);
 		}
+		// F-5: re-pin the marker-key trust to the restored file's actual
+		// identity (the backup is a copy, new inode), or drop the pin when
+		// the pre-existing marker key could not be restored, so a stale pin
+		// naming this call's overwritten marker key never rejects it.
+		const restoredMarker = readEstablishedMarkerKeyFileBound(lexical);
+		if (boundMarkerKey && restoredMarker && restoredMarker.key.equals(boundMarkerKey.key))
+			productionEstablishedMarkerKeys.set(lexical, {
+				dev: restoredMarker.dev,
+				ino: restoredMarker.ino,
+				hash: createHash("sha256").update(restoredMarker.key).digest("hex"),
+			});
+		else productionEstablishedMarkerKeys.delete(lexical);
 	};
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) {
+		// F-5: record a key landed by rename before a read-back failure as
+		// this call's write BEFORE rollback, or restoreBackups would unlink
+		// the old-key backup and leave the new key under the old pin.
+		recordLanded(keyTarget);
 		restoreBackups();
 		return false;
 	}
@@ -2865,6 +2915,7 @@ function writeAnchorWithBootstrapKey(
 					// F-5: write the labelled marker as its own file (see
 					// hasEstablishedMarker), never a link/copy of the anchor.
 					const markerKey = ensureEstablishedMarkerKey(lexical);
+					recordLanded(markerKeyTarget);
 					const anchorBound = readAnchorKeyFileBound(lexical);
 					if (!markerKey || !anchorBound) markerOk = false;
 					else {
@@ -3074,7 +3125,10 @@ function sessionsPin(): SessionsPin | undefined {
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical),
+						// F-4: rotate on reset whenever production has not
+						// established the key - a verifying seal under a
+						// planted key must never pin it.
+						!hasEstablishedMarker(lexical, candidate),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3088,7 +3142,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical)) {
+			} else if (!hasEstablishedMarker(lexical, candidate)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3254,19 +3308,13 @@ function hasSymlinkComponent(resolved: string): boolean {
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
+	// F-6: no non-hex fallback: a branch-style bound head ("feature-branch",
+	// "x", ...) names no GitHub head, so it must never pass head-change
+	// protection in bind/bound/mark-merged on PR identity alone. Legacy
+	// non-hex entries corroborate only in find, via attemptHeadOk, where a
+	// recorded attempt must name GitHub's authoritative head.
 	if (!status) return false;
-	if (headsCompatible(status.headSha, boundHead)) return true;
-	// F-7: a legacy branch-style (non-hex) bound head can never SHA-match, so
-	// it verifies on GitHub's verified PR identity for this number/repo (the
-	// callers' url/author/origin checks bind that identity); requiring hex
-	// here permanently failed bound/mark-merged for pre-existing branch heads.
-	return (
-		typeof boundHead === "string" &&
-		boundHead !== "" &&
-		!/\s/.test(boundHead) &&
-		!isValidHead(boundHead) &&
-		isValidHead(status.headSha)
-	);
+	return headsCompatible(status.headSha, boundHead);
 }
 
 /**
