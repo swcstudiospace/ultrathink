@@ -1085,11 +1085,9 @@ export function markShipMerged(
 					const recordedSha =
 						recordedToken !== undefined && isValidHead(recordedToken) ? recordedToken : undefined;
 					const shaMismatch =
-						opts.mergeSha !== undefined &&
-						(recordedSha === undefined ||
-							recordedSha.toLowerCase() !== opts.mergeSha.toLowerCase());
-					const needsRepair =
-						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) || shaMismatch;
+						(recordedSha?.toLowerCase() ?? undefined) !==
+						(opts.mergeSha?.toLowerCase() ?? undefined);
+					const needsRepair = opts.mergedAt !== priorMergedAt || shaMismatch;
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).

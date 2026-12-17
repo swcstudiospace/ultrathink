@@ -493,14 +493,14 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// Only if no single drop succeeds (multiple culprits) fall
 					// back to cumulative drops.
 					const candidates = [
+						"mergeCommit",
+						"headRepository",
+						"isCrossRepository",
 						"statusCheckRollup",
 						"mergeable",
-						"baseRefName",
-						"author",
 						"mergedAt",
-						"mergeCommit",
-						"isCrossRepository",
-						"headRepository",
+						"author",
+						"baseRefName",
 					].filter((f) => fields.includes(f));
 					let probed = false;
 					for (const cand of candidates) {

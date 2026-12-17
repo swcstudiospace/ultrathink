@@ -3123,7 +3123,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const claimsMerged =
 					e.phase === "merged" || e.mergedAt !== undefined || mergeAttempts.length > 0;
 				if (claimsMerged && status?.state !== "MERGED") return false;
-				if (e.phase === "merged" && (e.mergedAt === undefined || mergeAttempts.length === 0))
+				if (claimsMerged && (e.mergedAt === undefined || mergeAttempts.length === 0))
 					return false;
 				// F-5/F-8 policy: legacy/archived entries may carry no mergedAt
 				// or merge attempts; absence of merge provenance is not a
@@ -3411,6 +3411,23 @@ async function runShipInner(
 		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {
+		if (
+			repo !== undefined ||
+			prNumber !== undefined ||
+			head !== undefined ||
+			base !== undefined ||
+			url !== undefined ||
+			replace ||
+			sessionsDir !== undefined ||
+			mergedAt !== undefined ||
+			mergeSha !== undefined ||
+			state !== undefined
+		)
+			return usageError(
+				subcommand === "verify"
+					? "phase verify takes --session only"
+					: "phase repair-runtime takes --phase, --session, --reason and --owner only",
+			);
 		if (subcommand === "verify") {
 			if (!present(repairSession)) return usageError("phase verify needs --session <sessionId>");
 			if (repairPhase !== undefined || repairReason !== undefined || owner !== undefined)
@@ -3453,7 +3470,10 @@ async function runShipInner(
 			url !== undefined ||
 			replace ||
 			mergedAt !== undefined ||
-			mergeSha !== undefined
+			mergeSha !== undefined ||
+			repairPhase !== undefined ||
+			repairSession !== undefined ||
+			repairReason !== undefined
 		)
 			return usageError("find takes --sessions-dir, --repo and --pr only");
 		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");

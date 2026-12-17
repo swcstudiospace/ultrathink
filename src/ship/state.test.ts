@@ -932,11 +932,40 @@ describe("markShipMerged", () => {
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {
 		seed({ ship: { phase: "pr-open", rounds: [], pr: PR7, updatedAt: 5 } });
 		expect(markShipMerged(statePath, { mergedAt: 42 }, 200).mergedAt).toBe(42);
-		const again = markShipMerged(statePath, {}, 300);
+		const again = markShipMerged(statePath, { mergedAt: 42 }, 300);
 		expect(again.outcome).toBe("already-merged");
 		expect(again.mergedAt).toBe(42);
 		expect(readShip(statePath)?.attempts).toHaveLength(1);
 		expect(readShip(statePath)?.updatedAt).toBe(200);
+	});
+
+	test("F-5: a call omitting mergedAt/mergeSha repairs a forged prior mergedAt/token to absent", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 999,
+				attempts: [
+					{
+						at: 9,
+						step: "merge",
+						headSha: PR7.head,
+						outcome: "passed",
+						detail: `merge ${"e".repeat(40)}`,
+					},
+				],
+				updatedAt: 5,
+			},
+		});
+		const repaired = markShipMerged(statePath, {}, 300);
+		expect(repaired.outcome).toBe("already-merged");
+		expect(repaired.mergedAt).toBeUndefined();
+		const ship = readShip(statePath);
+		expect(ship).not.toHaveProperty("mergedAt");
+		expect(ship?.attempts).toEqual([
+			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed" },
+		]);
 	});
 });
 

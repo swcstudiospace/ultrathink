@@ -369,6 +369,32 @@ describe("createGithub", () => {
 		});
 	});
 
+	test("prStatus unnamed rejection of mergeCommit+headRepository keeps author/base/mergedAt (F-6)", () => {
+		const { run } = fakeRun((argv) => {
+			const joined = argv.join(",");
+			if (joined.includes("mergeCommit") || joined.includes("headRepository"))
+				return { exitCode: 1, stderr: "unknown field in --json value" };
+			return {
+				stdout: JSON.stringify({
+					state: "MERGED",
+					headRefOid: "abc1234",
+					url: PR_JSON.url,
+					author: { login: "dev" },
+					baseRefName: "main",
+					mergedAt: "2026-01-01T00:00:00Z",
+					isCrossRepository: false,
+				}),
+			};
+		});
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
+			state: "MERGED",
+			author: "dev",
+			base: "main",
+			mergedAt: "2026-01-01T00:00:00Z",
+			isCrossRepository: false,
+		});
+	});
+
 	const prView = (state: string) => ({
 		stdout: JSON.stringify({
 			state,

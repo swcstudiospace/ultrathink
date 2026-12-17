@@ -1451,9 +1451,15 @@ export function recordEditAttribution(
 				// ship and the unverified plan label) before stamping.
 				if (!verified && sealable) {
 					// F-6: drop unverified prior clarifications too, or planted answers seal.
-					const { ship: _ship, repoMismatch: _mismatch, clarifications: _clarifications, ...kept } =
-						record;
-					let pruned = { ...kept, workRepos: [edited] };
+					const {
+						ship: _ship,
+						repoMismatch: _mismatch,
+						clarifications: _clarifications,
+						plan: _plan,
+						result: _result,
+						...kept
+					} = record;
+					let pruned = { ...kept, workRepos: [edited] } as typeof record;
 					if (pruned.plan?.task?.repo !== undefined) {
 						const { repo: _repo, ...task } = pruned.plan.task;
 						pruned = { ...pruned, plan: { ...pruned.plan, task } };
@@ -1495,9 +1501,15 @@ export function recordEditAttribution(
 			// drive mismatch warnings in the newly sealed record.
 			if (!verified && sealable) {
 				// F-6: drop unverified prior clarifications, as in hook.ts savePlanRecord.
-				const { ship: _dropped, repoMismatch: _mismatch, clarifications: _clarifications, ...rest } =
-					next;
-				next = rest;
+				const {
+					ship: _dropped,
+					repoMismatch: _mismatch,
+					clarifications: _clarifications,
+					plan: _plan,
+					result: _result,
+					...rest
+				} = next;
+				next = rest as typeof next;
 			}
 			// F-7: an unverified prior's plan label is likewise not observed
 			// origin proof - strip it from the sealed record (the mismatch
