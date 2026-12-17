@@ -329,14 +329,20 @@ function closestMarkerIndex(s: string): number {
 /** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
 function segmentCopiedRetained(seg: string, isTail: boolean): number {
 	const info = balanceInfo(seg);
-	// Synthetic appended PDIs are only those balance would append to `seg` itself (F-1): trailing PDIs already in `seg` that close its openers are real retained text, never synthetic.
+	// `seg` is already balanced at emission, so re-running balanceInfo appends nothing: synthetic PDIs are the trailing PDI run of retainedOut (capped by the depth balance appends to the run-stripped segment, so escape-payload PDIs are not counted), and synthetic tail re-openers are the leading opener run.
 	const appended = Math.max(0, info.text.length - info.retainedOut.length);
-	let synthetic = appended;
+	let trailing = 0;
+	while (trailing < info.retainedOut.length && info.retainedOut.charCodeAt(info.retainedOut.length - 1 - trailing) === 0x2069) trailing += 1;
+	let syntheticTrailing = appended;
+	if (trailing > 0) {
+		const stripped = balanceInfo(info.retainedOut.slice(0, info.retainedOut.length - trailing));
+		syntheticTrailing = Math.min(trailing, Math.max(0, stripped.text.length - stripped.retainedOut.length));
+	}
+	let synthetic = syntheticTrailing;
 	if (isTail) {
 		let lead = 0;
 		while (lead < seg.length && (seg.charCodeAt(lead) === 0x2066 || seg.charCodeAt(lead) === 0x2067 || seg.charCodeAt(lead) === 0x2068)) lead += 1;
-		// Leading re-openers are synthetic only up to the appended-closer count they pair with; real leading openers closed inside the tail (appended 0) stay retained.
-		synthetic += Math.min(lead, appended);
+		synthetic += lead;
 	}
 	return Math.max(0, info.retainedInput - synthetic);
 }
@@ -384,12 +390,13 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
-	// A stale threaded index (shifted by an intervening recut) must not fall back to bumping the closest marker when some marker already claims at least the prior (e.g. recutMarkedOmitted add-back): that would represent the prior twice and can inflate omitted past the original length.
-	if (!gm && ms.some((m) => Number(m[1]) >= prior)) return s;
+	const ci0 = closestMarkerIndex(s);
+	const target0 = gm ?? (ci0 >= 0 ? ms[ci0] : undefined) ?? ms[ms.length - 1];
+	// Suppress only when the selected target itself already claims the prior: a forged large marker elsewhere (e.g. in the retained tail) must not suppress adding the known prior to the genuine/closest marker.
+	if (!gm && genuineMarkerIndex >= 0 && target0 && Number(target0[1]) >= prior) return s;
 	// Stale provenance with no marker claiming the prior: never bump a forged closest marker; append the prior disclosure instead so it survives without governing a split.
 	if (genuineMarkerIndex >= 0 && !gm) return `${s}\n… omitted ${prior} chars …\n`;
-	const ci = closestMarkerIndex(s);
-	const target = gm ?? (ci >= 0 ? ms[ci] : undefined) ?? ms[ms.length - 1];
+	const target = target0;
 	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
 	// F-3: `prior` is a total that already includes the omission represented in the target marker's claim (preCap/bounded emission); add only the portion not yet in the claim so the overlap is not double-counted.
 	const delta = Math.max(0, prior - Number(target[1]));
@@ -1534,10 +1541,15 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 			? genuineM
 				? [genuineM]
 				: []
-			: priorOmitted !== undefined && priorOmitted >= 0 && matches.length > 1
-				? []
-				: matches.filter(plausible);
-	if (candidates.length === 0) return headTailWithin(text, cap);
+			: matches.filter(plausible);
+	if (candidates.length === 0) {
+		const cut = headTailWithin(text, cap);
+		if (priorOmitted !== undefined && priorOmitted > 0) {
+			const cm = /\n… omitted (\d+) chars …\n/.exec(cut);
+			return bumpMarkerByPrior(cut, priorOmitted + (cm ? Number(cm[1]) : 0), -1);
+		}
+		return cut;
+	}
 	// F-3: never select by claimed count - a forged huge plausible claim must
 	// not win beside the genuine marker. The genuine split is the one closest
 	// to the exact 60/40 head/tail budget; deviation breaks claim ties only.
@@ -2220,7 +2232,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0
 				? ((): number => {
 						const headSeg = bounded.slice(0, boundedInfo.markerIndex);
-						return normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? 0 : 1);
+						return normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? -1 : 0);
 					})()
 				: -1;
 		let outText = result.text;
@@ -2232,10 +2244,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				let keepIdx = preCapMarkerIndex;
 				if (keepIdx < 0 && boundedInfo.omitted === 0 && knownPriorOmitted > 0) {
 					const boundedMarkers = [...bounded.matchAll(markerReN)];
-					if (boundedMarkers.length === 1) {
-						const bm = boundedMarkers[0] as RegExpExecArray;
+					if (boundedMarkers.length >= 1) {
+						const bci = closestMarkerIndex(bounded);
+						const bm = (bci >= 0 ? boundedMarkers[bci] : boundedMarkers[0]) as RegExpExecArray;
 						const headSegN = bounded.slice(0, bm.index);
-						keepIdx = normalizeCheckedOutput(headSegN).text.length + (headSegN.endsWith("\r") ? 0 : 1);
+						keepIdx = normalizeCheckedOutput(headSegN).text.length + (headSegN.endsWith("\r") ? -1 : 0);
 					}
 				}
 				if (outMarkers.length > 0) {
@@ -2487,7 +2500,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			let postM = genuine(normalized);
 			if (preM !== null && boundedInfo.omitted > 0) {
 				const headSeg = preNorm.slice(0, preM.index);
-				const expected = normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? 0 : 1);
+				const expected = normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith("\r") ? -1 : 0);
 				let best: RegExpExecArray | null = null;
 				let bestDev = Infinity;
 				markerRe.lastIndex = 0;
@@ -2706,7 +2719,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const markerIdx = checkedSpan?.preCapped
 						? checkedSpan.preCapMarkerIndex >= 0
 							? ((): number => {
-									const idx = normalized.slice(0, checkedSpan.preCapMarkerIndex).split("\n").length - 1;
+									const idx = normalized.slice(0, checkedSpan.preCapMarkerIndex + 1).split("\n").length - 1;
 									return idx >= 0 && /^… omitted \d+ chars …$/.test((lines[idx] ?? "").trim()) ? idx : -1;
 								})()
 							: checkedSpan.preCapMarkerLine >= 0 &&
@@ -3028,7 +3041,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						// balance-only pass — preCapRaw/emission re-cuts inside
 						// normalizeCheckedBounded can leave an introducer-free payload suffix
 						// that balance-only closure would ship as trusted plain text.
-						const emitted = finalizeChecked(outErr, cap, checked.priorOmitted);
+						const errRecut = checked.text.length > cap && /\n… omitted \d+ chars …\n/.test(checked.text);
+						const errGenuineIdx = shrunkErr && shrunkErr.saved > 0 ? errRecut ? genuineMarkerIndexFor(outErr, checked.text.length + checked.priorOmitted) : genuineMarkerIndexFor(outErr, checked.text.length) : checked.preCapMarkerIndex;
+						const emitted = finalizeChecked(outErr, cap, checked.priorOmitted, errGenuineIdx >= 0 ? errGenuineIdx : checked.preCapMarkerIndex);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(
 							errBaseline,
@@ -3140,7 +3155,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						? finalizeAlreadyNormalized(text, capNow(), priorOmitted, genuineMarkerIndex)
 						: (() => {
 								const checkedRaw = normalizeCheckedBounded(text, capNow());
-								return finalizeNormalized(checkedRaw.text, capNow(), checkedRaw.priorOmitted);
+								return finalizeNormalized(checkedRaw.text, capNow(), checkedRaw.priorOmitted, checkedRaw.preCapMarkerIndex);
 							})()
 					: // Flag-off: ESC/C1/bare-CR payloads are sanitized even though the
 						// normalize feature is off (F-4); clean oversize text is still
@@ -3437,7 +3452,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const out = shrunk.saved > 0 ? shrunk.text : normalized;
 					// F-7: never emit a balance-only hardCapFinal result: close through the checked
 					// normalize/hard-cap loop, which re-scans after every recombining cut/join.
-					const emitted = finalizeChecked(out, cap, checkedNorm.priorOmitted);
+					const retryRecut = normalized.length > cap && /\n… omitted \d+ chars …\n/.test(normalized);
+					const retryGenuineIdx = shrunk.saved > 0 ? retryRecut ? genuineMarkerIndexFor(out, normalized.length + checkedNorm.priorOmitted) : genuineMarkerIndexFor(out, normalized.length) : checkedNorm.preCapMarkerIndex;
+					const emitted = finalizeChecked(out, cap, checkedNorm.priorOmitted, retryGenuineIdx >= 0 ? retryGenuineIdx : checkedNorm.preCapMarkerIndex);
 					try {
 						// F-8: never book a normalize saving against the spliced
 						// emission view; a truncated retry books the true-length

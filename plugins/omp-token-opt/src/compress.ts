@@ -357,7 +357,7 @@ function escapeAdjustedCuts(text: string, headEnd: number, tailStart: number): [
 	return [head, tail];
 }
 
-export function headTail(text: string, cap: number): string {
+export function headTail(text: string, cap: number, extraOmitted = 0): string {
 	const headLen = Math.floor(cap * 0.6);
 	const tailLen = cap - headLen;
 	if (text.length <= headLen + tailLen) return text;
@@ -548,7 +548,7 @@ export function headTail(text: string, cap: number): string {
 	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
 	// not counted as omitted; only chars neither retained side covered are.
 	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
-	const omitted = Math.max(0, text.length - headInfo.retainedInput - tailRetained);
+	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedInput - tailRetained);
 	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
 
@@ -565,9 +565,10 @@ export function shrinkToolText(
 		if (text.length < Math.min(NOOP_UNDER, limit)) return unchanged(text);
 		// Editable-source no-op at any size (F-3): never collapse or re-cut diff/hashline source here; a caller that must cap oversize editable text cuts the full original via headTailWithin, so omission is counted against its true length.
 		if (looksLikeEditableSource(text)) return unchanged(text);
-		let next = collapseDuplicateLines(text);
+		const collapsed = collapseDuplicateLines(text);
+		let next = collapsed;
 		if (next.length > limit)
-			next = capInclusive ? headTailWithin(next, limit) : headTail(next, limit);
+			next = capInclusive ? headTailWithin(next, limit, text.length - collapsed.length) : headTail(next, limit, text.length - collapsed.length);
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
 		const saved = baseline - current;
@@ -580,7 +581,7 @@ export function shrinkToolText(
 }
 
 /** Cap-inclusive head+tail for flag-on normalized output: head, omitted marker and tail together never exceed cap. Flag-off shrink keeps headTail. */
-export function headTailWithin(text: string, cap: number): string {
+export function headTailWithin(text: string, cap: number, extraOmitted = 0): string {
 	if (text.length <= cap) return text;
 	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never
 	// exceeds cap. The omitted count is at most text.length, so its digit count
@@ -782,6 +783,6 @@ export function headTailWithin(text: string, cap: number): string {
 	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
 	// not counted as omitted; only chars neither retained side covered are.
 	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
-	const omitted = Math.max(0, text.length - headInfo.retainedInput - tailRetained);
+	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedInput - tailRetained);
 	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
