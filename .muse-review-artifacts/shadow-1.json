@@ -1,10 +1,10 @@
 {
-  "briefHash": "0780e1fca516f38581b6f803e0212d95ea42b46f4fb88958df0dbf23ed7fe44d",
+  "briefHash": "94f8037b431bca553b9e5992525eac420205ec62c9cdeb3cc1f9374022ea763d",
   "verdict": {
-    "briefHash": "0780e1fca516f38581b6f803e0212d95ea42b46f4fb88958df0dbf23ed7fe44d",
+    "briefHash": "94f8037b431bca553b9e5992525eac420205ec62c9cdeb3cc1f9374022ea763d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "cc25764773ffd808b00e51abdb0c3eb50d08aaeb",
+    "headSha": "9afd268a6a5da3eb613f5a92c97379a23c891d4b",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "cc25764773ffd808b00e51abdb0c3eb50d08aaeb",
+        "headSha": "9afd268a6a5da3eb613f5a92c97379a23c891d4b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim mutated by the decoded payload is served stale under its hash pin. The attached ",
-        "body": "PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim mutated by the decoded payload is served stale under its hash pin. The attached latch and inlineHit both require the full encodedcommand spelling, INTERP_FLAG_ARGS for pwsh contains only the exact -EncodedCommand/-Command/-File spellings, and the separated unkFlagArg fail-closed only fires when a further non-flag token follows the flag argument.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (or archived after step 2); attacker plants no inspected script file, the payload is the base64 -EncodedCommand argument itself, decoding to a script that overwrites the victim via a runtime-built path and names no inspected token. 2. Attacker runs: pwsh -Enc=<base64>  (attached prefix, no trailing token). 3. Plugin: segInterpBase=pwsh, but the attached EncodedCommand latch requires ^-{1,2}encodedcommand[=:] and bareTok.includes('='), inlineHit requires ^-{1,2}(?:encoded)?command(?:[=:]|$), and unkFlagArg requires a separated unknown flag without '=' plus a following non-flag token — the -Enc=... token matches none, is skipped as a dash token, and no scriptRanTaint/skimStatLessTainted latch fires; the same holds separated as 'pwsh -Enc <base64>' with no trailing token. 4. Host pwsh prefix-binds -Enc to -EncodedCommand and executes the decoded payload, overwriting the victim. 5. A stat-less entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false (surviving beginSession taint restore). 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts has three exact-spelling sites (attached encodedcommand regex, inlineHit encoded-command regex, INTERP_FLAG_ARGS pwsh set) all requiring full 'EncodedCommand'/'Command', while the parallel -File latch was just generalized to every prefix spelling (^--f(?:i(?:l(?:e)?)?)?[=:] and flagArgHit ^-{1,2}f(?:i(?:l(?:e)?)?)?$) in this same diff, showing prefix binding is the accepted host semantics the EncodedCommand sites do not follow\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bash abbreviated attached --rcfile/--init-file executes an attacker startup file hidden inside a dash token, so no script inspection, mention eviction, or script-taint latch fires and a stat-less skim",
+        "body": "Bash abbreviated attached --rcfile/--init-file executes an attacker startup file hidden inside a dash token, so no script inspection, mention eviction, or script-taint latch fires and a stat-less skim victim mutated by that startup file is later served stale under its hash pin. The attached loader latch requires the exact /^--(?:rcfile|init-file)=/ spelling, INTERP_FLAG_ARGS for bash contains only the exact --rcfile/--init-file spellings for the separated path, and the token loop then skips the flag token itself (tok.startsWith('-') continue) without ever judging the attached payload path as a ran script.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root) before or after the attack, servable only under its expectedHash pin while unresolved. 2. Attacker runs: bash --rcf=./payload.sh (attached unambiguous getopt_long abbreviation of --rcfile; --init-f= likewise). 3. Plugin: segInterpBase=bash, but the attached rcfile latch requires the full rcfile/init-file spelling, flagArgHit/unkFlagArg require a non-flag argument token, and the --rcf=./payload.sh token is then skipped as a dash token, so the payload file is never read, its mentions never scanned, and neither scriptRanTaint nor skimStatLessTainted fires. 4. Host bash prefix-binds --rcf to --rcfile and executes payload.sh as the startup file, overwriting the victim (the payload may even name the victim literally; it is never inspected). 5. A stat-less entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the same attached-latch block generalizes pwsh -File to every prefix spelling (^--f(?:i(?:l(?:e)?)?)?[=:] and flagArgHit ^-{1,2}f(?:i(?:l(?:e)?)?)?$), php --define/--php-ini and ruby --require to prefix spellings, while the bash --rcfile/--init-file attached latch remains exact-only; the separated abbreviated form is accidentally covered because ./payload.sh is then judged as the main script token, which the attached form evades by carrying the payload inside the skipped dash token\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 636162 bytes, over 524288"
+        "detail": "ember review: diff is 638036 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797521163185,
-    "signature": "3a6be00d2479fde141cbd4268952ee3f8a921b4ff7e7704c4c5b96fd5283458b"
+    "synthesisAt": 1797521546271,
+    "signature": "eb8fee23bd1b94051610e825a3d264d7a2d406fea343fbe1fd6cbd0fa4a34806"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 1,
+    "openBlockers": 1,
+    "openMajors": 2,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,22 +236,20 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell -EncodedCommand prefix abbreviations evade the attached/separated/inline latches, so a stat-less skim victim "
+      "plugins/omp-token-opt/src/core.ts|security|Bash abbreviated attached --rcfile/--init-file executes an attacker startup file hidden inside a dash token, so no scrip"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty file at the path bench/.gitignore lists as generated output; the new test in 00-skim.test.ts asserts exist",
-      "plugins/omp-token-opt/src/core.ts|security|Bash abbreviated attached --rcfile/--init-file executes an attacker startup file while the attached latch requires the e",
-      "plugins/omp-token-opt/src/core.ts|security|Fish -C/--init-command startup execution is absent from every inline-code and interpreter flag-argument latch, and the g",
-      "plugins/omp-token-opt/src/core.ts|security|Fish startup code via -C/--init-command is missing from every latch: INTERP_FLAG_ARGS for fish contains only -c, inlineH",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell abbreviated -EncodedCommand/-Command forms execute attacker code inside a dash token or as a terminal flag ar",
-      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix abbreviations for -EncodedCommand (and -Command) in attached form evade the latches: the attached and ",
-      "plugins/omp-token-opt/src/core.ts|security|Process substitution in argument position evades the substitution latch, which only tests for backtick or $( in the segm"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json contradicts bench/.gitignore, which lists it as generated output, and fail",
+      "plugins/omp-token-opt/src/core.ts|security|Abbreviated bash --rcfile/--init-file forms execute an uninspected startup file and install persistent shell state the p",
+      "plugins/omp-token-opt/src/core.ts|security|Abbreviated fish --init-command forms execute startup code while every --init-command latch remains exact-spelling only,",
+      "plugins/omp-token-opt/src/core.ts|security|Attached bash --rcfile/--init-file abbreviations evade taint latching: the attached latch in core.ts requires the exact ",
+      "plugins/omp-token-opt/src/skim.ts|correctness|rememberSkim can replace the published skim pin with a different hash when the retained body ends in a lone high surroga"
     ]
   },
   "perLens": [
@@ -292,7 +290,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-cc25764773ff",
+    "runId": "ci-swcstudiospace/ultrathink-530-9afd268a6a5d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

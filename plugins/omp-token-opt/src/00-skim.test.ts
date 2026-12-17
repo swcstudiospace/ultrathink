@@ -394,6 +394,9 @@ describe("tokenOpt", () => {
 			["sess-taint-pwsh-enc-sep", "pwsh -Enc dummy"], // F-2: separated prefix abbreviation likewise
 			["sess-taint-fish-init-attached", "fish --init-command=dummy dummy"], // F-4: fish startup code via --init-command= executes host-side, so it latches like -c
 			["sess-taint-fish-C-sep", "fish -C dummy"], // F-4: -C with no trailing main token likewise
+			["sess-taint-bash-rcf-attached", "bash --rcf=./payload.sh"], // F-2: GNU getopt_long abbreviation of --rcfile (attached) executes the startup file inside the dash token, so it latches like the exact form
+			["sess-taint-bash-initf-attached", "bash --init-f=./payload.sh"], // F-2: abbreviation of --init-file (attached) likewise
+			["sess-taint-bash-rcf-sep", "bash --rcf ./payload.sh"], // F-2: separated abbreviation likewise
 			["sess-taint-procsubst-in", "cat <(./mutate.sh)"], // F-3: process substitution in argument position executes host-side, so it latches like $(...)
 			["sess-taint-procsubst-out", "tee >(./mutate.sh)"], // F-3: output process substitution likewise
 			["sess-taint-subst-arg-dq", 'echo "$(./mutate.sh)"'], // F-2: double-quoted substitution in argument position executes host-side, so it latches taint like the unquoted form

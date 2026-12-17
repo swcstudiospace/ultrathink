@@ -189,9 +189,10 @@ export function rememberSkim(
 			: SKIM_ARCHIVE_MAX_BODY;
 	let body = original.length > bound ? original.slice(0, bound) : original;
 	// F-5: a code-unit slice can split a surrogate pair; the dangling high surrogate can never match the on-disk decoded prefix (byte-length pin), so drop the incomplete code point.
+	let droppedHighSurrogate = false;
 	if (original.length >= bound && body.length > 0) {
 		const lastUnit = body.charCodeAt(body.length - 1);
-		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) body = body.slice(0, -1);
+		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) { body = body.slice(0, -1); droppedHighSurrogate = true; }
 	}
 	// F-1: a path that does not stat to a real file from this process (relative host-workspace path, virtual path) is archived stat-less under its canonical resolved key, so the same spelling in readSkimSpan hits the same entry; readSkimSpan serves such entries only under their expectedHash pin and only while still unresolved.
 	const stat = skimStat(path);
@@ -218,7 +219,8 @@ export function rememberSkim(
 	// prefix hash, and vice versa). When the true length is known explicitly,
 	// store the hash of the retained body; a precomputed hash already over the
 	// retained body (declared length === retained length) is reused as-is.
-	if (explicitFull > 0 && truncated && declaredLen !== body.length) hash = skimHash(body);
+	// F-3: a dropped lone high surrogate at the bound makes the retained body one unit shorter than the published marker hash declares; keep that precomputed pin or a marker-pinned span can never match entry.hash.
+	if (explicitFull > 0 && truncated && declaredLen !== body.length && !(droppedHighSurrogate && declaredLen === body.length + 1)) hash = skimHash(body);
 	// F-3: a real skimHash (64-hex digest) declaring a length other than the retained
 	// body must not pin a non-truncated entry (it could never match the on-disk pin).
 	if (!truncated && declaredLen !== body.length && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1))) hash = skimHash(body);

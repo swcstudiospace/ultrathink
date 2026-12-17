@@ -334,6 +334,15 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 	});
 
+	test("a lone high surrogate dropped at the bound keeps the published marker hash (F-3)", () => {
+		clearSkimArchive();
+		const marker = "100:0123456789abcdef0123456789abcdef";
+		rememberSkim("src/surrogate.ts", `${"x".repeat(99)}${String.fromCharCode(0xd800)}y`, 100, marker, 101);
+		expect(skimHashOf("src/surrogate.ts")).toBe(marker);
+		expect(readSkimSpan("src/surrogate.ts", 1, 1, marker)).toBe("x".repeat(99));
+		clearSkimArchive();
+	});
+
 	test("a span past a truncated archive fails closed instead of empty success (F-7)", () => {
 		clearSkimArchive();
 		rememberSkim("src/trunc.ts", `${"x\n".repeat(600_000)}tail\n`, 100);
