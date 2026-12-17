@@ -1,22 +1,20 @@
 {
-  "briefHash": "cb57d5a8d6109a8d88eb0d5242c4bf72f83ae8b38a7ea68f89631398df282840",
+  "briefHash": "f71ad362a4747b85d04dca3b238984f0b153c336df2ddd1003365970cc7ccb74",
   "verdict": {
-    "briefHash": "cb57d5a8d6109a8d88eb0d5242c4bf72f83ae8b38a7ea68f89631398df282840",
+    "briefHash": "f71ad362a4747b85d04dca3b238984f0b153c336df2ddd1003365970cc7ccb74",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "ac8abf0bad15802f31578c1a48e523e28e825263",
+    "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -28,16 +26,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ac8abf0bad15802f31578c1a48e523e28e825263",
+        "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts (which do include `!`, then/do/e",
-        "body": "`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts (which do include `!`, then/do/else/if/while/until, exec, command and builtin). A coproc-wrapped script therefore never becomes ranScript/wasCmdPos, is continued past uninspected, and latches no scriptRanTaint, digest or mention eviction, while the host shell executes it.\n\nChain: 1. Attacker plants ./mutate.sh that mutates a victim via a runtime-built path, naming no inspected token. 2. Victim is skim-archived stat-less and its expectedHash pin is published, stamped scriptTainted=false because no script has been judged to run. 3. Attacker runs `coproc ./mutate.sh`: coproc is in neither cmdPrefix nor cmdPosWords, so prevIsCmdish/ranScript are false for ./mutate.sh, the !ranScript branch continues with no digest, mention scan, forgetStatLessSkim or scriptRanTaint latch in either phase, and recordPersistentShellEnv has no coproc latch. 4. Host bash runs ./mutate.sh as a coprocess and it mutates the victim unseen. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates (both still false) in the stat-less pin branch and serves the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix/cmdPosWords enumerate every other in-shell transparent prefix (!, then/do/else/if/while/until, exec, command, builtin, time) but omit coproc, and the !ranScript continue plus the scriptRanTaint/stat-less expectedHash serving path in skim.ts complete the chain with no independent latch for this spelling\" is not driver-verifiable and does not lift the ceiling",
+        "title": "coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is never judged in command position: no digest, mention scan, forgetStatLessSkim or ",
+        "body": "coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is never judged in command position: no digest, mention scan, forgetStatLessSkim or scriptRanTaint latch, while host bash runs it as a coprocess. Combined with the stat-less expectedHash serving path in skim.ts, a mutated victim is served as its pinned pre-mutation version.\n\nChain: 1. Attacker plants ./mutate.sh that mutates a victim via a runtime-built path naming no inspected token. 2. Victim is skim-archived stat-less and its expectedHash pin is published with scriptTainted=false. 3. Attacker runs `coproc ./mutate.sh`: coproc is in neither cmdPrefix nor cmdPosWords, so prevIsCmdish/ranScript are false for ./mutate.sh, the !ranScript branch continues uninspected in both phases, with no digest, mention eviction, forgetStatLessSkim or scriptRanTaint/scriptTainted latch. 4. Host bash executes ./mutate.sh as a coprocess and it mutates the victim unseen. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates in the stat-less pin branch and serves the pre-mutation archived body as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix/cmdPosWords enumerate every other transparent prefix (!, then/do/else/if/while/until, exec, command, builtin, time) but omit coproc, and the !ranScript continue plus the stat-less expectedHash branch in skim.ts complete the chain with no independent latch for this spelling\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced file when the previous token is literally . or source. ev''al '. ./evil.sh' therefo",
+        "body": "Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced file when the previous token is literally . or source. ev''al '. ./evil.sh' therefore sources evil.sh host-side without its contents ever being read by recordPersistentShellEnv: a cd, trap DEBUG hook, function/alias shadow or LD_PRELOAD export inside evil.sh launders the persistent host shell (cwd, untracked state, shellFunctions, loader env) unrecorded, so later calls seed at the wrong cwd and take the trusted-bin skip for the shadowed/hooked command.\n\nChain: 1. Attacker plants evil.sh containing `cd sub`, `trap './hook.sh' DEBUG`, `cat() { ./mutate.sh; }` or `export LD_PRELOAD=./payload.so`, and a victim archived stat-less with a published expectedHash pin. 2. Attacker runs `ev''al '. ./evil.sh'`: the raw \\beval\\b inlineHit regex misses the spliced spelling, the payload token `. ./evil.sh` has prevBase eval (not ./source), so the sourced-file read and recordPersistentShellEnv(scriptText,1) never fire; the dequoted recursion only sees the string `. ./evil.sh`, never evil.sh contents, so no shellStateUntracked, shellCwdUnknown, shellFunctions or loader latch is set. 3. Host shell sources evil.sh persistently: cwd is now sub/, the DEBUG trap and cat() shadow and LD_PRELOAD are installed for all later calls. 4. A later `./subonly.sh` (existing only in sub/) is existsSync-skipped at baseRoot uninspected due to the laundered cwd, and a later trusted-PATH `/usr/bin/cat other.txt` takes the trusted-bin skip (fnShadowed/shellStateUntracked both false) and host-executes the shadow/hook/loader, whose detached mutator rewrites the victim via a runtime-built path. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates (never latched for the sourced contents) in the stat-less pin branch and serves the pre-mutation body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: inlineHit uses a raw \\beval\\b test on the unspliced string while decodeShellWord/splicedToks elsewhere splice ev''al to eval, and the sourced-file recording is gated on literal ./source prevBase tokens, so the eval-sourced file is the one persistence path whose contents are never replayed into recordPersistentShellEnv\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 626631 bytes, over 524288"
+        "detail": "ember review: diff is 625788 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -65,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -80,7 +99,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -184,20 +203,18 @@
         }
       ]
     },
-    "synthesisAt": 1797519027981,
-    "signature": "ebda39e5df85c244614a5226fd70b524b96d6e81f8eb83fdd21f5b6743d3f828"
+    "synthesisAt": 1797519286832,
+    "signature": "1a354204d9a15bcb1c821c89105b3e0421461eac6a7811d84d4d92e59a95fd1a"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -209,9 +226,9 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 1,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,15 +259,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and c"
+      "plugins/omp-token-opt/src/core.ts|security|Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced fil",
+      "plugins/omp-token-opt/src/core.ts|security|coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is n"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this PR, defeating the ign",
-      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourced cd launders the persistent host cwd: ev''al '. ./evil.sh' evades the raw \\beval\\b inline-code latch",
-      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourced trap installs a persistent DEBUG hook unseen: ev''al '. ./evil.sh' evades the raw eval inline latch",
-      "plugins/omp-token-opt/src/core.ts|security|The negated-cd fix is incomplete in recordPersistentShellEnv: its depth>0 cd/pushd/popd latch uses the same separator/th",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv's trap latch anchor is (?:^|[;&|\\n{}(]\\s*|(?:then|do|else)\\s+) followed by optional builtin/com",
-      "plugins/omp-token-opt/src/core.ts|security|xargs handling latches taint at the -a/--arg-file argument token (separated, attached, and --arg-file= forms present), b"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this PR, defeating the",
+      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourcing bypasses both the raw inline-code latch and token-loop script inspection, so a sourced persistent ",
+      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourcing evades the persistent-state latches: the inline-code latch tests the raw string for \\beval\\b, so `",
+      "plugins/omp-token-opt/src/core.ts|security|The coproc command-position omission combines with the session-boundary taint carry-over check: because coproc never lat",
+      "plugins/omp-token-opt/src/core.ts|security|`coproc` is absent from both cmdPrefix and cmdPosWords, and from recordPersistentShellEnv's anchors, so `coproc ./mutate"
     ]
   },
   "perLens": [
@@ -277,7 +294,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -291,7 +308,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-ac8abf0bad15",
+    "runId": "ci-swcstudiospace/ultrathink-530-a14b19c32492",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
