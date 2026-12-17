@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { escapeSequenceEndAt } from "./normalize.ts";
 
 const SOURCE_EXT = /\.(ts|tsx|js|jsx|py|go|rs)$/;
@@ -300,8 +301,8 @@ export function skimMentionSets(text: string): { canonical: Set<string>; basenam
 
 /** Evict archive/memo entries named by a cached mention-set scan (F-2): set lookups only, no text rescan. Stat-less entries survive only when the scan did not overflow (callers that ran a script still evict them separately). */
 export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<string>, overflow: boolean): void {
-	// F-7: an overflowed script scan cannot prove any entry fresh — decoy tokens ahead of a victim path must not let a stat-pinned entry survive to be re-served after a same-size/mtime-preserved edit. Fail closed with a full clear (archive, memo, pins, script cache).
-	if (overflow) { clearSkimArchive(); return; }
+	// F-3: an overflowed script scan cannot prove stat-less entries fresh, so evict only those; stat-pinned entries re-validate by stat+content hash at span time and survive an unrelated overflowed scan.
+	if (overflow) { forgetStatLessSkim(); return; }
 	const removed = new Set<string>();
 	for (const p of [...skimArchive.keys()]) {
 		const base = p.slice(p.lastIndexOf("/") + 1);
@@ -375,24 +376,42 @@ export function readSkimSpan(
 				try {
 					const st = fstatSync(fd);
 					const bodyBytes = Buffer.byteLength(entry.body);
-					// F-7: a body decoded from invalid UTF-8 re-encodes longer (U+FFFD = 3 bytes) than its on-disk bytes, so reading bodyBytes bytes overreads/shifts the prefix and may exceed st.size; read at most the on-disk size and judge the decoded prefix directly below.
-					const toRead = entry.truncated ? Math.min(bodyBytes, st.size) : st.size;
 					const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
-					if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev) || toRead > bound || st.size < toRead) {
+					if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev)) {
 						return null;
 					}
-					const buf = Buffer.alloc(toRead);
-					let filled = 0;
-					while (filled < toRead) {
-						const n = readSync(fd, buf, filled, toRead - filled, null);
-						if (n <= 0) break;
-						filled += n;
+					// F-5: a body decoded from invalid UTF-8 re-encodes longer (U+FFFD = 3 bytes) than its on-disk bytes, so a fixed byteLength(body) read overreads past the retained prefix and shifts the decode. For truncated entries decode incrementally until entry.body.length code units are available, then judge that prefix; non-truncated entries hash the whole-file decode.
+					let ok = false;
+					if (entry.truncated) {
+						const dec = new StringDecoder("utf8");
+						const chunk = Buffer.alloc(65536);
+						let content = "";
+						let pos = 0;
+						while (content.length < entry.body.length && pos < st.size) {
+							const n = readSync(fd, chunk, 0, Math.min(chunk.length, st.size - pos), pos);
+							if (n <= 0) break;
+							pos += n;
+							content += dec.write(chunk.subarray(0, n));
+						}
+						content += dec.end();
+						ok = content.slice(0, entry.body.length) === entry.body;
+					} else {
+						if (st.size > bound) return null;
+						const buf = Buffer.alloc(st.size);
+						let filled = 0;
+						while (filled < st.size) {
+							const n = readSync(fd, buf, filled, st.size - filled, null);
+							if (n <= 0) break;
+							filled += n;
+						}
+						const content = buf.subarray(0, filled).toString("utf8");
+						ok = filled === st.size && skimHash(content) === entry.contentHash;
 					}
-					const content = buf.subarray(0, filled).toString("utf8");
-					// F-5: judge the pin on the first entry.body.length code units decoded, not startsWith over an over-read buffer (byteLength of a U+FFFD-bearing body exceeds its on-disk prefix bytes).
-					const ok = filled === toRead && (entry.truncated ? content.slice(0, entry.body.length) === entry.body : skimHash(content) === entry.contentHash);
 					// F-2: deliberately not cached — a fingerprint-keyed success would serve a stale body after a same-size/mtime-restored edit.
 					if (!ok) {
+						// F-5: a pin failure means this entry can never validate (poisoned decode or a same-size/mtime-restored edit); evict it and its memo so a re-read re-archives fresh instead of re-serving the same poisoned body forever.
+						skimArchive.delete(key);
+						skimMemo.delete(key);
 						return null;
 					}
 				} finally {

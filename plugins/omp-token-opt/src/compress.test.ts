@@ -44,6 +44,17 @@ describe("shrinkToolText", () => {
 		expect(out.saved).toBeGreaterThan(0);
 	});
 
+	test("pure collapse marker counts lone surrogates dropped from retained text (F-1)", () => {
+		const line = "duplicate\ud800line xyz";
+		const text = Array.from({ length: 300 }, () => line).join("\n");
+		const out = shrinkToolText(text, 6000, true);
+		const m = out.text.match(/\n… omitted (\d+) chars …\n$/);
+		expect(m).not.toBeNull();
+		const head = out.text.slice(0, out.text.lastIndexOf("\n… omitted"));
+		// The retained collapsed line carries one lone surrogate that balance accounting excludes from retained input.
+		expect(Number(m?.[1] ?? -1) + head.length - 1).toBe(text.length);
+	});
+
 	test("does not rewrite hashline source", () => {
 		const body = "const value = 1;\n".repeat(2000);
 		const text = `[src/index.ts#A1B2]\n${body}`;

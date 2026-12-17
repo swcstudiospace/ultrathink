@@ -567,13 +567,15 @@ export function shrinkToolText(
 		// Editable-source no-op at any size (F-3): never collapse or re-cut diff/hashline source here; a caller that must cap oversize editable text cuts the full original via headTailWithin, so omission is counted against its true length.
 		if (looksLikeEditableSource(text)) return unchanged(text);
 		const collapsed = collapseDuplicateLines(text);
+		// F-1: core verifies markers with balanceInfo retained accounting, which excludes lone surrogates dropped from the retained text, so a raw length delta understates the omission by every lone surrogate in the collapsed text and the genuine marker then fails verification while a forged marker tuned to the core accounting verifies. Measure the collapse omission against retainedInput, not raw length.
+		const collapseOmitted = Math.max(0, text.length - balanceInfo(collapsed).retainedInput);
 		let next = collapsed;
 		if (next.length > limit)
-			next = capInclusive ? headTailWithin(next, limit, text.length - collapsed.length) : headTail(next, limit, text.length - collapsed.length);
+			next = capInclusive ? headTailWithin(next, limit, collapseOmitted) : headTail(next, limit, collapseOmitted);
 		else if (next !== text) {
-			// F-1: pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained; without it callers deriving a prior from the original length overstate/understate against marker-less text. When the marker cannot fit a cap-inclusive budget, cut the collapsed text with the collapse omission as extraOmitted instead.
-			const marker = `\n… omitted ${text.length - collapsed.length} chars …\n`;
-			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, text.length - collapsed.length);
+			// Pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained (core accounting); when the marker cannot fit a cap-inclusive budget, cut the collapsed text with the collapse omission as extraOmitted instead.
+			const marker = `\n… omitted ${collapseOmitted} chars …\n`;
+			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, collapseOmitted);
 		}
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);

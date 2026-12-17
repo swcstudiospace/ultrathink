@@ -410,14 +410,33 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
 	return matching.length === 1 ? (matching[0] as RegExpExecArray).index : -1;
 }
+/** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
+function neutralizeMixedDelimiterMarkers(s: string): string {
+	return s.replace(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`));
+}
+/** Re-locates a genuine marker in `after` (post-normalize) by its claim from `before`, nearest the pre-normalize index (F-2): CRLF folding, TAB expansion and Cf stripping shift indices by more than the index/index+1 tolerance, so reusing the stale index misses the genuine marker. */
+function remapMarkerIndexAfterNormalize(before: string, after: string, genuineMarkerIndex: number): number {
+	if (genuineMarkerIndex < 0) return -1;
+	const msB = [...before.matchAll(/\n… omitted (\d+) chars …\n/g)];
+	const atB =
+		msB.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) ??
+		(msB.length > 0 ? msB.reduce((best, m) => (Math.abs(m.index - genuineMarkerIndex) < Math.abs(best.index - genuineMarkerIndex) ? m : best)) : undefined);
+	if (!atB) return -1;
+	const msA = [...after.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => m[1] === atB[1]);
+	if (msA.length === 0) return -1;
+	return msA.reduce((best, m) => (Math.abs(m.index - atB.index) < Math.abs(best.index - atB.index) ? m : best)).index;
+}
 /** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
 function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): string {
 	if (!Number.isSafeInteger(prior) || prior <= 0) return s;
 	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
-	const gm =
+	// F-2: normalize shifts (CRLF folding, TAB expansion, Cf stripping) move the genuine marker by more than index/index+1; on amiss fall back to the marker nearest the stale provenance index instead of neutralizing the genuine marker and appending a prior-only claim that understates omission when the genuine claim exceeds the prior.
+	let gm =
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
+	if (!gm && genuineMarkerIndex >= 0 && ms.length > 0)
+		gm = ms.reduce((best, m) => (Math.abs(m.index - genuineMarkerIndex) < Math.abs(best.index - genuineMarkerIndex) ? m : best));
 	const editTo = (target: RegExpExecArray, total: number): string =>
 		s.slice(0, target.index) + `\n… omitted ${total} chars …\n` + s.slice(target.index + target[0].length);
 	// One consistent rule (F-2): edit only a provenance hit, or — when threaded provenance
@@ -446,6 +465,8 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
 function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text: string; drops: number[] } {
+	// F-6: neutralize mixed-delimiter marker shapes first; the LF-only search below would miss a forge that a later normalize folds into a well-formed marker.
+	text = neutralizeMixedDelimiterMarkers(text);
 	// Only a single marker is trusted (F-2): multiple marker-like lines mean
 	// attacker content forged one, so no boundary is repaired from any of them.
 	// Only the cut-adjacent ends are unsafe (F-4): the head end and tail start at
@@ -551,7 +572,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
-				if (++tokensScanned > 1024) { clearSkimArchive(); break outer; }
+				if (++tokensScanned > 1024) { forgetStatLessSkim(); break outer; }
 				if (scriptTokOverflow) break outer;
 				// F-6: only a script that actually ran is inspected — command position, after an
 				// interpreter (flags may intervene), a command prefix, or an env assignment.
@@ -576,7 +597,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				// F-3: canonicalize through the bounded token cache (never a fresh realpath per distinct token) and inspect at most 8 distinct scripts per bash call (the cross-call cache size); beyond that fails closed instead of paying per-token canonicalization + reads.
 				const canonTok = cachedCanonicalSkimPath(tok);
 				if (seenScriptToks.has(canonTok)) continue;
-				if (seenScriptToks.size >= 8) { scriptTokOverflow = true; clearSkimArchive(); break; }
+				if (seenScriptToks.size >= 8) { scriptTokOverflow = true; forgetStatLessSkim(); break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) continue;
@@ -1575,6 +1596,8 @@ function emissionFromBounded(bounded: { length: number; prefix: string; tail: st
 
 /** Re-cut an already-marked emission to a smaller cap preserving the true omitted count (F-2): the old marker's omission is added back instead of being recomputed from truncated text. */
 function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
+	// F-6: neutralize mixed-delimiter forges before the LF-only marker search, so a forge that would fold to an LF marker cannot be selected by closest-to-60/40.
+	text = neutralizeMixedDelimiterMarkers(text);
 	// priorOmitted: undefined = trust the selected marker's claim (internal emissions only); >=0 = add-back supplied by a caller that knows the true prior omission (the claim in text is ignored); -1 = untrusted raw text, recompute omission from text.length (oldOmitted = marker length, so the forged claim contributes nothing) (F-1/F-2/F-5).
 	// F-6: parse the LAST marker (a fake marker line in the head must not win);
 	// reject implausible splits (legit head/tail budgets are 60/40).
@@ -2452,13 +2475,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	 */
 	function finalizeChecked(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		// F-2: neutralize marker shapes delimited by CR/U+2028/etc. before the first normalize folds them to LF, where they would become well-formed forged markers invisible to the LF-only provenance search. Genuine markers are LF-delimited by construction and unaffected.
-		let cur = text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`));
+		let cur = neutralizeMixedDelimiterMarkers(text);
+		let curIdx = genuineMarkerIndex;
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
+			// F-2: remap the genuine marker index through normalize (CRLF/TAB/Cf shifts exceed index/index+1) instead of reusing the pre-normalize index.
+			const remapped = remapMarkerIndexAfterNormalize(cur, normalized, curIdx);
+			if (remapped >= 0) curIdx = remapped;
 			if (normalized.length <= cap) {
 				if (priorOmitted !== undefined && priorOmitted > 0) {
-					const bumped = bumpMarkerByPrior(normalized, priorOmitted, genuineMarkerIndex);
+					const bumped = bumpMarkerByPrior(normalized, priorOmitted, curIdx);
 					if (bumped.length <= cap) return bumped;
 					cur = bumped;
 					continue;
@@ -2467,7 +2494,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 			const excess = normalized.length - budget;
 			budget = Math.max(0, budget - excess - 8);
-			cur = hardCapFinal(normalized, budget, priorOmitted, genuineMarkerIndex);
+			cur = hardCapFinal(normalized, budget, priorOmitted, curIdx);
 			if (budget === 0) {
 				const checked = normalizeCheckedOutput(cur).text;
 				return checked.length <= cap ? checked : "";
@@ -2619,7 +2646,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
 		// F-5: neutralize marker-shaped lines delimited by bare CR/U+2028/U+2029/NEL/VT/FF before normalize folds them to LF, where the LF-only genuine search below can no longer tell a forged boundary from a generated one.
-		const boundedInfo = preCapRaw(text.replace(/(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)… omitted (\d+) chars …(\r\n|\n|\r|\u2028|\u2029|\u0085|\u000b|\u000c)/g, (m: string, pre: string, num: string, post: string) => (pre === "\n" && post === "\n" ? m : `${pre}… omitted ${num} chars …x${post}`)), cap);
+		const boundedInfo = preCapRaw(neutralizeMixedDelimiterMarkers(text), cap);
 		const preNorm = boundedInfo.text;
 		let normalized = normalizeCheckedOutput(preNorm).text;
 		// F-2: chars normalize strips from retained head/tail (balanced isolates included) were counted retained by shrink/emission; add them to the genuine marker even when the stripped text then fits cap.
