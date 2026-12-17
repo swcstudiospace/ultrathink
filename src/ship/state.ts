@@ -8,6 +8,7 @@ import {
 	constants,
 	fchmodSync,
 	fstatSync,
+	linkSync,
 	fsyncSync,
 	lstatSync,
 	openSync,
@@ -275,6 +276,9 @@ function writeRecordConfined(
 			);
 			let tmpFd: number | undefined;
 			let landed = false;
+			let landedDev: number | undefined;
+			let landedIno: number | undefined;
+			let backup: string | undefined;
 			try {
 				tmpFd = openSync(
 					tmp,
@@ -297,6 +301,8 @@ function writeRecordConfined(
 				fsyncSync(tmpFd);
 				const tst = fstatSync(tmpFd);
 				if (!tst.isFile()) throw new Error("record temp not a file");
+				landedDev = tst.dev;
+				landedIno = tst.ino;
 				closeSync(tmpFd);
 				tmpFd = undefined;
 				// F-9: confinement and bound-inode revalidation happen BEFORE the rename;
@@ -314,6 +320,17 @@ function writeRecordConfined(
 				// is not bound by dirFd; revalidate confinement via the held
 				// dirFd and the bound parent/temp inodes after the rename and
 				// roll back (unlink the landed destination) on mismatch.
+				// Hardlink backup of the bound inode so a post-rename mismatch can
+				// restore the original record instead of leaving the pathname deleted.
+				try {
+					backup = join(
+						dir,
+						`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
+					);
+					linkSync(statePath, backup);
+				} catch {
+					backup = undefined;
+				}
 				renameSync(tmp, statePath);
 				landed = true;
 				{
@@ -357,22 +374,63 @@ function writeRecordConfined(
 				} catch {
 					/* best effort */
 				}
+				if (backup !== undefined) {
+					try {
+						unlinkSync(backup);
+					} catch {
+						/* backup already gone */
+					}
+					backup = undefined;
+				}
 				return true;
 			} catch {
 				// F-11: a landed-but-misdirected rename is rolled back at the
 				// destination pathname; otherwise only the temp name remains.
 				if (landed) {
+					// Only touch the pathname when it still names the landed temp
+					// inode; then restore the bound original from the backup
+					// hardlink (or unlink when no backup was made). A pathname
+					// naming anything else is left alone.
+					let isLanded = false;
 					try {
-						unlinkSync(statePath);
+						const cur = lstatSync(statePath);
+						isLanded =
+							!cur.isSymbolicLink() &&
+							cur.isFile() &&
+							cur.dev === landedDev &&
+							cur.ino === landedIno;
 					} catch {
-						/* destination already gone */
+						isLanded = false;
 					}
+					if (isLanded) {
+						try {
+							if (backup !== undefined) renameSync(backup, statePath);
+							else unlinkSync(statePath);
+						} catch {
+							/* destination already gone */
+						}
+					} else if (backup !== undefined) {
+						try {
+							unlinkSync(backup);
+						} catch {
+							/* backup already gone */
+						}
+					}
+					backup = undefined;
 					landed = false;
 				} else {
 					try {
 						unlinkSync(tmp);
 					} catch {
 						/* temp already gone */
+					}
+					if (backup !== undefined) {
+						try {
+							unlinkSync(backup);
+						} catch {
+							/* backup already gone */
+						}
+						backup = undefined;
 					}
 				}
 				return false;
@@ -672,6 +730,7 @@ function stripProvenance<T extends Partial<ShipState>>(ship: T): T {
  */
 function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	const kept: Partial<ShipState> = {};
+	if (!source || typeof source !== "object" || Array.isArray(source)) return kept;
 	if (source.phase !== undefined) kept.phase = source.phase;
 	if (source.pr !== undefined) kept.pr = source.pr;
 	if (source.blockedReason !== undefined) kept.blockedReason = source.blockedReason;
@@ -691,6 +750,8 @@ function cleanPriorEntry(
 	entry: ShipHistoryEntry,
 	preserveMergeProvenance = false,
 ): ShipHistoryEntry {
+	if (!entry || typeof entry !== "object" || Array.isArray(entry))
+		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
 	// F-4 policy: carried-over history entries always have merge provenance
 	// stripped on a GitHub-verified stamp (priorForHead, head-change,
@@ -953,7 +1014,7 @@ export function markShipMerged(
 			if (opts.confine && opts.expectedOrigins === undefined) return { outcome: "mismatch" };
 			if (
 				opts.mergedAt !== undefined &&
-				(!Number.isSafeInteger(opts.mergedAt) || opts.mergedAt <= 0 || opts.mergedAt > now)
+				(!Number.isSafeInteger(opts.mergedAt) || opts.mergedAt <= 0)
 			)
 				return { outcome: "mismatch" };
 			if (opts.mergeSha !== undefined && !isValidHead(opts.mergeSha))

@@ -2474,7 +2474,18 @@ function sessionsPin(): SessionsPin | undefined {
 				}
 				anchorResetConsumed = true;
 			} else if (sessionsAnchorReset()) {
-				// F-5: a plain anchor match also consumes the one-shot reset; otherwise a long-lived importer that never needed recovery keeps it armed for a later attacker-proven deletion to abuse.
+				// F-6: a matching anchor under an armed reset must still ROTATE
+				// the key (a pre-planted well-formed key+anchor pair must not
+				// survive the reset) and re-MAC the anchor under the fresh key.
+				if (
+					ensureAnchorKey(lexical, true) === undefined ||
+					!writeAnchor(lexical, candidate, true)
+				) {
+					sessionsPinFailure = ANCHOR_RECOVERY;
+					closeSync(fd);
+					fd = undefined;
+					return undefined;
+				}
 				anchorResetConsumed = true;
 			}
 			// F-5: a missing anchor is never bootstrapped from whatever dir sits at the
@@ -2485,9 +2496,11 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
-			// F-6: the reset ROTATES any existing anchor key, so seals stamped
-			// under the old key stop verifying until a host writer re-stamps.
-			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
+			// F-7: reuse a well-formed existing key instead of rotating it, so
+			// seals stamped under it (incl. ship bindings) still verify after
+			// anchor recovery; an absent key is created fresh and a corrupt
+			// key fails closed via ensureAnchorKey(..., false).
+			!(ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3226,8 +3239,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			opts.mergedAt !== undefined &&
 			(ghMergedMs === undefined ||
 				!Number.isFinite(ghMergedMs) ||
-				opts.mergedAt !== ghMergedMs ||
-				opts.mergedAt > nowMs)
+				opts.mergedAt !== ghMergedMs)
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		if (
@@ -3240,9 +3252,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		effectiveMergedAt =
 			opts.mergedAt ??
-			(ghMergedMs !== undefined && Number.isFinite(ghMergedMs) && ghMergedMs <= nowMs
-				? ghMergedMs
-				: undefined);
+			(ghMergedMs !== undefined && Number.isFinite(ghMergedMs) ? ghMergedMs : undefined);
 		// F-11/F-9: always persist GitHub's full merge SHA, never the caller's form (a short prefix-matching caller SHA is not merge proof, and a missing/invalid GitHub SHA persists nothing).
 		effectiveMergeSha =
 			ghMergeSha !== undefined && /^[0-9a-f]{40,64}$/i.test(ghMergeSha) ? ghMergeSha : undefined;
