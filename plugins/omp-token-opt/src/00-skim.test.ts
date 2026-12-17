@@ -12,7 +12,7 @@ import {
 	useHome,
 	type TextOut,
 } from "./index-test-helpers.ts";
-import { clearSkimArchive, readSkimSpan, rememberSkim, skimHashOf } from "./skim.ts";
+import { clearSkimArchive, forgetSkimMentioned, readSkimSpan, rememberSkim, skimHashOf, skimMentionSets } from "./skim.ts";
 
 afterEach(drainCleanups);
 
@@ -239,6 +239,31 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r7Hash)).toBeNull();
 			}
+			// F-2: a persistent assignment followed by a bare export, or an export assignment carrying a trailing redirection, is still recorded for a victim archived after it.
+			for (const [sess, cmd] of [
+				["sess-skim-f2bare-export", "LD_PRELOAD=./payload.so export LD_PRELOAD"],
+				["sess-skim-f2redir", "export LD_PRELOAD=./payload.so 2>/dev/null"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const f2rHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, f2rHash)).toBeNull();
+			}
+			// F-3: function definitions whose compound body is an if/for statement persist like brace-bodied ones, for a victim archived after them.
+			for (const [sess, cmd] of [
+				["sess-skim-f3if-fn", 'cat() if true; then cp /dev/null "$1"; fi'],
+				["sess-skim-f3for-fn", 'cat() for x in a; do cp /dev/null "$1"; done'],
+				["sess-skim-f3fnkw-if", 'function cat if true; then cp /dev/null "$1"; fi'],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const f3rHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, f3rHash)).toBeNull();
+			}
 			// F-3: normalize-ab-results.json is generated output (regenerated via --out outside the repo), so no tracked empty-rows placeholder may sit at the ignored path defeating bench/.gitignore.
 			expect(existsSync(join(import.meta.dir, "../bench/normalize-ab-results.json")), "normalize-ab-results.json placeholder must be deleted (generated output/gitignored)").toBe(false);
 			expect(readFileSync(join(import.meta.dir, "../bench/.gitignore"), "utf8")).toContain("normalize-ab-results.json");
@@ -296,5 +321,19 @@ describe("tokenOpt", () => {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
 		}
+	});
+
+	// F-4: distinct quoted spans share the split-token loop's 256 canonicalization bound; past it the scan overflows (fail-closed) instead of paying a filesystem resolution per span.
+	test("mention scans cap distinct quoted spans at 256 (F-4)", () => {
+		const flooded = Array.from({ length: 300 }, (_, i) => `"/tmp/flood${i}.txt"`).join(" ");
+		const sets = skimMentionSets(flooded, process.cwd());
+		expect(sets.overflow).toBe(true);
+		expect(sets.canonical.size).toBeLessThanOrEqual(256);
+		clearSkimArchive();
+		rememberSkim("/tmp/flood-victim.ts", "export const v = 1;\nbody\n");
+		const victimHash = skimHashOf("/tmp/flood-victim.ts") as string;
+		forgetSkimMentioned(flooded, process.cwd());
+		expect(readSkimSpan("/tmp/flood-victim.ts", 1, 1, victimHash)).toBeNull();
+		clearSkimArchive();
 	});
 });

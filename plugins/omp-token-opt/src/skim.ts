@@ -284,13 +284,15 @@ export function forgetSkimMentioned(text: string, baseDir?: string): void {
 	for (const qm of scanText.matchAll(/"([^"\n]{1,1024})"|'([^'\n]{1,1024})'/g)) {
 		const t = qm[1] ?? qm[2] ?? "";
 		if (t.length === 0 || seenTokens.has(t)) continue;
+		// F-4: cap distinct quoted-span canonicalizations at the same 256 bound as the split-token loop below; past it, stop paying filesystem resolution per span and fail closed via scanOverflow.
+		if (seenTokens.size >= 256) { scanOverflow = true; break; }
 		seenTokens.add(t);
 		canonical.add(cachedCanonicalSkimPath(t, baseDir));
 		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
 	}
 	// F-3: a lone path passed as the whole text (e.g. a redirection target core already unquoted/unescaped, `my file.ts`) is one candidate token even though it contains a space; the whitespace split below would mangle it into fragments that neither canonicalize to the archive key nor basename-match it.
 	const wholeText = text.trim();
-	if (wholeText.length > 0 && wholeText.length <= 1024 && !/[\n;|&<>]/.test(wholeText) && !seenTokens.has(wholeText)) {
+	if (wholeText.length > 0 && wholeText.length <= 1024 && !/[\n;|&<>]/.test(wholeText) && !seenTokens.has(wholeText) && seenTokens.size < 256) { // F-4: the whole-text candidate pays the same 256-distinct canonicalization bound as the quoted/split loops
 		seenTokens.add(wholeText);
 		canonical.add(cachedCanonicalSkimPath(wholeText, baseDir));
 		tokenBasenames.add(wholeText.slice(Math.max(wholeText.lastIndexOf("/"), wholeText.lastIndexOf("\\")) + 1));
@@ -358,6 +360,8 @@ export function skimMentionSets(text: string, baseDir?: string): { canonical: Se
 	for (const qm of scanText.matchAll(/"([^"\n]{1,1024})"|'([^'\n]{1,1024})'/g)) {
 		const t = qm[1] ?? qm[2] ?? "";
 		if (t.length === 0 || seen.has(t)) continue;
+		// F-4: cap distinct quoted-span canonicalizations at the same 256 bound as the split-token loop below; past it, stop paying filesystem resolution per span and fail closed via overflow.
+		if (seen.size >= 256) { overflow = true; break; }
 		seen.add(t);
 		const c = cachedCanonicalSkimPath(t, baseDir);
 		canonical.add(c);

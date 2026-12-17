@@ -1,4 +1,1 @@
-{
-  "method": "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times the full pipeline in each arm (off: raw+headTailWithin, on: normalizeOutput+headTailWithin), median of 200 after 30 warm-up; gate cut>=10% and onP50 not above offP50 by both >5% and >0.05ms",
-  "rows": []
-}
+
