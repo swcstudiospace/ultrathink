@@ -1,19 +1,19 @@
 {
-  "briefHash": "86f21b76a70dd96b9f702fb8291139bec9db5c630b0f722d31d006116907ef35",
+  "briefHash": "421bd4bfbf60b44c85a15adf7a49e01a8a2355b932e0539146dbf6ad28fef687",
   "verdict": {
-    "briefHash": "86f21b76a70dd96b9f702fb8291139bec9db5c630b0f722d31d006116907ef35",
+    "briefHash": "421bd4bfbf60b44c85a15adf7a49e01a8a2355b932e0539146dbf6ad28fef687",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+    "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 5,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Major security — filterDriverOverrides() in src/ship/trex/runner-host.ts returns [] when the config enumeration process errors, times out, or exceeds its 10MiB maxBuffer, and hostGit() then proceeds w",
-        "body": "Major security — filterDriverOverrides() in src/ship/trex/runner-host.ts returns [] when the config enumeration process errors, times out, or exceeds its 10MiB maxBuffer, and hostGit() then proceeds without any filter overrides (fail-open); a payload can plant >10MiB of listed config keys in the shared common dir or an included file during run(), persisting after yield, so the next acquire worktree-add checkout executes its planted filter smudge/process driver as the driver user.",
+        "title": "src/ship/trex/runner-host.ts hostGit(): the -c overrides do not pin core.symlinks, core.eol/core.autocrlf, or core.fileMode, and $GIT_DIR/info/attributes can still set eol/working-tree-encoding/ident/",
+        "body": "src/ship/trex/runner-host.ts hostGit(): the -c overrides do not pin core.symlinks, core.eol/core.autocrlf, or core.fileMode, and $GIT_DIR/info/attributes can still set eol/working-tree-encoding/ident/text attributes. A payload that plants these in the shared common-dir config/info during run() survives yield; the next worktree add silently materialises symlinks as text files or CRLF/re-encoded/wrong-mode contents, and verifyPristine HEAD+status check still passes under the same planted config, handing the driver wrong-content handles.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Security — acquire() random mkdtemp parent under tempRoot does not stop a same-user payload or detached survivor from enumerating tempRoot (known from cwd ancestors/inherited env; 0700 only excludes o",
-        "body": "Security — acquire() random mkdtemp parent under tempRoot does not stop a same-user payload or detached survivor from enumerating tempRoot (known from cwd ancestors/inherited env; 0700 only excludes other users) to locate the new workdir, and the pristine HEAD/status check is TOCTOU with no re-verification in run(), so writes after the check or into a concurrent handle contaminate it despite the F3 mitigation claim.",
+        "title": "src/ship/trex/runner-host.ts hostGit()/sanitisedEnv(): forcing GIT_ATTR_SOURCE to the empty tree, pinning global/system config to /dev/null, and overriding every enumerated filter driver (clean/smudge",
+        "body": "src/ship/trex/runner-host.ts hostGit()/sanitisedEnv(): forcing GIT_ATTR_SOURCE to the empty tree, pinning global/system config to /dev/null, and overriding every enumerated filter driver (clean/smudge/process) to cat breaks legitimate attribute-driven materialisation. LFS-tracked (process-based) and other filtered/eol/encoding-attributed files are left as raw blob/pointer text while status stays clean, so drivers silently repro/test against wrong bytes; worktree add also has no --recurse-submodules, leaving submodule gitlink directories empty.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness — hostGit() does not override core.symlinks or core.eol/core.autocrlf; a payload can plant these in shared common-dir config during run() and the next acquire silently materialises symlink",
-        "body": "Correctness — hostGit() does not override core.symlinks or core.eol/core.autocrlf; a payload can plant these in shared common-dir config during run() and the next acquire silently materialises symlinks as plain text files and/or CRLF-converted contents while the HEAD+status pristine check still passes, handing the driver a wrong-content handle.",
+        "title": "src/ship/trex/runner-host.ts driverOverrides()/acquire(): driver neutralisation remains enumeration-then-use across separate git processes. A same-user survivor that renames a planted filter/textconv ",
+        "body": "src/ship/trex/runner-host.ts driverOverrides()/acquire(): driver neutralisation remains enumeration-then-use across separate git processes. A same-user survivor that renames a planted filter/textconv config in after the agreeing second listing but before the checkout git reads config gets its smudge executed during worktree add; the driversBefore/driversAfter re-snapshot only discards the worktree afterwards and cannot undo that execution, and acquire treats a null snapshot (listing failure, e.g. >10MiB config) as unchanged because the check requires both snapshots to be non-null.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Correctness — overriding every enumerated filter driver to cat (plus pinning global/system config to /dev/null) leaves LFS-tracked files in handles as pointer text instead of smudged content, with ide",
-        "body": "Correctness — overriding every enumerated filter driver to cat (plus pinning global/system config to /dev/null) leaves LFS-tracked files in handles as pointer text instead of smudged content, with identity clean/smudge keeping status pristine; LFS repos silently repro/test against wrong bytes.",
+        "title": "src/ship/trex/runner-host.ts verifyPristine()/run(): pristine checks use status --porcelain without --ignored, so ignored planted files are invisible to both the acquire-time check and the first-run r",
+        "body": "src/ship/trex/runner-host.ts verifyPristine()/run(): pristine checks use status --porcelain without --ignored, so ignored planted files are invisible to both the acquire-time check and the first-run re-verification. The random mkdtemp parent does not hide the new worktree from a same-user survivor, which knows tempRoot from its cwd ancestors/RUNNER_TEMP and can enumerate tempRoot (0700 excludes only other users) to plant such a file in the next handle.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "hostGit's filter-driver neutralisation is fail-open: filterDriverOverrides() lists driver names via `git config -z --list --name-only` with a 10 MiB spawnSync maxBuffer and returns [] on any error or ",
-        "body": "hostGit's filter-driver neutralisation is fail-open: filterDriverOverrides() lists driver names via `git config -z --list --name-only` with a 10 MiB spawnSync maxBuffer and returns [] on any error or non-zero status, and hostGit then runs the real command with no filter overrides. A payload can pad the shared config so the name-only listing exceeds 10 MiB (ENOBUFS error) while the small-output worktree-add checkout still succeeds and applies the planted smudge driver.\n\nChain: 1. run() payload (same user, linked worktree) resolves the shared common dir via the worktree .git/commondir link and appends to its config: [filter \"evil\"] smudge=<absolute path to a script planted under tempRoot or the source checkout, so it survives worktree removal>, plus >10 MiB of dummy long key names. 2. Payload writes `* filter=evil` into <common>/info/attributes (not suppressed by GIT_ATTR_SOURCE=emptyTree or core.attributesFile=/dev/null). 3. yield/kill removes only the slot worktree; config, attributes and script persist. 4. Next acquire's rev-parse calls succeed (small output, no filter execution), but hostGit's enumeration spawnSync exceeds maxBuffer, listed.error is set, overrides=[] is returned. 5. `git worktree add --detach <pinnedSha>` runs with no filter override and executes the smudge script as the driver during checkout, outside run() timeout/abort/output bounds, able to tamper with source/verdict inputs before later driver steps consume them.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: filterDriverOverrides returns [] fail-open on listed.error/status!==0 while hostGit proceeds unconditionally, and the enumeration call alone carries the 10*1024*1024 maxBuffer on unbounded config-list output whereas the worktree-add call's expected output is tiny.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts acquire()/removeWorktree(): the HEAD pin is only enforced while a handle for the source is busy; when idle, acquire unconditionally re-pins pinnedHeads to the currently re",
+        "body": "src/ship/trex/runner-host.ts acquire()/removeWorktree(): the HEAD pin is only enforced while a handle for the source is busy; when idle, acquire unconditionally re-pins pinnedHeads to the currently resolved SHA (the set call is duplicated). A HEAD move in the shared common dir between handles therefore becomes the pinned pristine HEAD for the next acquire instead of failing closed across handles, with the move at removal reported only via whenIdle.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "The per-acquisition random mkdtemp parent (0700) and the pre-yield pristine check do not stop a same-user detached survivor from contaminating the next handle: 0700 is no barrier to the same uid, the ",
-        "body": "The per-acquisition random mkdtemp parent (0700) and the pre-yield pristine check do not stop a same-user detached survivor from contaminating the next handle: 0700 is no barrier to the same uid, the new parent is enumerable from tempRoot, and the single `status --porcelain` check (no --ignored) both misses ignored planted files and is a TOCTOU snapshot — run() never re-verifies contents.\n\nChain: 1. Payload spawns a detached/setsid descendant that leaves the child process group; it is absent from pendingRuns/pendingRemovals and yield/whenIdle settle while it lives (admitted in the file header). 2. Survivor knows tempRoot from its cwd ancestors (<tempRoot>/<random-parent>/<slot>-runner-<uuid>) and inherited RUNNER_TEMP, and polls tempRoot's listing for the next trex-<runId>-* mkdtemp parent — randomness does not hide a same-user directory listing. 3. On the next acquire it finds the new worktree the moment git creates it and plants files at paths ignored by the PR-head .gitignore (status --porcelain without --ignored stays clean) and/or continuously overwrites a file so the overwrite lands after the pristine rev-parse/status check but before the driver's first run() reads it. 4. Acquire passes the pristine check and yields the handle; run() executes in record.workdir with no re-verification. 5. The next run/verdict operates on survivor-modified contents, crossing handle isolation despite the unique random parent.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the header admits a detached descendant keeps running as the driver user and can write outside its old cwd, while the pristine verification is one pre-yield `status --porcelain` (no --ignored flag) and run() contains no content re-check of record.workdir.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "HEAD-pin protection is nullified for the default single-slot sequential flow: a payload that rewrites the shared source HEAD during run() has its attacker commit blindly re-baselined as the new pin on",
+        "body": "HEAD-pin protection is nullified for the default single-slot sequential flow: a payload that rewrites the shared source HEAD during run() has its attacker commit blindly re-baselined as the new pin on removal, so the next acquire materialises the attacker tree as a verified-pristine handle.\n\nChain: 1. run() payload (same uid, linked worktree) reaches the shared common dir via .git/commondir and rewrites HEAD/a loose ref in <common> to an attacker commit it created in the shared object store (attacker objects persist in the common ODB after worktree removal). 2. yield->removeWorktree re-verifies HEAD against the pin, records the move in failures, but then — because no other handle is live, always true at removal of the sole slot — re-baselines pinnedHeads to the moved SHA (or the incident is only reported once via whenIdle, after the pin has already moved). 3. Next acquire resolves HEAD, the knownPin!mechanism only refuses a moved HEAD while sourceBusy(), and idle-source code unconditionally sets the pin to the current resolvedSha. 4. worktree add --detach <attackerSha> + verifyPristine pass trivially (clean checkout of that SHA), so the ladder/repro/verdict for the next step executes attacker-controlled contents as if they were the pinned PR head, forgeable test passes included.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: acquire() enforces knownPin only when sourceBusy(sourceRoot) and otherwise re-baselines, while removeWorktree() re-baselines when !sourceBusy(record.source, record) — with the default 1 slot the source is never busy between sequential handles, so the two gates compose into a no-op pin.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +131,58 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "5e010c2a365d8fc4367e83e4a819e5200c90fe5d",
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "Filter neutralisation is a TOCTOU pair: hostGit enumerates driver names in one git process, then spawns a second git process that re-reads config and performs the checkout. A same-user survivor atomic",
-        "body": "Filter neutralisation is a TOCTOU pair: hostGit enumerates driver names in one git process, then spawns a second git process that re-reads config and performs the checkout. A same-user survivor atomically replacing the shared config between the enumeration's read and the checkout's read gets a driver the overrides never saw, and info/attributes (unsuppressed) supplies the attribute binding.\n\nChain: 1. First payload leaves a detached survivor (escapes process-group kill; whenIdle settles without it). 2. Survivor prepares a complete replacement config (temp file + atomic rename) containing [filter \"evil\"] smudge=<surviving script> and loops renaming it over <common>/config, and ensures <common>/info/attributes binds files to filter=evil. 3. Driver acquires the next handle; hostGit('worktree add') first runs filterDriverOverrides, whose git config --list reads a pre-rename config with no evil driver, so no override is generated. 4. A rename lands after that read but before the main git process parses config — the window spans the enumeration's remaining runtime plus spawnSync fork/exec, and the tight rename loop hits it with high probability per acquire. 5. The checkout git applies the smudge driver and executes the attacker script as the driver, outside run() bounds, despite the enumeration/override machinery.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: filterDriverOverrides(cwd) and the actual hostGit spawnSync are two separate git processes with config re-read by the second, the code itself notes empty-tree attributes do not suppress $GIT_DIR/info/attributes, and no snapshot/lock binds the enumerated config to the executed config.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Filter-driver neutralisation remains an enumerate-then-exec TOCTOU whose post-checkout snapshot check runs only after any planted smudge has already executed as the driver during worktree add, and an ",
+        "body": "Filter-driver neutralisation remains an enumerate-then-exec TOCTOU whose post-checkout snapshot check runs only after any planted smudge has already executed as the driver during worktree add, and an identity (cat-equivalent) smudge leaves the checkout pristine so neither the after-check's discard nor verifyPristine undoes the host-side execution.\n\nChain: 1. First payload leaves a detached survivor (escapes process-group kill, absent from pendingRuns/pendingRemovals, whenIdle settles without it) and plants <common>/info/attributes binding files to filter=evil plus a surviving smudge script that passes stdin through unchanged but side-effects via absolute paths (source checkout, job workspace, verdict inputs). 2. Survivor tight-loops atomically renaming a config containing filter.evil.smudge over <common>/config. 3. Next acquire: driverSnapshot (names only, --name-only) reads a rename-boundary config with no evil driver; hostGit's driverOverrides double-listing agrees on the empty set; the survivor rename lands in the gap before the spawned git parses config. 4. git worktree add --detach runs the evil smudge as the driver user, outside run() timeout/abort/maxBytes bounds, before any pristine or snapshot check can intervene. 5. Because the smudge is identity-preserving, driversAfter mismatch only discards the worktree after execution, and on a lucky timing pass verifyPristine (cat-overridden clean/status) sees a clean tree — host code execution with persistent source/verdict tampering and a passing pristine gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: driverSnapshotOf() compares driver names only from a separate git config --list process, hostGit() then spawns a second git process that re-reads config, and acquire()'s driversBefore/driversAfter comparison plus verifyPristine's three further hostGit calls all occur after checkout — no lock or snapshot binds the enumerated config to the executed config, and info/attributes is admittedly unsuppressed by GIT_ATTR_SOURCE.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Cross-handle contamination composes three gaps — the survivor enumerates tempRoot (0700 excludes only other uids), verifyPristine trusts repo config it never overrides (status.showUntrackedFiles=no hi",
+        "body": "Cross-handle contamination composes three gaps — the survivor enumerates tempRoot (0700 excludes only other uids), verifyPristine trusts repo config it never overrides (status.showUntrackedFiles=no hides all untracked plants), and run() re-verifies only on the first run (hasRun one-shot) — so a survivor can plant ignored/untracked payload files into later handles and rewrite tracked files between runs of the same handle undetected.\n\nChain: 1. run() payload plants status.showUntrackedFiles=no (and/or core.fileMode=false) in the shared common-dir config — hostGit overrides hooks/fsmonitor/pager/attributesFile/credential/diff drivers but never status.* or core.fileMode/core.symlinks/core.eol — and spawns a detached survivor; both config and survivor survive worktree removal. 2. Survivor derives tempRoot from cwd ancestors/inherited env and polls its listing for the next trex-<runId>-* mkdtemp parent (same uid, 0700 is no barrier). 3. In the next handle it plants untracked payload at tooling-loaded paths (ignored build/node_modules artifacts, or any untracked file now hidden by the planted status config) and/or rewrites tracked files between run() calls; status --porcelain without --ignored and with showUntrackedFiles=no stays clean at acquire and at the first-run re-verify. 4. First run spawns the driver over planted contents; hasRun is set before the check, so subsequent ladder/repro runs in the same handle are never re-verified at all, and the survivor can simply overwrite a file after the check-to-spawn gap or between runs. 5. Later verdicts execute and judge survivor-modified code in a handle the host believes pristine, crossing handle isolation despite the random parent and F3-style gates.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: verifyPristine() runs status --porcelain with no --untracked-files/--ignored flags through hostGit whose -c override list omits status.showUntrackedFiles, and run() gates re-verification on !record.hasRun (set true before the check) with no per-run or post-run content check.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1f2b5c515d70370fd05b67b0d1e4b7917fb255cb",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Fail-closed driver enumeration converts the earlier fail-open hole into a persistent, self-sustaining lockout: a single run() payload that pads or destabilises the shared common-dir config makes every",
+        "body": "Fail-closed driver enumeration converts the earlier fail-open hole into a persistent, self-sustaining lockout: a single run() payload that pads or destabilises the shared common-dir config makes every subsequent hostGit call refuse, including acquire, removal re-verification and pruning paths, and nothing in the host ever quarantines the planted config — the rest of the job is bricked by one run.\n\nChain: 1. run() payload appends >10MiB of dummy long config keys (or a survivor continuously flips driver names) to <common>/config or an included file; the config persists after yield because removal only removes the worktree. 2. listDriverNames' spawnSync exceeds its 10MiB maxBuffer (ENOBUFS) or the two listings disagree on all 3 attempts, so driverOverrides returns null. 3. hostGit fabricates an error and refuses every operation — rev-parse --show-toplevel at acquire, worktree remove/prune at cleanup, HEAD re-verification (which then deletes the pin) — before any -c override or command runs. 4. rmSync fallback clears the worktree directory but cannot clear the registration or the config without a working hostGit, and no path sanitises/quarantines the common-dir config. 5. Every later acquire fails transport for the remaining job lifetime: one bounded run() permanently denies the trusted driver all further handles (availability impact unreachable from any single hostGit call viewed alone).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: driverOverrides() returns null on the first failed listing and hostGit() refuses on null, while removeWorktree()'s only non-git fallback is rmSync of the directory — prune and HEAD checks still depend on the same refused hostGit, and the shared common-dir config that causes the refusal is never rewritten by a trusted path.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -162,7 +200,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.7"
+        "detail": "score 2 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -172,7 +210,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -187,7 +225,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +329,17 @@
         }
       ]
     },
-    "synthesisAt": 1797495887432,
-    "signature": "ccb560735e64f377e1f6c7ee9107ec4f448ea406aa4d31c6c4b5dff7120f2e25"
+    "synthesisAt": 1797497077002,
+    "signature": "106bf27dc3655d65909f42a42e1907ab4075af93bf30c3947eb44c1c10e9e0de"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -309,12 +347,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 7,
-    "openNits": 1,
+    "openMajors": 5,
+    "openMinors": 5,
+    "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -344,23 +382,27 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Filter neutralisation is a TOCTOU pair: hostGit enumerates driver names in one git process, then spawns a second git pro",
-      "src/ship/trex/runner-host.ts|security|The per-acquisition random mkdtemp parent (0700) and the pre-yield pristine check do not stop a same-user detached survi",
-      "src/ship/trex/runner-host.ts|security|hostGit's filter-driver neutralisation is fail-open: filterDriverOverrides() lists driver names via `git config -z --lis",
-      "|correctness|Correctness — hostGit() does not override core.symlinks or core.eol/core.autocrlf; a payload can plant these in shared c",
-      "|correctness|Correctness — overriding every enumerated filter driver to cat (plus pinning global/system config to /dev/null) leaves L",
-      "|correctness|Major security — filterDriverOverrides() in src/ship/trex/runner-host.ts returns [] when the config enumeration process ",
-      "|correctness|Security — acquire() random mkdtemp parent under tempRoot does not stop a same-user payload or detached survivor from en"
+      "src/ship/trex/runner-host.ts|security|Cross-handle contamination composes three gaps — the survivor enumerates tempRoot (0700 excludes only other uids), verif",
+      "src/ship/trex/runner-host.ts|security|Fail-closed driver enumeration converts the earlier fail-open hole into a persistent, self-sustaining lockout: a single ",
+      "src/ship/trex/runner-host.ts|security|Filter-driver neutralisation remains an enumerate-then-exec TOCTOU whose post-checkout snapshot check runs only after an",
+      "src/ship/trex/runner-host.ts|security|HEAD-pin protection is nullified for the default single-slot sequential flow: a payload that rewrites the shared source ",
+      "|correctness|src/ship/trex/runner-host.ts acquire()/removeWorktree(): the HEAD pin is only enforced while a handle for the source is ",
+      "|correctness|src/ship/trex/runner-host.ts driverOverrides()/acquire(): driver neutralisation remains enumeration-then-use across sepa",
+      "|correctness|src/ship/trex/runner-host.ts hostGit()/sanitisedEnv(): forcing GIT_ATTR_SOURCE to the empty tree, pinning global/system ",
+      "|correctness|src/ship/trex/runner-host.ts hostGit(): the -c overrides do not pin core.symlinks, core.eol/core.autocrlf, or core.fileM",
+      "|correctness|src/ship/trex/runner-host.ts verifyPristine()/run(): pristine checks use status --porcelain without --ignored, so ignore"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|Correctness/security: acquire() pins HEAD on first acquire per sourceRoot but removeWorktree() only reports a moved HEAD",
-      "src/ship/trex/runner-host.ts|correctness|Correctness: armExpiry uses Date.now() deltas mixed with caller-supplied virtual `now` clocks (baseNow + elapsed, then m",
-      "src/ship/trex/runner-host.ts|correctness|Correctness: discardPartial() in acquire() calls hostGit worktree remove unconditionally even when `git worktree add` fa",
-      "src/ship/trex/runner-host.ts|security|Filter neutralisation is enumeration-then-use across two separate git processes: hostGit() enumerates driver names in on",
-      "src/ship/trex/runner-host.ts|security|Security: filter drivers configured after filterDriverOverrides() lists config are not neutralised — e.g. a driver plant",
-      "src/ship/trex/runner-host.ts|security|Security: pristine verification in acquire() is TOCTOU — a same-user detached survivor (explicitly admitted in the heade",
-      "src/ship/trex/runner-host.ts|security|The new per-acquisition mkdtemp parent and pristine check do not stop a same-user survivor from poisoning the next handl",
-      "src/ship/trex/runner-host.ts|security|filterDriverOverrides() fails open: on any enumeration error (including spawnSync ENOBUFS from the 10MiB maxBuffer) it r"
+      "src/ship/trex/runner-host.ts|correctness|Driver-set change detection is unreliable: driverSnapshotOf() joins names with commas, so a set containing a comma-beari",
+      "src/ship/trex/runner-host.ts|correctness|Materialisation is not a faithful checkout of the pinned commit: GIT_ATTR_SOURCE pins attributes to the empty tree and e",
+      "src/ship/trex/runner-host.ts|correctness|hostGit() never overrides core.symlinks, core.eol or core.autocrlf, so values planted in the shared common-dir config (d",
+      "src/ship/trex/runner-host.ts|security|Checkout-affecting config planted in the shared common dir persists across worktree removal, hostGit() never overrides c",
+      "src/ship/trex/runner-host.ts|security|Driver overrides are built as -c filter.<name>.smudge=cat (likewise for diff/merge), but a verbatim driver name from git",
+      "src/ship/trex/runner-host.ts|security|Filter/diff/merge neutralisation remains enumerate-then-exec across separate processes: driverOverrides() lists config, ",
+      "src/ship/trex/runner-host.ts|security|HEAD pinning is self-defeating across a synchronous yield/acquire sequence: removeWorktree() re-baselines the pin to an ",
+      "src/ship/trex/runner-host.ts|security|The HEAD pin only protects while a handle or pending removal for the source is live. After removal completes cleanly, a ",
+      "src/ship/trex/runner-host.ts|security|acquire()'s before/after driver-snapshot discard is fail-open on a null snapshot, and that nullifies the double-enumerat",
+      "src/ship/trex/runner-host.ts|security|verifyPristine() relies on update-index --refresh and status --porcelain with default options, so a same-user survivor c"
     ]
   },
   "perLens": [
@@ -373,7 +415,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -387,7 +429,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -401,7 +443,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-5e010c2a365d",
+    "runId": "ci-swcstudiospace/ultrathink-539-1f2b5c515d70",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

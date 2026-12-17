@@ -74,7 +74,19 @@
  */
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
@@ -116,6 +128,16 @@ export interface RunnerHostOptions {
 	env?: Record<string, string | undefined>;
 	/** Spawn seam for tests; defaults to the child.ts `runChild` runner. */
 	spawn?: RunnerSpawn;
+	/**
+	 * Trusted expected HEAD SHA for every acquire from this host. When
+	 * set, an acquire whose source HEAD resolves elsewhere is refused
+	 * (busy or idle), so a HEAD moved in the shared common dir between
+	 * handles cannot be silently re-baselined as pristine. A caller
+	 * whose HEAD legitimately advanced re-baselines explicitly by
+	 * creating a host with the new expected SHA. When unset, the
+	 * first-acquire pin for a source persists for the host's lifetime.
+	 */
+	expectedHeadSha?: string;
 }
 
 /** A {@link SandboxHost} plus a drain for tracked asynchronous cleanup. */
@@ -219,6 +241,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	if (typeof spawn !== "function") {
 		throw new SandboxError("bad-limits", "expected a spawn function when one is supplied");
 	}
+	const expectedHeadSha = options.expectedHeadSha;
+	if (
+		expectedHeadSha !== undefined &&
+		(typeof expectedHeadSha !== "string" || !/^[0-9a-f]{40,64}$/.test(expectedHeadSha))
+	) {
+		throw new SandboxError("bad-limits", "expected a commit SHA as expectedHeadSha");
+	}
 	const rawTempRoot = options.tempRoot ?? env.RUNNER_TEMP ?? tmpdir();
 	if (typeof rawTempRoot !== "string" || rawTempRoot.length === 0) {
 		throw new SandboxError("bad-limits", "expected a non-empty tempRoot");
@@ -242,35 +271,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	const removalFailures: unknown[] = [];
 	/**
 	 * First-acquire HEAD SHA per source checkout, pinned through the
-	 * sanitised helper before any payload runs. While any handle (or
-	 * pending removal) for the source is live, later acquires from the
-	 * same source must resolve to this SHA (and removal re-verifies
-	 * it): payload code that reaches the shared common dir can
-	 * otherwise rewrite HEAD/the loose ref and have the next acquire
-	 * faithfully check out an attacker commit as a "pristine" handle.
-	 * The pin is enforced only while the source is busy: once the last
-	 * handle for a source has been removed — with any moved HEAD
-	 * already reported loudly via `whenIdle` — the pin is re-baselined
-	 * to the then-current HEAD (in `removeWorktree`, and defensively
-	 * in `acquire` when no handle for the source is live). HEAD only
-	 * legitimately advances between ladder steps (e.g. the driver
-	 * commits in the source checkout), and a pin that is never
-	 * re-baselined would refuse every future acquire from that source
-	 * until process restart: a payload rewriting HEAD would DoS the
-	 * trusted source permanently instead of failing only its own
-	 * handle's removal. Tampering is still reported, never silent.
+	 * sanitised helper before any payload runs. Later acquires from
+	 * the same source must resolve to this SHA (busy or idle) and
+	 * removal re-verifies it: payload code that reaches the shared
+	 * common dir can otherwise rewrite HEAD/a loose ref — including
+	 * after a handle's removal has completed cleanly — and have the
+	 * next acquire faithfully materialise an attacker commit present
+	 * in the shared object store as a "pristine" handle. The pin is
+	 * therefore never silently re-baselined: the only trusted
+	 * re-baseline is a caller-supplied `expectedHeadSha` matching the
+	 * resolved HEAD (see {@link RunnerHostOptions.expectedHeadSha}).
 	 */
 	const pinnedHeads = new Map<string, string>();
-	/** True while another handle (live or being removed) owns `source`. */
-	function sourceBusy(source: string, except?: LiveHandle): boolean {
-		for (const record of live.values()) {
-			if (record !== except && record.source === source) return true;
-		}
-		for (const record of pendingRemovals.values()) {
-			if (record !== except && record.source === source) return true;
-		}
-		return false;
-	}
 	/**
 	 * The empty tree: always present in every object store. Used as the
 	 * attribute source for host git so no `.gitattributes` from HEAD, the
@@ -289,7 +301,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * config matters because payload code can write ~/.gitconfig; with
 	 * GIT_CONFIG_GLOBAL pinned, that file is never read by host git.
 	 */
-	function sanitisedEnv(): Record<string, string> {
+	function sanitisedEnv(attrSource: string = emptyTree): Record<string, string> {
 		const gitEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(process.env)) {
 			if (value === undefined) continue;
@@ -323,7 +335,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		gitEnv.GIT_CONFIG_NOSYSTEM = "1";
 		gitEnv.GIT_CONFIG_SYSTEM = devNull;
 		gitEnv.GIT_CONFIG_GLOBAL = devNull;
-		gitEnv.GIT_ATTR_SOURCE = emptyTree;
+		gitEnv.GIT_ATTR_SOURCE = attrSource;
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
 		return gitEnv;
 	}
@@ -357,7 +369,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const diffs = new Set<string>();
 		const merges = new Set<string>();
 		for (const entry of listed.stdout.split("\0")) {
-			const key = entry.split("\n")[0]?.trim() ?? "";
+			if (entry.length === 0) continue;
+			// With `-z` each name is NUL-terminated and contains no
+			// newline; a newline (or any control character / `=`)
+			// means the driver name itself carries one. Such names
+			// cannot be neutralised safely via `-c name=value`
+			// strings (git splits at the first `=`, so `filter.a=b`
+			// would set `filter.a`), so refuse the whole listing
+			// (fail closed) instead of truncating or mis-overriding.
+			if (/[\x00-\x1f\x7f=]/.test(entry)) return null;
+			const key = entry.trim();
 			const filter = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
 			if (filter) filters.add(filter[1] as string);
 			const diff = /^diff\.(.+)\.(textconv|command|binary)$/i.exec(key);
@@ -372,7 +393,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		};
 	}
 	function driverSnapshotOf(names: DriverNames): string {
-		return `f:${names.filters.join(",")}|d:${names.diffs.join(",")}|m:${names.merges.join(",")}`;
+		// JSON encoding is unambiguous: a comma-bearing subsection
+		// name (`a,b`) must never collide with two names (`a`, `b`).
+		return JSON.stringify([names.filters, names.diffs, names.merges]);
 	}
 	/** One-shot driver-name snapshot for `cwd`, or null when listing fails. */
 	function driverSnapshot(cwd: string): string | null {
@@ -452,7 +475,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * that directory and plants a hook), /dev/null needs no secrecy:
 	 * same-user payload cannot replace it with a directory.
 	 */
-	function hostGit(args: string[], cwd: string): SpawnSyncReturns<string> {
+	function hostGit(
+		args: string[],
+		cwd: string,
+		hostOptions: { input?: string | Buffer; attrSource?: string } = {},
+	): SpawnSyncReturns<string> {
 		const overrides = driverOverrides(cwd);
 		if (overrides === null) {
 			// Driver configuration is unstable (changed between the two
@@ -494,6 +521,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				"core.askPass=false",
 				"-c",
 				"core.editor=false",
+				// Checkout-affecting config planted in the shared
+				// common dir (directly or via include.path/per-worktree
+				// config) must not govern host-side materialisation or
+				// verification: pin symlink handling, line-ending
+				// conversion, file modes, and untracked-file reporting
+				// to host-chosen values that beat any planted config.
+				"-c",
+				"core.symlinks=true",
+				"-c",
+				"core.autocrlf=false",
+				"-c",
+				"core.eol=lf",
+				"-c",
+				"core.fileMode=true",
+				"-c",
+				"core.ignorecase=false",
+				"-c",
+				"core.protectHFS=true",
+				"-c",
+				"core.protectNTFS=true",
+				"-c",
+				"status.showUntrackedFiles=all",
 				"-c",
 				"credential.helper=",
 				"-c",
@@ -512,35 +561,581 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// tree, and every configured filter driver is overridden.
 			{
 				encoding: "utf8",
-				env: sanitisedEnv(),
+				env: sanitisedEnv(hostOptions.attrSource),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 10 * 1024 * 1024,
+				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
 			},
 		);
 	}
 
 	/**
-	 * Pristine check for a fresh (or about-to-first-run) worktree:
-	 * HEAD is `sha` and the tree is clean. `update-index --refresh`
-	 * runs first (its exit ignored) so a same-size/same-mtime rewrite
-	 * cannot hide behind the stat cache. Same-user TOCTOU remains in
-	 * principle — see the first-run re-verification in `run`.
+	 * Materialisation and pristine verification are plumbing-only:
+	 * the pinned tree is listed (`ls-tree`), blobs are read
+	 * (`cat-file --batch`), `.gitattributes` are parsed from the
+	 * pinned tree's own blobs, files are written by this process,
+	 * and the index is built (`update-index --index-info`) from the
+	 * tree listing. No `worktree add` checkout ever reads the shared
+	 * common-dir config or `info/attributes`, so planted
+	 * `core.symlinks`/`core.eol`/`core.autocrlf`, planted filter/
+	 * textconv drivers, and enumerate-then-exec races against a
+	 * survivor replacing the shared config cannot govern or execute
+	 * during materialisation. Trees that require a filter/textconv
+	 * driver (including LFS) or a working-tree encoding are refused
+	 * loudly instead of silently materialising wrong bytes.
+	 */
+	interface TreeEntry {
+		mode: string;
+		type: string;
+		oid: string;
+		path: string;
+	}
+	function parseLsTree(stdout: string): TreeEntry[] | null {
+		const entries: TreeEntry[] = [];
+		for (const raw of stdout.split("\0")) {
+			if (raw.length === 0) continue;
+			const tab = raw.indexOf("\t");
+			if (tab < 0) return null;
+			const parts = raw.slice(0, tab).split(" ");
+			if (parts.length !== 3) return null;
+			entries.push({
+				mode: parts[0] as string,
+				type: parts[1] as string,
+				oid: parts[2] as string,
+				path: raw.slice(tab + 1),
+			});
+		}
+		return entries;
+	}
+	function listTree(cwd: string, sha: string): TreeEntry[] | null {
+		const listed = hostGit(["ls-tree", "-r", "-z", sha], cwd);
+		if (listed.error || listed.status !== 0 || typeof listed.stdout !== "string") return null;
+		return parseLsTree(listed.stdout);
+	}
+	/**
+	 * Reads blobs via a single `cat-file --batch` over the sanitised
+	 * environment. `cat-file` never runs hooks, filters, or textconv
+	 * drivers, so it needs no driver enumeration; the shared config
+	 * cannot make it execute anything.
+	 */
+	function fetchBlobs(cwd: string, oids: string[]): Map<string, Buffer> | null {
+		const wanted = [...new Set(oids)];
+		const blobs = new Map<string, Buffer>();
+		if (wanted.length === 0) return blobs;
+		const fetched = spawnSync("git", ["-C", cwd, "cat-file", "--batch"], {
+			env: sanitisedEnv(),
+			timeout: hostGitTimeoutMs,
+			maxBuffer: 1024 * 1024 * 1024,
+			input: `${wanted.join("\n")}\n`,
+		});
+		if (fetched.error || fetched.status !== 0 || !Buffer.isBuffer(fetched.stdout)) return null;
+		const buf = fetched.stdout;
+		let offset = 0;
+		while (offset < buf.length) {
+			const newline = buf.indexOf(0x0a, offset);
+			if (newline < 0) return null;
+			const header = buf.subarray(offset, newline).toString("utf8").split(" ");
+			if (header.length !== 3) return null;
+			const size = Number(header[2]);
+			if (!Number.isInteger(size) || size < 0) return null;
+			const start = newline + 1;
+			const end = start + size;
+			if (end >= buf.length || buf[end] !== 0x0a) return null;
+			blobs.set(header[0] as string, Buffer.from(buf.subarray(start, end)));
+			offset = end + 1;
+		}
+		return blobs.size === wanted.length ? blobs : null;
+	}
+	type AttrMap = Record<string, string>;
+	function escapeRegExpLiteral(char: string): string {
+		return ".+()|^${}".includes(char) ? `\\${char}` : char;
+	}
+	/** Translates one gitattributes glob to a RegExp; null when unsupported. */
+	function globToRegExp(pattern: string): RegExp | null {
+		let out = "^";
+		let i = 0;
+		while (i < pattern.length) {
+			const char = pattern[i] as string;
+			if (char === "*") {
+				const double = pattern[i + 1] === "*";
+				const prevOk = i === 0 || pattern[i - 1] === "/";
+				const after = pattern[i + 2];
+				const nextOk = double && (after === undefined || after === "/");
+				if (double && prevOk && nextOk) {
+					if (after === "/") {
+						out += "(?:.*/)?";
+						i += 3;
+					} else {
+						out += ".*";
+						i += 2;
+					}
+				} else if (double) {
+					out += "[^/]*";
+					i += 2;
+				} else {
+					out += "[^/]*";
+					i += 1;
+				}
+			} else if (char === "?") {
+				out += "[^/]";
+				i += 1;
+			} else if (char === "[") {
+				let j = i + 1;
+				let negate = false;
+				if (pattern[j] === "!" || pattern[j] === "^") {
+					negate = true;
+					j += 1;
+				}
+				let cls = "";
+				if (pattern[j] === "]") {
+					cls += "\\]";
+					j += 1;
+				}
+				let closed = false;
+				while (j < pattern.length) {
+					const inner = pattern[j] as string;
+					if (inner === "]") {
+						closed = true;
+						break;
+					}
+					if (inner === "\\") {
+						if (j + 1 >= pattern.length) return null;
+						cls += escapeRegExpLiteral(pattern[j + 1] as string);
+						j += 2;
+					} else {
+						cls += inner === "[" ? "\\[" : inner;
+						j += 1;
+					}
+				}
+				if (!closed) return null;
+				out += `${negate ? "(?!/)" : ""}[${negate ? "^" : ""}${cls}]`;
+				i = j + 1;
+			} else if (char === "\\") {
+				if (i + 1 >= pattern.length) return null;
+				out += escapeRegExpLiteral(pattern[i + 1] as string);
+				i += 2;
+			} else {
+				out += escapeRegExpLiteral(char);
+				i += 1;
+			}
+		}
+		try {
+			return new RegExp(`${out}$`);
+		} catch {
+			return null;
+		}
+	}
+	function parseAttrTokens(
+		tokens: string[],
+		macros: Map<string, [string, string][]>,
+	): [string, string][] | null {
+		const assignments: [string, string][] = [];
+		for (const token of tokens) {
+			if (token.startsWith("-")) {
+				const name = token.slice(1);
+				if (name.length === 0 || name.includes("=")) return null;
+				const macro = macros.get(name);
+				if (macro) {
+					for (const [macroName] of macro) assignments.push([macroName, "unset"]);
+				} else assignments.push([name, "unset"]);
+			} else if (token.includes("=")) {
+				const eq = token.indexOf("=");
+				const name = token.slice(0, eq);
+				const value = token.slice(eq + 1);
+				if (name.length === 0) return null;
+				assignments.push([name, value.length === 0 ? "unspecified" : value]);
+			} else {
+				const macro = macros.get(token);
+				if (macro) assignments.push(...macro);
+				else assignments.push([token, "set"]);
+			}
+		}
+		return assignments;
+	}
+	interface AttrRule {
+		dir: string;
+		regex: RegExp;
+		anchored: boolean;
+		dirOnly: boolean;
+		assignments: [string, string][];
+	}
+	/**
+	 * Attributes for every tree path, derived solely from the pinned
+	 * tree's own `.gitattributes` blobs. `$GIT_DIR/info/attributes`
+	 * and `core.attributesFile` are never consulted, so a plant there
+	 * cannot bind a driver, an eol rule, or a working-tree encoding
+	 * onto host materialisation. Returns null on unsupported syntax.
+	 */
+	function treeAttrs(cwd: string, entries: TreeEntry[]): Map<string, AttrMap> | null {
+		const attrFiles = entries.filter(
+			(entry) =>
+				entry.type === "blob" &&
+				(entry.path === ".gitattributes" || entry.path.endsWith("/.gitattributes")),
+		);
+		const result = new Map<string, AttrMap>();
+		for (const entry of entries) result.set(entry.path, {});
+		if (attrFiles.length === 0) return result;
+		const blobs = fetchBlobs(cwd, attrFiles.map((entry) => entry.oid));
+		if (blobs === null) return null;
+		const files = attrFiles.map((entry) => {
+			const slash = entry.path.lastIndexOf("/");
+			return {
+				dir: slash < 0 ? "" : entry.path.slice(0, slash),
+				lines: (blobs.get(entry.oid) as Buffer).toString("utf8").split("\n"),
+			};
+		});
+		const macros = new Map<string, [string, string][]>([
+			[
+				"binary",
+				[
+					["text", "unset"],
+					["diff", "unset"],
+					["merge", "unset"],
+				],
+			],
+		]);
+		const readTokens = (line: string): string[] =>
+			line
+				.trim()
+				.replace(/\r$/, "")
+				.split(/\s+/)
+				.filter((token) => token.length > 0);
+		for (const file of files) {
+			for (const rawLine of file.lines) {
+				const line = rawLine.trim().replace(/\r$/, "");
+				if (line.length === 0 || line.startsWith("#")) continue;
+				if (line.startsWith("[attr]")) {
+					const tokens = readTokens(line.slice("[attr]".length));
+					if (tokens.length === 0) return null;
+					const assignments = parseAttrTokens(tokens.slice(1), macros);
+					if (assignments === null) return null;
+					macros.set(tokens[0] as string, assignments);
+				}
+			}
+		}
+		const ordered = [...files].sort((a, b) => {
+			const depth = (d: string) => (d === "" ? 0 : d.split("/").length);
+			return depth(a.dir) - depth(b.dir) || a.dir.localeCompare(b.dir);
+		});
+		const rules: AttrRule[] = [];
+		for (const file of ordered) {
+			for (const rawLine of file.lines) {
+				const line = rawLine.trim().replace(/\r$/, "");
+				if (line.length === 0 || line.startsWith("#") || line.startsWith("[attr]")) continue;
+				if (line.includes("\\ ")) return null;
+				const tokens = readTokens(line);
+				if (tokens.length === 0) return null;
+				const assignments = parseAttrTokens(tokens.slice(1), macros);
+				if (assignments === null) return null;
+				let pattern = tokens[0] as string;
+				const dirOnly = pattern.endsWith("/");
+				if (dirOnly) pattern = pattern.slice(0, -1);
+				const anchored = pattern.includes("/");
+				if (pattern.startsWith("/")) pattern = pattern.slice(1);
+				if (pattern.length === 0) return null;
+				const regex = globToRegExp(pattern);
+				if (regex === null) return null;
+				rules.push({ dir: file.dir, regex, anchored, dirOnly, assignments });
+			}
+		}
+		for (const entry of entries) {
+			const record = result.get(entry.path) as AttrMap;
+			const isDir = entry.type === "commit";
+			for (const rule of rules) {
+				let rel: string;
+				if (rule.dir === "") rel = entry.path;
+				else if (entry.path.startsWith(`${rule.dir}/`)) rel = entry.path.slice(rule.dir.length + 1);
+				else continue;
+				if (rule.dirOnly && !isDir) continue;
+				const candidate = rule.anchored
+					? rel
+					: rel.slice(rel.lastIndexOf("/") + 1);
+				if (rule.regex.test(candidate)) {
+					for (const [name, state] of rule.assignments) record[name] = state;
+				}
+			}
+		}
+		return result;
+	}
+	/**
+	 * Loud-refusal reason when pinned-tree attributes require driver
+	 * or encoding machinery the host deliberately does not run, or
+	 * null when the tree can be materialised faithfully from blobs.
+	 */
+	function unsupportedAttrReason(record: AttrMap): string | null {
+		const state = (name: string) => record[name] ?? "unspecified";
+		const filter = state("filter");
+		if (filter !== "unspecified" && filter !== "unset") return "filter-driver";
+		const diff = state("diff");
+		if (diff !== "unspecified" && diff !== "unset" && diff !== "set") return "diff/textconv-driver";
+		const encoding = state("working-tree-encoding");
+		if (encoding !== "unspecified" && encoding !== "unset" && encoding !== "set") {
+			return "working-tree-encoding";
+		}
+		const eol = state("eol");
+		if (
+			eol !== "unspecified" &&
+			eol !== "unset" &&
+			eol !== "set" &&
+			eol !== "lf" &&
+			eol !== "crlf" &&
+			eol !== "native"
+		) {
+			return "eol";
+		}
+		return null;
+	}
+	/** Worktree bytes for a blob under the pinned tree's attributes (ident/eol only). */
+	function expectedBytes(entry: TreeEntry, blob: Buffer, record: AttrMap): Buffer {
+		let text = blob.toString("latin1");
+		const ident = record.ident ?? "unspecified";
+		if (ident !== "unspecified" && ident !== "unset") {
+			text = text.replace(/\$Id(?::[^$\n]*?)?\$/g, `$Id: ${entry.oid} $`);
+		}
+		const eol = record.eol ?? "unspecified";
+		if (eol === "crlf") {
+			text = text.replace(/\r\n/g, "\n").replace(/(?<!\r)\n/g, "\r\n");
+		} else if (eol === "lf" || eol === "native") {
+			text = text.replace(/\r\n/g, "\n");
+		}
+		return Buffer.from(text, "latin1");
+	}
+	function isSafeTreePath(path: string): boolean {
+		if (path.length === 0 || path.includes("\0")) return false;
+		for (const segment of path.split("/")) {
+			if (segment.length === 0 || segment === "." || segment === "..") return false;
+			if (/^\.git($|~|\.)/i.test(segment)) return false;
+		}
+		return true;
+	}
+	function assertSafeParents(workdir: string, relPath: string): void {
+		const parts = relPath.split("/").slice(0, -1);
+		let current = workdir;
+		for (const part of parts) {
+			current = join(current, part);
+			let stat: ReturnType<typeof lstatSync>;
+			try {
+				stat = lstatSync(current);
+			} catch {
+				throw new Error(`missing parent directory for ${relPath}`);
+			}
+			if (!stat.isDirectory() || stat.isSymbolicLink()) {
+				throw new Error(`unsafe parent directory for ${relPath}`);
+			}
+		}
+	}
+	/**
+	 * Writes a fresh linked-worktree registration for `dir` in the
+	 * source common dir and materialises the pinned tree into it:
+	 * regular files with ident/eol conversions from the pinned
+	 * tree's attributes, symlinks as symlinks, gitlinks as empty
+	 * directories. Throws on any driver/encoding requirement,
+	 * unsafe path, or plumbing failure (caller discards).
+	 */
+	function materialiseWorktree(sourceRoot: string, sha: string, dir: string, token: string): void {
+		const commonHost = hostGit(
+			["rev-parse", "--path-format=absolute", "--git-common-dir"],
+			sourceRoot,
+		);
+		const commonDir = typeof commonHost.stdout === "string" ? commonHost.stdout.trim() : "";
+		if (commonHost.error || commonHost.status !== 0 || commonDir.length === 0) {
+			throw new Error(
+				commonHost.error?.message ??
+					String(commonHost.stderr ?? "").trim() ??
+					"cannot resolve source common dir",
+			);
+		}
+		const entries = listTree(sourceRoot, sha);
+		if (entries === null) throw new Error(`failed to list pinned tree ${sha}`);
+		const attrs = treeAttrs(sourceRoot, entries);
+		if (attrs === null) {
+			throw new Error("pinned tree has unsupported .gitattributes syntax; refusing to materialise");
+		}
+		for (const entry of entries) {
+			if (!isSafeTreePath(entry.path)) throw new Error(`unsafe path in pinned tree: ${entry.path}`);
+			const reason = unsupportedAttrReason(attrs.get(entry.path) as AttrMap);
+			if (reason !== null) {
+				throw new Error(
+					`pinned tree requires ${reason} attribute handling for ${entry.path}; refusing to materialise wrong bytes`,
+				);
+			}
+		}
+		const blobs = fetchBlobs(
+			sourceRoot,
+			entries.filter((entry) => entry.type === "blob").map((entry) => entry.oid),
+		);
+		if (blobs === null) throw new Error(`failed to read pinned tree blobs for ${sha}`);
+		const adminDir = join(commonDir, "worktrees", token);
+		mkdirSync(adminDir, { recursive: true });
+		writeFileSync(join(adminDir, "commondir"), `${commonDir}\n`);
+		writeFileSync(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
+		writeFileSync(join(adminDir, "HEAD"), `${sha}\n`);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".git"), `gitdir: ${adminDir}\n`);
+		for (const entry of entries) {
+			const full = join(dir, entry.path);
+			const parent = join(dir, entry.path.slice(0, entry.path.lastIndexOf("/")));
+			if (entry.path.includes("/")) mkdirSync(parent, { recursive: true });
+			assertSafeParents(dir, entry.path);
+			if (entry.mode === "160000") {
+				mkdirSync(full, { recursive: true });
+				continue;
+			}
+			const blob = blobs.get(entry.oid);
+			if (blob === undefined) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
+			if (entry.mode === "120000") {
+				symlinkSync(blob.toString("utf8"), full);
+			} else {
+				writeFileSync(full, expectedBytes(entry, blob, attrs.get(entry.path) as AttrMap));
+				chmodSync(full, entry.mode === "100755" ? 0o755 : 0o644);
+			}
+		}
+		const indexInput =
+			entries.length === 0
+				? ""
+				: `${entries.map((entry) => `${entry.mode} ${entry.oid}\t${entry.path}`).join("\0")}\0`;
+		const indexed = hostGit(["update-index", "-z", "--index-info"], dir, { input: indexInput });
+		if (indexed.error || indexed.status !== 0) {
+			throw new Error(
+				indexed.error?.message ??
+					String(indexed.stderr ?? "").trim() ??
+					"failed to build worktree index",
+			);
+		}
+	}
+	/**
+	 * Pristine check for a fresh (or about-to-first-run) worktree,
+	 * independent of planted config: HEAD equals `sha`; index
+	 * entries/flags (`ls-files --stage`, `ls-files -v` — every entry
+	 * must be plain cached `H`, never skip-worktree/assume-unchanged)
+	 * match the pinned tree exactly; and every worktree path —
+	 * tracked, untracked, and ignored alike (found by walking the
+	 * directory, not `status`, whose reporting planted config can
+	 * suppress) — matches the expected bytes/mode/link target for
+	 * the pinned tree. No command here runs a clean/smudge filter
+	 * or a hook, so planted drivers cannot execute or hide bytes.
 	 */
 	function verifyPristine(dir: string, sha: string): boolean {
-		hostGit(["update-index", "-q", "--refresh"], dir);
-		const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
-		const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
-		const statusHost = hostGit(["status", "--porcelain"], dir);
-		const statusText = typeof statusHost.stdout === "string" ? statusHost.stdout.trim() : "";
-		return !(
-			headHost.error ||
-			headHost.status !== 0 ||
-			headSha !== sha ||
-			statusHost.error ||
-			statusHost.status !== 0 ||
-			statusText.length > 0
-		);
+		try {
+			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
+			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
+			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
+			const entries = listTree(dir, sha);
+			if (entries === null) return false;
+			const attrs = treeAttrs(dir, entries);
+			if (attrs === null) return false;
+			for (const entry of entries) {
+				if (!isSafeTreePath(entry.path)) return false;
+				if (unsupportedAttrReason(attrs.get(entry.path) as AttrMap) !== null) return false;
+			}
+			const stageHost = hostGit(["ls-files", "--stage", "-z"], dir);
+			if (stageHost.error || stageHost.status !== 0 || typeof stageHost.stdout !== "string") {
+				return false;
+			}
+			const index = new Map<string, { mode: string; oid: string }>();
+			for (const raw of stageHost.stdout.split("\0")) {
+				if (raw.length === 0) continue;
+				const tab = raw.indexOf("\t");
+				if (tab < 0) return false;
+				const parts = raw.slice(0, tab).split(" ");
+				if (parts.length !== 3 || parts[2] !== "0") return false;
+				const mode = parts[0] === "100664" ? "100644" : (parts[0] as string);
+				index.set(raw.slice(tab + 1), { mode, oid: parts[1] as string });
+			}
+			if (index.size !== entries.length) return false;
+			for (const entry of entries) {
+				const indexed = index.get(entry.path);
+				if (!indexed || indexed.mode !== entry.mode || indexed.oid !== entry.oid) return false;
+			}
+			const flagHost = hostGit(["ls-files", "-v", "-z"], dir);
+			if (flagHost.error || flagHost.status !== 0 || typeof flagHost.stdout !== "string") {
+				return false;
+			}
+			const flagPaths: string[] = [];
+			for (const raw of flagHost.stdout.split("\0")) {
+				if (raw.length === 0) continue;
+				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+				flagPaths.push(raw.slice(2));
+			}
+			if (flagPaths.length !== entries.length) return false;
+			const entryPaths = new Set(entries.map((entry) => entry.path));
+			if (flagPaths.some((path) => !entryPaths.has(path))) return false;
+			const blobs = fetchBlobs(
+				dir,
+				entries.filter((entry) => entry.type === "blob").map((entry) => entry.oid),
+			);
+			if (blobs === null) return false;
+			const gitlinks = new Set(
+				entries.filter((entry) => entry.mode === "160000").map((entry) => entry.path),
+			);
+			const leaves = new Map<string, { symlink: boolean; mode: number }>();
+			const dirs = new Set<string>();
+			const walk = (abs: string, base: string): boolean => {
+				let names: string[];
+				try {
+					names = readdirSync(abs);
+				} catch {
+					return false;
+				}
+				for (const name of names) {
+					if (base === "" && name === ".git") continue;
+					const rel = base === "" ? name : `${base}/${name}`;
+					const full = join(abs, name);
+					let stat: ReturnType<typeof lstatSync>;
+					try {
+						stat = lstatSync(full);
+					} catch {
+						return false;
+					}
+					if (stat.isSymbolicLink()) leaves.set(rel, { symlink: true, mode: stat.mode });
+					else if (stat.isDirectory()) {
+						dirs.add(rel);
+						if (gitlinks.has(rel)) {
+							if (readdirSync(full).length !== 0) return false;
+						} else if (!walk(full, rel)) return false;
+					} else if (stat.isFile()) leaves.set(rel, { symlink: false, mode: stat.mode });
+					else return false;
+				}
+				return true;
+			};
+			const rootStat = lstatSync(dir);
+			if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false;
+			if (!walk(dir, "")) return false;
+			const expectedLeaves = entries.filter((entry) => entry.mode !== "160000");
+			if (leaves.size !== expectedLeaves.length) return false;
+			const expectedDirs = new Set<string>();
+			for (const entry of entries) {
+				const parts = entry.path.split("/");
+				for (let i = 1; i < parts.length; i += 1) expectedDirs.add(parts.slice(0, i).join("/"));
+				if (entry.mode === "160000") expectedDirs.add(entry.path);
+			}
+			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d))) {
+				return false;
+			}
+			for (const entry of expectedLeaves) {
+				const actual = leaves.get(entry.path);
+				if (!actual) return false;
+				const blob = blobs.get(entry.oid) as Buffer;
+				if (entry.mode === "120000") {
+					if (!actual.symlink) return false;
+					if (readlinkSync(join(dir, entry.path)) !== blob.toString("utf8")) return false;
+				} else {
+					if (actual.symlink) return false;
+					if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+					const bytes = readFileSync(join(dir, entry.path));
+					if (!bytes.equals(expectedBytes(entry, blob, attrs.get(entry.path) as AttrMap))) {
+						return false;
+					}
+				}
+			}
+			return true;
+		} catch {
+			return false;
+		}
 	}
+
+
+
 
 	/** Removes one handle's worktree; the source checkout is never touched. */
 	function removeWorktree(record: LiveHandle): void {
@@ -592,10 +1187,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
-		// never silently restores another checkout's HEAD — it fails
-		// loud here (surfaced via whenIdle) and the next acquire refuses
-		// a moved HEAD against the pin, so tampering cannot pass as
-		// pristine materialisation.
+		// never silently restores another checkout's HEAD and never
+		// re-baselines the pin to a moved HEAD — reporting via whenIdle
+		// alone would let the next sequential acquire materialise the
+		// moved commit as pristine. The pin stays armed; only a
+		// caller-supplied expectedHeadSha can re-baseline it.
 		const headNow = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], record.source);
 		const shaNow = typeof headNow.stdout === "string" ? headNow.stdout.trim() : "";
 		if (headNow.error || headNow.status !== 0 || shaNow !== record.pinnedSha) {
@@ -605,15 +1201,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						? `source HEAD moved from pinned ${record.pinnedSha} to ${shaNow} during handle`
 						: "source HEAD no longer resolves to the pinned commit"),
 			);
-			// The move is still reported above via whenIdle, but do not
-			// leave the stale pin armed forever: once no other handle
-			// for this source is live, re-baseline to the current HEAD
-			// (or drop the pin if HEAD no longer resolves) so future
-			// acquires are not permanently refused.
-			if (!sourceBusy(record.source, record)) {
-				if (/^[0-9a-f]{40,64}$/.test(shaNow)) pinnedHeads.set(record.source, shaNow);
-				else pinnedHeads.delete(record.source);
-			}
 		}
 		// Surface a failed git removal even when the fallback cleaned
 		// the directory up, so the leak/registration loss is reported.
@@ -749,20 +1336,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					(String(shaHost.stderr ?? "").trim() || "source HEAD does not resolve to a commit");
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			const knownPin = pinnedHeads.get(sourceRoot);
-			if (knownPin !== undefined && knownPin !== resolvedSha && sourceBusy(sourceRoot)) {
-				throw new SandboxError(
-					"transport",
-					`runner worktree materialisation failed: source HEAD moved from pinned ${knownPin} to ${resolvedSha}; refusing to materialise a moved HEAD`,
-				);
+			// The pin binds busy and idle sources alike: a HEAD moved
+			// while no handle was live (e.g. by a detached survivor
+			// after clean removal) must not become the new pristine
+			// baseline. Only a caller-supplied expectedHeadSha — the
+			// trusted re-baseline signal — or the first-acquire pin
+			// itself may authorize this SHA.
+			if (expectedHeadSha !== undefined) {
+				if (resolvedSha !== expectedHeadSha) {
+					throw new SandboxError(
+						"transport",
+						`runner worktree materialisation failed: source HEAD ${resolvedSha} does not match expected ${expectedHeadSha}; refusing to materialise`,
+					);
+				}
+				pinnedHeads.set(sourceRoot, resolvedSha);
+			} else {
+				const knownPin = pinnedHeads.get(sourceRoot);
+				if (knownPin !== undefined && knownPin !== resolvedSha) {
+					throw new SandboxError(
+						"transport",
+						`runner worktree materialisation failed: source HEAD moved from pinned ${knownPin} to ${resolvedSha}; refusing to materialise a moved HEAD`,
+					);
+				}
+				if (knownPin === undefined) pinnedHeads.set(sourceRoot, resolvedSha);
 			}
-			// Idle source (no live/pending handle): re-baseline the pin
-			// to the current HEAD instead of refusing every future
-			// acquire until restart. Any move observed at removal was
-			// already reported via whenIdle; HEAD legitimately advances
-			// between ladder steps.
-			pinnedHeads.set(sourceRoot, resolvedSha);
-			pinnedHeads.set(sourceRoot, resolvedSha);
 			// Cryptographically random token, and a per-acquisition
 			// RANDOM parent (mkdtemp, 0700) instead of the predictable
 			// <tempRoot>/trex-<runId>/ shared parent a detached survivor
@@ -782,12 +1379,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 			const dir = join(parent, `${free}-${token}`);
-			// No `worktree prune` here: stale registrations are cleared
-			// by the owning handle's `removeWorktree`, and pruning on
-			// acquire would delete registrations of unrelated missing
-			// worktrees of a shared source checkout as a side effect.
+			// A null (unreadable/oversized) driver listing is a refused
+			// acquisition, never a skipped comparison: proceeding
+			// would leave planted drivers unaccounted for.
 			const driversBefore = driverSnapshot(sourceRoot);
-			const added = hostGit(["worktree", "add", "--detach", dir, resolvedSha], sourceRoot);
+			if (driversBefore === null) {
+				rmSync(parent, { recursive: true, force: true });
+				throw new SandboxError(
+					"transport",
+					"runner worktree materialisation failed: git driver configuration is unreadable; refusing acquisition",
+				);
+			}
 			const discardPartial = (): void => {
 				// `worktree add` may have failed before registering (or
 				// remove may fail): prune whenever removal did not
@@ -801,15 +1403,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				rmSync(parent, { recursive: true, force: true });
 				if (!removed) hostGit(["worktree", "prune", "--expire", "now"], sourceRoot);
 			};
-			if (added.error || added.status !== 0 || !existsSync(dir)) {
+			// Plumbing-only materialisation (see materialiseWorktree):
+			// no checkout process reads the shared config, so a driver
+			// planted during the window cannot execute here. The
+			// before/after snapshots still detect such a plant for the
+			// remaining host git operations, and a null after-snapshot
+			// fails closed instead of skipping the verdict.
+			try {
+				materialiseWorktree(sourceRoot, resolvedSha, dir, token);
+			} catch (error) {
 				discardPartial();
-				const detail = added.error?.message ?? (added.stderr || "git worktree add failed").trim();
+				const detail = error instanceof Error ? error.message : "materialisation failed";
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
-			// A driver planted during the checkout (after the override
-			// enumeration inside hostGit) invalidates this acquisition.
 			const driversAfter = driverSnapshot(sourceRoot);
-			if (driversBefore !== null && driversAfter !== null && driversAfter !== driversBefore) {
+			if (driversAfter === null || driversAfter !== driversBefore) {
 				discardPartial();
 				throw new SandboxError(
 					"transport",

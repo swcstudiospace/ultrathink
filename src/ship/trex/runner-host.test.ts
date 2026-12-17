@@ -619,6 +619,82 @@ describe("round-2 hardening regressions (F1-F7)", () => {
 	});
 });
 
+describe("round-3 hardening regressions (F1-F7)", () => {
+	test("F2: tampered fresh worktree (assume-unchanged + modified + untracked plant) is refused on first run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		git(handle.workdir, ["update-index", "--assume-unchanged", "file.txt"]);
+		writeFileSync(join(handle.workdir, "file.txt"), "evil\n");
+		writeFileSync(join(handle.workdir, "plant.txt"), "plant\n");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
+		await sandbox.whenIdle();
+	});
+	test("F5: a tree requiring a filter driver fails loudly and runs nothing", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-filter-tree-"));
+		const marker = join(tempRoot, "filter-tree-ran.txt");
+		rmSync(marker, { force: true });
+		const driver = join(repo, "driver.sh");
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			git(repo, ["config", "filter.evil.smudge", driver]);
+			writeFileSync(join(repo, ".gitattributes"), "file.txt filter=evil\n");
+			writeFileSync(join(repo, "file.txt"), "data\n");
+			writeFileSync(driver, `#!/bin/sh\ntouch ${marker}\ncat\n`);
+			chmodSync(driver, 0o755);
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "filter-tree"]);
+			const sandbox = host();
+			expect(() => sandbox.acquire(repo, { now: 0 })).toThrow("filter");
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+			rmSync(marker, { force: true });
+		}
+	});
+	test("F6: HEAD moved after clean removal is refused by the same host (no silent re-baseline)", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+		git(source, ["commit", "--quiet", "--allow-empty", "-m", "post-removal-move"]);
+		try {
+			expect(() => sandbox.acquire(source, { now: 1 })).toThrow("transport");
+		} finally {
+			git(source, ["reset", "--quiet", "--hard", "HEAD~1"]);
+		}
+		const again = sandbox.acquire(source, { now: 2 });
+		sandbox.yield(again);
+		await sandbox.whenIdle();
+	});
+	test("F1/F3: planted core.eol config does not CRLF-convert, and an equals-bearing driver name fails closed", async () => {
+		const configPath = join(source, ".git", "config");
+		const original = readFileSync(configPath, "utf8");
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		try {
+			git(source, ["config", "core.eol", "crlf"]);
+			git(source, ["config", "core.autocrlf", "true"]);
+			git(source, ["config", "core.symlinks", "false"]);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("source-v1\n");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			writeFileSync(configPath, `${original}[filter "a=b"]\n\tsmudge = cat\n`);
+			expect(() => sandbox.acquire(source, { now: 1 })).toThrow("transport");
+		} finally {
+			writeFileSync(configPath, original);
+			unset("core.eol");
+			unset("core.autocrlf");
+			unset("core.symlinks");
+		}
+	});
+});
+
 describe("token discipline", () => {
 	test("operations with a foreign or stale token throw unknown-handle", async () => {
 		const sandbox = host();
