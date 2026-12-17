@@ -172,11 +172,15 @@ describe("run bounds", () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		// 'é' is 2 UTF-8 bytes: maxBytes=5 holds 2 chars, not 2.5.
-		const accented = await sandbox.run(handle, [BUN, "-e", "process.stdout.write('é'.repeat(50))"], {
-			timeoutMs: 10_000,
-			now: 1,
-			maxBytes: 5,
-		});
+		const accented = await sandbox.run(
+			handle,
+			[BUN, "-e", "process.stdout.write('é'.repeat(50))"],
+			{
+				timeoutMs: 10_000,
+				now: 1,
+				maxBytes: 5,
+			},
+		);
 		expect(accented.stdout).toBe("éé");
 		expect(Buffer.byteLength(accented.stdout, "utf8")).toBe(4);
 		// '😀' is a surrogate pair in UTF-16 and 4 UTF-8 bytes: maxBytes=5
@@ -651,7 +655,11 @@ describe("round-3 hardening regressions (F1-F7)", () => {
 			git(repo, ["commit", "--quiet", "-m", "filter-tree"]);
 			const sandbox = host();
 			let caught: unknown;
-			try { sandbox.acquire(repo, { now: 0 }); } catch (e) { caught = e; }
+			try {
+				sandbox.acquire(repo, { now: 0 });
+			} catch (e) {
+				caught = e;
+			}
 			expect(caught).toBeInstanceOf(SandboxError);
 			expect((caught as SandboxError).kind).toBe("filter");
 			expect(String(caught)).toContain("filter");
@@ -724,12 +732,26 @@ describe("review round fixes (F1-F8)", () => {
 	test("F8/F1: public handle has no internal fields; tamper between runs is refused", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
-		expect(Object.keys(handle).sort()).toEqual(["expiresAt", "issuedAt", "slot", "token", "workdir"]);
-		expect(Object.keys(sandbox.heartbeat(handle, { now: 1 })).sort()).toEqual(["expiresAt", "issuedAt", "slot", "token", "workdir"]);
+		expect(Object.keys(handle).sort()).toEqual([
+			"expiresAt",
+			"issuedAt",
+			"slot",
+			"token",
+			"workdir",
+		]);
+		expect(Object.keys(sandbox.heartbeat(handle, { now: 1 })).sort()).toEqual([
+			"expiresAt",
+			"issuedAt",
+			"slot",
+			"token",
+			"workdir",
+		]);
 		const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 });
 		expect(ok.exitCode).toBe(0);
 		writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
-		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 3 })).rejects.toThrow("transport");
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 3 })).rejects.toThrow(
+			"transport",
+		);
 		await sandbox.whenIdle();
 	});
 	test("F3: text=auto, bare text and bare eol convert CRLF blobs to LF", async () => {
@@ -750,7 +772,9 @@ describe("review round fixes (F1-F8)", () => {
 				expect(readFileSync(join(handle.workdir, "crlf.txt"), "utf8")).toBe("a\nb\n");
 				sandbox.yield(handle);
 				await sandbox.whenIdle();
-			} finally { rmSync(repo, { recursive: true, force: true }); }
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
 		}
 	});
 	test("F7: a custom diff attribute does not refuse acquisition", async () => {
@@ -768,10 +792,14 @@ describe("review round fixes (F1-F8)", () => {
 			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("data\n");
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
-		} finally { rmSync(repo, { recursive: true, force: true }); }
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 	test("F2: a loose object whose bytes do not hash to its oid is refused", async () => {
-		const oid = spawnSync("git", ["-C", source, "rev-parse", "HEAD:file.txt"], { encoding: "utf8" }).stdout.trim();
+		const oid = spawnSync("git", ["-C", source, "rev-parse", "HEAD:file.txt"], {
+			encoding: "utf8",
+		}).stdout.trim();
 		const dir = join(source, ".git", "objects", oid.slice(0, 2));
 		const loose = join(dir, oid.slice(2));
 		mkdirSync(dir, { recursive: true });
@@ -780,7 +808,8 @@ describe("review round fixes (F1-F8)", () => {
 			writeFileSync(loose, deflateSync(Buffer.from("blob 9\0tampered\n")));
 			expect(() => host().acquire(source, { now: 0 })).toThrow("transport");
 		} finally {
-			if (saved !== null) writeFileSync(loose, saved); else rmSync(loose, { force: true });
+			if (saved !== null) writeFileSync(loose, saved);
+			else rmSync(loose, { force: true });
 		}
 	});
 	test("F6: ancestor tempRoot/node_modules fails pristine on run", async () => {
@@ -790,7 +819,9 @@ describe("review round fixes (F1-F8)", () => {
 		mkdirSync(planted, { recursive: true });
 		writeFileSync(join(planted, "index.js"), "module.exports = 1;\n");
 		try {
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
 		} finally {
 			await sandbox.whenIdle().catch(() => undefined);
 			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
@@ -800,7 +831,10 @@ describe("review round fixes (F1-F8)", () => {
 		const configPath = join(source, ".git", "config");
 		const original = readFileSync(configPath, "utf8");
 		try {
-			const padding = Array.from({ length: 450_000 }, (_, i) => `[filter "filler${i}"]\n\tsmudge = cat\n`).join("");
+			const padding = Array.from(
+				{ length: 450_000 },
+				(_, i) => `[filter "filler${i}"]\n\tsmudge = cat\n`,
+			).join("");
 			writeFileSync(configPath, `${original}${padding}`);
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
@@ -809,7 +843,8 @@ describe("review round fixes (F1-F8)", () => {
 			await sandbox.whenIdle();
 		} finally {
 			for (const name of readdirSync(join(source, ".git"))) {
-				if (name.startsWith("config.trex-quarantine-")) rmSync(join(source, ".git", name), { force: true });
+				if (name.startsWith("config.trex-quarantine-"))
+					rmSync(join(source, ".git", name), { force: true });
 			}
 			writeFileSync(configPath, original);
 		}
