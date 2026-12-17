@@ -327,15 +327,23 @@ function closestMarkerIndex(s: string): number {
 }
 /** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
 function segmentCopiedRetained(seg: string, isTail: boolean): number {
-	let s = seg;
-	if (isTail) {
-		let n = 0;
-		while (n < s.length && (s.charCodeAt(n) === 0x2066 || s.charCodeAt(n) === 0x2067 || s.charCodeAt(n) === 0x2068)) n += 1;
-		s = s.slice(n);
+	const info = balanceInfo(seg);
+	let trailingRun = 0;
+	while (trailingRun < seg.length && seg.charCodeAt(seg.length - 1 - trailingRun) === 0x2069) trailingRun += 1;
+	// Synthetic appended PDIs are at most the closers balance would append to the stripped segment; real trailing PDIs (depth 0, balance appended none) are retained, not subtracted wholesale.
+	let appended = 0;
+	if (trailingRun > 0) {
+		const stripped = balanceInfo(seg.slice(0, seg.length - trailingRun));
+		appended = Math.min(trailingRun, Math.max(0, stripped.text.length - stripped.retainedOut.length));
 	}
-	let run = 0;
-	while (run < s.length && s.charCodeAt(s.length - 1 - run) === 0x2069) run += 1;
-	return Math.max(0, balanceInfo(s).retainedInput - run);
+	let synthetic = appended;
+	if (isTail) {
+		let lead = 0;
+		while (lead < seg.length && (seg.charCodeAt(lead) === 0x2066 || seg.charCodeAt(lead) === 0x2067 || seg.charCodeAt(lead) === 0x2068)) lead += 1;
+		// Leading re-openers are synthetic only up to the appended-closer count they pair with; real leading openers closed inside the tail (appended 0) stay retained.
+		synthetic += Math.min(lead, appended);
+	}
+	return Math.max(0, info.retainedInput - synthetic);
 }
 /** Retained copied chars of marked text `s` split at marker `idx`/`len`, and the omission that split implies against `originalLength` (F-5). */
 function markedSplitOmitted(s: string, originalLength: number, idx: number, len: number): number {
@@ -383,6 +391,8 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 			: undefined;
 	// A stale threaded index (shifted by an intervening recut) must not fall back to bumping the closest marker when some marker already claims at least the prior (e.g. recutMarkedOmitted add-back): that would represent the prior twice and can inflate omitted past the original length.
 	if (!gm && ms.some((m) => Number(m[1]) >= prior)) return s;
+	// Stale provenance with no marker claiming the prior: never bump a forged closest marker; append the prior disclosure instead so it survives without governing a split.
+	if (genuineMarkerIndex >= 0 && !gm) return `${s}\n… omitted ${prior} chars …\n`;
 	const ci = closestMarkerIndex(s);
 	const target = gm ?? (ci >= 0 ? ms[ci] : undefined) ?? ms[ms.length - 1];
 	if (!target) return `${s}\n… omitted ${prior} chars …\n`;
@@ -1030,6 +1040,55 @@ const TAIL_ESCAPE_WINDOW = 16_384;
 /** Total backward budget for resolving a spanning introducer past the window (F-1): constant-bounded per call, never a scan/materialization to offset 0 on multi-megabyte single-line text. */
 const TAIL_ESCAPE_SCAN_MAX = 131_072;
 
+/** Forward scan (chunked, O(sequence length) time, O(window) memory) for the end of the escape sequence at `start`, mirroring scanCsi/scanString/scanOtherEsc: used when a spanning sequence runs past the bounded lookahead, so the tail resumes after its terminator instead of being dropped wholesale. */
+function escapeSeqEndForward(slice: (a: number, b: number) => string, start: number, length: number): number {
+	const first = slice(start, Math.min(length, start + 2));
+	const code = first.charCodeAt(0);
+	let kind: "csi" | "string" | "other";
+	let i: number;
+	if (code === 0x1b) {
+		const n = first.charCodeAt(1);
+		if (n === 0x5b) { kind = "csi"; i = start + 2; }
+		else if (n === 0x5d || n === 0x50 || n === 0x58 || n === 0x5e || n === 0x5f) { kind = "string"; i = start + 2; }
+		else { kind = "other"; i = start + 1; }
+	} else if (code === 0x9b) { kind = "csi"; i = start + 1; }
+	else { kind = "string"; i = start + 1; }
+	let phase = 0;
+	let sawInter = false;
+	for (let p = i; p < length; ) {
+		const chunk = slice(p, Math.min(length, p + TAIL_ESCAPE_WINDOW));
+		if (chunk.length === 0) break;
+		for (let j = 0; j < chunk.length; j += 1, p += 1) {
+			const c = chunk.charCodeAt(j);
+			if (kind === "string") {
+				if (c === 0x07 || c === 0x9c) return p + 1;
+				if (c === 0x1b) return p + 1 < length && slice(p + 1, p + 2).charCodeAt(0) === 0x5c ? p + 2 : p;
+				if (c < 0x20 || c === 0x7f || (c >= 0x80 && c <= 0x9f)) return p;
+			} else if (kind === "csi") {
+				if (phase === 0) {
+					if (c >= 0x30 && c <= 0x3f) continue;
+					phase = 1;
+				}
+				if (phase === 1) {
+					if (c >= 0x20 && c <= 0x2f) { sawInter = true; continue; }
+					if (c >= 0x40 && c <= 0x7e) return p + 1;
+					if (sawInter && c >= 0x30 && c <= 0x3f) { phase = 2; continue; }
+					return p;
+				}
+				if (c < 0x20 || c > 0x7e) return p;
+			} else {
+				if (phase === 0) {
+					if (c >= 0x20 && c <= 0x2f) continue;
+					phase = 1;
+				}
+				if (c >= 0x30 && c <= 0x7e) return p + 1;
+				return p;
+			}
+		}
+	}
+	return length;
+}
+
 /**
  * Virtual tail start advanced past any escape/C1 sequence spanning the cut (F-1/F-3), bounded:
  * only the window before the cut is examined. Any LF aborts a string/CSI/other sequence exactly
@@ -1077,8 +1136,9 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 		ESCAPE_INTRO_RE.lastIndex = 0;
 		const first = ESCAPE_INTRO_RE.exec(ext);
 		if (!first || first.index >= cutInExt) {
+			// No introducer in the whole bounded region before the cut: keep the tail (a plain single-line run keeps its verdict) instead of dropping it wholesale.
 			ESCAPE_INTRO_RE.lastIndex = 0;
-			return scanStart > 0 ? length : tailStart;
+			return tailStart;
 		}
 		scanFrom = first.index;
 	}
@@ -1088,7 +1148,10 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 		const seqEnd = escapeSequenceEndAt(ext, m.index);
 		if (seqEnd > cutInExt) {
 			ESCAPE_INTRO_RE.lastIndex = 0;
-			return seqEnd >= ext.length && extEnd < length ? length : scanStart + seqEnd;
+			// Past the lookahead: scan forward to the terminator so the tail resumes after it (verdict preserved) instead of dropping the tail.
+			return seqEnd >= ext.length && extEnd < length
+				? escapeSeqEndForward((a, b) => joinedSlice(texts, a, b), scanStart + m.index, length)
+				: scanStart + seqEnd;
 		}
 		ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
 	}
@@ -1448,7 +1511,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 			const t0 = text.slice(m.index + m[0].length);
 			if (h0.length === 0 || t0.length === 0) return claimed0 === priorOmitted;
 			const tot0 = h0.length + t0.length;
-			const slack0 = Math.max(256, tot0 * 0.25);
+			const slack0 = Math.min(Math.max(64, tot0 * 0.25), tot0 * 0.34 + 64);
 			return Math.abs(h0.length - tot0 * 0.6) <= slack0 && Math.abs(t0.length - tot0 * 0.4) <= slack0;
 		}
 		if (!Number.isSafeInteger(claimed) || claimed < m[0].length) return false;
@@ -1462,7 +1525,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 		// F-6: a genuine internal emission may be marker-only or carry an empty tail (markedHeadFallback, preCapRaw dropTail); with no explicit prior the claim/size gates above already bound trust, so an empty head/tail is selectable instead of discarding the known omission.
 		if (h.length === 0 || t.length === 0) return priorOmitted === undefined;
 		const total = h.length + t.length;
-		const slack = Math.max(256, total * 0.25);
+		const slack = Math.min(Math.max(64, total * 0.25), total * 0.34 + 64);
 		return Math.abs(h.length - total * 0.6) <= slack && Math.abs(t.length - total * 0.4) <= slack;
 	};
 	// F-3: a caller that knows the genuine marker by construction (preCapRaw/preCapMarkerIndex, shrink's own marker) governs by provenance, never by closest-to-60/40 deviation — a forged retained marker must not become the split.
@@ -1470,7 +1533,15 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 		genuineMarkerIndex >= 0
 			? matches.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
-	const candidates = genuineM ? [genuineM] : matches.filter(plausible);
+	// Threaded provenance governs exactly: a stale index selects nothing (recompute) rather than the closest marker, which a forged split-tuned marker can win at collapsed caps. With a known prior and multiple markers but no provenance, likewise recompute instead of trusting closest-to-60/40.
+	const candidates =
+		genuineMarkerIndex >= 0
+			? genuineM
+				? [genuineM]
+				: []
+			: priorOmitted !== undefined && priorOmitted >= 0 && matches.length > 1
+				? []
+				: matches.filter(plausible);
 	if (candidates.length === 0) return headTailWithin(text, cap);
 	// F-3: never select by claimed count - a forged huge plausible claim must
 	// not win beside the genuine marker. The genuine split is the one closest
@@ -1927,7 +1998,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					ESCAPE_INTRO_RE.lastIndex = 0;
 					const first = ESCAPE_INTRO_RE.exec(ext);
 					if (!first || first.index >= cutInExt) {
-						if (scanStart > 0) dropTail = true;
+						// No introducer in the bounded region before the cut: keep the tail.
 						scanFrom = cutInExt;
 					} else scanFrom = first.index;
 				}
@@ -1936,8 +2007,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				while ((m = ESCAPE_INTRO_RE.exec(ext)) !== null && m.index < cutInExt) {
 					const seqEnd = escapeSequenceEndAt(ext, m.index);
 					if (seqEnd > cutInExt) {
-						if (seqEnd >= ext.length && extEnd < text.length) dropTail = true;
-						else tailStart = scanStart + seqEnd;
+						// Past the lookahead: scan forward to the terminator and resume the tail after it instead of dropping it.
+						tailStart =
+							seqEnd >= ext.length && extEnd < text.length
+								? escapeSeqEndForward((a, b) => text.slice(a, b), scanStart + m.index, text.length)
+								: scanStart + seqEnd;
 						break;
 					}
 					ESCAPE_INTRO_RE.lastIndex = Math.max(seqEnd, m.index + 1);
@@ -2155,8 +2229,33 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					})()
 				: -1;
 		let outText = result.text;
-		if (boundedInfo.omitted === 0 && knownPriorOmitted === 0 && !/\n… omitted \d+ chars …\n/.test(bounded) && /\n… omitted \d+ chars …\n/.test(outText))
-			outText = outText.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+		{
+			// Neutralize folded forged markers (U+2028/U+2029/NEL/CR delimiters become LF) regardless of knownPriorOmitted: keep only the marker at the genuine pre-cap position (or, with no pre-cap truncation, the single bounded emission marker mapped through normalize); every other marker in the normalized text is forged content.
+			const markerReN = /\n… omitted (\d+) chars …\n/g;
+			const outMarkers = [...outText.matchAll(markerReN)];
+			if (outMarkers.length > 0) {
+				let keepIdx = preCapMarkerIndex;
+				if (keepIdx < 0 && boundedInfo.omitted === 0) {
+					const boundedMarkers = [...bounded.matchAll(markerReN)];
+					if (boundedMarkers.length === 1) {
+						const bm = boundedMarkers[0] as RegExpExecArray;
+						const headSegN = bounded.slice(0, bm.index);
+						keepIdx = normalizeCheckedOutput(headSegN).text.length + (headSegN.endsWith("\r") ? 0 : 1);
+					}
+				}
+				const boundedHasMarker = /\n… omitted \d+ chars …\n/.test(bounded);
+				if (keepIdx >= 0 || !boundedHasMarker) {
+					let rebuilt = "";
+					let prevN = 0;
+					for (const om of outMarkers) {
+						rebuilt += outText.slice(prevN, om.index);
+						rebuilt += om.index === keepIdx ? om[0] : `\n… omitted ${om[1]} chars … \n`;
+						prevN = om.index + om[0].length;
+					}
+					outText = rebuilt + outText.slice(prevN);
+				}
+			}
+		}
 		return { text: outText, sanitized: result.sanitized, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
 	}
 
@@ -3174,7 +3273,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 									: shrinkToolText(normalized, rtkCap, flags.normalizeOutput)
 								: null;
 						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
-						const emitted = rewrite(out, true, rtkPriorOmitted, rtkPreCapMarkerIndex);
+						const rtkRecut = normalized.length > rtkCap && /\n… omitted \d+ chars …\n/.test(normalized);
+						const rtkClaim = !rtkRecut && shrunk && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, normalized.length) : -1;
+						const emitted = rewrite(out, true, rtkPriorOmitted + (rtkClaim > 0 ? rtkClaim : 0), rtkClaim >= 0 ? genuineMarkerIndexFor(out, normalized.length) : rtkRecut ? genuineMarkerIndexFor(out, normalized.length + rtkPriorOmitted) : rtkPreCapMarkerIndex);
 						bookTelescoped(baseline, sanitized && !preCapped ? baseline - Math.max(0, estimateTokens(rtkSource) - normalizedTokens) : baseline, emitted.text);
 						return emitted;
 					}
@@ -3242,7 +3343,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								}
 							: shrinkToolText(skimBase, capNow(), true);
 					const baseline = baselineTokens;
-					const emitted = rewrite(shrunkSkim.text, true, skimPrior ?? (shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1), skimChecked ? skimChecked.preCapMarkerIndex : genuineMarkerIndexFor(shrunkSkim.text, skimmedRaw.length));
+					const skimRecut = skimPrior !== undefined && skimBase.length > capNow() && /\n… omitted \d+ chars …\n/.test(skimBase);
+					const skimClaim = !skimRecut && shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimBase.length) : -1;
+					const emitted = rewrite(shrunkSkim.text, true, skimChecked ? skimChecked.priorOmitted + (skimClaim > 0 ? skimClaim : 0) : skimClaim > 0 ? skimClaim : shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1, skimRecut ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length + (skimPrior ?? 0)) : skimClaim >= 0 ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length) : skimChecked ? skimChecked.preCapMarkerIndex : genuineMarkerIndexFor(shrunkSkim.text, skimmedRaw.length));
 					bookTelescoped(
 						baseline,
 						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
@@ -3280,7 +3383,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
-			const emitted = rewrite(out, true, checked ? checked.priorOmitted : boundedEmission ? boundedEmission.omitted : flags.normalizeOutput ? 0 : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1, checked ? checked.preCapMarkerIndex : boundedEmission ? -1 : genuineMarkerIndexFor(out, text.length));
+			const shrinkClaimMain = !alreadyMarked && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
+			const mainPrior = checked ? checked.priorOmitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : boundedEmission ? boundedEmission.omitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : flags.normalizeOutput ? 0 : shrinkClaimMain > 0 ? shrinkClaimMain : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
+			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : boundedEmission ? -1 : genuineMarkerIndexFor(out, text.length);
+			const emitted = rewrite(out, true, mainPrior, mainIdx);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);
 			// spendBudget(text) then charges exactly the emitted original.

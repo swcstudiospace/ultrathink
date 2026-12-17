@@ -83,6 +83,15 @@ describe("tokenOpt", () => {
 		expect(status.includes("cache hit 75%")).toBe(true);
 	});
 
+	test("a multi-megabyte single-line result keeps its true tail verdict", () => {
+		useHome();
+		const { handlers } = mount();
+		const toolResult = handlers.get("tool_result");
+		const long = "x".repeat(200_000) + " tailFAIL";
+		const out = toolResult?.({ toolName: "bash", content: [{ type: "text", text: long }] }) as TextOut;
+		expect(out?.content?.[0]?.text).toContain("tailFAIL");
+	});
+
 	test("a 200-char result is not a repeat across session_start reload of a different id", () => {
 		useHome();
 		const { handlers } = mount();
