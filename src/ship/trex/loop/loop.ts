@@ -1854,6 +1854,16 @@ export function trexFinishDigestUnavailableFor(cwd: string): boolean {
 		return lastFinishDigestUnavailable.cwd === cwd || trexPersistentDigestUnavailableFor(cwd);
 	}
 }
+/** F-70: re-check a durable quarantine against the tree -- a clean finish digest recorded in another process (or after late settlement) revalidates and clears the marker instead of wedging every later session until TTL. */
+export async function trexRevalidateQuarantine(cwd: string): Promise<boolean> {
+	if (!trexQuarantineMarkerExists(cwd) && !unrestoredTrexCwds.has(cwd)) return true;
+	const digest = trexFinishTreeDigestFor(cwd);
+	if (!digest || trexFinishDigestUnavailableFor(cwd)) return false;
+	const current = await trexTreeDigest(cwd);
+	if (!current || current !== digest) return false;
+	clearTrexQuarantineMarker(cwd);
+	return true;
+}
 export function trexFinishTreeDigestFor(cwd: string): string | undefined {
 	if (!lastFinishTreeDigest) return trexPersistentFinishDigestFor(cwd);
 	try {
@@ -1880,7 +1890,22 @@ export function killSurvivingTrexFixerProcesses(): boolean {
 /** F-46: host env values (minus innocent names) + same-uid host-file credential values, boolean-audit/redaction use only, never published. Exported so ci-suites redacts artefacts against the same set the loop audits. */
 /** F-48: pre-fixer snapshot of host secrets (taken at loop entry, before any fixer/helper can overwrite the mutable credential files); later harvests are unioned with it, never replacing it. */
 const trexHostSecretSnapshot: string[] = [];
-function harvestTrexHostSecretValues(): string[] {
+/** F-73: resolve .git/config for the checkout being audited, following a linked-worktree .git file + commondir (the default process.cwd() path missed both). */
+export function resolveGitConfigPath(cwd: string): string {
+	let gitDir = join(cwd, ".git");
+	try {
+		if (!statSync(gitDir).isDirectory()) {
+			const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"));
+			if (m) { const t = (m[1] as string).trim(); gitDir = t.startsWith("/") ? t : join(cwd, t); }
+		}
+	} catch { /* lexical .git/config */ }
+	try {
+		const cd = readFileSync(join(gitDir, "commondir"), "utf8").trim().split(/\r?\n/)[0]?.trim();
+		if (cd) gitDir = cd.startsWith("/") ? cd : join(gitDir, cd);
+	} catch { /* not linked */ }
+	return join(gitDir, "config");
+}
+function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 	const innocentEnv = new Set([
 		"PATH",
 		"HOME",
@@ -1894,6 +1919,9 @@ function harvestTrexHostSecretValues(): string[] {
 		"USER",
 		"LOGNAME",
 		"PWD",
+		"OLDPWD",
+		"_",
+		"SHLVL",
 		"HOSTNAME",
 		// F-61: common CI/runner metadata whose short benign values
 		// (GITHUB_BASE_REF=main, CI=true) are not secrets.
@@ -1930,7 +1958,7 @@ function harvestTrexHostSecretValues(): string[] {
 	]);
 	// F-61/F-67: single-expression filter (no comments/trailing comma inside the predicate) so the chain parses unambiguously.
 	const values = Object.entries(process.env)
-		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && v.trim().length >= 8)
+		.filter(([k, v]) => typeof v === "string" && !innocentEnv.has(k) && !benignEnvValues.has(v.trim().toLowerCase()) && v.trim().length >= 8 && (isCredentialEnvName(k) || !(v.trim().startsWith("/") && !v.trim().includes(" "))))
 		.map(([, v]) => v as string);
 	const push = (v: string): void => {
 		// F-61: file tokens need >=8 chars and must not be benign words.
@@ -2001,7 +2029,7 @@ function harvestTrexHostSecretValues(): string[] {
 	}
 	// F-71: harvest the checkout's http.extraheader credential (installed by muse-ci in .git/config) so audits/redaction include it even after it is unset for push.
 	try {
-		const cfg = readFileSync(join(process.cwd(), ".git", "config"), "utf8");
+		const cfg = readFileSync(resolveGitConfigPath(cwd), "utf8");
 		for (const line of cfg.split("\n")) {
 			const eh = /extraheader\s*=\s*(.+)$/i.exec(line.trim());
 			if (!eh) continue;
@@ -2014,14 +2042,14 @@ function harvestTrexHostSecretValues(): string[] {
 	} catch { /* no local git config */ }
 	return values;
 }
-export function trexHostSecretValues(): string[] {
+export function trexHostSecretValues(cwd: string = process.cwd()): string[] {
 	const out = [...trexHostSecretSnapshot];
-	for (const v of harvestTrexHostSecretValues()) if (!out.includes(v)) out.push(v);
+	for (const v of harvestTrexHostSecretValues(cwd)) if (!out.includes(v)) out.push(v);
 	return out;
 }
-function trexSnapshotHostSecretValues(): string[] {
+function trexSnapshotHostSecretValues(cwd: string = process.cwd()): string[] {
 	try {
-		for (const v of harvestTrexHostSecretValues())
+		for (const v of harvestTrexHostSecretValues(cwd))
 			if (!trexHostSecretSnapshot.includes(v)) trexHostSecretSnapshot.push(v);
 	} catch {
 		/* audit harvest still runs */
@@ -2069,6 +2097,8 @@ function gitFileFingerprint(p: string): string {
 	} catch { return "missing"; }
 }
 interface GitConfigEntry { key: string; value: string }
+/** F-67: entries from the last synchronous surface resolution, so override construction can counter url rewrites with their actual prefixes (empty -c values never cancel a longest-match rewrite). */
+let lastResolvedGitConfigEntries: GitConfigEntry[] = [];
 function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<string, string>, visited: Set<string>, depth: number): void {
 	let real = file;
 	try { real = realpathSync(file); } catch { /* lexical */ }
@@ -2190,6 +2220,7 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 			if (ek) entries.push({ key: ek, value: process.env[vn] ?? "" });
 		}
 	}
+	lastResolvedGitConfigEntries = [...entries];
 	entries.forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
 	let hooksPathVal: string | undefined;
 	for (const e of entries) if (e.key === "core.hookspath") hooksPathVal = e.value;
@@ -2246,6 +2277,8 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 	const pushKey = (k: string): void => {
 		const key = k.trim();
 		if (!key || pushed.has(key.toLowerCase())) return;
+		// F-67: empty -c values do NOT cancel multi-valued url.*.insteadOf/pushInsteadOf (longest match wins) or include.path (already expanded) -- counter-rewrites are emitted below from the resolved entries instead.
+		if (/^url\..+\.(insteadof|pushinsteadof)$/i.test(key) || /^include(if)?\..*\.path$/i.test(key) || key === "include.path") return;
 		pushed.add(key.toLowerCase());
 		// F-72: never push an empty clearing value for hooksPath/fsmonitor/pager-class keys (empty = git default hooks dir / daemon); explicit safe values only. F-67: alternateRefsCommand/mergetool cmd/merge.tool get the no-op `true`.
 		const safeValue = /^core\.sshcommand$/i.test(key) ? "ssh" : /^gpg\.program$/i.test(key) ? "gpg" : /^gpg\.ssh\.program$/i.test(key) ? "ssh-keygen" : /^(core|sequence)\.editor$/i.test(key) ? "true" : /^core\.hookspath$/i.test(key) ? "/dev/null" : /^core\.fsmonitor$/i.test(key) ? "false" : /^core\.pager$/i.test(key) ? "cat" : /^core\.alternaterefscommand$/i.test(key) || /^mergetool\..*\.cmd$/i.test(key) || /^merge\.tool$/i.test(key) || /^(http|https)(\..+)?\.(sslverify|proxysslverify)$/i.test(key) ? "true" : "";
@@ -2267,6 +2300,25 @@ export function trexGitConfigOverrideArgs(cwd: string): string[] {
 		for (const i of [...idx].sort((a, b) => a - b)) {
 			const ek = process.env[`GIT_CONFIG_KEY_${i}`];
 			if (ek && dangerous.test(ek.trim())) pushKey(ek);
+		}
+	}
+	// F-67: counter every resolved url rewrite with an identity rewrite of equal prefix length (command-line scope wins the tie) plus an exact-remote-URL identity rewrite (strictly longest match for every configured remote), so a planted rewrite in included/global/local config cannot rewire fetch/push. Included files' dangerous keys are enumerated above, which is what makes include.path itself inert.
+	{
+		const allEntries: GitConfigEntry[] = [...lastResolvedGitConfigEntries];
+		for (const name of Object.keys(process.env)) {
+			const m = /^GIT_CONFIG_KEY_(\d+)$/.exec(name);
+			if (m && process.env[name]) allEntries.push({ key: process.env[name] as string, value: process.env[`GIT_CONFIG_VALUE_${m[1]}`] ?? "" });
+		}
+		const remotes = allEntries.filter((e) => /^remote\..+\.url$/i.test(e.key)).map((e) => e.value.trim()).filter(Boolean);
+		const pushedArgs = new Set(args);
+		const pushArg = (a: string): void => { if (!pushedArgs.has(a)) { pushedArgs.add(a); args.push("-c", a); } };
+		for (const e of allEntries) {
+			const m = /^url\..+\.(insteadof|pushinsteadof)$/i.exec(e.key.trim());
+			if (!m) continue;
+			const suffix = (m[1] as string).toLowerCase();
+			const pfx = e.value.trim();
+			if (pfx) pushArg(`url.${pfx}.${suffix}=${pfx}`);
+			for (const ru of remotes) if (!pfx || ru.startsWith(pfx)) pushArg(`url.${ru}.${suffix}=${ru}`);
 		}
 	}
 	return args;
@@ -4347,7 +4399,7 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 ]);
 
 /** Files a fixer must never edit (F-31): test-harness files (isTestHarnessFile), anything under node_modules/ or .git/ (including .git/hooks and .git/config), lockfiles, and credential-shaped files. A patch touching these is refused and restored, never trusted via a clean recheck. */
-function isForbiddenFixerFile(path: string): boolean {
+export function isForbiddenFixerFile(path: string): boolean {
 	const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
@@ -5005,7 +5057,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	try {
-		trexSnapshotHostSecretValues();
+		trexSnapshotHostSecretValues(input.cwd);
 	} catch {
 		/* audit harvest still runs */
 	}
@@ -5024,6 +5076,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 	// F-46: a prior run left unrestored paths in this cwd; snapshotting now
 	// would fingerprint those edits as pristine baseline.
+	// F-70: re-check the tree before refusing -- a marker left by an early timeout whose loop later settled clean (digest persisted) clears here instead of wedging direct callers until TTL.
+	if (unrestoredTrexCwds.has(input.cwd) || trexQuarantineMarkerExists(input.cwd)) await trexRevalidateQuarantine(input.cwd);
 	if (unrestoredTrexCwds.has(input.cwd) || trexQuarantineMarkerExists(input.cwd)) {
 		const tamper = syntheticError(
 			"error: prior trex loop left unrestored paths in this checkout; refusing to re-baseline a polluted tree",
@@ -5450,6 +5504,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// the sandbox allowlist for the duration of the call (restored
 			// in finally) and hand it only the bubblewrap runner for
 			// reproduction; prompt text alone is not enforcement.
+			// F-71: pre-session credential atime + own-fd snapshot (original refs captured before patching) -- a fixer using a captured original reference or a pre-opened fd leaves evidence here even though no patched property was called.
+			const origStatSyncForAudit = statSync;
+			const origReaddirForAudit = readdirSync;
+			const origReadlinkForAudit = readlinkSync;
+			const credTimesBefore = new Map<string, number>();
+			for (const cf of [join(homedir(), ".aws", "credentials"), join(homedir(), ".netrc"), join(homedir(), ".npmrc"), join(homedir(), ".pypirc"), join(homedir(), ".gitconfig"), join(homedir(), ".config", "gh", "hosts.yml"), join(homedir(), ".kube", "config"), join(homedir(), ".docker", "config.json"), resolveGitConfigPath(input.cwd)]) { try { credTimesBefore.set(cf, origStatSyncForAudit(cf).atimeMs); } catch { /* absent */ } }
+			const selfFdBefore = new Set<string>();
+			try { for (const n of origReaddirForAudit("/proc/self/fd")) selfFdBefore.add(String(n)); } catch { /* no /proc */ }
 			const savedEnv = { ...process.env };
 			const scrubbedEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
 			for (const k of Object.keys(process.env)) delete process.env[k];
@@ -5495,9 +5557,19 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (abs === "/dev/null" || abs.startsWith("/dev/std") || abs.startsWith("/usr/") || abs.startsWith(`${dirname(process.execPath).replace(/\\/g, "/")}/`)) return false;
 				return abs.startsWith("/");
 			};
+			// F-71: fd arguments pass through path guards unless checked against /proc/self/fd -- readFileSync(fd)/createReadStream(fd) internal paths are not intercepted by the exported readSync guard.
+			const fdOutsideGuard = (fd: unknown): boolean => {
+				if (typeof fd !== "number" || !Number.isInteger(fd) || fd < 0) return false;
+				try {
+					const target = origReadlinkForAudit(`/proc/self/fd/${fd}`).replace(/\\/g, "/");
+					if (target.startsWith("pipe:") || target.startsWith("socket:") || target.startsWith("anon_inode:") || target === "/dev/null" || target.startsWith("/dev/std")) return false;
+					const t = target.replace(/ \(deleted\)$/, "");
+					return !(t === fixerCwdEarly || t.startsWith(`${fixerCwdEarly}/`) || t.startsWith("/usr/"));
+				} catch { return false; }
+			};
 			const guardFs = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (credPath(args[0]) || outsideCwdPath(args[0])) {
+					if (fdOutsideGuard(args[0]) || credPath(args[0]) || outsideCwdPath(args[0])) {
 						mediationViolated = "fixer attempted to read host credential files during session";
 						throw new Error(mediationViolated);
 					}
@@ -5552,7 +5624,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			};
 			const guardWrite = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (credPath(args[0]) || homeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1])) {
+					if (fdOutsideGuard(args[0]) || fdOutsideGuard(args[1]) || credPath(args[0]) || homeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1])) {
 						mediationViolated = "fixer attempted to write credential/driver files outside cwd during session";
 						throw new Error(mediationViolated);
 					}
@@ -5598,12 +5670,36 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					if (typeof bun.write === "function") patchMod(bun, "write", guardWrite(bun.write as AnyFn));
 				}
 			}
+			// F-72: track timers/microtasks scheduled during the session -- they are invisible to pid sweeps, fire after restore, and can edit the shared cwd during the caller's long awaits. Any scheduled deferred work voids trust and is cleared in finally below.
+			const origImmediateForDrain = globalThis.setImmediate.bind(globalThis) as typeof setImmediate;
+			const origQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
+			const trackedTimers = new Set<unknown>();
+			let deferredScheduled = false;
+			const wrapTimer = (orig: unknown): AnyFn =>
+				function (this: unknown, ...targs: unknown[]): unknown {
+					deferredScheduled = true;
+					const h = (orig as (...a: unknown[]) => unknown).apply(globalThis, targs);
+					trackedTimers.add(h);
+					return h;
+				} as AnyFn;
+			patchMod(globalThis as unknown as Record<string, unknown>, "setTimeout", wrapTimer(globalThis.setTimeout));
+			patchMod(globalThis as unknown as Record<string, unknown>, "setInterval", wrapTimer(globalThis.setInterval));
+			patchMod(globalThis as unknown as Record<string, unknown>, "setImmediate", wrapTimer(globalThis.setImmediate));
+			patchMod(globalThis as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
+				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
+				await new Promise<void>((r) => { origImmediateForDrain(() => r(undefined)); });
+				// F-71: captured-reference/pre-opened-fd audit -- credential atime changes or new own fds pointing at credential/outside-cwd files void trust.
+				for (const [cf, at] of credTimesBefore) { try { if (origStatSyncForAudit(cf).atimeMs !== at) mediationViolated = mediationViolated || "fixer read host credential files via a captured reference during session"; } catch { /* absent */ } }
+				try { for (const n of origReaddirForAudit("/proc/self/fd")) { const name = String(n); if (selfFdBefore.has(name)) continue; try { const t = origReadlinkForAudit(`/proc/self/fd/${name}`); if (credPath(t) || outsideCwdPath(t)) mediationViolated = mediationViolated || "fixer opened a host credential fd via a captured reference during session"; } catch { /* raced close */ } } } catch { /* no /proc */ }
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
+				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
+				for (const h of trackedTimers) { try { clearTimeout(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { clearInterval(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { clearImmediate(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
+				if (deferredScheduled) mediationViolated = mediationViolated || "fixer scheduled deferred timer/microtask work during session";
 				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
@@ -5660,7 +5756,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		try {
 			fixerResults.push({
 				...fixerResult,
-				summary: redactSecrets(fixerResult.summary ?? "", ...trexHostSecretValues()),
+				summary: redactSecrets(fixerResult.summary ?? "", ...trexHostSecretValues(input.cwd)),
 			});
 		} catch {
 			fixerResults.push(fixerResult);
@@ -5746,7 +5842,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// only values whose NAME passes isCredentialEnvName (proxy/host/
 		// endpoint-named values carry secrets too), minus innocent names.
 		// F-46/F-49: shared harvest (env + same-uid host files), boolean only.
-		const hostSecretValues = trexHostSecretValues();
+		const hostSecretValues = trexHostSecretValues(input.cwd);
 		// F-50: encoded/fragmented exfiltration must not pass: raw, reversed,
 		// base64/base64url, hex, and separator-stripped (fragmented across
 		// lines/pieces, case-folded) forms of each host secret, in the FULL
@@ -5978,6 +6074,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				next = next.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
 					ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
 				);
+				// F-68 (loop side): backslash-xNN / backslash-uXXXX escapes decode before tiling too.
+				next = next
+					.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
+					.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
+					.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)));
 				if (next.includes("%")) {
 					const bytes: number[] = [];
 					for (let i = 0; i < next.length; i += 1) {

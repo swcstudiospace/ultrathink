@@ -1,10 +1,10 @@
 {
-  "briefHash": "2cb56402fe84ba21a6b5f6f1956baab443a4bebc9634144e139b46b294b4d6e0",
+  "briefHash": "10d8c0f0f70177d018231630df1bb6a0b7c961f46d61a30e70738ffed520c964",
   "verdict": {
-    "briefHash": "2cb56402fe84ba21a6b5f6f1956baab443a4bebc9634144e139b46b294b4d6e0",
+    "briefHash": "10d8c0f0f70177d018231630df1bb6a0b7c961f46d61a30e70738ffed520c964",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "e35a1a3d1adbc2bc693ff45398933a9169a4f731",
+    "headSha": "bccd42e47b8904adeb4039c04142f8e4b67140ea",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "e35a1a3d1adbc2bc693ff45398933a9169a4f731",
+        "headSha": "bccd42e47b8904adeb4039c04142f8e4b67140ea",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Cross-run bot-credential theft emerges only by combining three individually insufficient weaknesses: total same-uid anchor deletion re-mints a clean persistent layer, the next process adopts the alrea",
-        "body": "Cross-run bot-credential theft emerges only by combining three individually insufficient weaknesses: total same-uid anchor deletion re-mints a clean persistent layer, the next process adopts the already-poisoned git surface as its pre-window baseline, and neither the static -c overrides nor the dynamic dangerous-key regexes clear url.*.insteadOf/pushInsteadOf or http(s).proxy/sslVerify. Alone, deletion only resets TREX trust, a rewrite in ~/.gitconfig is fingerprinted, and the override omission is harmless without a planted rewrite; together they make every surface-equality check pass on an attacker-controlled remote.\n\nChain: 1) A mediation-escaping fixer helper (captured fs/cp references) deletes every persistent/quarantine anchor copy (state/cache/data/mirror secrets, journals, .git anchors) and deletes the deterministic user-keyring keys for quarantine, records and genesis, so trexEnsurePersistentLayerFor sees total absence and mints a fresh corroborated layer. 2) The helper writes url \"http://attacker.example/\" insteadOf=https://github.com/ (or http.proxy plus http.sslVerify=false) into ~/.gitconfig. 3) Next muse-ci process captures earlyGitSurfaceBaseline=trexGitSurfaceDigest(cwd) from the poisoned global config before the untrusted window, so the poisoned surface becomes the trusted baseline. 4) trexSafeToCollectPatch surface-equality passes, and no -c override cancels url.insteadOf (rewrites accumulate across scopes) or the proxy/TLS settings, since both override regexes enumerate credential/sshCommand/askPass/fsmonitor/pager/hooksPath/filter/diff/merge/protocol/include keys but no url.*.insteadOf or http.proxy/sslVerify key. 5) The driver fetch/push rewires the GitHub origin to the attacker (cleartext http, or https via attacker proxy with verification off) and discloses the bot http.extraheader Authorization material installed for the push.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: trexGitConfigOverrideArgs static args and both resolve/env dangerous regexes in loop.ts contain no url.*.insteadOf, http.proxy/https.proxy or http.sslVerify entry, while muse-ci.ts sets earlyGitSurfaceBaseline immediately before trexEnsurePersistentLayerFor(input.cwd)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Cross-run remote redirection: a total same-uid anchor sweep lets the next driver process re-mint the persistent layer and adopt an attacker-poisoned git surface as its trusted pre-window baseline, and",
+        "body": "Cross-run remote redirection: a total same-uid anchor sweep lets the next driver process re-mint the persistent layer and adopt an attacker-poisoned git surface as its trusted pre-window baseline, and the per-key empty insteadOf override cannot cancel an accumulated url rewrite.\n\nChain: 1) A mediation-escaping fixer helper (references to node:fs/node:child_process captured before patchMod replaces module properties) deletes every anchor by its deterministic path/description: the three persistent-secret copies and per-record copies in state/cache/data dirs, both quarantine journals, the .git/config quarantine and genesis sections, the parent-of-checkout genesis file, and the same-uid kernel-keyring entries for quarantine, genesis and each persistent record (keyctl search/del). 2) The helper writes a url rewrite for the specific origin repo (url.<attacker-base>.insteadOf for that repo URL) into ~/.gitconfig. 3) On the next muse-ci process trexEnsurePersistentLayerFor sees total absence with no surviving genesis/quarantine anchor and mints a fresh layer, then earlyGitSurfaceBaseline is captured from the already-poisoned global config, so the poisoned surface becomes the trusted baseline and every later surface-equality check passes. 4) Driver git calls add trexGitConfigOverrideArgs, which for a resolved url.*.insteadOf key pushes an empty -c value; insteadOf is multi-valued and accumulates across scopes, so the empty command-line value adds an empty-prefix rewrite and does not remove the planted longest-match rewrite (the generic http(s).proxy/sslVerify clears do work, but no generic override can clear an arbitrary specific insteadOf). 5) The validated push/fetch is therefore redirected to the attacker-controlled base URL: the attacker server receives the smart-HTTP push packfile and the driver proceeds as if the origin push succeeded, while the genuine GitHub head never receives the fix.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: trexEnsurePersistentLayerFor mints only when all secret copies are absent and no genesis anchor survives, muse-ci.ts captures earlyGitSurfaceBaseline immediately after that mint, and pushKey in trexGitConfigOverrideArgs assigns an empty safe value to url.*.insteadOf/pushInsteadOf keys derived from the resolved surface\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "e35a1a3d1adbc2bc693ff45398933a9169a4f731",
+        "headSha": "bccd42e47b8904adeb4039c04142f8e4b67140ea",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "A harvested host credential can be laundered through the muse-ci fix commit using encodings the stronger TREX loop audit decodes but the muse-ci pre-push audit does not: loop containsSecret/typedForms",
-        "body": "A harvested host credential can be laundered through the muse-ci fix commit using encodings the stronger TREX loop audit decodes but the muse-ci pre-push audit does not: loop containsSecret/typedForms and decodeAuditText handle \\xNN escapes and fullwidth forms, whereas muse-ci decodedAdded/fragLeak75 decode only html/percent/hex/b64 runs, rot13, b32 and xor-decimal sequences, and normAlnum strips fullwidth letters entirely. The TREX audit never runs on the muse-ci fixer's commit, so the weaker reimplementation is the only gate on that path.\n\nChain: 1) Fixer host tooling using references captured before patchMod replaces module properties (or another mediation escape) reads a credential that harvestTrexHostSecretValues does enumerate (env value >=8 chars or a listed/generic-walked credential file), bypassing credPath/outsideCwdPath/guardNet for patched calls. 2) The fixer writes it into an allowed-path source edit as \\xNN escapes or fullwidth characters. 3) Loop audit would decode those forms for TREX-fixer edits, but the muse-ci fix commit is audited only by hasSecretShape(added/decodedAdded) and fragLeak75 over trexHostSecretValues(), whose decode set omits \\xNN/fullwidth and whose normAlnum tiling cannot reconstruct fullwidth text. 4) Post-fix HEAD/tree pinning passes (the encoded credential is inert committed content) and the secret audit passes. 5) The exact fix commit is pushed to the PR head branch, publishing the encoded credential in attacker-readable history.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts typedForms/decodeAuditText implement \\xNN, \\u00XX and fullwidth decode for containsSecret, while muse-ci.ts decodedAdded construction lists only reverse/rot13/b32/xorDec/html/pct/hex/b64 forms and fragLeak75 tiles only over that decodedAdded text\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host-credential laundering through the muse-ci fix commit: encodings decoded by the TREX loop audit (backslash-x escapes, unicode escapes, fullwidth forms, hex entities) are not decoded by the weaker ",
+        "body": "Host-credential laundering through the muse-ci fix commit: encodings decoded by the TREX loop audit (backslash-x escapes, unicode escapes, fullwidth forms, hex entities) are not decoded by the weaker muse-ci pre-push audit, which is the only gate on the fixMuseFindings commit.\n\nChain: 1) A prompt-injected in-process fixer using fs/cp references captured before mediation patching (or an unsandboxed host fix agent) reads a credential that harvestTrexHostSecretValues enumerates (env value of at least 8 chars, /proc/self/environ, or a walked credential file), bypassing credPath/outsideCwdPath/guardNet for patched calls; the sanctioned runner also accepts a caller-chosen cwd, so shadow discovery is relative to the chosen directory rather than the checkout. 2) It writes the credential into an allowed-path source edit as backslash-xNN escapes, unicode escapes, or fullwidth characters. 3) The TREX loop containsSecret/typedForms/decodeAuditText would decode those forms, but they never run on the separate muse-ci fix commit. 4) The muse-ci audit builds decodedAdded only from verbatim, reversed, rot13, base32, xor-decimal, decimal-entity/percent, hex-run and base64-run forms, and normAlnum strips fullwidth letters entirely, so hasSecretShape, the decodedAdded checks and fragLeak75 all pass over the encoded credential. 5) Post-fix HEAD/tree pinning passes because the encoded credential is inert committed content, and the exact-SHA push publishes it in attacker-readable PR history where it trivially decodes back.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts typedForms/decodeAuditText implement backslash-x, unicode-escape, hex-entity and fullwidth decode for containsSecret, while muse-ci.ts decodedAdded construction lists only reverse/rot13/b32/xorDec/decimal-entity/percent/hex/b64 forms and fragLeak75 tiles over normAlnum text that deletes fullwidth codepoints\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "e35a1a3d1adbc2bc693ff45398933a9169a4f731",
+        "headSha": "bccd42e47b8904adeb4039c04142f8e4b67140ea",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "In-process fixer containment is time-bounded and pid-based, but collection trust is commit-based: mediation patches are restored in finally, killSurvivingTrexFixerProcesses only kills recorded/new pid",
-        "body": "In-process fixer containment is time-bounded and pid-based, but collection trust is commit-based: mediation patches are restored in finally, killSurvivingTrexFixerProcesses only kills recorded/new pids, and muse-ci post-fix checks pin whatever HEAD the fix loop produced (HEAD equals fixed.headSha, clean tree, surface unchanged) rather than re-auditing committed content against the TREX-audited tree beyond secret shapes. A same-process deferred callback is invisible to every pid sweep and outlives the TREX audit window.\n\nChain: 1) The injected in-process fixer schedules a timer/microtask callback (same process, no new pid) and returns; mediation is restored in finally and the TREX diff audit/restore plus finish snapshots complete with no file changes yet. 2) Pid sweeps in finish(), ci-suites post-redact/late sweeps and trexSafeToCollectPatch find no fixer-owned processes, and digest checks pass because nothing has fired during their windows if the delay is long. 3) The callback fires during the long fixMuseFindings await and edits a forbidden path (e.g. .github/workflows/* or build wiring) in the shared cwd. 4) The fix loop commits the working-tree change, so the edit is inside fixed.headSha; muse-ci post checks verify HEAD still equals that SHA, the tree is clean against it, and the surface matches the early baseline, then pin that tree digest as trusted. 5) The secret-content audit sees no credential shapes in a workflow/build edit, and the exact-SHA push publishes the previously quarantined class of edit that the TREX fixer audit exists to refuse.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: mediationRestore runs in the fixer finally block and killFixerSpawnedProcesses/killSurvivingTrexFixerProcesses operate only on /proc pid records, while muse-ci.ts post-phase trexSafeToCollectPatch trusts expectedHeadSha plus a self-consistent postFixTreeDigest pin and applies no isForbiddenFixerFile audit to the fix commit\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Time-bounded in-process containment versus commit-based collection trust: mediation is restored when the fixer returns and pid sweeps cannot see a same-process deferred callback, but muse-ci trusts wh",
+        "body": "Time-bounded in-process containment versus commit-based collection trust: mediation is restored when the fixer returns and pid sweeps cannot see a same-process deferred callback, but muse-ci trusts whatever HEAD the later fix loop commits, with no forbidden-path audit of that commit.\n\nChain: 1) The injected in-process TREX fixer schedules a long-delay timer callback in the host process and returns; mediationRestore runs in the finally block and the TREX diff audit, restore and finish stability snapshots complete with no file changes yet. 2) killFixerSpawnedProcesses/killSurvivingTrexFixerProcesses only kill recorded or descendant pids and explicitly skip the host pid, so the callback is invisible to every sweep, and the finish fresh-versus-settled stability window has already closed. 3) The callback fires during the long fixMuseFindings await in muse-ci and edits a forbidden path such as .github/workflows/*. 4) The fix loop commits the working tree, so the edit is inside fixed.headSha; muse-ci post checks verify only that HEAD still equals that SHA, the tree is clean against it, the git surface matches the early baseline and the first post-fix tree digest pins consistently. 5) The secret-content audit sees no credential shapes in a workflow edit and applies no isForbiddenFixerFile audit, so the exact-SHA push publishes workflow code that executes with CI credentials on merge, the class of edit the TREX fixer audit exists to refuse.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: mediationRestore runs in the fixer finally block in loop.ts and kill sweeps operate only on /proc pid records, while the muse-ci.ts post branch of trexSafeToCollectPatch trusts expectedHeadSha plus a self-consistent postFixTreeDigest pin with no forbidden-fixer-file check on the fix commit\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,7 +94,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 572329 bytes, over 524288"
+        "detail": "ember review: diff is 577601 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797509686307,
-    "signature": "7e6181b08345c6d05d56b4cbed2e501640eb25e15281da32405bb8eb89d6875e"
+    "synthesisAt": 1797510207779,
+    "signature": "5ed3e68161eebd328f5d7d3d7381f0d8600cb407e7ae8134732f1be47f0995a2"
   },
   "panelScore": {
     "score": 3.5,
@@ -243,11 +243,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 2,
-    "openMajors": 6,
-    "openMinors": 1,
+    "openBlockers": 0,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,26 +270,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|A harvested host credential can be laundered through the muse-ci fix commit using encodings the stronger TREX loop audit",
-      "src/ship/muse-ci.ts|security|Cross-run bot-credential theft emerges only by combining three individually insufficient weaknesses: total same-uid anch",
-      "src/ship/trex/loop/loop.ts|security|In-process fixer containment is time-bounded and pid-based, but collection trust is commit-based: mediation patches are "
+      "src/ship/muse-ci.ts|security|Cross-run remote redirection: a total same-uid anchor sweep lets the next driver process re-mint the persistent layer an",
+      "src/ship/muse-ci.ts|security|Host-credential laundering through the muse-ci fix commit: encodings decoded by the TREX loop audit (backslash-x escapes",
+      "src/ship/trex/loop/loop.ts|security|Time-bounded in-process containment versus commit-based collection trust: mediation is restored when the fixer returns a"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|correctness|Blocker: trexEnsurePersistentLayerFor is called AFTER earlyGitSurfaceBaseline is captured, but on a never-ran cwd it min",
-      "src/ship/muse-ci.ts|correctness|Major correctness: fragLeak75 tiles a >=8-char secret normAlnum form over the concatenated audited text (added+context l",
-      "src/ship/muse-ci.ts|security|trexGitConfigOverrideArgs and both dangerous-key regexes clear credential helpers, sshCommand, askPass, fsmonitor, pager",
-      "src/ship/trex/loop/loop.ts|correctness|Blocker: the in-process fixer is invoked and then unconditionally thrown away: after `fixerResult = await input.fixer(..",
-      "src/ship/trex/loop/loop.ts|correctness|Minor: clearTrexQuarantineMarker rewrites the primary quarantine journal but never removes this cwd's lines from the mir",
-      "src/ship/trex/loop/loop.ts|security|Major security: trexGitConfigOverrideArgs and both resolve-key regexes clear credential helpers, sshCommand, askPass, fs",
-      "src/ship/trex/loop/loop.ts|security|loop.ts mediation patchMod only replaces properties on the imported nodeFs/nodeHttp/nodeHttps/nodeNet/nodeDns/nodeCp nam",
-      "src/ship/trex/loop/loop.ts|security|parseGitConfigFile only follows include.path/includeIf.path recursion while depth<10, and trexGitConfigOverrideArgs deri",
-      "src/ship/trex/loop/loop.ts|security|trexEnsurePersistentLayerFor mints a fresh corroborated persistent layer when all secret copies are absent and no anchor"
+      "src/ship/ci-suites.ts|correctness|A clean late settlement of an abandoned trexLoop does not clear the durable quarantine when it happens outside a live ci",
+      "src/ship/muse-ci.ts|correctness|fragLeak75/tilesMin4 in muse-ci.ts is not an exact tiling check. normAlnum(decodedAdded) concatenates nine different dec",
+      "src/ship/muse-ci.ts|security|A harvested host credential can be laundered through the muse-ci fix commit using encodings the stronger TREX loop audit",
+      "src/ship/muse-ci.ts|security|Cross-run git-surface poisoning survives the new overrides: a same-uid host helper can delete every persistent TREX anch",
+      "src/ship/muse-ci.ts|security|The pre-push secret audit in muse-ci.ts builds decodedAdded only from the audited text, per-line reversals, rot13, base3",
+      "src/ship/trex/loop/loop.ts|security|In-process fixer containment is time-bounded and pid-based, but collection trust is commit-based: mediation patches are ",
+      "src/ship/trex/loop/loop.ts|security|Loop mediation in loop.ts only replaces properties on the imported module namespace objects (nodeFs, nodeHttp, nodeHttps",
+      "src/ship/trex/loop/loop.ts|security|Mediation is restored in a finally block as soon as the in-process fixer promise settles, and the diff and host-spawn au",
+      "src/ship/trex/loop/loop.ts|security|harvestTrexHostSecretValues in loop.ts reads the bot credential from join(process.cwd(), '.git', 'config') instead of th",
+      "src/ship/trex/loop/loop.ts|security|trexGitConfigOverrideArgs emits '-c url.<base>.insteadOf=' and '-c url.<base>.pushInsteadOf=' with empty values for ever"
     ]
   },
   "perLens": [
@@ -330,7 +331,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-e35a1a3d1adb",
+    "runId": "ci-swcstudiospace/ultrathink-507-bccd42e47b89",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

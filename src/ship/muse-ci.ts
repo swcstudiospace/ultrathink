@@ -82,6 +82,7 @@ import {
 	trexGitConfigOverrideArgs,
 	trexHostSecretValues,
 	trexTreeDigest,
+	isForbiddenFixerFile,
 } from "./trex/loop/loop.ts";
 import {
 	anyHierarchyLegCredentialed,
@@ -1262,82 +1263,105 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
 				}
+				// F-72: forbidden-fixer-file audit on the exact fix commit -- a deferred timer/helper edit committed during the long fix window (e.g. .github/workflows/*) must be refused before push, whatever the secret audit says.
+				const changedPaths = [...show.stdout.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => (m[1] as string).trim()).filter((p) => p !== "/dev/null");
+				if (changedPaths.some((p) => isForbiddenFixerFile(p))) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: fix commit touches a forbidden fixer file; refusing to push" };
+				}
 				const patchLines = show.stdout.split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++"));
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
-				const hostSecrets = trexHostSecretValues().filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
+				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{8,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); return /^[\x20-\x7e]*$/.test(out) && out.length >= 2 ? out : m; } catch { return m; } });
 				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; });
-				const decodedAdded = [
-					audited,
-					added,
-					audited.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
-					rot13(audited),
-					b32dec(audited),
-					xorDec(audited),
-					audited.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
-					audited.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
-					audited.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
-				].join("\n");
+				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
+				const decodeForms = (x: string): string[] => [
+					x,
+					x.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
+					rot13(x),
+					b32dec(x),
+					xorDec(x),
+					x.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
+						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
+						.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0))
+						.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
+						.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
+						.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
+						.replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
+					x.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
+					x.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
+				];
+				const decodedFormsAdded = decodeForms(audited);
+				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
 				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
 				const beforeText = patchLines.filter((l) => l.startsWith("-") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
-				const decodedBefore = [
-					beforeText,
-					beforeText.split("\n").map((l) => [...l].reverse().join("")).join("\n"),
-					rot13(beforeText),
-					b32dec(beforeText),
-					xorDec(beforeText),
-					beforeText.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } }).replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16))),
-					beforeText.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8"))),
-					beforeText.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } }),
-				].join("\n");
+				const decodedFormsBefore = decodeForms(beforeText);
+				const decodedBefore = decodedFormsBefore.join("\n");
 				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
+				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
 				const tilesMin4 = (hayNorm: string, sn: string): boolean => {
-					let pos = 0;
-					let i = 0;
-					while (i < sn.length) {
-						const remaining = sn.length - i;
-						const minLen = remaining >= 4 ? 4 : 1;
-						let found = false;
-						for (let len = Math.min(remaining, 16); len >= minLen; len -= 1) {
-							const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
-							if (at >= 0) { pos = at + len; i += len; found = true; break; }
+					if (sn.length === 0) return true;
+					const bestEnd = new Map<number, number>([[0, 0]]);
+					let changed = true;
+					while (changed) {
+						changed = false;
+						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
+							if (i >= sn.length) continue;
+							const remaining = sn.length - i;
+							const minLen = remaining >= 4 ? 4 : 1;
+							for (let len = minLen; len <= Math.min(remaining, 16); len += 1) {
+								if (remaining - len > 0 && remaining - len < 4 && len < remaining) continue; // a non-final fragment may not strand a <4 tail
+								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
+								if (at < 0) continue;
+								const end = at + len;
+								const cur = bestEnd.get(i + len);
+								if (cur === undefined || end < cur) { bestEnd.set(i + len, end); changed = true; }
+							}
 						}
-						if (!found) return false;
+						if (bestEnd.has(sn.length)) return true;
 					}
-					return true;
+					return bestEnd.has(sn.length);
 				};
+				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
 				const tilesDistinctLines = (text: string, sn: string): boolean => {
-					let i2 = 0;
-					let usedLines = 0;
+					let dp = new Map<number, number>([[0, 0]]);
 					for (const line of text.split("\n")) {
 						const ln = normAlnum(line);
-						let adv = false;
-						for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
-							if (ln.includes(sn.slice(i2, i2 + len))) { i2 += len; adv = true; break; }
+						const next = new Map(dp);
+						for (const [i2, used] of dp) {
+							for (let len = 1; len <= 8 && i2 + len <= sn.length; len += 1) {
+								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
+								const cur = next.get(i2 + len);
+								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
+							}
 						}
-						if (adv) usedLines += 1;
-						if (i2 >= sn.length) break;
+						dp = next;
+						if (dp.has(sn.length)) break;
 					}
-					return i2 >= sn.length && usedLines >= 2;
+					const used = dp.get(sn.length);
+					return used !== undefined && used >= 2;
 				};
 				const fragLeak75 = hostSecrets.some((s) => {
 					const t = s.trim();
-					if (decodedAdded.includes(t) || normAlnum(decodedAdded).includes(normAlnum(t))) return true;
+					// F-69: exact/contiguous checks run per single decoded form, never over the cross-form concatenation.
+					if (decodedFormsAdded.some((f) => f.includes(t) || (normAlnum(t).length >= 2 && normAlnum(f).includes(normAlnum(t))))) return true;
 					const sn = normAlnum(t);
 					if (sn.length < 2) return false;
+					// F-69: path-shaped values (OLDPWD-style) are not tiling secrets -- their alnum forms are common code/path words.
+					if (t.startsWith("/")) return false;
 					// F-71: short secrets split into 1-2 char fragments across distinct audited lines must tile (single-line 1-char tiling would false-positive on any text containing the chars in order).
 					if (sn.length < 8) {
-						// F-70: distinct-line tiling only, and suppressed when the before-text already tiles it.
-						return tilesDistinctLines(audited, sn) && !tilesDistinctLines(beforeText, sn);
+						// F-70/F-69: distinct-line tiling in a single decoded form only, suppressed when a before form already tiles it.
+						return decodedFormsAdded.some((f) => tilesDistinctLines(f, sn)) && !decodedFormsBefore.some((f) => tilesDistinctLines(f, sn));
 					}
-					// F-70: >=4-char fragments over the decoded audited text, suppressed when the before-text already tiles the secret.
-					return tilesMin4(normAlnum(decodedAdded), sn) && !tilesMin4(normAlnum(decodedBefore), sn);
+					// F-70/F-69: >=4-char fragments must tile within ONE decoded form, suppressed when a before form already tiles the secret.
+					return decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn)) && !decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn));
 				});
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
 					ciSuitesBlocked = true;

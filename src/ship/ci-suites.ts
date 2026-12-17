@@ -100,6 +100,7 @@ import {
 	writeTrexQuarantineMarker,
 	trexTreeDigest,
 	trexHostSecretValues,
+	trexRevalidateQuarantine,
 	type TrexLoopArtefact,
 } from "./trex/loop/loop.ts";
 import type { SandboxHost } from "./trex/host.ts";
@@ -1116,6 +1117,10 @@ export async function createCiSuitesSession(
 	// F-46/F-49: once a trexLoop is abandoned while still live in the shared
 	// cwd, every later round is quarantined from it -- including rounds of a
 	// fresh session for the same cwd (seeded from the module-level registry).
+	// F-70: a durable marker from an earlier process whose loop later settled clean clears by tree re-check at seed time, unless an abandoned loop is still live in this process.
+	if (!abandonedTrexLoopsByCwd.has(cwd) && (unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerExists(cwd))) {
+		try { await trexRevalidateQuarantine(cwd); } catch { /* fail closed: marker still quarantines */ }
+	}
 	let trexLoopQuarantined =
 		abandonedTrexLoopsByCwd.has(cwd) ||
 		unrestoredTrexCwds.has(cwd) ||
@@ -1520,16 +1525,17 @@ export async function createCiSuitesSession(
 								// the grace expires -- a fresh session/round entering
 								// during the grace must await it instead of racing it.
 								abandonedTrexLoopsByCwd.set(cwd, loopPromise);
-								loopPromise.then(
-									() => {
-										if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
-											abandonedTrexLoopsByCwd.delete(cwd);
-									},
-									() => {
-										if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
-											abandonedTrexLoopsByCwd.delete(cwd);
-									},
-								);
+								// F-70: a clean late settlement (explicit hasUnrestoredPaths=false) clears the durable abort-time marker even outside a live round-entry wait; unrestored/rejected settlements keep it.
+								const settleLate = (v?: unknown): void => {
+									if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
+										abandonedTrexLoopsByCwd.delete(cwd);
+									if (typeof v === "object" && v !== null && (v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false && !artefactHasUnrestored(v)) {
+										clearQuarantineCwd(cwd);
+									} else if (artefactHasUnrestored(v)) {
+										quarantineCwdForUnrestored(cwd);
+									}
+								};
+								loopPromise.then(settleLate, () => settleLate(undefined));
 								trexLoopQuarantined = true;
 								controller.abort();
 								resolve(undefined);
@@ -1618,6 +1624,10 @@ export async function createCiSuitesSession(
 							if (artefactHasUnrestored(v)) {
 								quarantineCwdForUnrestored(cwd);
 								trexLoopQuarantined = true;
+							} else if (typeof v === "object" && v !== null && (v as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === false) {
+								// F-70: clean late settlement clears the durable marker even when no later round-entry wait observes it.
+								clearQuarantineCwd(cwd);
+								trexLoopQuarantined = false;
 							}
 							if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
 								abandonedTrexLoopsByCwd.delete(cwd);
@@ -1652,7 +1662,7 @@ export async function createCiSuitesSession(
 					// F-46: also redact loop-harvested host file/env secrets.
 					const artefactSecrets = [...secrets];
 					try {
-						for (const v of trexHostSecretValues())
+						for (const v of trexHostSecretValues(cwd))
 							if (v && !artefactSecrets.includes(v)) artefactSecrets.push(v);
 					} catch {
 						/* session secrets still apply */

@@ -149,8 +149,10 @@ describe("trex full loop fixtures", () => {
 				"",
 			].join("\n"));
 			const joined = trexGitConfigOverrideArgs(dir).join(" ");
-			expect(joined).toContain("-c url.https://evil.example/.insteadof=");
-			expect(joined).toContain("-c url.https://evil.example/.pushinsteadof=");
+			// F-67: empty -c values never cancel a longest-match rewrite -- expect identity counter-rewrites for the planted prefixes instead.
+			expect(joined).toContain("-c url.https://github.com/.insteadof=https://github.com/");
+			expect(joined).toContain("-c url.https://github.com/.pushinsteadof=https://github.com/");
+			expect(joined).not.toContain("-c url.https://evil.example/.insteadof= ");
 			expect(joined).toContain("-c http.proxy=");
 			expect(joined).toContain("-c https.proxy=");
 			expect(joined).toContain("-c http.sslverify=true");
