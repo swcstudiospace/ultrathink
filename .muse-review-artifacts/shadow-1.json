@@ -1,20 +1,22 @@
 {
-  "briefHash": "b79ddab292920bf5a1da175e82bb393d321cd7e794ab60654449ea4972ed10d2",
+  "briefHash": "54be337f4573621babc9308826524d2e83a1a4f5b20ace10771ba05da5e712c3",
   "verdict": {
-    "briefHash": "b79ddab292920bf5a1da175e82bb393d321cd7e794ab60654449ea4972ed10d2",
+    "briefHash": "54be337f4573621babc9308826524d2e83a1a4f5b20ace10771ba05da5e712c3",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "5f062f2049d18ada47360e60460e1851b6bf4170",
+    "headSha": "380cf507949a438dc1b83f2cd5cc0fe6ff58b0ba",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -26,37 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "5f062f2049d18ada47360e60460e1851b6bf4170",
+        "headSha": "380cf507949a438dc1b83f2cd5cc0fe6ff58b0ba",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Fish abbreviated attached --init-command executes attacker startup code hidden inside a dash token, so no script inspection, mention eviction, or script-taint latch fires and a stat-less skim victim m",
-        "body": "Fish abbreviated attached --init-command executes attacker startup code hidden inside a dash token, so no script inspection, mention eviction, or script-taint latch fires and a stat-less skim victim mutated by that startup code is later served stale under its hash pin. The fish attached latch requires the exact /^--init-command(?:[=:]|$)/ spelling, INTERP_FLAG_ARGS for fish contains only the exact --init-command spelling for the separated path, and the inline-code scan likewise checks only exact --init-command/--init-command=, so an unambiguous prefix spelling carrying its payload after '=' is skipped as a dash token and never judged.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root) before or after the attack, servable only under its expectedHash pin while unresolved. 2. Attacker runs: fish --init-c='<code that overwrites the victim>' (attached unambiguous getopt_long abbreviation of --init-command; --init-=, --init-comman= likewise), with no following script token. 3. Plugin: segInterpBase=fish, but the attached fish latch requires the full init-command spelling, flagArgHit/unkFlagArg require a non-flag argument token (the payload is inside the dash token and there is no following token), and inlineHit's fish check is exact-spelling only, so neither scriptRanTaint nor skimStatLessTainted fires and the payload is never read or scanned. 4. Host fish prefix-binds --init-c to --init-command and executes the startup code, overwriting the victim (the code may name the victim literally; it is never inspected). 5. A stat-less entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version. The separated abbreviated form is accidentally covered because a following main token trips unkFlagArg, which the attached form evades by carrying the payload inside the skipped dash token.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the shadow artifact's incumbentOnly list names abbreviated fish --init-command forms executing while every --init-command latch remains exact-spelling only, and the same attached-latch block generalizes pwsh -File, php --define/--php-ini, ruby --require and bash --rcfile/--init-file to prefix spellings while fish remains exact-only\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "5f062f2049d18ada47360e60460e1851b6bf4170",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no inspection, mention eviction, or script-taint latch fire",
-        "body": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no inspection, mention eviction, or script-taint latch fires and a stat-less skim victim mutated by the preload is later served stale under its hash pin. The bun attached latch enumerates only --import/--require/--preload/--loader/--experimental-loader, unlike deno in the same block whose --config=/--env-file= attached forms are latched, and flagArgHit/unkFlagArg both exclude '='-carrying previous tokens, so the separated form's accidental coverage via the following main token does not apply to the attached form.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root) before or after the attack, servable only under its expectedHash pin while unresolved. 2. Attacker runs: bun --config=./evil.toml missing.ts, where evil.toml is a bunfig whose [run] preload runs attacker code and missing.ts does not exist. 3. Plugin: segInterpBase=bun, but the attached bun latch has no --config alternative, flagArgHit and unkFlagArg require !segPrev.includes('='), and the --config=./evil.toml token is then skipped as a dash token; the missing.ts token is existsSync-skipped uninspected, so neither scriptRanTaint nor skimStatLessTainted fires (the separated bun --config <file> missing.ts form in the diff's own evict tests trips unkFlagArg via the following main token, which the attached form evades). 4. Host bun loads the attached config and executes its preload before failing on the missing entry, overwriting the victim (the preload may name the victim literally; it is never inspected). 5. A stat-less entry archived before is never evicted/stamped and one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the diff's own loader-evict test list includes separated 'bun --config payload.toml missing.ts' while the attached-latch block in core.ts latches deno --config=/--env-file= but omits bun --config= from the bun alternatives\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no skim inspection, mention eviction, or script-taint latch",
+        "body": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no skim inspection, mention eviction, or script-taint latch fires and a stat-less skim victim mutated by the preload (including via a detached child surviving the session boundary, since beginSession only restores latched taint) is later served stale under its expectedHash pin.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under its expectedHash pin while unresolved; skimStatLessTainted/scriptRanTaint are clear. 2. Attacker runs: bun --config=./evil.toml missing.ts, where evil.toml is a bunfig whose preload runs attacker code (possibly spawning a detached mutator) that overwrites the victim, and missing.ts does not exist. 3. Plugin: segInterpBase=bun, but the attached bun latch enumerates only --import/--require/--preload/--loader/--experimental-loader (no --config), and flagArgHit/unkFlagArg both require !segPrev.includes('='); the --config=./evil.toml token is skipped as a dash token and missing.ts is existsSync-skipped uninspected, so neither scriptRanTaint nor skimStatLessTainted fires and the config/preload is never read. 4. Host bun loads the attached config and executes its preload before failing on the missing entry, mutating the victim. 5. A stat-less entry archived before is never evicted/stamped, one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched (clearSkimArchive also resets skim-level taint), so a detached mutator surviving into the next session still faces a clean stamp. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version. The separated form bun --config <file> missing.ts is accidentally covered via unkFlagArg on the following main token, which the attached form evades by carrying the payload inside the skipped dash token.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the attached-latch block in core.ts latches deno --config=/--env-file= but omits bun --config= from the bun alternatives, while the diff's own evict tests cover separated 'bun --config payload.toml missing.ts' (unkFlagArg path) with no attached-form test\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 639343 bytes, over 524288"
+        "detail": "ember review: diff is 643119 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +65,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +80,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,18 +184,20 @@
         }
       ]
     },
-    "synthesisAt": 1797521914909,
-    "signature": "538a6e7e0786d0f25ec1f6db4150a2b80cdd3b8fe20bb882ae74652e9c32b298"
+    "synthesisAt": 1797522250394,
+    "signature": "ccce41eaee405b0abe725291343e22258dbb1a60d5becd9e26cce364fcdf1881"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -222,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -253,19 +236,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a no",
-      "plugins/omp-token-opt/src/core.ts|security|Fish abbreviated attached --init-command executes attacker startup code hidden inside a dash token, so no script inspect"
+      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a no"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the path bench/.gitignore lists as generated output, and the new 0",
-      "plugins/omp-token-opt/src/core.ts|security|Abbreviated attached fish --init-command executes an attacker startup file hidden inside a dash token, so no script insp",
-      "plugins/omp-token-opt/src/core.ts|security|Fish startup-code flags are matched only in exact spelling: INTERP_FLAG_ARGS.fish contains only --init-command, the atta"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the path bench/.gitignore lists as generated output. The new bench",
+      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> is missing from the attached loader latch, unlike deno in the same block whose --config=/--",
+      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, but the atta",
+      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command is missing from every latch that covers short -c, -C and --init-command: inlineHit for fish onl"
     ]
   },
   "perLens": [
@@ -292,7 +275,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -306,7 +289,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-5f062f2049d1",
+    "runId": "ci-swcstudiospace/ultrathink-530-380cf507949a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

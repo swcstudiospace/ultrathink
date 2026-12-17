@@ -358,6 +358,9 @@ describe("tokenOpt", () => {
 				["sess-taint-find-exec", "find . -exec ./mutate.sh {} +"], // F-2: find -exec is excluded from the find allowlist, so the payload runs unseen; the underWorkspace-or-not-allowlisted branch must latch taint unconditionally, not only for fnShadowed/rg/shellStateUntracked
 				["sess-taint-nonallowlisted", "curl https://example.invalid/x"], // F-2: any other non-allowlisted PATH binary likewise runs unseen via that branch and must latch taint for a victim archived afterwards
 				["sess-taint-bun-cwd-var", "bun --cwd $TOKEN_OPT_UNSET_CWD_VAR_XYZ run build"], // F-3: bun --cwd unresolved-$VAR runs the task in the host-expanded directory unseen, so it must latch taint like the config-failure branch
+			["sess-taint-bun-config-attached", "bun --config=payload.toml missing.ts"], // F-1: attached bun --config=<file> loads a bunfig whose preload executes host-side inside the dash token, so it latches like deno --config= even with a missing entry file
+			["sess-taint-bun-config-attached-nomain", "bun --config=payload.toml"], // F-1: attached form with no following main token likewise
+			["sess-taint-bun-config-sep-nomain", "bun --config payload.toml"], // F-1: separated form with no following main token likewise (previously covered only accidentally via a following main token)
 				["sess-taint-unkflag", "node --unknown-loader payload-loader missing.mjs"],
 				["sess-taint-backtick", "`printf ./mutate.sh`"], // F-3 (review): a bare backtick word in command position runs the substituted script path host-side, so it must latch taint like the $VAR branch or a stat-less victim archived afterwards is served under its pin
 				["sess-taint-subst", "$(printf ./mutate.sh)"], // F-3 (review): $(...) in command position likewise
@@ -464,7 +467,7 @@ describe("tokenOpt", () => {
 			}
 			// F-4/F-5: separated loader specifiers with a nonexistent main, and continuation-joined --test, evict even with no other script token.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r5loader" }, {});
-			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs", "node --conditions prod missing.mjs", "node --unknown-loader payload missing.mjs", "bun --config payload.toml missing.ts", "python3 -Y payload missing.py", "ruby --require ./payload", "ruby --require ./payload --verbose", "ruby --require ./payload missing.rb", "ruby --requir\\e ./payload", "ruby --requir=./payload.rb", "ruby --requir ./payload.rb", "node --load\\er ./loader"]) {
+			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs", "node --conditions prod missing.mjs", "node --unknown-loader payload missing.mjs", "bun --config payload.toml missing.ts", "bun --config=payload.toml missing.ts", "bun --config=payload.toml", "bun --config payload.toml", "python3 -Y payload missing.py", "ruby --require ./payload", "ruby --require ./payload --verbose", "ruby --require ./payload missing.rb", "ruby --requir\\e ./payload", "ruby --requir=./payload.rb", "ruby --requir ./payload.rb", "node --load\\er ./loader"]) {
 				clearSkimArchive(); rememberSkim(victim, body); const r5lHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r5lHash)).toBeNull();
