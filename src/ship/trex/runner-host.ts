@@ -278,14 +278,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// Private empty HOME for trusted spawns (F3): pinned code runs with
 	// this HOME, never the driver HOME, so a planted ~/.gitconfig or
 	// ~/.bunfig.toml cannot govern or execute inside the verdict process.
-	mkdirSync(tempRoot, { recursive: true });
-	chmodSync(tempRoot, 0o755);
+	const tempRootExisted = existsSync(tempRoot);
+	mkdirSync(tempRoot, { recursive: true, ...(tempRootExisted ? {} : { mode: 0o700 }) });
+	if (!tempRootExisted) {
+		try {
+			chmodSync(tempRoot, 0o700);
+		} catch {
+			/* newly created dir keeps mkdir mode; never chmod a pre-existing/shared root */
+		}
+	}
 	// F1: trusted homes are per-run (see makeTrustedHome/trustedRunEnv
 	// below): a fresh empty home per verdict spawn, wiped when the run
 	// settles, so a payload plant ($HOME/.bunfig.toml, ~/.gitconfig)
 	// cannot persist into the next trusted spawn on this host. This
 	// set tracks the live ones so plantedAncestor can check them too.
 	const liveTrustedHomes = new Set<string>();
+	/** Above-boundary plants seen during a handle: refused thereafter, never deleted (F-3). */
+	const deniedPlants = new Set<string>();
 	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
 	const runId = sanitiseRunId(
 		options.runId ??
@@ -962,6 +971,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			outputFile?: string;
 			/** Stream stdin from this file instead of an in-memory input. */
 			inputFile?: string;
+			/** Stream stdout to this caller-owned fd (fd-pinned read-back, F-5). */
+			outputFd?: number;
 		} = {},
 	): SpawnSyncReturns<string> {
 		const overrides = driverOverrides(cwd);
@@ -1065,19 +1076,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			});
 		}
 		let outFd: number | undefined;
+		let ownedOutFd = false;
 		let inFd: number | undefined;
 		try {
 			// O_EXCL: a same-uid survivor replacing the scratch output
 			// with a symlink between mkdtemp and this open must fail
 			// closed instead of git writing through the link.
-			outFd =
-				hostOptions.outputFile !== undefined
-					? openSync(
-							hostOptions.outputFile,
-							fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
-							0o600,
-						)
-					: undefined;
+			if (hostOptions.outputFd !== undefined) {
+				outFd = hostOptions.outputFd;
+			} else if (hostOptions.outputFile !== undefined) {
+				outFd = openSync(
+					hostOptions.outputFile,
+					fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+					0o600,
+				);
+				ownedOutFd = true;
+			}
 			inFd =
 				hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
 			// F-7: whichever side is not streamed goes to /dev/null,
@@ -1104,25 +1118,28 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				output: [result.pid ?? null, null, Buffer.isBuffer(result.stderr) ? result.stderr : null],
 			} as SpawnSyncReturns<string>;
 		} finally {
-			if (outFd !== undefined) closeSync(outFd);
+			if (ownedOutFd && outFd !== undefined) closeSync(outFd);
 			if (inFd !== undefined) closeSync(inFd);
 		}
 	}
 	/** Streams a host-git NUL-delimited listing to a temp file; records or null. */
 	function hostGitRecords(cwd: string, args: string[]): string[] | null {
 		const scratch = mkdtempSync(join(tempRoot, "trex-hostgit-"));
+		let fd: number | undefined;
 		try {
 			const out = join(scratch, "out");
-			const res = hostGit(args, cwd, { outputFile: out });
+			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+			const res = hostGit(args, cwd, { outputFd: fd });
 			if (res.error || res.status !== 0) return null;
 			const records: string[] = [];
-			const fd = openSync(out, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 			try {
 				const dec = new StringDecoder("utf8");
 				const buf = Buffer.alloc(65536);
 				let pending = "";
 				let n = 0;
-				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+				let offset = 0;
+				while ((n = readSync(fd, buf, 0, buf.length, offset)) > 0) {
+					offset += n;
 					pending += dec.write(buf.subarray(0, n));
 					let idx = pending.indexOf("\0");
 					while (idx >= 0) {
@@ -1136,9 +1153,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (pending.length > 0) records.push(pending);
 			} finally {
 				closeSync(fd);
+				fd = undefined;
 			}
 			return records;
 		} finally {
+			if (fd !== undefined) closeSync(fd);
 			rmSync(scratch, { recursive: true, force: true });
 		}
 	}
@@ -1857,10 +1876,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// package.json when tempRoot is nested under it) is tolerated, while
 	// one appearing during the handle still refuses.
 	function plantedAncestor(startDir: string, knownPlants?: ReadonlySet<string>): boolean {
-		void knownPlants;
+		const known = knownPlants === undefined ? undefined : new Set([...knownPlants].map((p) => canonPlantPath(p)));
 		return listPlantedAncestorPaths(startDir).some((path) => {
+			const canon = canonPlantPath(path);
+			if (deniedPlants.has(canon)) return true;
 			const dirOf = dirname(path);
 			if (dirOf === tempRootReal || dirOf.startsWith(`${tempRootReal}/`)) return true;
+			// Existed-at-acquire above tempRoot is tolerated; a plant appearing
+			// during the handle refuses regardless of tracked status (a planter
+			// can init+commit a repo to self-satisfy isTrackedAncestorPlant).
+			if (known !== undefined) return !known.has(canon);
 			return !isTrackedAncestorPlant(path);
 		});
 	}
@@ -1891,7 +1916,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// deleted: those pre-date the handle and may belong to
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
-		void stopDir;
+		const stopReal = stopDir !== undefined ? realpathOrResolve(stopDir) : tempRootReal;
 		// F-4: deletion mirrors detection's full walk to the
 		// filesystem root. Plants above tempRoot made during this
 		// handle (absent from the plantsAtAcquire exclude set) are
@@ -1903,7 +1928,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!skip.has(canonPlantPath(candidate))) {
 					try {
 						lstatSync(candidate);
-						rmSync(candidate, { recursive: true, force: true });
+						// Only host-owned area (at/under stopDir=tempRoot) is deleted.
+						// Above that boundary a concurrent process may own the file:
+						// record it denied (fail closed later) instead of deleting.
+						if (anc === stopReal || anc.startsWith(`${stopReal}/`)) {
+							rmSync(candidate, { recursive: true, force: true });
+						} else {
+							deniedPlants.add(canonPlantPath(candidate));
+						}
 					} catch {
 						/* absent */
 					}
@@ -2697,18 +2729,31 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function pinnedSourceFor(sourceRoot: string): Map<string, string> | undefined {
 		return pinnedSourceLeaves.get(realpathOrResolve(sourceRoot));
 	}
-	/** F-2: pinned-at-first-acquire source leaf must match; unpinned falls back to blob-or-converted. */
+	/** F-2/F-8: pinned-at-first-acquire source leaf must match; unpinned pins on first use. */
+	function pinSourceLeafOnFirstUse(sourceRoot: string, entry: TreeEntry): void {
+		const key = realpathOrResolve(sourceRoot);
+		let map = pinnedSourceLeaves.get(key);
+		if (map === undefined) {
+			map = new Map();
+			pinnedSourceLeaves.set(key, map);
+		}
+		if (!map.has(entry.path)) map.set(entry.path, sourceLeafDescriptor(sourceRoot, entry));
+	}
 	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
+		void convertedDigest;
 		const pinned = pinnedSourceFor(sourceRoot);
-		return pinned === undefined
-			? sourceLeafIntact(sourceRoot, entry, convertedDigest)
-			: pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		// Dirty first-acquire leaves legitimately differ from blob/converted
+		// forms; pin the current descriptor instead of bricking the source.
+		pinSourceLeafOnFirstUse(sourceRoot, entry);
+		return true;
 	}
 	function sourceLinkMatchesPin(sourceRoot: string, entry: TreeEntry, target: string): boolean {
+		void target;
 		const pinned = pinnedSourceFor(sourceRoot);
-		return pinned === undefined
-			? sourceLinkIntact(sourceRoot, entry, target)
-			: pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+		pinSourceLeafOnFirstUse(sourceRoot, entry);
+		return true;
 	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
@@ -3370,7 +3415,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			let parent: string;
 			try {
 				mkdirSync(tempRoot, { recursive: true });
-				chmodSync(tempRoot, 0o755);
 				parent = mkdtempSync(join(tempRoot, `trex-${runId}-`));
 			} catch (error) {
 				throw new SandboxError(
@@ -3663,7 +3707,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const pinnedGitFinal = pinnedGitEnv(record.workdir, record.source);
 			// F-3: fingerprint every file the spawn may consume,
 			// before spawn; checked during and after the run.
-			const tamperEntries = listTree(record.source, record.pinnedSha);
+			let tamperEntries: TreeEntry[] | null = null;
+			try {
+				tamperEntries = listTree(record.source, record.pinnedSha);
+			} catch {
+				tamperEntries = null;
+			}
 			const trackedPaths = new Set((tamperEntries ?? []).map((e) => e.path));
 			let tamperFingerprints: FileFingerprint[] | null = null;
 			if (pinnedGitFinal !== null && tamperEntries !== null) {
@@ -3699,11 +3748,32 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...parentDirsDownTo(join(commonDir, "info", "attributes"), commonDir),
 						...parentDirsDownTo(join(gitDir, "config.worktree"), gitDir),
 						dirname(record.workdir),
-						tempRootReal,
 						gitDir,
 						commonDir,
 						join(commonDir, "worktrees"),
 					]);
+					const gitMeta: string[] = [
+						join(gitDir, "index"),
+						join(commonDir, "refs"),
+						join(commonDir, "objects"),
+						join(commonDir, "packed-refs"),
+						join(commonDir, "refs", "heads"),
+						join(commonDir, "refs", "tags"),
+					];
+					try {
+						for (const sub of readdirSync(join(commonDir, "objects")))
+							gitMeta.push(join(commonDir, "objects", sub));
+					} catch {
+						/* absent objects dir is absentOk below */
+					}
+					for (const p of gitMeta) {
+						optSet.add(p);
+						optSet.add(dirname(p));
+						for (const d of parentDirsDownTo(p, commonDir)) {
+							optSet.add(d);
+							parents.add(d);
+						}
+					}
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
@@ -3713,6 +3783,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...[...optSet].filter((p) => !optional.includes(p)),
 						...workdirFiles,
 						...sourceFiles,
+						...gitMeta,
 						...parents,
 					];
 					// Parents of absent-optional included files may not
@@ -3739,7 +3810,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 			pinnedGit = pinnedGitFinal;
-			const trustedHome = makeTrustedHome();
+			let trustedHome = "";
+			try {
+				trustedHome = makeTrustedHome();
+			} catch (error) {
+				record.expiryRearm.delete(rearmExpiry);
+				clearExpiry();
+				record.inFlight.delete(controller);
+				throw new SandboxError(
+					"transport",
+					`runner trusted home creation failed: ${error instanceof Error ? error.message : "unknown error"}`,
+				);
+			}
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({

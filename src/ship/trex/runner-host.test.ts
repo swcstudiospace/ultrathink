@@ -10,6 +10,7 @@ import {
 	readFileSync,
 	readdirSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -929,7 +930,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-1: a plant above tempRoot made during a handle is refused on run and deleted on removal (F-4)", async () => {
+	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and NOT deleted on removal", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -942,12 +943,64 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// F-4: a plant created during the handle (not in
-			// plantsAtAcquire) is cleaned even above tempRoot, so it
-			// cannot brick later handles on this host.
-			expect(existsSync(planted)).toBe(false);
+			// F-3: above the host-owned tempRoot boundary cleanup must
+			// not delete (a concurrent process may own that path); it is
+			// recorded denied instead. Removed by finally below.
+			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(planted, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("review round-6 fixes (F-1..F-8)", () => {
+	test("F-2: pre-existing shared tempRoot mode is preserved (no chmod)", () => {
+		const shared = mkdtempSync(join(tmpdir(), "trex-shared-root-"));
+		try {
+			chmodSync(shared, 0o1777);
+			createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: shared, runId: "shared" });
+			expect(statSync(shared).mode & 0o7777).toBe(0o1777);
+		} finally {
+			rmSync(shared, { recursive: true, force: true });
+		}
+	});
+	test("F-4: a plant above tempRoot pre-dating acquire is tolerated and not deleted", async () => {
+		const { dirname } = await import("node:path");
+		const planted = join(dirname(tempRoot), "node_modules");
+		if (existsSync(planted)) return;
+		mkdirSync(join(planted, "evil"), { recursive: true });
+		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
+		try {
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			expect(existsSync(planted)).toBe(true);
+		} finally {
+			rmSync(planted, { recursive: true, force: true });
+		}
+	});
+	test("F-8: a dirty tracked source leaf is pinned at acquire and runs; later tamper fails", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-dirty-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "file.txt"]);
+			git(repo, ["commit", "--quiet", "-m", "dirty-fixture"]);
+			writeFileSync(join(repo, "file.txt"), "dirty-uncommitted\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			writeFileSync(join(repo, "file.txt"), "tampered-after-acquire\n");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
 		}
 	});
 });
