@@ -1,38 +1,122 @@
 {
-  "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+  "briefHash": "cb278a4ce37aba52abd111f13b46f6805a39442fa4ded5d8569b104c5c865428",
   "verdict": {
-    "briefHash": "19a733fa3bc01fe65fe46a97ee1b89e8a22114a1d3d4130d9b75797b7af1b166",
+    "briefHash": "cb278a4ce37aba52abd111f13b46f6805a39442fa4ded5d8569b104c5c865428",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 526,
-    "headSha": "0f79e01d11f38997a2748ed19224dc1405181980",
+    "pr": 507,
+    "headSha": "b9452f6174b6146ace1f6a79576b70d203c9ff4f",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 2,
+      "caps": [],
       "missingStages": [
-        "incumbent"
+        "incumbent",
+        "opengrep"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b9452f6174b6146ace1f6a79576b70d203c9ff4f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "Long host secrets (>512 bytes, e.g. a whole PEM private-key body harvested by trexHostSecretValues) can be published in the fixMuseFindings commit XOR-encoded with a short repeating key and decoy nume",
+        "body": "Long host secrets (>512 bytes, e.g. a whole PEM private-key body harvested by trexHostSecretValues) can be published in the fixMuseFindings commit XOR-encoded with a short repeating key and decoy numeric tokens interleaved, bypassing the muse-ci XOR audit that is the last gate before the exact-SHA push. The decoy-aware subsequence search is length-gated off for such secrets, and the contiguous-run decoder never sees a run long enough to test.\n\nChain: 1) A compromised in-process TREX fixer closure that captured Bun.dlopen/bun:ffi before mediation reads a long host credential (e.g. ~/.ssh/id_rsa, harvested whole when the text contains PRIVATE KEY) via already-mapped libc in one synchronous FFI block, staying within the settle allowances (rchar/read_bytes <= driverReadBytes+16384, syscr <= driverSyscr+512), and retains it in host-process state across the restore/env-scrub boundary into the fixMuseFindings window. 2) In that later commit (which the TREX loop's containsSecret/xorSeqHit audit never runs on) it XORs the >512-byte secret with an attacker-known repeating key (e.g. kl=8 < L) and commits the ciphertext as decimal/0x tokens in allowed source files in chunks of 1-2 tokens separated by decoy numeric tokens. 3) muse-ci xorHasSecret's consecutive pass windows over the decoy-contaminated token stream never match; its decoy DFS is gated `if (L <= 512)` and is skipped entirely; xorDec only derives keys for contiguous runs with nums.length >= sb.length and kl < sb.length, which the decoys prevent; exactIn/tiles auditions see only scattered numbers. 4) Forbidden-path, HEAD/tree/range, thread-clean and git-surface checks pass on allowed paths and clean pinned HEAD, and muse-ci pushes fixed.headSha exactly. 5) Attacker offline drops the decoys at known positions, XORs with the known key, and reconstructs the long secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts xorHasSecret decoy DFS gated L<=512 (kl<=L-1, unbounded gap) and loop.ts xorSeqHit same L<=512 gate, while xorDec requires a contiguous run of >=sb.length tokens; loop.ts harvestTrexHostSecretValues pushes whole PEM text, supplying the >512-byte secret class\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b9452f6174b6146ace1f6a79576b70d203c9ff4f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "A harvested credential whose alphanumeric form is 4-7 chars is in the muse-ci audit secret list but excluded from every tiling/fragment audit by length gates, so publishing it as 2-char fragments sepa",
+        "body": "A harvested credential whose alphanumeric form is 4-7 chars is in the muse-ci audit secret list but excluded from every tiling/fragment audit by length gates, so publishing it as 2-char fragments separated by filler in the fix commit passes the last-gate audit and is exact-SHA pushed; the same <8 exemption blinds the TREX artefact redactor if the fragments also appear in artefact strings.\n\nChain: 1) Attacker obtains a short credential (e.g. a 6-char netrc password token or credential-named env value of 4-7 chars, both harvested: file tokens >=4 and credential-env >=4) by the captured-FFI precondition above and retains it into the fixMuseFindings window. 2) In the fix commit it embeds each 2-char secret fragment at known positions in an allowed source file, separated by ordinary filler words so no verbatim secret and no contiguous >=8 norm form occurs. 3) muse-ci audit: exactIn needs the verbatim value or (sn>=8) a norm match; tilesMin4/tilesDistinctLines/tilesWithinLine are only invoked under `sn.length >= 8`; pathFragLeak covers filename tokens only. Loop audit likewise: containsSecret norm tiling requires norm>=8 and fragLoop skips alnum(s).length<8; ci-suites fragmentCoverLeak returns false for s.length<8. 4) Path/HEAD/tree/thread/git-surface checks pass and muse-ci pushes fixed.headSha. 5) Attacker reads the known fragment positions in order and reassembles the short credential.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts tiles gate `if (sn.length >= 8)` with F-74 '<8 secrets exact/encoded only', tilesWithinLine early-return sn<8, loop.ts fragLoop `alnum(s).length < 8 continue` and ci-suites.ts fragmentCoverLeak `s.length < 8 return false`, all independently exempting the same secret class that harvestTrexHostSecretValues admits at >=4\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b9452f6174b6146ace1f6a79576b70d203c9ff4f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "Secrets that fall outside the host-secret harvest filters (short values under innocuous env names, and bare-token credential files whose lines carry no key=value/password marker) are absent from both ",
+        "body": "Secrets that fall outside the host-secret harvest filters (short values under innocuous env names, and bare-token credential files whose lines carry no key=value/password marker) are absent from both the pre-fixer snapshot and the muse-ci audit list, so a verbatim publication in the fix commit is audited against a secret list that does not contain the secret at all.\n\nChain: 1) Host holds a credential the harvester skips: e.g. APP_MODE-style innocuous env var with a 6-char value (env harvest requires length>=8, or >=4 only for credential-shaped names) or a bare-token file under ~/.config/<tool>/ with no [:=] token or password keyword and a name matching no walk pattern. 2) Compromised in-process fixer closure reads the pre-scrub environment via /proc/self/environ (or the file) through a captured FFI binding using already-mapped libc, within the rchar/read_bytes/syscr settle allowances; property mediation cannot intercept the captured function and the scrubbed process.env does not erase /proc/self/environ. 3) It retains the value into the fixMuseFindings window and publishes it verbatim (or lightly fragmented) in an allowed source file. 4) muse-ci secret audit iterates hostSecrets = trexHostSecretValues(), the same harvest function used for the entry snapshot, so the value is never compared; hasSecretShape does not match a plain short token; exact/tiles/XOR audits are vacuous for this secret. 5) All other gates pass, muse-ci pushes fixed.headSha exactly, and the published value is directly readable offline.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop.ts harvestTrexHostSecretValues env filter (length>=8 or credential-name>=4, innocent-name/benign-value exclusions) and file push requiring password/[\\:=] tokens plus name-pattern walk, shared verbatim by trexSnapshotHostSecretValues and muse-ci.ts hostSecrets, while credPath in loop.ts explicitly names /proc/self/environ as credential surface reachable only via unmediated bindings\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "b9452f6174b6146ace1f6a79576b70d203c9ff4f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-ci.ts"
+        },
+        "title": "A secret fragmented across a >100k audited patch with different encodings per fragment group evades muse-ci decodeForms: decoding and tiling are per-chunk/per-single-form, and the only cross-chunk joi",
+        "body": "A secret fragmented across a >100k audited patch with different encodings per fragment group evades muse-ci decodeForms: decoding and tiling are per-chunk/per-single-form, and the only cross-chunk joins apply one canonical transform uniformly to every chunk, so a hex-encoded first group and a base64-encoded second group are never decoded in the same form and never tile.\n\nChain: 1) Attacker retains a long host secret into the fixMuseFindings window as above. 2) In the fix commit it writes an allowed source file whose audited (added+context) text exceeds 100k: first secret-fragment group hex-encoded, then >100k of ordinary filler/padding, then remaining fragments base64-encoded, each fragment >=4 chars so tiling would catch them if decoded together. 3) decodeForms slices the text into 100k chunks at 90k steps; fragment groups >100k apart share no chunk. Per-chunk forms decode only their own group. The cross-chunk canonical joins concatenate the same transform index for all chunks (hexDec-of-all-chunks garbles the base64 group; b64Dec-of-all-chunks garbles the hex group; likewise rot13/b32/etc.), and frontier compositions are per-chunk only. 4) tilesMin4/tilesDistinctLines/tilesWithinLine run per single decoded form, so no form contains both decoded groups in order; exactIn also misses. The TREX loop's decodeAuditText would decode mixed encodings, but it never runs on the fixMuseFindings commit. 5) Path/HEAD/tree/thread/git-surface checks pass, the exact-SHA push publishes the padded file, and attacker offline hex-decodes group 1, base64-decodes group 2, at known offsets, reconstructing the secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci.ts decodeForms CHUNK=100000 STEP=90000 with canonicalByChunk fixed-order joins (9 transforms, aligned by index) and per-form tiling loops over decodedFormsAdded, contrasted with loop.ts decodeAuditText which sequentially hex/base64-decodes whole texts but is only invoked on TREX-loop fixer edits\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "3 parts across 19 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "status": "failed",
+        "detail": "ember review: diff is 747845 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -41,8 +125,8 @@
       },
       {
         "stage": "security",
-        "status": "ran",
-        "detail": "0 trio findings"
+        "status": "failed",
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -51,18 +135,18 @@
       },
       {
         "stage": "opengrep",
-        "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1:\n `// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (C) 2026 SWC Studio\n/**\n * TREX full loop (Wave "
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,36 +245,37 @@
         }
       ]
     },
-    "synthesisAt": 1797405301664,
-    "signature": "837e77c328c7f2b0fe2a07dccbfb6d4824fa80ac86899587567994a38bb1a373"
+    "synthesisAt": 1797521964200,
+    "signature": "af41ab9d8bcaf56ec1e1efe1ed02dec2f666fcd66e426d8b3584b794723b5bbc"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 2,
+    "caps": [],
     "missingStages": [
-      "incumbent"
+      "incumbent",
+      "opengrep"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openMajors": 4,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -204,19 +289,33 @@
     },
     {
       "stage": "opengrep",
-      "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/ship/trex/loop/loop.ts:1:\n `// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (C) 2026 SWC Studio\n/**\n * TREX full loop (Wave "
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "src/ship/muse-ci.ts|security|A harvested credential whose alphanumeric form is 4-7 chars is in the muse-ci audit secret list but excluded from every ",
+      "src/ship/muse-ci.ts|security|A secret fragmented across a >100k audited patch with different encodings per fragment group evades muse-ci decodeForms:",
+      "src/ship/muse-ci.ts|security|Long host secrets (>512 bytes, e.g. a whole PEM private-key body harvested by trexHostSecretValues) can be published in ",
+      "src/ship/trex/loop/loop.ts|security|Secrets that fall outside the host-secret harvest filters (short values under innocuous env names, and bare-token creden"
+    ],
+    "incumbentOnly": [
+      "src/ship/ci-suites.ts|security|Fragmentation tiling is skipped for secrets shorter than 8 chars: ci-suites fragmentCoverLeak returns false for s.length",
+      "src/ship/muse-ci.ts|security|In-process fixer harvest retained across the TREX/fixMuseFindings boundary, then 1-char fragmented publication in the fi",
+      "src/ship/muse-ci.ts|security|One-time-pad XOR publication with key length equal to the secret length, harvested via captured FFI and retained into fi",
+      "src/ship/muse-ci.ts|security|Short (<8 char) harvested credentials fragmented into 2-3 char pieces bypass every muse-ci tiling audit because all tili",
+      "src/ship/muse-ci.ts|security|decodeForms splits audited text into 100k chunks (90k step) and runs the composed decode frontier per chunk, but only th",
+      "src/ship/muse-ci.ts|security|tilesWithinLine runs a single pass over fragment lengths (len=2..sn.length) carrying a reachable set with no haystack po",
+      "src/ship/muse-ci.ts|security|xorDec only derives repeating keys with kl < sb.length and only for a contiguous numeric run of at least sb.length token",
+      "src/ship/trex/loop/loop.ts|correctness|isForbiddenFixerFile rejects any path with a deploy/deployment/deployments (likewise k8s/kubernetes) segment at any dept"
+    ]
   },
   "perLens": [
     {
@@ -242,9 +341,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +355,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-526-0f79e01d11f3",
+    "runId": "ci-swcstudiospace/ultrathink-507-b9452f6174b6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
