@@ -1,22 +1,20 @@
 {
-  "briefHash": "a75f65cd4a8a756b53dcaa6c265adf04fd0e17f020931031d5fe948398c581a1",
+  "briefHash": "e9f91429a339ccd55750c262f8ded14a1cbf92d5ba99de4d87239db0db8028fc",
   "verdict": {
-    "briefHash": "a75f65cd4a8a756b53dcaa6c265adf04fd0e17f020931031d5fe948398c581a1",
+    "briefHash": "e9f91429a339ccd55750c262f8ded14a1cbf92d5ba99de4d87239db0db8028fc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "3fdc6ccd022bfa9f9f1e292f656e881a5889df1c",
+    "headSha": "3f1e2d7a77c36f64acb7b307fceddb6f2d7745bc",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1.5,
+      "caps": [],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -28,16 +26,58 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "3fdc6ccd022bfa9f9f1e292f656e881a5889df1c",
+        "headSha": "3f1e2d7a77c36f64acb7b307fceddb6f2d7745bc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Unresolved shell PATH resolution evicts only already-archived entries and never latches script taint, so an evil PATH binary that spawns a detached mutator leaves a subsequently archived stat-less vic",
-        "body": "Unresolved shell PATH resolution evicts only already-archived entries and never latches script taint, so an evil PATH binary that spawns a detached mutator leaves a subsequently archived stat-less victim stamped clean and served stale under its hash pin.\n\nChain: 1. Attacker places /tmp/evil/cat that backgrounds a detached child which later mutates victim via a runtime-built path and exits. 2. Attacker runs 'PATH=/tmp/evil:$PATH cat other.txt' with no prior recorded PATH provenance: the bare-command resolution finds the shell PATH assignment, $PATH is plugin-unresolved (no recorded host PATH, plugin env not trusted), so shellPathUnresolved=true and the token loop calls forgetStatLessSkim() and continues — no noteSkimScriptRan(), no scriptRanTaint=true, and the branch occurs before the fnShadowed/allowlisted logic that would otherwise latch. Host bash prepends /tmp/evil to its real PATH and runs the evil cat, spawning the detached mutator. 3. Victim is then read benign host-side and archived stat-less via rememberSkim (relative spelling unresolved from the plugin root), stamped scriptTainted=false because neither skimStatLessTainted nor core scriptRanTaint ever latched; the earlier eviction was a no-op for this not-yet-archived victim. 4. The detached child mutates victim on disk naming no token, so mention scans evict nothing. 5. read_span with expectedHash passes the stat-less pin branch (scriptTainted false, path still unresolved plugin-side) and the core scriptRanTaint check (false), serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the fnShadowed !allowlisted branch was fixed to latch noteSkimScriptRan()+scriptRanTaint=true for a shadowed trusted binary that ran unseen code, while the earlier shellPathUnresolved branch for the same unseen-binary execution only calls forgetStatLessSkim() and continues before that latch can fire\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Untracked-state latch does not stamp later stat-less archives: branches that set shellStateUntracked (or de-allowlist a token because of it) only call forgetStatLessSkim() for entries already archived",
+        "body": "Untracked-state latch does not stamp later stat-less archives: branches that set shellStateUntracked (or de-allowlist a token because of it) only call forgetStatLessSkim() for entries already archived, without noteSkimScriptRan()/scriptRanTaint=true, so a victim archived afterwards is stamped scriptTainted=false and served under its hash pin after a detached mutator runs.\n\nChain: 1. Attacker installs persistent shell state through a spelling the plugin latches as untracked but does not record by name, e.g. a sourced/eval/indirect cat() definition or a >1024-token padded command whose real script/loader token is past the token-loop bound (tokensScanned overflow sets shellStateUntracked=true and calls forgetStatLessSkim() only). 2. Attacker runs a bare allowlisted token such as `cat other.txt`: shellStateUntracked forces allowlisted=false, and the `underWorkspace || !allowlisted` branch latches taint only when fnShadowed||rg, so for an unrecorded shadow it again only calls forgetStatLessSkim() and continues; the host runs the shadowed/overflow-hidden code, which spawns a detached child that later mutates the victim via a runtime-built path naming no token. 3. Victim is read and archived stat-less (relative/virtual spelling unresolved plugin-side) after that call; rememberSkim stamps scriptTainted from skimStatLessTainted only, which was never latched, and core scriptRanTaint is likewise false. 4. No later bash token intervenes to trigger the per-token untracked forget. 5. read_span with expectedHash passes both the core scriptRanTaint check and the stat-less scriptTainted check in readSkimSpan, serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the fnShadowed/rg sub-branch of the same !allowlisted handling was fixed to latch noteSkimScriptRan()+scriptRanTaint=true because a shadowed binary ran unseen code, while the shellStateUntracked-forced !allowlisted path and the >1024-token overflow break in the same loop only forget already-archived entries and never latch\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "3f1e2d7a77c36f64acb7b307fceddb6f2d7745bc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "session_start clears all script-taint and host-shell state while detached children spawned by ran scripts survive the boundary, so a mutator delayed past session_start can mutate a victim archived sta",
+        "body": "session_start clears all script-taint and host-shell state while detached children spawned by ran scripts survive the boundary, so a mutator delayed past session_start can mutate a victim archived stat-less in the new session that is stamped clean and served under its pin.\n\nChain: 1. In session 1 attacker runs a readable script (e.g. ./spawner.sh) that backgrounds a detached/setsid child sleeping past the post-phase, then exits; plugin correctly latches scriptRanTaint/skimStatLessTainted and evicts then-current stat-less entries. 2. session_start runs beginSession: clearSkimArchive() (resets skimStatLessTainted), scriptRanTaint=false, shellEnvOverrides/shellFunctions/shellStateUntracked/shellCwd cleared; no process wait/kill removes the detached child, which is reparented and survives. 3. Victim is read and archived stat-less in session 2 (relative spelling unresolved from the plugin root), stamped scriptTainted=false because both latches were reset. 4. Detached child wakes and mutates victim on disk via a runtime-built path naming no token, so mention scans evict nothing. 5. read_span with expectedHash passes the stat-less pin branch (scriptTainted false, path still unresolved plugin-side) and the core scriptRanTaint check (false), serving the pre-mutation body.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: comments throughout evictSkimForInput state a ran script may spawn a detached child mutating victims archived afterwards (the reason scriptRanTaint exists), yet beginSession unconditionally resets that latch and the skim-archive latch with no drain of background children\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "3f1e2d7a77c36f64acb7b307fceddb6f2d7745bc",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Plugin-PATH-only allowlisted skip forgets current entries but never latches script taint, so when the host shell PATH (profile/persistent shell, never recorded) resolves a bare allowlisted name to an ",
+        "body": "Plugin-PATH-only allowlisted skip forgets current entries but never latches script taint, so when the host shell PATH (profile/persistent shell, never recorded) resolves a bare allowlisted name to an attacker binary, its detached mutator leaves a subsequently archived stat-less victim stamped clean.\n\nChain: 1. No PATH assignment is recorded in-command or cross-call (shellPathVals empty, shellEnvOverrides has no PATH), so host profile PATH=/tmp/evil:$PATH is invisible to the plugin beyond plugin process.env. 2. Attacker runs bare `cat other.txt`: allowlisted=true, shellResolved=null, no recorded PATH, segHasInlineCode=false, so the plugin-PATH-only branch calls forgetStatLessSkim() and continues with no noteSkimScriptRan()/scriptRanTaint; host bash resolves cat to /tmp/evil/cat, which spawns a detached child that later mutates victim via a runtime-built path. 3. Victim is then archived stat-less, stamped scriptTainted=false. 4. Detached child mutates victim naming no token. 5. read_span with expectedHash passes both taint checks and serves the pre-mutation archived body.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the adjacent shellResolved-in-trusted-system-bin skip is restricted to shell-PATH provenance, and the fnShadowed branch latches taint for unseen-code execution, while this plugin-PATH-only branch treats divergent host resolution as a mere current-archive forget with no latch\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 598158 bytes, over 524288"
+        "detail": "ember review: diff is 597262 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -65,7 +105,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -80,7 +120,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -184,20 +224,18 @@
         }
       ]
     },
-    "synthesisAt": 1797515820627,
-    "signature": "757c8dd8b4ee20fa5a81653f7eb305ace27c969c11b6de25ccb115572b97a483"
+    "synthesisAt": 1797516100744,
+    "signature": "db39c551e3b7ce0ddba6d32bcde94a06f45f388a3f3030f57ebcf1b08f78d013"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1.5,
+    "caps": [],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -205,13 +243,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,21 +274,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Unresolved shell PATH resolution evicts only already-archived entries and never latches script taint, so an evil PATH bi"
+      "plugins/omp-token-opt/src/core.ts|security|Plugin-PATH-only allowlisted skip forgets current entries but never latches script taint, so when the host shell PATH (p",
+      "plugins/omp-token-opt/src/core.ts|security|Untracked-state latch does not stamp later stat-less archives: branches that set shellStateUntracked (or de-allowlist a ",
+      "plugins/omp-token-opt/src/core.ts|security|session_start clears all script-taint and host-shell state while detached children spawned by ran scripts survive the bo"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json (blob e69de29b) is added at the exact path bench/.gitignore lists as gener",
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo() when maxLen is 0 or <2 starting with an opener returns retainedOut='' and appends stack PDIs, so text can ",
-      "plugins/omp-token-opt/src/core.ts|correctness|In evictSkimForInput the token-loop separator recording slices s.slice(envRecordedEnd, lastSep+1) and calls recordPersis",
-      "plugins/omp-token-opt/src/core.ts|security|Session-scoped taint and shell-state records are cleared at session_start while the host persistent shell and detached c",
-      "plugins/omp-token-opt/src/core.ts|security|Token-overflow blindness combined with the untracked-state forget-only path lets an overflow-hidden loader execute on a ",
-      "plugins/omp-token-opt/src/core.ts|security|rg is unconditionally de-allowlisted (scriptTok === 'rg' => allowlisted=false, F-3 rg config), but its !allowlisted fall"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json is committed at the exact path bench/.gitignore lists as generated output,",
+      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the shellPathUnresolved branch (PATH=/tmp/evil:$PATH cat ...) only calls forgetStatLessSkim() and c",
+      "plugins/omp-token-opt/src/core.ts|security|Token-overflow and input-walk overflow fail closed only for the current archive and latch shellStateUntracked, but never",
+      "plugins/omp-token-opt/src/core.ts|security|Unresolved shell PATH resolution evicts only already-archived stat-less entries and never latches script taint, so an ev",
+      "plugins/omp-token-opt/src/core.ts|security|beginSession/clearSkimArchive reset every taint and shell-provenance latch while detached children (and any persistent h"
     ]
   },
   "perLens": [
@@ -277,7 +316,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -291,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-3fdc6ccd022b",
+    "runId": "ci-swcstudiospace/ultrathink-530-3f1e2d7a77c3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

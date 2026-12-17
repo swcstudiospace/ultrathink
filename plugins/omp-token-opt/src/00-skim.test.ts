@@ -306,6 +306,7 @@ describe("tokenOpt", () => {
 				["sess-taint-lua-attached", "lua -lmodpayload dummy"],
 				["sess-taint-rg", "rg foo other.txt"],
 				["sess-taint-rg-pre", "rg --pre ./payload.sh foo other.txt"],
+				["sess-taint-shellpath", "PATH=/tmp/evil:$PATH cat other.txt"], // F-2: an unresolved-$ shell PATH runs the evil binary unseen host-side, so it latches script taint and a victim archived afterwards (stat-less) is stamped tainted, not served under its pin after a detached child mutates it
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
