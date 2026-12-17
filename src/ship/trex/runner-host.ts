@@ -822,16 +822,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function fdStamp(fd: number): string | null { try { const s = fstatSync(fd, { bigint: true }); return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch { return null; } }
 function openAnonymousScratchFd(dir: string): number { const flag = (fsConstants as unknown as Record<string, number | undefined>).O_TMPFILE; if (typeof flag === "number") { try { return openSync(dir, flag | fsConstants.O_RDWR, 0o600); } catch { /* fall through to path+unlink */ } } const out = join(dir, "out"); const fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600); try { rmSync(out, { force: true }); } catch { /* fd use still correct */ } return fd; }
 function streamConfigNames(cwd: string, withValues = false): string[] | null {
-		const scratch = mkdtempSync(join(tempRoot, ".trex-cfg-"));
-		let fd: number | undefined;
 		try {
-			const out = join(scratch, "out");
-			fd = openAnonymousScratchFd(scratch);
-			// F-5: unlink immediately (as fetchObjectToFile) — git and
-			// the host read/write through the open fd, so a same-uid
-			// survivor polling tempRoot cannot pwrite forged records
-			// over a path-linked inode after git exits.
-			try { rmSync(out, { force: true }); } catch { /* fd use still correct */ }
+			// Capture via a pipe (spawnSync buffer), never a scratch
+			// file fd: a same-uid survivor enumerating
+			// /proc/<pid>/fd can pwrite forged records over a file
+			// inode before any post-git stamp is taken, making two
+			// listings agree on a forged set. A pipe read-end cannot
+			// be opened/pwritten that way; the 10MiB cap below bounds
+			// the buffer and overflow (ENOBUFS) fails closed.
 			const gitPath = resolveTrustedGit();
 			if (gitPath === null) return null;
 			const res = spawnSync(
@@ -842,11 +840,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				{
 				env: sanitisedEnv(emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
-				maxBuffer: 1024 * 1024,
-				stdio: ["ignore", fd, "pipe"],
+				// No encoding: stdout arrives as a Buffer from the pipe.
+				maxBuffer: 10 * 1024 * 1024 + 1,
 			});
-			const size = fstatSync(fd).size;
-			const stampAfterGit = fdStamp(fd);
+			const stdoutBuf = Buffer.isBuffer(res.stdout) ? res.stdout : Buffer.alloc(0);
+			const size = stdoutBuf.length;
 			if (size > 10 * 1024 * 1024) return null;
 			if (res.error || (res.status !== 0 && !(res.status === 1 && size === 0))) return null;
 			const names: string[] = [];
@@ -855,10 +853,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			let pending = "";
 			let n = 0;
 			let offset = 0;
-			// Positional reads: the git child wrote through this same
-			// fd, leaving the shared offset at EOF; a sequential read
-			// would see an empty listing.
-			while ((n = readSync(fd, buf, 0, buf.length, offset)) > 0) {
+			while (offset < stdoutBuf.length) {
+				n = Math.min(buf.length, stdoutBuf.length - offset);
+				buf.set(stdoutBuf.subarray(offset, offset + n));
 				offset += n;
 				pending += dec.write(buf.subarray(0, n));
 				let idx = pending.indexOf("\0");
@@ -870,14 +867,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				}
 			}
 			pending += dec.end();
-			if (stampAfterGit === null || fdStamp(fd) !== stampAfterGit) return null;
 			if (pending.length > 0) names.push(pending);
 			return names;
 		} catch {
 			return null;
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-			rmSync(scratch, { recursive: true, force: true });
 		}
 	}
 	function isDangerousConfigKey(key: string): boolean {
@@ -1185,6 +1178,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			inputFile?: string;
 			/** Stream stdout to this caller-owned fd (fd-pinned read-back, F-5). */
 			outputFd?: number;
+			/** Pipe stdout buffer cap (pipe capture avoids /proc/<pid>/fd scratch forgery). */
+			maxBufferBytes?: number;
 		} = {},
 	): SpawnSyncReturns<string> {
 		const overrides = driverOverrides(cwd);
@@ -1310,7 +1305,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				encoding: "utf8",
 				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
-				maxBuffer: 10 * 1024 * 1024,
+				maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
 			}));
 		}
@@ -1386,30 +1381,29 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	/** Streams a host-git NUL-delimited listing to a temp file; records or null. */
 	function hostGitRecords(cwd: string, args: string[]): string[] | null {
 		const indexBefore = indexStampFor(cwd);
-		const scratch = mkdtempSync(join(tempRoot, "trex-hostgit-"));
-		let fd: number | undefined;
 		try {
-			const out = join(scratch, "out");
-			fd = openAnonymousScratchFd(scratch);
-			// F-5: unlink immediately (as fetchObjectToFile) — host git
-			// writes and the host reads through the open fd, so a
-			// same-uid survivor polling tempRoot cannot pwrite forged
-			// ls-files records over a path-linked inode after git exits.
-			try { rmSync(out, { force: true }); } catch { /* fd use still correct */ }
-			const res = hostGit(args, cwd, { outputFd: fd });
+			// Pipe capture, never a scratch file fd: a same-uid
+			// survivor enumerating /proc/<pid>/fd could pwrite forged
+			// ls-files records over the inode before any post-git
+			// stamp, hiding forged index entries from verifyPristine.
+			// Records are already held whole in memory below, so the
+			// pipe buffer adds no asymptotic cost; overflow fails closed.
+			const res = hostGit(args, cwd, { maxBufferBytes: 256 * 1024 * 1024 });
 			if (res.error || res.status !== 0) return null;
 			// F-8: a missing/unreadable before-stamp fails closed —
 			// never skip the guard (swap-and-restore would pass).
 			if (indexBefore === null || indexBefore !== indexStampFor(cwd)) return null;
-			const stampAfterGit = fdStamp(fd);
 			const records: string[] = [];
-			try {
+			const stdoutBuf = Buffer.from(typeof res.stdout === "string" ? res.stdout : "", "utf8");
+			{
 				const dec = new StringDecoder("utf8");
 				const buf = Buffer.alloc(65536);
 				let pending = "";
 				let n = 0;
 				let offset = 0;
-				while ((n = readSync(fd, buf, 0, buf.length, offset)) > 0) {
+				while (offset < stdoutBuf.length) {
+					n = Math.min(buf.length, stdoutBuf.length - offset);
+					buf.set(stdoutBuf.subarray(offset, offset + n));
 					offset += n;
 					pending += dec.write(buf.subarray(0, n));
 					let idx = pending.indexOf("\0");
@@ -1421,16 +1415,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 				}
 				pending += dec.end();
-				if (stampAfterGit === null || fdStamp(fd) !== stampAfterGit) return null;
 				if (pending.length > 0) records.push(pending);
-			} finally {
-				closeSync(fd);
-				fd = undefined;
 			}
 			return records;
 		} finally {
-			if (fd !== undefined) closeSync(fd);
-			rmSync(scratch, { recursive: true, force: true });
+			/* pipe capture: no scratch fd/dir to clean up */
 		}
 	}
 
@@ -2221,7 +2210,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try { real = realpathSync(p); } catch { /* keep p */ }
 				if (depth > 0 && stack.has(real)) return `${base}:cycle`;
 				const next = new Set<string>([...stack, real]);
-				if (fast) {
+				if (false) { // fast now uses the recursive walk below: a transient create+delete anywhere moves a subdir ctime
 					try {
 						const parts = readdirSync(p).sort().map((n) => {
 							try {
@@ -2234,7 +2223,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				}
 				const parts: string[] = [];
 				const walkP = (abs: string, rel: string, d: number): void => {
-					if (parts.length > 10000 || d > 32) { parts.push(`${rel}:trunc`); return; }
+					if (d > 64) { parts.push(`${rel}:trunc`); return; }
 					let names: string[];
 					try { names = readdirSync(abs).sort(); } catch { parts.push(`${rel}:err`); return; }
 					for (const n of names) {
@@ -2245,8 +2234,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							if (s2.isDirectory() && !s2.isSymbolicLink()) { const b = lstatSync(full, { bigint: true }); parts.push(`${r}/:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`); walkP(full, r, d + 1); }
 							else if (s2.isFile()) {
 								const b = lstatSync(full, { bigint: true });
-								parts.push(`${r}:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`);
-							} else parts.push(`${r}:${plantStampInner(full, false, next, d + 1)}`);
+								if (parts.length <= 100000) parts.push(`${r}:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`);
+							} else parts.push(`${r}:${plantStampInner(full, fast, next, d + 1)}`);
 						} catch { parts.push(`${r}:err`); }
 					}
 				};
@@ -4319,9 +4308,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						if (!ANCESTOR_PLANTS.includes(basename(plantPath))) continue;
 						let pst: ReturnType<typeof lstatSync>;
 						try { pst = lstatSync(plantPath); } catch { continue; }
-						if (!pst.isDirectory() || pst.isSymbolicLink()) continue;
+						if (!pst.isDirectory() && !pst.isSymbolicLink()) continue; if (pst.isSymbolicLink()) { try { if (!statSync(plantPath).isDirectory()) continue; } catch { continue; } } parents.add(plantPath);
 						const stackDirs = [plantPath];
-						while (stackDirs.length > 0 && parents.size < 30000) {
+						while (stackDirs.length > 0) { // every subdir of a tolerated plant is fingerprinted, no arbitrary cap
 							const d0 = stackDirs.pop() as string;
 							let names0: string[];
 							try { names0 = readdirSync(d0); } catch { continue; }
@@ -4529,17 +4518,23 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					),
 					new Promise((resolveDelay) => setTimeout(resolveDelay, pollMs)),
 				]);
-				if (
-					!spawnSettled &&
-					(!fingerprintsUnchanged(tamperFingerprints) ||
-						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
-						(indexDigestAtSpawn !== null &&
-							pinnedGitFinal !== null &&
-							indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-						sourcePlantsViolated(record.source, trackedPaths))
-				) {
-					tamperDuringRun = true;
-					controller.abort();
+				if (!spawnSettled) {
+					let pollTampered = false;
+					try {
+						pollTampered =
+							!fingerprintsUnchanged(tamperFingerprints) ||
+							plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
+							(indexDigestAtSpawn !== null &&
+								pinnedGitFinal !== null &&
+								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
+							sourcePlantsViolated(record.source, trackedPaths);
+					} catch {
+						pollTampered = true; // a throwing check must never bypass the tamper judgement below
+					}
+					if (pollTampered) {
+						tamperDuringRun = true;
+						controller.abort();
+					}
 				}
 			}
 			try {
@@ -4562,8 +4557,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// F-4: judge tamper evidence even on timedOut runs — a
 			// spawn that tampers then times out must throw, not
 			// return a verdict-shaped result from forged state.
-			const tampered =
-				(tamperDuringRun ||
+			let tampered = false;
+			try {
+				tampered =
+					tamperDuringRun ||
 					!fingerprintsUnchanged(tamperFingerprints) ||
 					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
 					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
@@ -4572,9 +4569,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					pinnedGitEnv(record.workdir, record.source) === null ||
 					(indexDigestAtSpawn !== null &&
 						pinnedGitFinal !== null &&
-						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn));
-			disposeTrustedHome(trustedHome);
-			if (tampered) {
+						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn);
+			} catch {
+				tampered = true; // fail closed: a throwing check burns the handle, never recaptures on retry
+			}
+			try { disposeTrustedHome(trustedHome); } catch { /* judgement already made; disposal must not bypass the burn below */ }
+			// Burned on every rejection path: tampered, or spawn rejected after poll set tamperDuringRun.
+			if (tampered || (spawnError !== null && tamperDuringRun)) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
