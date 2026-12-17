@@ -390,13 +390,8 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
 	// F-1: a forged marker tuned into the range beside the genuine shrink marker must not discard provenance: fall back to the length-derived omission at the generated (60/40) split among range-matching markers, never to either in-text claim.
-	if (matching.length > 1) {
-		const best = matching.reduce((a, b) => {
-			const dev = (m: RegExpExecArray): number => { const h = m.index; const t = s.length - m.index - m[0].length; const tot = h + t; return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4); };
-			return dev(b) < dev(a) ? b : a;
-		});
-		return markedSplitOmitted(s, originalLength, best.index, best[0].length);
-	}
+	// F-2: multiple range-matching markers are ambiguous — a forged marker tuned into the (ambiguity-widened) range and placed near 60/40 must never be selected over the genuine one by split closeness, and a range-bounded claim is not exact proof. Fail closed.
+	if (matching.length > 1) return -1;
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
 	return Math.max(0, originalLength - segmentCopiedRetained(s, false));
@@ -408,14 +403,8 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
 	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return (matching[0] as RegExpExecArray).index;
-	// F-1: on a second range-matching (forged) marker, fall back to the generated 60/40 split index instead of discarding provenance.
-	if (matching.length > 1) {
-		const best = matching.reduce((a, b) => {
-			const dev = (m: RegExpExecArray): number => { const h = m.index; const t = s.length - m.index - m[0].length; const tot = h + t; return Math.abs(h - tot * 0.6) + Math.abs(t - tot * 0.4); };
-			return dev(b) < dev(a) ? b : a;
-		});
-		return best.index;
-	}
+	// F-2: on a second range-matching (forged) marker, never fall back to the closest-to-60/40 split — a forged marker placed near 60/40 would be preserved as genuine and the genuine marker neutralized. Ambiguity fails closed.
+	if (matching.length > 1) return -1;
 	return -1;
 }
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
@@ -550,8 +539,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 			for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1);
 	};
 	walk(input, 0);
-	// F-4: never wipe every stat-less entry on an unrelated call. Stat-less entries are served only under an exact expectedHash pin while unresolved, and skimSource archives the omitted body as the sole recovery path, so an unconditional forgetStatLessSkim here (for every tool result, and again for bash/on overflow/after any script run below) destroyed pinned lines for paths never mentioned. Only mentioned/archived paths (below) and paths named by a script that actually ran are evicted; overflow of the input walk evicts nothing by itself (forgetSkimMentioned bounds its own scan).
-	void overflow;
+	// F-4: never wipe every stat-less entry on an unrelated call. Stat-less entries are served only under an exact expectedHash pin while unresolved, and skimSource archives the omitted body as the sole recovery path, so an unconditional forgetStatLessSkim here (for every tool result, and again for bash/on overflow/after any script run below) destroyed pinned lines for paths never mentioned. Only mentioned/archived paths (below) and paths named by a script that actually ran are evicted.
+	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
+	if (overflow) forgetStatLessSkim();
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
@@ -610,6 +600,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) continue;
+				// F-3: a script that ran may build the target path dynamically (concatenation/join/env indirection), so literal mention eviction cannot rule out any stat-less entry; evict them all (stat-pinned entries revalidate at span time).
+				forgetStatLessSkim();
 				if (tok.length > 1024) { forgetSkim(canonTok); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
@@ -2371,7 +2363,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const callerKnown = !fromPreCap && knownMarkerIndex >= 0 && mIndex === knownMarkerIndex;
 				priorOmitted +=
 					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : callerKnown && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : callerKnown ? (headSeg.match(/\u2069*$/)?.[0].length ?? 0) : syntheticTrailingPdi(headSeg)) +
-					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : callerKnown ? (tailSeg.match(/\u2069*$/)?.[0].length ?? 0) : 0, fromPreCap ? 0 : callerKnown ? leadingOpenerCount(tailSeg) : 0);
+					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : callerKnown ? (tailSeg.match(/\u2069*$/)?.[0].length ?? 0) : 0, fromPreCap ? 0 : leadingOpenerCount(tailSeg));
 			} else {
 				// F-2: raw fits pre-cap but normalize strips (and may TAB-expand past cap): stripped retained chars are true omission even with no marker, so a later recut/finalize cannot lose them.
 				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : knownPriorOmitted > 0 && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(bounded));
@@ -2772,7 +2764,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				void trailRunF1;
 				const stripped =
 					strippedByNormalize(headSegF1, false, fromPreCapF1 ? boundedInfo.headAppendedPdi : trustedMarker ? trailRunF1(headSegF1) : syntheticTrailingPdi(headSegF1)) +
-					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : trustedMarker ? trailRunF1(tailSegF1) : 0, fromPreCapF1 ? 0 : trustedMarker ? leadingOpenerCount(tailSegF1) : 0);
+					strippedByNormalize(tailSegF1, true, fromPreCapF1 ? 0 : trustedMarker ? trailRunF1(tailSegF1) : 0, fromPreCapF1 ? 0 : leadingOpenerCount(tailSegF1));
 				if (base >= 0 && trustedMarker && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					// F-1/F-6: neutralize every other marker-shaped line in retained head/tail so finalize cannot select/bump a forged closest marker and add adjustedOmitted again; only the genuine marker carries it.
