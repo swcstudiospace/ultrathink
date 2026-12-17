@@ -559,12 +559,24 @@ test("round24 F-7..F-12: computed-cd planted tools, quoted-space probes, trusted
 	expect(run("ln -s " + join(PLUGIN_ROOT, "src") + " /tmp/tokopt-link-a; cp /tmp/payload.ts /tmp/tokopt-link-a/core.ts"), "F-12 ln cp through link").toBe(true);
 });
 
-test("round25 F-7/F-8/F-9/F-10/F-11: shipped comment-only pins do not brick hooks (behavioural), unresolved bare-var dest, multi-operand cat, extract-root dest flag", () => {
+test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook coverage, comment-only pins fail closed (behavioural), unresolved bare-var dest, multi-operand cat, extract-root dest flag", () => {
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	expect(run("cp /tmp/evil $TARGET"), "F-9 cp bare-var dest").toBe(true);
 	expect(run("echo x > $D"), "F-9 redirect bare-var dest").toBe(true);
 	expect(run("D=$(cat /tmp/nonexistent-tokopt-r25); echo x > $D"), "F-9 subst var redirect dest").toBe(true);
 	expect(run("cp $SRC /tmp/out.txt"), "F-9 unresolved source only").toBe(false);
+	// F-8: unresolved git roots fail closed even under -p/--paginate (forcePaginate must not gate the guard).
+	for (const command of ["git -C $UNRESOLVED_TOKOPT_R25 -p log", "git -C $UNRESOLVED_TOKOPT_R25 --paginate log", "git --git-dir=$UNRESOLVED_TOKOPT_R25 -p log", "HOME=$UNRESOLVED_TOKOPT_R25 git -p log", "HOME=$UNRESOLVED_TOKOPT_R25 git --paginate log"]) {
+		expect(run(command), `F-8 unresolved root with paginate ${command}`).toBe(true);
+	}
+	expect(run("XDG_CONFIG_HOME=$UNRESOLVED_TOKOPT_R25 git -p log"), "F-8 unresolved XDG with paginate").toBe(true);
+	expect(run("cd $UNRESOLVED_TOKOPT_R25 && git -p log"), "F-8 computed-cd unresolved with paginate").toBe(true);
+	expect(run("git -p log"), "F-8 plain paginated log benign").toBe(false);
+	// F-9: glued/separate directory and output options collect their value (or the glued token) into destToksF9, so a bare unresolved $D in them fails closed.
+	for (const command of ["wget -P$UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "wget -P $UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "wget --directory-prefix=$UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "wget -O $UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "curl --output-dir=$UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "curl --output-dir $UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "curl -o $UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "curl -o$UNRESOLVED_TOKOPT_R25 https://example.com/rtk", "ln -t $UNRESOLVED_TOKOPT_R25 /tmp/forged-rtk", "ln -s /tmp/forged-rtk --target-directory=$UNRESOLVED_TOKOPT_R25", "cp /tmp/forged-rtk -t $UNRESOLVED_TOKOPT_R25", "cp /tmp/forged-rtk --target-directory $UNRESOLVED_TOKOPT_R25"]) {
+		expect(run(command), `F-9 glued/separate dest option ${command}`).toBe(true);
+	}
+	expect(run("wget -P/tmp/tokopt-r25-out https://example.com/file.txt"), "F-9 benign literal wget -P").toBe(false);
 	const dir10 = mkdtempSync(join(tmpdir(), "tokopt-r25-"));
 	const fa = join(dir10, "a");
 	const fb = join(dir10, "b");
@@ -582,27 +594,34 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped comment-only pins do not brick hook
 		const rootH = join(mkdtempSync(join(tmpdir(), "tokopt-r25hooks-")), "plugin");
 		mkdirSync(join(rootH, "hooks"), { recursive: true });
 		writeFileSync(join(rootH, "hooks/muse-prompt"), "prompt-hook\n");
-		const runLoop = (hook: string, integrityText: string): string => {
+		const runLoop = (hook: string, rootArg: string, integrityText: string | null): string => {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			const hashStart = hookText.indexOf("_hash256() {");
 			const hashEnd = hookText.indexOf("\n}\n", hashStart);
 			const loopStart = hookText.indexOf('_seen=""');
 			const loopEndMark = 'done < "$root/hooks/integrity.sha256"';
 			const loopEnd = hookText.indexOf(loopEndMark, loopStart) + loopEndMark.length;
+			// F-10: include the required-pin coverage loops that follow the pin loop in the full hook, up to the bun spawn, so the slice cannot pass while the shipped hook still fails closed on empty _seen.
+			const covEnd = hookText.indexOf("out=$(printf", loopEnd);
 			expect(hashStart, `${hook} _hash256 present`).toBeGreaterThanOrEqual(0);
 			expect(loopStart, `${hook} pin loop present`).toBeGreaterThanOrEqual(0);
 			expect(loopEnd, `${hook} pin loop end present`).toBeGreaterThan(loopStart);
-			const script = hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, loopEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
-			writeFileSync(join(rootH, "hooks/integrity.sha256"), integrityText);
-			const pr = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", env: { ...process.env, root: rootH } });
+			expect(covEnd, `${hook} required-pin coverage loops present after pin loop`).toBeGreaterThan(loopEnd);
+			const script = hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, covEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
+			if (integrityText !== null) writeFileSync(join(rootArg, "hooks/integrity.sha256"), integrityText);
+			const pr = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", env: { ...process.env, root: rootArg } });
 			return pr.stdout ?? "";
 		};
-		const shipped = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
-			expect(runLoop(hook, shipped), `${hook} shipped present-pin slice hash-matches (full-hook coverage loop asserted separately)`).toContain("PINOK:");
-			expect(runLoop(hook, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
-			const good = createHash("sha256").update("prompt-hook\n").digest("hex");
-			expect(runLoop(hook, `${good} hooks/muse-prompt\n`), `${hook} matching present pin passes`).toContain("PINOK:|hooks/muse-prompt|");
+			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pins pass the full pin loop AND required-pin coverage loops`).toContain("PINOK:");
+			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped _seen covers required pins`).toContain("|hooks/muse-prompt|");
+			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins fail closed on required-pin coverage`).not.toContain("PINOK:");
+			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
+			const requiredR25 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
+			const rootFull = join(mkdtempSync(join(tmpdir(), "tokopt-r25full-")), "plugin");
+			for (const req of requiredR25) { mkdirSync(join(rootFull, ...req.split("/").slice(0, -1)), { recursive: true }); writeFileSync(join(rootFull, req), "x\n"); }
+			const fullIntegrity = requiredR25.map((req) => `${createHash("sha256").update("x\n").digest("hex")} ${req}`).join("\n") + "\n";
+			expect(runLoop(hook, rootFull, fullIntegrity), `${hook} complete matching pin set passes full coverage`).toContain("PINOK:");
 		}
 	}
 });
