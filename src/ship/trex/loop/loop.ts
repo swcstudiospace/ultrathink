@@ -4604,7 +4604,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 	// F-48: shell scripts at ANY depth (foo/bootstrap.sh) and
 	// extensionless entrypoints under non-tooling dirs (app/release,
 	// app/entrypoint, foo/bootstrap) are executable CI wiring by name.
-	if (/\.(?:sh|bash|zsh|ps1)$/i.test(base)) return true;
+	if (/\.(?:sh|bash|zsh|ps1)$/i.test(base) && (segments.length === 1 || /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops|\.github|\.gitlab|deploy(?:ments?)?|k8s|kubernetes|helm|charts?|terraform)$/i.test(segments[0] ?? "") || segments.some((s) => /^(?:scripts?|ci|\.ci|\.github|\.gitlab|workflows?|actions?)$/i.test(s)))) return true; // F-71(round4): shell scripts forbidden in root/tooling contexts only -- a .sh under ordinary source dirs (src/, lib/) is ordinary source, not CI wiring
 	if (
 		!/\.[^/]+$/.test(base) &&
 		(segments.length === 1 || /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops)$/i.test(segments[0] ?? "")) && // F-73: root/tooling entrypoints only -- nested run/start/setup-named source is ordinary
@@ -4655,7 +4655,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
 		/(?:^|[._-])dockerfile(?:[._-].*)?$|\.dockerfile$/i.test(base) ||
 		/^(?:docker-compose|compose)(?:\..*)?\.ya?ml$/i.test(base) ||
-		segments.some((segment) => /^\.?deploy(?:ments?)?$/i.test(segment)) ||
+		((segments[0] !== undefined && /^\.?deploy(?:ments?)?$/i.test(segments[0])) || (segments.some((segment) => /^\.?deploy(?:ments?)?$/i.test(segment)) && /\.(?:ya?ml|json|toml|tf|tfvars|tpl|sh|bash|zsh|ps1)$/i.test(base))) || // F-71(round4): root deploy/ dir (any file) and deploy-segment WIRING files at any depth only -- src/deploy/client.ts is ordinary source (F-73 helm/charts pattern)
 		/^deploy(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
 		/^deployment(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
 		// F-47: remaining CI/deployment wiring classes.
@@ -4666,8 +4666,8 @@ export function isForbiddenFixerFile(path: string): boolean {
 		segments.some((segment) => /^\.terraform$/i.test(segment)) ||
 		/\.(?:tf|tfvars|tftest\.hcl)$/i.test(base) ||
 		/\.tf\.json$/i.test(base) ||
-		segments.some((segment) => /^(?:k8s|kubernetes)$/i.test(segment)) ||
-		/(^|[-_.])(k8s|kubernetes)([-_.]|$)/i.test(base) ||
+		((segments[0] !== undefined && /^(?:k8s|kubernetes)$/i.test(segments[0])) || (segments.some((segment) => /^(?:k8s|kubernetes)$/i.test(segment)) && /\.(?:ya?ml|json|toml|tf|tfvars|tpl|sh|bash|zsh|ps1)$/i.test(base))) || // F-71(round4): root k8s/ dir and k8s-segment wiring files only -- src/k8s/client.ts is ordinary source
+		(/(^|[-_.])(k8s|kubernetes)([-_.]|$)/i.test(base) && /\.(?:ya?ml|json|toml|tf|tfvars|tpl)$/i.test(base)) || // F-71(round4): k8s-word basenames forbidden only for wiring files (k8s.yaml), not source (k8s-client.ts)
 		/^(?:install|release|publish|upload)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(
 			base,
 		) ||
@@ -6664,7 +6664,7 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= L - 1 && budget >
 		// F-50: async loop yielding between forms so heartbeat timers run.
 		let fragmentedSecret = false;
 		fragLoop: for (const s of hostSecretValues) {
-			if (alnum(s).length < 8) continue; // F-74: short harvested values are exact/encoded-audited only, never 1-char-fragment tiled (incidental tiling false-positives)
+			if (alnum(s).length < 4) continue; // F-69: harvested values admitted at >=4 (credential env/file tokens) split into 2-3 char fragments across files must tile; only <4 stays exact-only
 			const bytes = [...Buffer.from(s, "utf8")];
 			const rot13 = s.replace(/[a-zA-Z]/g, (c) =>
 				String.fromCharCode(
@@ -6807,10 +6807,10 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= L - 1 && budget >
 									break;
 								}
 							if (ok) return true;
-							for (let kl = 2; kl < sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
+							for (let kl = 2; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; /* F-68(round4): kl<=sb.length incl. OTP kl==sb.length */ for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
 						}
 						// F-69: decoy-interleaved fragmented XOR (<=3 contiguous ct tokens per chunk) -- bounded-gap (<=4 decoy tokens between ct tokens) subsequence DFS, key lengths 1..8 (< sb.length), deadline fail-closed; consecutive pass above covers longer keys contiguously.
-						if (sb.length <= 512) for (let kl = 1; kl <= sb.length - 1; kl += 1) // F-67: no 64 cap; keys to L-1 with decoy gaps audit too {
+						if (sb.length <= 512) for (let kl = 1; kl <= sb.length; kl += 1) // F-67/F-68(round4): no cap; keys to L with decoy gaps audit too, incl. one-time-pad kl==L (fail-closed) {
 							for (let s0 = 0; s0 + sb.length <= stream.length; s0 += 1) {
 								if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } }
 								const gkey = new Array<number>(kl).fill(-1);

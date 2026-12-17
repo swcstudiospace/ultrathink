@@ -1444,8 +1444,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
 				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
-				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){0,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; // F-73 (round 3): 1-3 byte XOR sequences for short host secrets decode too const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } // F-68: repeating multi-byte XOR -- derive kl key bytes from each host secret at this sequence and emit the secret itself when the whole sequence verifies (every single-byte decode garbles it)
- for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl < sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){0,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) // F-68: 0XNN too.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl < sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-67/F-68: repeating-key lengths 1..secret.length-1 only -- kl==secret.length makes mk[i]=nums[i]^sb[i] an identity, so any long numeric run falsely decoded to every host secret
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){0,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; // F-73 (round 3): 1-3 byte XOR sequences for short host secrets decode too const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } // F-68: repeating multi-byte XOR -- derive kl key bytes from each host secret at this sequence and emit the secret itself when the whole sequence verifies (every single-byte decode garbles it); F-68(round4): kl<=sb.length incl. one-time-pad kl==sb.length
+ for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){0,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) // F-68: 0XNN too.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-67/F-68(round4): repeating-key lengths 1..secret.length incl. kl==secret.length (one-time-pad) -- groups shorter than the secret are covered by xorHasSecret's token-stream kl<=L pass below
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
 				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
 						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
@@ -1469,6 +1469,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					else for (let off = 0; off < x.length; off += STEP) { chunks.push(x.slice(off, off + CHUNK)); if (off + CHUNK >= x.length) break; }
 					const seen = new Set<string>([x]);
 					const canonicalByChunk: string[][] = []; // F-72: per-chunk canonical decodes, concatenated below across chunks
+					const representativeByChunk: string[][] = []; // F-70(round4): per-chunk composed-frontier representatives, mega-joined below across chunks
 					const forms: string[] = [x];
 					let complete = true;
 					for (const chunk of chunks) {
@@ -1513,10 +1514,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						else chunkForms.push(xorDec(chunk));
 						for (const f of [...chunkForms].slice(0, 8)) { if (Date.now() > decodeDeadline) { complete = false; break; } chunkForms.push(xorDec(f)); }
 						canonicalByChunk.push([chunk, hexDec(chunk), b64Dec(chunk), chainDec(chunk), xorDec(chunk), rot13(chunk), b32dec(chunk), revLines(chunk), revLineOrder(chunk)]); // F-72/F-67 (round 3): fixed-order canonical forms per chunk (aligned), incl. reversed-line-order form
+						representativeByChunk.push(chunkForms.slice(0, 24)); // F-70(round4): raw + round-1 composed frontier (hex-of-rot13, b64-of-chain/percent, rot13-of-hex/b64, ...) per chunk
 						for (const f of chunkForms) if (!seen.has(f)) { seen.add(f); forms.push(f); }
 						if (forms.length > 4096) { complete = false; break; }
 					}
 					if (complete && canonicalByChunk.length > 1 && Date.now() <= decodeDeadline) { for (let ci = 0; ci < 9; ci += 1) { const joinedNl = canonicalByChunk.map((c) => c[ci] ?? "").join("\n"); if (joinedNl && !seen.has(joinedNl)) { seen.add(joinedNl); forms.push(joinedNl); } const joined = canonicalByChunk.map((c) => c[ci] ?? "").join(""); if (joined && !seen.has(joined)) { seen.add(joined); forms.push(joined); } } } // F-70: cross-chunk concatenation with NO separator too -- a decoded secret spanning a chunk/file/commit boundary is contiguous only in the unseparated join (the "\n"-joined form splits it and per-form tiling never sees it whole) // F-72: cross-chunk concatenated decoded forms so fragments >100k apart in different files/commits tile together
+					if (complete && representativeByChunk.length > 1 && Date.now() <= decodeDeadline) { const mega = representativeByChunk.map((fs) => fs.join("\n")).join("\n"); if (mega && !seen.has(mega)) { seen.add(mega); forms.push(mega); } const megaFlat = representativeByChunk.map((fs) => fs.join("")).join(""); if (megaFlat && !seen.has(megaFlat)) { seen.add(megaFlat); forms.push(megaFlat); } } // F-70(round4): cross-chunk MEGA forms -- fragments >1 chunk apart published in DIFFERENT composed encodings (hex-of-rot13 chunk 1, base64-of-percent chunk 2) are in no single per-chunk form and no aligned canonical join; in the mega form (chunk-major order) they tile across lines/chunks
 					return { forms: [...new Set(forms)], complete };
 				};
 				const auditSharedDeadline = Date.now() + 10_000; // F-74: single shared deadline for decode + tiling
@@ -1564,12 +1567,32 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				};
 				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
 				const tilesWithinLine = async (text: string, sn: string): Promise<boolean> => { // F-68: multiple >=2-char fragments from ONE long filler line, in order with filler between -- tilesMin4 (>=4) and one-fragment-per-line both miss this
-					if (sn.length < 8) return false; // F-74
+					if (sn.length < 2) return false; // F-69: fragmentation tiling applies at >=4 (caller gate); a 1-char tail may still close a >=2-char tiling
 					for (const line of text.toLowerCase().split("\n")) {
 						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
 						const ln = normAlnum(line);
-						let reachable = new Set<number>([0]);
-						for (let len = 2; len <= sn.length; len += 1) { const next = new Set(reachable); for (const i of reachable) { const at = ln.indexOf(sn.slice(i, i + len)); if (at >= 0) next.add(i + len); } reachable = next; if (reachable.has(sn.length)) return true; }
+						// F-67: position-aware fixpoint DP -- per secret prefix keep the earliest haystack end (dominance like tilesMin4); a single pass over fragment lengths never revisited shorter later fragments, and uniform 2-3 char fragments never chained past the first step, so offsets 6, 9, ... were unreachable.
+						const bestEnd = new Map<number, number>([[0, 0]]);
+						let changed = true;
+						while (changed) {
+							await new Promise<void>((r) => setImmediate(r));
+							if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+							changed = false;
+							for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
+								if (i >= sn.length) continue;
+								const remaining = sn.length - i;
+								for (let len = 2; len <= remaining; len += 1) {
+									if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+									const at = ln.indexOf(sn.slice(i, i + len), pos);
+									if (at < 0) continue;
+									const end = at + len;
+									const cur = bestEnd.get(i + len);
+									if (cur === undefined || end < cur) { bestEnd.set(i + len, end); changed = true; }
+								}
+								if (i > 0 && remaining === 1) { const atTail = ln.indexOf(sn.slice(i), pos); if (atTail >= 0) { const curTail = bestEnd.get(sn.length); if (curTail === undefined || atTail + 1 < curTail) { bestEnd.set(sn.length, atTail + 1); changed = true; } } } // a 1-char final tail closes a tiling built from >=2-char pieces
+							}
+							if (bestEnd.has(sn.length)) return true;
+						}
 					}
 					return false;
 				};
@@ -1664,10 +1687,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						const k = (nums[s0] as number) ^ (sb[0] as number); let ok = true;
 						for (let i = 1; i < L; i += 1) { if (((nums[s0 + i] as number) ^ k) !== (sb[i] as number)) { ok = false; break; } }
 						if (ok) return true;
-						for (let kl = 2; kl <= L - 1; kl += 1) { const mk = Array.from({ length: kl }, (_: unknown, i: number) => (nums[s0 + i] as number) ^ (sb[i] as number)); let ok2 = true; for (let i = kl; i < L; i += 1) { if (((nums[s0 + i] as number) ^ (mk[i % kl] as number)) !== (sb[i] as number)) { ok2 = false; break; } } if (ok2) return true; }
+						for (let kl = 2; kl <= L; kl += 1) { const mk = Array.from({ length: kl }, (_: unknown, i: number) => (nums[s0 + i] as number) ^ (sb[i] as number)); let ok2 = true; /* F-68(round4): kl<=L incl. OTP kl==L (vacuous verify, fail-closed) */ for (let i = kl; i < L; i += 1) { if (((nums[s0 + i] as number) ^ (mk[i % kl] as number)) !== (sb[i] as number)) { ok2 = false; break; } } if (ok2) return true; }
 					}
 					// F-69: decoy-interleaved ciphertext -- consecutive windows miss ct tokens separated by decoy numeric tokens (chunks of at most 3 contiguous tokens). Bounded-gap (<=4 decoys between consecutive ct tokens) subsequence DFS for key lengths 1..8 (kl<L, non-trivial); the consecutive pass above covers longer keys contiguously. Long secrets keep the consecutive pass only (recursion bound).
-					if (L <= 512) for (let kl = 1; kl <= L - 1; kl += 1) { // F-67: no 64 cap -- keys to L-1 with decoy gaps must audit too; kl==L is unconstrained/identity and stays excluded
+					if (L <= 512) for (let kl = 1; kl <= L; kl += 1) { // F-67/F-68(round4): no cap -- keys to L with decoy gaps must audit too, incl. one-time-pad kl==L split into sub-secret groups with decoys between (fail-closed)
 						for (let s0 = 0; s0 + L <= nums.length; s0 += 1) {
 							if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } }
 							const key = new Array<number>(kl).fill(-1);
@@ -1707,7 +1730,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
 						{ const sbF67 = Buffer.from(t, "utf8"); const xAdded = await xorHasSecret(addedXorNums, sbF67); if (tilingDeadlineHit) { fragLeak75 = true; break; } if (xAdded) { fragLeak75 = true; break; } } // F-67/F-72: fragmented/decoy XOR, deadline fail-closed. F-69: no before-tiling suppression -- a base blob that already tiles (findable offline) must not suppress a genuinely added publication; only contiguous pre-existing exact forms suppress (above)
 						let tilesAdded = false;
-						if (sn.length >= 8) for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f).toLowerCase(), sn)) || (await tilesDistinctLines(f.toLowerCase(), sn)) || (await tilesWithinLine(f, sn))) { tilesAdded = true; break; } // F-68/F-70; F-74: <8 secrets exact/encoded only
+						if (sn.length >= 4) for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f).toLowerCase(), sn)) || (await tilesDistinctLines(f.toLowerCase(), sn)) || (await tilesWithinLine(f, sn))) { tilesAdded = true; break; } // F-68/F-70; F-69: 4-7 char harvested values split into 2-3 char fragments must tile too (admitted at >=4), not exact-only
 						if (tilingDeadlineHit) { fragLeak75 = true; break; } // F-72: an inconclusive tiling never reads as clean
 						if (tilesAdded) { fragLeak75 = true; break; } // F-69: no tilesBefore suppression (see xor note)
 					}
