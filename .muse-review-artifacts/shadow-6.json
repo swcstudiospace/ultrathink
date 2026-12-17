@@ -1,0 +1,404 @@
+{
+  "briefHash": "838cd0c2c4d841e5f7aa4b779e6e1ede0a2585622839a4d186c2598dc5323adf",
+  "verdict": {
+    "briefHash": "838cd0c2c4d841e5f7aa4b779e6e1ede0a2585622839a4d186c2598dc5323adf",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 539,
+    "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+    "round": 6,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts processScripts only records literal import/export/require/import() specs and hasUnpinnedDynamicLoad does not flag worker_threads Worker, child_process fork/execFile/spawn,",
+        "body": "src/ship/trex/runner-host.ts processScripts only records literal import/export/require/import() specs and hasUnpinnedDynamicLoad does not flag worker_threads Worker, child_process fork/execFile/spawn, or Module._load execution channels, so a pinned driver delegating to an external helper through one of those channels leaves the helper out of commandFingerprints, sharedCommandPins and tamperFingerprints; a same-uid survivor can swap the helper between runs and its forged output is returned as the verdict.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts hasUnpinnedDynamicLoad misses member, bracket and destructured loader aliases: const r = module.require followed by r('/ext/helper.js'), const {require: r} = process.mainM",
+        "body": "src/ship/trex/runner-host.ts hasUnpinnedDynamicLoad misses member, bracket and destructured loader aliases: const r = module.require followed by r('/ext/helper.js'), const {require: r} = process.mainModule followed by r(...), and computed access such as globalThis['ev'+'al'](...) after stripCodeForScan blanks string literals match neither the bare name=require alias loop (which only matches a direct require/import assignment) nor the literal-spec and dynamic require/import scans, so non-literal helper loads are never fingerprinted, pinned or overflow-refused.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts anchored mode is a functional regression for external drivers: anchored creation clears every sharedCommandPins entry except the interpreter and git pins, and the pin-unde",
+        "body": "src/ship/trex/runner-host.ts anchored mode is a functional regression for external drivers: anchored creation clears every sharedCommandPins entry except the interpreter and git pins, and the pin-undefined trusted check in run() requires expectedHeadSha === undefined for non-interpreter external files, so a legitimate read-only external driver outside the workdir can never be first-pinned under an anchored host and is always transport-refused, contradicting the documented anchored contract that such files need only not be same-uid writable.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedConfig strips symlinked included configs through their realpath target and pushes to symlinkUnscanned only when realpath fails, while the final fail-closed con",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedConfig strips symlinked included configs through their realpath target and pushes to symlinkUnscanned only when realpath fails, while the final fail-closed condition consults only snapWasNull, remaining excess and unscanned and never symlinkUnscanned, so excess entries in a successfully resolved symlinked include are silently cleaned instead of failing cleanup closed as the F-4 symlinked-include test in src/ship/trex/runner-host.test.ts expects (whenIdle resolves instead of rejecting).",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts first-use trust remains a point-in-time mode-bit test: unanchored external files are trusted when writableByNonOwner and nonOwnerWritableDir pass (owner bit ignored) and r",
+        "body": "src/ship/trex/runner-host.ts first-use trust remains a point-in-time mode-bit test: unanchored external files are trusted when writableByNonOwner and nonOwnerWritableDir pass (owner bit ignored) and resolveTrustedGit likewise first-pins owner-writable git, and a successful anchored creation clears external-driver pins while preserving only interpreter/git pins, so a same-uid survivor who chmods forged driver bytes 0444 in a 0555 directory before a later unanchored first use gets them committed as the process-global sharedCommandPins baseline.",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "A forged git first-pinned through the weaker non-owner writability test in resolveTrustedGit becomes the permanent oracle for every git-output-based gate, and anchored creation explicitly preserves th",
+        "body": "A forged git first-pinned through the weaker non-owner writability test in resolveTrustedGit becomes the permanent oracle for every git-output-based gate, and anchored creation explicitly preserves that poisoned pin; the pinned-code spawn then resolves the real git without the missing filter override and executes the survivor's planted filter driver, whose output is returned as the verdict.\n\nChain: 1) /usr/local/bin is owner-writable by the runner uid but not group/world-writable: currentTrustedPath() excludes it via sameUidWritableDir, yet resolveTrustedGit() admits it because it tests only nonOwnerWritableDir/writableByNonOwner (owner bit ignored). 2) A detached same-uid survivor from a burned handle places a forged executable at /usr/local/bin/git (first in trustedGitDirs) and it is first-pinned in sharedCommandPins on an unanchored resolveTrustedGit() call. 3) A later anchored host creation builds keepPins from the interpreter and every trustedGitDirs git leaf+realpath, deletes other pins but preserves the forged git pin, and resolveTrustedGit(true) accepts it because the prior stamp matches itself. 4) streamConfigNames() spawns resolveTrustedGit() directly, so dangerousConfigSnapshot, driverSnapshot/driverOverrides, configSnapshot and, via hostGit, verifyPristine rev-parse/ls-files all trust forged output: empty dangerous-config/driver lists and pristine listings while the survivor plants filter.evil.* in shared/included config plus a binding in info/attributes. 5) driverOverrides therefore omits the driver and trustedConfigPairs carries no neutralising override; pinned-code git in the verdict spawn resolves real git via the same-uid-filtered trusted PATH (/usr/bin/git) and runs the planted clean/smudge/process filter on checkout/status, executing survivor code whose stdout/exit is returned as the trusted verdict. 6) cleanPlantedConfig derives its excess set from dangerousConfigSnapshot through the same forged git, reports nothing to strip, and leaves the driver armed; the process-global pin (preserved by every anchored recreation) keeps all later hosts in the process blind for the job lifetime.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: resolveTrustedGit uses writableByNonOwner/nonOwnerWritableDir, currentTrustedPath uses owner-inclusive sameUidWritableDir, anchored keepPins preserves trusted-git pins from sharedCommandPins, and streamConfigNames spawns resolveTrustedGit() for the snapshots driverOverrides/verifyPristine/cleanPlantedConfig trust.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "1ac2e9d77223e91213f18006ff113ac46d28737b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Anchored creation erases every process-global external-driver pin while unanchored first-use trust ignores the owner write bit, and a pinned main driver can delegate to a helper through Worker/fork/ex",
+        "body": "Anchored creation erases every process-global external-driver pin while unanchored first-use trust ignores the owner write bit, and a pinned main driver can delegate to a helper through Worker/fork/execFile channels that are never fingerprinted; together these let a same-uid survivor re-win or bypass pinning at will and persistently forge the verdict across host recreations with no chmod race.\n\nChain: 1) An honest external driver is first-pinned by an unanchored host in sharedCommandPins (owner-writable 0644 passes because unanchored first-use trust in run() tests only writableByNonOwner/nonOwnerWritableDir, never the owner bit). 2) Legitimate creation of an anchored host with expectedHeadSha deletes every sharedCommandPins key except the interpreter and trusted-git leaves/realpaths, erasing the honest external-driver pin (anchored mode itself then refuses external first-pins, so the pin is simply gone). 3) A detached same-uid survivor from an earlier burned handle rewrites the owner-writable external driver at any time, or leaves the honestly pinned main driver untouched and instead replaces its payload helper, which the driver launches via new Worker(...), fork(...), execFileSync(...)/spawn, or Module._load: processScripts records only literal import/export/require/import() specs and hasUnpinnedDynamicLoad flags only createRequire/eval/Function/vm/dlopen/alias-require forms, so Worker/fork/execFile helpers enter no fingerprint, pin, or tamper set and raise no overflow. 4) A later unanchored host reaches first use with no surviving main-driver pin (or with the main driver unchanged for the helper variant); pending pins commit after the pre-spawn gate whose stamps trivially match the forged bytes themselves. 5) Forged main/helper code executes under trustedRunEnv and its stdout/exit status is returned as the verdict with pre-spawn, poll and post-run gates green; the helper variant needs no re-win of any race on subsequent runs, and each later anchored recreation re-clears the main pin and reopens step 3 for the job lifetime.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: anchored keepPins contains only resolve(process.execPath), execRealPath and trustedGitDirs candidates while deleting other sharedCommandPins keys, unanchored first-use trust is expectedHeadSha===undefined && !writableByNonOwner && !nonOwnerWritableDir against the process-global map, and the processScripts spec regex plus hasUnpinnedDynamicLoad enumerate only require/import/createRequire/eval/vm forms with no Worker/fork/execFile handling.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 6
+        },
+        "roundRaised": 6,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 4 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797533570871,
+    "signature": "2e95a58850a7d3f78d08dc88ffda1e7cd0b732a70fc27d8bb25d27b4942d108a"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|A forged git first-pinned through the weaker non-owner writability test in resolveTrustedGit becomes the permanent oracl",
+      "src/ship/trex/runner-host.ts|security|Anchored creation erases every process-global external-driver pin while unanchored first-use trust ignores the owner wri",
+      "|correctness|src/ship/trex/runner-host.ts anchored mode is a functional regression for external drivers: anchored creation clears eve",
+      "|correctness|src/ship/trex/runner-host.ts cleanPlantedConfig strips symlinked included configs through their realpath target and push",
+      "|correctness|src/ship/trex/runner-host.ts first-use trust remains a point-in-time mode-bit test: unanchored external files are truste",
+      "|correctness|src/ship/trex/runner-host.ts hasUnpinnedDynamicLoad misses member, bracket and destructured loader aliases: const r = mo",
+      "|correctness|src/ship/trex/runner-host.ts processScripts only records literal import/export/require/import() specs and hasUnpinnedDyn"
+    ],
+    "incumbentOnly": [
+      "src/ship/trex/runner-host.ts|correctness|In anchored mode first-use trust for non-interpreter external files requires expectedHeadSha===undefined, so a legitimat",
+      "src/ship/trex/runner-host.ts|correctness|cleanPlantedConfig strips symlinked included configs through their realpath target and never consults symlinkUnscanned i",
+      "src/ship/trex/runner-host.ts|security|Anchored creation clears external-driver pins process-wide, and later unanchored first-use trust for external files chec",
+      "src/ship/trex/runner-host.ts|security|Anchored creation preserves only interpreter/git pins and deletes every other sharedCommandPins entry, so a later unanch",
+      "src/ship/trex/runner-host.ts|security|In unanchored mode resolveTrustedGit first-pins any passing candidate on every call, checking only non-owner writability",
+      "src/ship/trex/runner-host.ts|security|Non-literal execution channels escape fingerprinting: Worker/fork/execFile/spawn/eval-by-readFile and member/bracket/des",
+      "src/ship/trex/runner-host.ts|security|Script scanning records only literal import/export/require specs and overflow-refuses only an enumerated set of dynamic-",
+      "src/ship/trex/runner-host.ts|security|resolveTrustedGit first-pins a symlinked git whose target only needs non-owner writability checks and point-in-time mode"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-539-1ac2e9d77223",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

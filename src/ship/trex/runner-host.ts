@@ -493,6 +493,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// could otherwise replace the real host git binary that
 				// hostGit() spawns through the leaf.
 				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
+				// F-51: a symlinked git must never be first-pinned through a
+				// same-uid-writable (owner bit included) target or target
+				// dir: point-in-time non-owner checks would adopt a forged
+				// git momentarily chmodded read-only as the process-global
+				// oracle for config/driver enumeration and hostGit.
+				if (s.isSymbolicLink() && (sameUidWritableFile(real) || sameUidWritableDir(dirname(real)))) continue;
 				// F-45: same-uid-owned git (user-local or version-manager
 				// installs in a trusted dir) is eligible via the
 				// fingerprint pin below instead of an owner-identity brick:
@@ -578,16 +584,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// shared pins untouched. The interpreter and git pins are preserved:
 	// discarding the prior git pin would let this creation first-pin
 	// whatever candidate passes point-in-time checks at this instant.
-	if (expectedHeadSha !== undefined) {
-		const keepPins = new Set<string>([resolve(process.execPath), resolve(execRealPath)]);
-		for (const dir of trustedGitDirs) {
-			const cand = join(dir, "git");
-			keepPins.add(resolve(cand));
-			try { keepPins.add(resolve(realpathSync(cand))); } catch { /* no such candidate */ }
-		}
-		for (const key of [...sharedCommandPins.keys()])
-			if (!keepPins.has(resolve(key))) sharedCommandPins.delete(key);
-	}
+	// F-49: anchored creation must NOT delete shared external-driver
+	// pins. Deleting them forced a later unanchored host to first-trust
+	// external files on point-in-time writability alone, so a survivor
+	// who chmodded forged bytes read-only could get them committed as
+	// the process-global trusted pin. Preserving every pin means a
+	// forged replacement mismatches its stamp and fails closed in
+	// either mode; anchored pin-present revalidation (below) still
+	// applies the same-uid writability check on every run.
 	// F-24: anchored mode pins trusted git once at creation (under the
 	// owner-identity guard in resolveTrustedGit); every later anchored
 	// resolution requires that pin and never first-pins a candidate.
@@ -1088,6 +1092,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(text)) return true;
 			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) return true; }
 			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
+			// F-50: process-spawning channels (Worker/fork/execFile/spawn/...)
+			// reached via member, bracket (string blanked to `[ ]`), or
+			// renamed destructured aliases delegate to unfingerprinted
+			// helpers; overflow-refuse them. Plain imported original-name
+			// calls with a literal (blanked) or process.execPath first
+			// argument are allowed and their literal specs are recorded
+			// as fingerprints in processScripts/scanInlineCode below.
+			const execNames = "(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)";
+			if (new RegExp(`\\{[^}]*\\b${execNames}\\s*:`).test(text)) return true;
+			if (new RegExp(`\\.\\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn)\\s*\\(`).test(text)) return true;
+			if (/\[\s*\]\s*\(/.test(text)) return true;
+			if (/\beval\s*\)\s*\(/.test(text)) return true;
+			if (/\{\s*[^}]*\b(?:require|import)\s*:/.test(text)) return true;
+			for (const m of text.matchAll(new RegExp(`\\b(${execNames})\\s*\\(\\s*([^,\\s)]*)`, "g"))) {
+				if (m.index > 0 && text[m.index - 1] === ".") continue;
+				const name = m[1] as string;
+				const arg = m[2] ?? "";
+				const imported = new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}`).test(text) || new RegExp(`\\bconst\\s+${name}\\b`).test(text);
+				if (!imported) return true;
+				if (arg.length > 0 && arg !== "process.execPath" && arg !== "process") return true;
+			}
 			return false;
 		};
 		const raw = cmd[0] as string;
@@ -1116,6 +1141,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const scanInlineCode = (code: string): void => {
 			if (hasUnpinnedDynamicLoad(code)) overflow = true;
 			for (const hm of code.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) { const hj = joinLiteralExpr(((hm[1] ?? "") as string).trim()); if (hj !== null) addFileExpanded(resolve(cwd, hj)); }
+			// F-50: fingerprint literal execution-channel targets in -e code.
+			for (const em of code.matchAll(/\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(['"`])([^'"`]+)\1/g)) addFileExpanded(resolve(cwd, em[2] as string));
+			for (const em of code.matchAll(/[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*(['"`])([^'"`]+)\1/g)) addFileExpanded(resolve(cwd, em[2] as string));
 		};
 		for (const arg of cmd.slice(1)) {
 			// F-41: dynamic-load scan applies only to -e/--eval/-p code, never to data/flag/exe argv.
@@ -1289,8 +1317,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// for scanning) are not scripts: never scan them.
 				if (text.includes("\0")) continue;
 				const specs = new Set<string>();
-				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"`]([^'"`]+)['"`]|require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g))
-					specs.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
+				// F-50: record literal first-argument specs of execution
+				// channels (plain and member/bracket forms) so delegated
+				// helpers are fingerprinted like import/require targets.
+				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"`]([^'"`]+)['"`]|require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)|\b(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*['"`]([^'"`]+)['"`]|[\w$\])]\s*(?:\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)|\[\s*['"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['"]\s*\])\s*\(\s*['"`]([^'"`]+)['"`]/g))
+					specs.add((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "") as string);
 				// F-7: non-literal require/import — fingerprint every resolvable
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
@@ -4916,6 +4947,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// instead of throwing. Only a file that still holds excess
 			// after this pass fails closed at the end check below.
 			let stripTarget = file;
+			const wasSymlink = st.isSymbolicLink();
 			// F-6: a file that cannot be stripped (broken symlink,
 			// oversized, non-file) is recorded unscanned and fails the
 			// end check below — never silently skipped/miscounted.
@@ -4953,6 +4985,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				out.push(...grp);
 			}
 			if (!changed) continue;
+			// F-53: excess stripped through a symlinked include's real
+			// target must fail closed below, never count as cleaned.
+			if (wasSymlink) symlinkUnscanned.push(file);
 			const tmp = join(dirname(stripTarget), `.trex-config-${randomUUID()}`);
 			try {
 				writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
@@ -4976,14 +5011,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
 		// instead of persisting to be re-baselined next host.
-		if (snapWasNull || [...excess.values()].some((n) => n > 0) || unscanned.length > 0) {
+		if (snapWasNull || [...excess.values()].some((n) => n > 0) || unscanned.length > 0 || symlinkUnscanned.length > 0) {
 			// F-6: pass only when stripping the seeds removed the planted
 			// include — a strict re-collect now succeeds and no excess
 			// dangerous entries remain visible to git.
 			const reSnap = dangerousConfigSnapshot(record.source);
 			const reExcess = reSnap === null ? null : excessOf(parseSnap(reSnap), parseSnap(baseline[0] as string | undefined));
 			const stillUncollectable = collectConfigIncludes(seedFiles, undefined, false) === null;
-			if (reExcess === null || [...reExcess.values()].some((n) => n > 0) || stillUncollectable)
+			if (reExcess === null || [...reExcess.values()].some((n) => n > 0) || stillUncollectable || symlinkUnscanned.length > 0)
 				throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in included files; refusing incomplete cleanup");
 		}
 	}
@@ -5541,7 +5576,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								inWorkdir ||
 								(realKey === execRealPath
 									? (!anchoredWritableFile(execRealPath) && !anchoredWritableDir(dirname(execRealPath)))
-									: expectedHeadSha === undefined && !writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey)));
+									// F-52: anchored first-use is allowed for a same-uid
+									// non-writable (file + dir) external driver, instead of
+									// being transport-refused solely for being anchored.
+									: expectedHeadSha !== undefined ? (!anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey))) : (!writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey))));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
 						}

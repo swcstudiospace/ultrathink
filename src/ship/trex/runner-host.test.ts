@@ -1891,6 +1891,62 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
+	test("F-50: member/bracket/renamed/variable execution channels fail closed", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-exec-channels-"));
+		try {
+			writeFileSync(join(ext, "helper.js"), "console.log('helper');\n");
+			const variants = [
+				"const wt = require('worker_threads'); new wt.Worker('./helper.js');\n",
+				"const { fork: f } = require('child_process'); f('./helper.js');\n",
+				"require('child_process')['fork']('./helper.js');\n",
+				"const { Worker } = require('worker_threads'); new Worker(process.env.HELP);\n",
+			];
+			for (let i = 0; i < variants.length; i += 1) {
+				const main = join(ext, `main${i}.ts`);
+				writeFileSync(main, variants[i] as string);
+				const sandbox = host();
+				const handle = sandbox.acquire(source, { now: 0 });
+				await expect(sandbox.run(handle, [BUN, main], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+				try { sandbox.yield(handle); } catch { /* burned handle */ }
+				await sandbox.whenIdle().catch(() => undefined);
+			}
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+
+	test("F-49/F-52: anchored creation preserves pins; anchored first-use accepts read-only external driver", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-anchored-pin-"));
+		const ext2 = mkdtempSync(join(tmpdir(), "trex-anchored-first-"));
+		try {
+			writeFileSync(join(ext, "main.ts"), "console.log('v1');\n");
+			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect((await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 })).exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
+			const anchored = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "f49", expectedHeadSha: headSha });
+			chmodSync(ext, 0o755);
+			writeFileSync(join(ext, "main.ts"), "console.log('v2-swapped');\n");
+			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			const again = sandbox.acquire(source, { now: 2 });
+			await expect(sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			sandbox.yield(again);
+			await sandbox.whenIdle();
+			writeFileSync(join(ext2, "driver.ts"), "console.log('anchored-first');\n");
+			chmodSync(join(ext2, "driver.ts"), 0o444); chmodSync(ext2, 0o555);
+			const ah = anchored.acquire(source, { now: 4 });
+			expect((await anchored.run(ah, [BUN, join(ext2, "driver.ts")], { timeoutMs: 10_000, now: 5 })).exitCode).toBe(0);
+			anchored.yield(ah);
+			await anchored.whenIdle();
+		} finally {
+			try { chmodSync(ext, 0o755); } catch { /* restored */ }
+			try { chmodSync(ext2, 0o755); } catch { /* restored */ }
+			rmSync(ext, { recursive: true, force: true });
+			rmSync(ext2, { recursive: true, force: true });
+		}
+	});
+
 	test("F-32/F-34: a failed anchored creation preserves shared git/driver pins", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-pin-"));
 		const fakeExec = join(ext, "fake-bun");
