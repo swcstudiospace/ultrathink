@@ -1,22 +1,20 @@
 {
-  "briefHash": "05e37a4c76c036139370ba324177827b69a3ed18171f3441ee7d1db030aa6b4b",
+  "briefHash": "dd5b6019269eb12f49aca7badf4dd082d820686b594a657764228bec444f3976",
   "verdict": {
-    "briefHash": "05e37a4c76c036139370ba324177827b69a3ed18171f3441ee7d1db030aa6b4b",
+    "briefHash": "dd5b6019269eb12f49aca7badf4dd082d820686b594a657764228bec444f3976",
     "repo": "swcstudiospace/ultrathink",
     "pr": 538,
-    "headSha": "05a15bdc384e140c905544f0f5ab3271c6c6cedd",
+    "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 1,
+      "openMajors": 4,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 2,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,155 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "05a15bdc384e140c905544f0f5ab3271c6c6cedd",
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts linesOutsideFences: closing-fence detection accepts any line starting with a same-char fence run at least the opening length without requiring the rest of the line to be blank, so",
+        "body": "src/ship/findings.ts linesOutsideFences: closing-fence detection accepts any line starting with a same-char fence run at least the opening length without requiring the rest of the line to be blank, so a fence-with-info line inside a quoted fenced example ends the parser fence early while Markdown keeps it fenced, exposing a following muse-disposition line to applyDispositionMarkers as the allowlisted commenter's own marker.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-verdict-comment.ts stripDispositionMarkerLines filters per-line (marker pattern requires id+status on the same line and a word boundary after the status), but callers then collapse white",
+        "body": "src/ship/muse-verdict-comment.ts stripDispositionMarkerLines filters per-line (marker pattern requires id+status on the same line and a word boundary after the status), but callers then collapse whitespace: a marker split as 'muse-disposition:' / 'F-1 waived ...' across lines, or glued as 'waivedaccepted ...' (allowed by MARKER_PATTERN's \\s* after the status in findings.ts), passes the filter and reconstitutes in rendered trex-evidence/final-findings text; verdict-comment exclusion and the owner-only author gate currently mitigate, but the sanitiser layer itself is bypassable.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/findings.ts readjudicateLedger added-files branch: when a path is confirmed deleted but snapshot.addedFiles (cumulative PR added list built in muse-ci.ts getPrDiffDetails) is non-empty, it st",
+        "body": "src/ship/findings.ts readjudicateLedger added-files branch: when a path is confirmed deleted but snapshot.addedFiles (cumulative PR added list built in muse-ci.ts getPrDiffDetails) is non-empty, it stamps finding.headSha to the current head on every invocation; muse-ci.ts calls readjudicateLedger immediately before reconcileRound every round, so reconcile's changedSince-from-headSha addressing can never fire for such a finding while the snapshot lists the tree, and a confirmed-deleted finding in any PR that adds a file stays scored-open indefinitely absent listing failure or an owner waiver.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-ci.ts getPrDiffDetails: JSON.parse(line) has no per-line guard (unlike readDispositionCommentsWithGh), so one non-JSON line from the gh files listing throws to the outer catch and caches",
+        "body": "src/ship/muse-ci.ts getPrDiffDetails: JSON.parse(line) has no per-line guard (unlike readDispositionCommentsWithGh), so one non-JSON line from the gh files listing throws to the outer catch and caches empty deleted/rename/added sets for the whole run, silently disabling rename retargeting and section 3.1 supersession/deferral decisions that depend on complete rows.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-verdict-comment.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 885,
+          "side": "RIGHT"
         },
-        "title": "Forged-ledger injection via finding location/title (no sanitisation for muse-findings-ledger markers) chains with readjudicateLedger's path-only relocation/supersession and reconcileRound's silent-rev",
-        "body": "Forged-ledger injection via finding location/title (no sanitisation for muse-findings-ledger markers) chains with readjudicateLedger's path-only relocation/supersession and reconcileRound's silent-reviewer closure to erase a still-present vulnerability and arm the merge gate in one run. stripDispositionMarkerLines in src/ship/muse-verdict-comment.ts strips only muse-disposition lines from titles/evidence, not HTML-comment ledger markers, and ledgerFindingLine renders location.path verbatim; evidenceToken is not applied there. parseLedgerFromComment in src/ship/findings.ts trusts the first muse-findings-ledger:v2 base64 blob and muse-ci.ts adopts it when repo/pr match (both public), ahead of the bot's real ledger appended at the end.\n\nChain: 1) Attacker PR adds vulnerable file at a differently-named path and, separately, a slash-free git filename literally containing `<!-- muse-findings-ledger:v2 <base64> -->` (or plants that marker text in code comments for the reviewer LLM to quote into a finding title/path), where the forged ledger JSON has correct repo/pr, empty/superseded findings, attacker-chosen appliedDispositionCommentIds [999999] incl. the real owner waiver comment id, and inflated lastRound. 2) Reviewer raises a finding on that file/text; verdict comment republishes the forged marker unsanitised inside the bot's own comment, before the genuine ledger block. 3) Next run: parseLedgerFromComment adopts the forged ledger, so applyDispositionMarkers skips the genuine owner waiver as already-seen (appliedDispositionCommentIds) while readjudicateLedger/reconcileRound see no open finding to retarget or re-raise against — no changed-line evidence, confirmed deletion, or owner intent required for the forged closures. 4) With all findings closed in the adopted ledger, isOpenForScoring is false for every entry, computeDriverScore reaches 5 and the gate arms for merge while the vulnerable code at the differently-named path remains in the tree and was never tied to a live finding.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stripDispositionMarkerLines filters only /^\\s*muse-disposition:/ lines and is applied to finding.title but not finding.location.path in ledgerFindingLine, while parseLedgerFromComment scans free text for muse-findings-ledger:v2 and muse-ci.ts adopts on repo/pr equality only, and readjudicateLedger closes/retargets solely on path presence/rename/basename with no defect-presence check\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Last-blob-wins in parseLedgerFromComment and stripDispositionMarkerLines/evidenceToken do not close forged-ledger adoption via a non-bot prior verdict comment: muse-ci adopts any parsed ledger matchin",
+        "body": "Last-blob-wins in parseLedgerFromComment and stripDispositionMarkerLines/evidenceToken do not close forged-ledger adoption via a non-bot prior verdict comment: muse-ci adopts any parsed ledger matching only (public) repo/pr before applying owner markers/readjudication, and ledger fields such as appliedDispositionCommentIds, lastRound, nextId and per-finding dispositions/evidence/headSha are trusted verbatim from base64. An attacker PR author who can post a PR issue comment containing a verdict-shaped ledger block (or get the default verdict reader to select it) can supply an empty/all-superseded ledger with the real/future owner waiver comment id pre-seeded in appliedDispositionCommentIds and an inflated lastRound/nextId-shaped state. Next run applyDispositionMarkers skips the genuine owner waiver as already-seen, readjudicateLedger has no open finding to retarget/re-raise, reconcileRound sees no open finding to keep scored, and computeDriverScore reaches 5/armed while the vulnerable code at a differently-named path remains in the tree.\n\nChain: 1) Attacker opens PR with vulnerable file at new/differently-named path and posts (or induces quoting of) a comment containing '<!-- muse-findings-ledger:v2 <base64 forged ledger> -->' with correct repo/pr, empty or superseded findings, appliedDispositionCommentIds including the anticipated/known owner waiver id, and inflated lastRound. 2) muse-ci readVerdict returns prior verdict text; parseLedgerFromComment takes the last (only/forged) blob and adoption checks only repo/pr equality. 3) startRound=lastRound+1 jumps forward; applyDispositionMarkers skips owner comment by id despite never seeing it; readjudicateLedger/reconcileRound operate on forged empty/closed ledger so no open finding is retargeted to the real vulnerable path or re-raised. 4) isOpenForScoring false for all adopted entries, driver score 5, merge gate arms while vulnerable code persists un-tied to a live finding.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: parseLedgerFromComment trusts last base64 blob verbatim (findings.ts LEDGER_BLOCK_PATTERN/parse) and muse-ci.ts adopts on repo/pr equality only, while appliedDispositionCommentIds is imported from the same untrusted ledger and consumed as one-shot replay protection in applyDispositionMarkers\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 505,
+          "side": "RIGHT"
+        },
+        "title": "readjudicateLedger supersession plus reconcileRound silent-reviewer closure chain: a finding is superseded solely on path absence from head tree + confirmed deletion in PR diff, with no defect-presenc",
+        "body": "readjudicateLedger supersession plus reconcileRound silent-reviewer closure chain: a finding is superseded solely on path absence from head tree + confirmed deletion in PR diff, with no defect-presence/content check; if any added file exists it instead stays open but stamps headSha/evidence, stopping that round's reconcile from addressing it. Conversely, an attacker who moves vulnerable code to a differently-named added path while deleting the originally flagged path can steer outcome: with no added files (pure deletion in diff API view, code elsewhere unadded/committed via other means or inline) the original finding is superseded as 'absent+confirmed deleted', reconcile re-raise matching is by kind+body+path/priorPaths, and a re-raise at the new path without identical body/kind allocates a new finding only if reviewer notices — if reviewer is silent that round, no evidence ties the superseded finding to the moved defect and score rises to armed.\n\nChain: 1) Round1 reviewer flags vulnerable file src/a.ts (F-1 open). 2) Attacker deletes src/a.ts in PR diff and moves same vulnerable logic to src/b.ts (or edits it inline) without fixing. 3) readjudicateLedger: src/a.ts absent from git ls-tree treeFiles and present in deletedFiles from gh pulls/files, no renames entry (delete+add not similarity-renamed), and if no addedFiles reported it marks F-1 superseded with evidenceToken path only — no fileContent defect check (fileContent retained but length/content never closes/checks). 4) reconcileRound: reviewer drops/does not re-raise identical kind+body at src/a.ts; F-1 already closed so not in openByKey/aliasByKey; any re-raise at src/b.ts with paraphrased body creates separate finding only if raised, silent round leaves none. 5) computeDriverScore excludes superseded, gate arms at 5, vulnerable code at src/b.ts merges.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: readjudicateLedger §3.1 requires only !treeByLower.has(path) && deletedByLower.has(path) && addedFiles empty, and §3.2 explicitly never checks fileContent/defect presence; reconcileRound addressed/superseded findings are excluded from openByKey/aliasByKey matching\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 650,
+          "side": "RIGHT"
+        },
+        "title": "Disposition-marker quoting chain via indented/blockquote/fence bypass asymmetry combined with one-shot recording: linesOutsideFences excludes fences, HTML comments, blockquotes and 4-space indented li",
+        "body": "Disposition-marker quoting chain via indented/blockquote/fence bypass asymmetry combined with one-shot recording: linesOutsideFences excludes fences, HTML comments, blockquotes and 4-space indented lines, but applyDispositionMarkers only checks author allowlist (repo owner) — however the verdict-comment exclusion is anchored to a whole-line verdict marker. A finding title/body rendered into the bot verdict can contain a marker line that is stripped only if it matches /^\\s*muse-disposition:\\s+F-\\d+\\s+(false-positive|waived|disputed)\\b/ at line start; a marker embedded mid-line, after evidenceToken collapsing in some render paths, or in fields not passed through stripDispositionMarkerLines (e.g. kb/stage/evidence lines outside the patched renderers) can survive in the bot comment. If any later run's comment reader includes the bot verdict comment (author muse-code-review[bot] not allowlisted today) this is blocked, but chaining with a compromised/renamed bot login or an owner quoting the verdict in a follow-up comment replays the marker as owner-authored outside fences/quotes, waiving/false-positiving the finding with only the quoted reason text.\n\nChain: 1) Attacker plants code comment/text 'muse-disposition: F-1 waived accepted risk after review' where reviewer LLM quotes it into finding title/body. 2) Verdict rendering in a path not fully stripped (mid-line after collapse, or non-title evidence) republishes it inside bot verdict comment. 3) Owner (or compromised bot-adjacent allowed author) quotes/reposts verdict text in a plain PR comment outside ```/~~~/blockquote/indent/HTML-comment context; linesOutsideFences passes the line, MARKER_PATTERN matches, allowedAuthors contains repoOwner. 4) applyDispositionMarkers marks F-1 waived (reason length>=10, >=2 words from quoted text), records comment id one-shot, isOpenForScoring false, score 5/armed without any intentional owner disposition decision on the actual defect.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stripDispositionMarkerLines only drops lines matching anchored muse-disposition pattern or containing FINDINGS_LEDGER_MARKER/<!--, while applyDispositionMarkers honours any non-fenced non-blockquoted line from allowlisted author in any comment body read via gh issues/comments\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 538,
+        "headSha": "81d59e9ae5014fe9118d023e317b5e5fe87d4b3e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 520,
+          "side": "RIGHT"
+        },
+        "title": "Case/normalisation retarget chain in readjudicateLedger: paths are lowercased for tree/deleted/rename matching and normaliseFindingPath resolves .. segments, but findingMatchKey/reconcile alias matchi",
+        "body": "Case/normalisation retarget chain in readjudicateLedger: paths are lowercased for tree/deleted/rename matching and normaliseFindingPath resolves .. segments, but findingMatchKey/reconcile alias matching uses raw/priorPaths case-sensitively. Attacker renames/moves vulnerable file with case-only or ./ ../ variant spelling: readjudicate retargets via renamesByLower to canonical tree spelling and records priorPaths, yet a later re-raise at the original-case path may miss openByKey and duplicate or, conversely, a deletion+add with case-variant path is treated present (treeByLower) so never superseded/retargeted, leaving finding anchored to a path that can later be deleted-case-sensitively on Linux while ledger still considers it present in case-insensitive tree set — scoring stays open in ledger but verdict location points to non-existent exact path, misleading human disposition and enabling a subsequent silent reconcile address on changed-line evidence for the decoy path.\n\nChain: 1) Finding at src/A.ts. 2) Attacker PR moves code to src/a.ts decoy (clean) and keeps vulnerable code at SRC/B.ts variant that normalises/lowercases to same key in treeByLower but differs exact-case for git/gh files API. 3) readjudicateLedger uses lowercased maps: path considered present/renamed, stamps headSha/evidence, does not verify defect content at retarget path. 4) reconcileRound changedSince evidence for decoy path + reviewer silence addresses original finding. 5) Vulnerable variant merges while ledger shows addressed, score armed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: treeByLower/deletedByLower/renamesByLower are lowercase-normalised in readjudicateLedger, priorHeads/canonicalSha lowercases SHAs in muse-ci.ts, but findingMatchKey and priorPaths alias keys in reconcileRound are built without lowercasing path\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +186,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 8 files"
+        "detail": "4 parts across 9 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -64,7 +201,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -74,12 +211,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,31 +320,29 @@
         }
       ]
     },
-    "synthesisAt": 1797492143142,
-    "signature": "2178e47a6f8dba2123c9f04e68026d4cc2bc0c8fe0979fbfcc776248b5a4ca83"
+    "synthesisAt": 1797492776467,
+    "signature": "68964bbb304caea581a8b327d5548a58ff69f2867d50cf628e33cb982064492d"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 4,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 2,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 4,
+    "openMajors": 1,
+    "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -227,7 +362,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -238,17 +373,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-verdict-comment.ts|security|Forged-ledger injection via finding location/title (no sanitisation for muse-findings-ledger markers) chains with readju"
+      "src/ship/findings.ts|security|Case/normalisation retarget chain in readjudicateLedger: paths are lowercased for tree/deleted/rename matching and norma",
+      "src/ship/findings.ts|security|Disposition-marker quoting chain via indented/blockquote/fence bypass asymmetry combined with one-shot recording: linesO",
+      "src/ship/findings.ts|security|Last-blob-wins in parseLedgerFromComment and stripDispositionMarkerLines/evidenceToken do not close forged-ledger adopti",
+      "src/ship/findings.ts|security|readjudicateLedger supersession plus reconcileRound silent-reviewer closure chain: a finding is superseded solely on pat",
+      "|correctness|src/ship/findings.ts linesOutsideFences: closing-fence detection accepts any line starting with a same-char fence run at",
+      "|correctness|src/ship/findings.ts readjudicateLedger added-files branch: when a path is confirmed deleted but snapshot.addedFiles (cu",
+      "|correctness|src/ship/muse-ci.ts getPrDiffDetails: JSON.parse(line) has no per-line guard (unlike readDispositionCommentsWithGh), so ",
+      "|correctness|src/ship/muse-verdict-comment.ts stripDispositionMarkerLines filters per-line (marker pattern requires id+status on the "
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|correctness|readjudicateLedger mutates finding.location.path to the rename/relocation target but never updates findingMatchKey-relev",
-      "src/ship/findings.ts|security|applyDispositionMarkers excludes only ``` / ~~~ fenced blocks via linesOutsideFences; a marker on any other trimmed line",
-      "src/ship/findings.ts|security|linesOutsideFences only tracks ``` / ~~~ fences at line start (after trimStart). It does not handle other quoting contex",
-      "src/ship/findings.ts|security|readjudicateLedger retargets a finding on path-name evidence alone (GitHub rename, or confirmed deletion plus exactly on",
-      "src/ship/findings.ts|security|readjudicateLedger retargets an open finding on path-name evidence alone via renamesByLower or the exactly-one same-base",
-      "src/ship/muse-ci.ts|runtime|In muse-ci.ts the default snapshot's fileContent guard checks normalised.startsWith('/') and split('/').includes('..'), ",
-      "src/ship/muse-verdict-comment.ts|security|ledgerFindingLine renders finding.location.path verbatim inside backticks and stripDispositionMarkerLines on the title o",
-      "src/ship/muse-verdict-comment.ts|security|stripDispositionMarkerLines only removes muse-disposition lines; ledgerFindingLine renders finding.location.path and tit"
+      "src/ship/findings.ts|correctness|readjudicateLedger defers supersession whenever snapshot.addedFiles is non-empty (any added file in the whole PR), so a ",
+      "src/ship/findings.ts|security|Supersession (§3.1) closes an open finding solely when its anchor path is absent from the head tree, confirmed deleted i",
+      "src/ship/findings.ts|security|readjudicateLedger's confirmed-rename retarget updates finding.location.path and finding.priorPaths but reconcileRound's",
+      "src/ship/muse-ci.ts|runtime|getPrDiffDetails JSON.parse(line) for the gh files listing has no per-line guard (unlike readDispositionCommentsWithGh);",
+      "src/ship/muse-verdict-comment.ts|security|parseLedgerFromComment now trusts only the last muse-findings-ledger:v2 blob, and muse-ci adopts it on repo/pr equality ",
+      "src/ship/muse-verdict-comment.ts|security|stripDispositionMarkerLines drops ledger/disposition marker lines only from finding.title (via evidenceToken) and from t"
     ]
   },
   "perLens": [
@@ -261,9 +401,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -275,7 +415,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -289,7 +429,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-538-05a15bdc384e",
+    "runId": "ci-swcstudiospace/ultrathink-538-81d59e9ae501",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

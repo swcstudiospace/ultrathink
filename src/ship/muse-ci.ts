@@ -721,11 +721,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const addedFiles: string[] = [];
 			for (const line of listed.stdout.split("\n")) {
 				if (!line.trim()) continue;
-				const row = JSON.parse(line) as {
-					status?: unknown;
-					filename?: unknown;
-					previous_filename?: unknown;
-				};
+				let row: { status?: unknown; filename?: unknown; previous_filename?: unknown };
+				try {
+					const parsed: unknown = JSON.parse(line);
+					if (typeof parsed !== "object" || parsed === null) continue;
+					row = parsed as typeof row;
+				} catch {
+					/* skip unparseable line: one bad line must not discard the rest */
+					continue;
+				}
 				if (typeof row.filename !== "string") continue;
 				if (row.status === "removed") deletedFiles.push(row.filename);
 				else if (row.status === "added") addedFiles.push(row.filename);

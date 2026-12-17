@@ -500,10 +500,11 @@ export interface ReAdjudicationSnapshot {
 	/** Confirmed renames in the PR diff, old path -> new path. A renamed finding is retargeted, never superseded. */
 	renames?: ReadonlyMap<string, string>;
 	/**
-	 * Files added in the PR diff (status `added`). A confirmed-deleted path
-	 * with exactly one same-basename added file is a delete+add relocation
-	 * (the PR files API reports it as removed+added, never renamed): the
-	 * finding retargets to the added path and stays open (F-1).
+	 * Files added in the PR diff (status `added`). Only a same-basename
+	 * added file is a plausible delete+add relocation candidate for a
+	 * confirmed-deleted path (the PR files API reports it as removed+added,
+	 * never renamed) and defers supersession; unrelated added files do not
+	 * block confirmed-deletion closure (F-4).
 	 */
 	addedFiles?: readonly string[];
 	/** Lazy content read from the local checkout. Retained for callers; length alone never closes a finding (see §3.2 note). */
@@ -553,8 +554,9 @@ export function readjudicateLedger(
 		: undefined;
 	// No basename retarget: a same-basename added file is name evidence
 	// only - an attacker can plant a benign decoy there while the defect
-	// moves to a differently-named path. Any added file therefore defers
-	// a deletion closure below instead of retargeting or superseding.
+	// moves to a differently-named path. Only a same-basename added file
+	// therefore defers a deletion closure below (instead of retargeting or
+	// superseding); unrelated added files must not block it forever (F-4).
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
 		const rawPath = finding.location?.path;
@@ -592,7 +594,12 @@ export function readjudicateLedger(
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
-			if ((snapshot.addedFiles?.length ?? 0) > 0) {
+			const basenameOf = (p: string): string =>
+				normaliseFindingPath(p).split("/").at(-1)?.toLowerCase() ?? "";
+			const relocationCandidates = (snapshot.addedFiles ?? []).filter(
+				(p) => basenameOf(p) === basenameOf(path),
+			);
+			if (relocationCandidates.length > 0) {
 				// Added files are unverified relocation candidates (a benign
 				// same-basename decoy, or the defect at a new name): never
 				// retarget on name alone and never supersede while one
@@ -606,7 +613,7 @@ export function readjudicateLedger(
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
-					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${snapshot.addedFiles?.length} added file(s) are unverified relocation candidates; stays open at ${headToken}`,
+					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} same-basename added file(s) are unverified relocation candidates; stays open at ${headToken}`,
 				};
 				continue;
 			}

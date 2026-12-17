@@ -763,8 +763,10 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			},
 			{ round: 2, headSha: HEAD_B },
 		);
-		expect(del.closed).toEqual([]);
-		expect(gone.findings[0]?.disposition.status).toBe("open");
+		// F-4: an unrelated added file (different basename) is not a relocation
+		// candidate, so the confirmed deletion supersedes instead of deferring.
+		expect(del.closed).toHaveLength(1);
+		expect(gone.findings[0]?.disposition.status).toBe("superseded");
 	});
 	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
 		// No PR-author self-waiver ban: on this single-operator estate the

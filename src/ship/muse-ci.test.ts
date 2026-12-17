@@ -1447,4 +1447,51 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
 		expect(parsed?.appliedDispositionCommentIds).toContain(401);
 	});
+
+	test("F-5: one non-JSON diff line does not discard confirmed deletions", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "stale finding on a deleted file",
+					path: "src/old.ts",
+					line: 3,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const removed = JSON.stringify({
+			status: "removed",
+			filename: "src/old.ts",
+			previous_filename: null,
+		});
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files")) {
+				if (argv.join(" ").includes("previous_filename"))
+					return { exitCode: 0, stdout: `not-json\n${removed}\n`, stderr: "" };
+				return { exitCode: 0, stdout: "src/old.ts\nsrc/f.ts\n", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
+	});
 });
