@@ -608,11 +608,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// F-6: a seeded ledger must not pre-seed applied ids for comments
 		// that do not exist yet (or are not allowlisted authors); prune to
 		// ids actually present among allowlisted comments before applying.
-		if (comments.length > 0) {
-			ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter(
-				(id) => comments.some((c) => c.id === id),
-			);
-		}
+		ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter((id) =>
+			comments.some(
+				(c) =>
+					c.id === id &&
+					allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
+			),
+		);
 		const applied = applyDispositionMarkers(ledger, comments, {
 			round: startRound,
 			headSha: head,

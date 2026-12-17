@@ -667,7 +667,8 @@ export interface IgnoredMarker {
 	author: string;
 }
 
-const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)(?:\s+(.*))?$/;
+const MARKER_PATTERN =
+	/^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)(?:\s+(.*))?$/;
 
 /**
  * Lines outside fenced code blocks (``` / ~~~): a marker line inside a
@@ -897,7 +898,20 @@ export const FINDINGS_LEDGER_MARKER = "muse-findings-ledger";
  * otherwise end the comment early and corrupt the record).
  */
 export function serialiseLedger(ledger: FindingLedger): string {
-	return Buffer.from(JSON.stringify(ledger), "utf8").toString("base64");
+	// Serialise a sanitised copy: severity/kind pass through the same
+	// normalisers the producers use, so a record whose fields carry
+	// poisoned text (F-3) still yields a block the strict F-6 parse
+	// validation accepts - the genuine ledger stays recoverable instead
+	// of being rejected whole for one malformed field.
+	const sanitised: FindingLedger = {
+		...ledger,
+		findings: ledger.findings.map((f) => ({
+			...f,
+			severity: normaliseSeverity(f.severity),
+			kind: normaliseKind(f.kind),
+		})),
+	};
+	return Buffer.from(JSON.stringify(sanitised), "utf8").toString("base64");
 }
 
 /** The HTML comment block carrying the ledger; appended to the verdict comment body. */
@@ -937,10 +951,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		// F-6: never trust the blob verbatim. Validate every finding and
 		// recompute nextId/lastRound from the records themselves, so a
 		// forged blob cannot inflate them or smuggle malformed records.
-		if (
-			typeof ledger.rubricVersion !== "string" ||
-			ledger.rubricVersion !== (match[1] as string)
-		)
+		if (typeof ledger.rubricVersion !== "string" || ledger.rubricVersion !== (match[1] as string))
 			return undefined;
 		let maxId = 0;
 		let maxRound = 0;
@@ -977,8 +988,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 					loc.path.length === 0 ||
 					(loc.lineStart !== undefined &&
 						!(Number.isInteger(loc.lineStart) && loc.lineStart > 0)) ||
-					(loc.lineEnd !== undefined &&
-						!(Number.isInteger(loc.lineEnd) && loc.lineEnd > 0)) ||
+					(loc.lineEnd !== undefined && !(Number.isInteger(loc.lineEnd) && loc.lineEnd > 0)) ||
 					(loc.side !== undefined && loc.side !== "LEFT" && loc.side !== "RIGHT"))
 			)
 				return undefined;
@@ -1005,12 +1015,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 						f.priorPaths.some((p) => typeof p !== "string" || p.length === 0)))
 			)
 				return undefined;
-			if (
-				d.status !== "open" &&
-				d.status !== "disputed" &&
-				d.round === undefined
-			)
-				return undefined;
+			if (d.status !== "open" && d.status !== "disputed" && d.round === undefined) return undefined;
 			if (
 				d.status === "superseded" &&
 				!(typeof d.evidence === "string" && d.evidence.includes("readjudicated:"))
