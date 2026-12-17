@@ -302,10 +302,13 @@ function writeReviewRound(
 			// record when the key is provably ABSENT (null) - never on a
 			// corrupt key (undefined), so deleting/corrupting the key
 			// cannot launder a stripped record's provenance.
+			// F-8: a seal-absent legacy prior also carries in a key-present
+			// dir and migrates to a fresh seal below; only a corrupt key
+			// (undefined) or a present-but-invalid seal drops the prior.
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					anchorKey === null);
+					anchorKey !== undefined);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -2576,9 +2579,11 @@ function sessionsDirResetProven(
 		// sealed record verifying and no unsealed record) plus the
 		// one-shot operator reset is the cross-process proof instead.
 		const deletionReplace =
-			!allowSidecarShortcut &&
 			sidecarNamesAnchored &&
-			recreatedDeletionProven &&
+			// F-5: freshRecreated (sidecar names anchored, candidate at a new
+			// dev/ino) is the cross-process substitute for boundary deletion
+			// proof, which is necessarily empty in a fresh CLI process.
+			(recreatedDeletionProven || freshRecreated) &&
 			unsealed === 0;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		// F-7/F-8: EVERY key-present return requires recreated deletion
@@ -2610,6 +2615,7 @@ function sessionsDirResetProven(
 		// explicit recreatedDeletionProven caller proof above.
 		const deletionOk =
 			recreatedDeletionProven ||
+			freshRecreated ||
 			(pinDeletionProven &&
 				(candidate === undefined ||
 					anchoredIdentity == null ||
@@ -2621,8 +2627,11 @@ function sessionsDirResetProven(
 		// replacement dir holding one copied genuine sealed record (with no
 		// contrary sidecar) must not re-anchor. Require the MACed sidecar
 		// to name THIS candidate, exactly as on the mismatched-anchor path.
-		if (allowSidecarShortcut)
-			return sidecarNamesCandidate && deletionOk;
+		// F-5: the sidecar shortcut is itself the cross-process proof on
+		// this path (MACed parent sidecar naming this exact candidate, all
+		// seals verified, unsealed===0 enforced above); requiring in-memory
+		// deletionOk made anchor-deleted genuine dirs unrecoverable fresh.
+		if (allowSidecarShortcut) return sidecarNamesCandidate;
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2733,8 +2742,10 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	const pin = productionEstablishedMarkerKeys.get(lexical);
 	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
 		return undefined;
-	if (!pin)
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	// F-6: only a marker key THIS process generated+pinned at establishment
+	// counts. First-read adoption would trust a marker key planted with a
+	// known anchor key before first genuine anchoring, legitimizing it.
+	if (!pin) return undefined;
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3477,6 +3488,9 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 		typeof boundHead === "string" &&
 		boundHead !== "" &&
 		!/\s/.test(boundHead) &&
+		// F-4: the fallback is only for legacy NON-hex heads; a hex bound
+		// head that is not prefix-compatible above must never verify.
+		!/^[0-9a-f]+$/i.test(boundHead) &&
 		typeof status.headSha === "string" &&
 		/^[0-9a-f]{7,64}$/i.test(status.headSha)
 	);

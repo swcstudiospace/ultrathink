@@ -701,9 +701,10 @@ export function savePlanRecord(
 			// present-but-invalid seal - indistinguishable from a stripped
 			// seal, so carrying it would reseal planted provenance. Only a
 			// seal-absent prior with no key (null) carries honestly unsealed.
+			// F-7: seal-absent in a key-present/corrupt-key dir prunes too.
 			const priorUnverified =
 				prior !== undefined &&
-				prior.originSeal !== undefined &&
+				anchorKey !== null &&
 				!verifyOriginSealWithKey(anchorKey, prior, stem);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {

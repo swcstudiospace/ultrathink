@@ -286,7 +286,11 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 				const path = join(dir, name);
 				if (statSync(path).isDirectory()) walk(path);
 				else if (name.endsWith(".ts") && !name.endsWith(".test.ts")) {
-					const rel = path.slice(srcRoot.length + 1);
+					// F-9: hooks/ lives outside srcRoot, so a srcRoot slice yields
+					// "s/answers.ts"; compute the repo-relative name instead.
+					const rel = path.startsWith(join(srcRoot, "..", "hooks"))
+						? `../hooks/${path.slice(join(srcRoot, "..", "hooks").length + 1)}`
+						: path.slice(srcRoot.length + 1);
 					if (readFileSync(path, "utf8").includes("workRepos") && !allowed.has(rel))
 						offenders.push(rel);
 				}
@@ -322,7 +326,9 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 				const path = join(dir, name);
 				if (statSync(path).isDirectory()) walk2(path);
 				else if (name.endsWith(".ts") && !name.endsWith(".test.ts")) {
-					const rel = path.slice(srcRoot.length + 1);
+					const rel = path.startsWith(join(srcRoot, "..", "hooks"))
+						? `../hooks/${path.slice(join(srcRoot, "..", "hooks").length + 1)}`
+						: path.slice(srcRoot.length + 1);
 					if (allowed.has(rel)) continue;
 					const text = readFileSync(path, "utf8");
 					if (sessionWriter.test(text) && writerPatterns.some((re) => re.test(text)))

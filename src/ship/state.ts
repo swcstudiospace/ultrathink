@@ -66,7 +66,14 @@ function stampRecord(
 	// else is written honestly unsealed, never sealed over carried
 	// ship/workRepos/plan/result. (No-key writers strip below via the
 	// undefined seal, so legacy migration never launders provenance.)
-	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
+	// F-8: a seal-absent legacy prior migrates (reseals over the caller's
+	// cleaned patch); only a present-but-unverified seal strips.
+	if (
+		anchorKey !== null &&
+		anchorKey !== undefined &&
+		priorVerified !== true &&
+		record.originSeal !== undefined
+	) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}

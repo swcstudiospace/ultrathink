@@ -1463,7 +1463,10 @@ export function recordEditAttribution(
 			// indistinguishable from a legacy seal-absent record, so carrying
 			// it into a fresh stamp would launder planted provenance. Only a
 			// seal-absent prior with NO key (null) carries, honestly unsealed.
-			const sealable = !verified && record.originSeal !== undefined;
+			// F-7: uniform strip-detection - a seal-absent record in a
+			// key-present/corrupt-key dir is unverified (stripped), never a
+			// legacy carry into a fresh stamp. Only no-key (null) carries.
+			const sealable = !verified && anchorKey !== null;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
