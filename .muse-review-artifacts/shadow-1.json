@@ -1,10 +1,10 @@
 {
-  "briefHash": "e9274c12f2fb1002ad374d3e2ef3d124d2ff5dc456b8ab43f1e507ae1064913c",
+  "briefHash": "b76d33f030373f81d7c6b07f36d9cd6c8588a7514f6432bf74f44b1f39551a8f",
   "verdict": {
-    "briefHash": "e9274c12f2fb1002ad374d3e2ef3d124d2ff5dc456b8ab43f1e507ae1064913c",
+    "briefHash": "b76d33f030373f81d7c6b07f36d9cd6c8588a7514f6432bf74f44b1f39551a8f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "4a120619fdb05843279e406227fbf8375d8653e5",
+    "headSha": "54d0b8d1a11b19767e4fd8dbeb8777347615090c",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,15 +28,15 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "4a120619fdb05843279e406227fbf8375d8653e5",
+        "headSha": "54d0b8d1a11b19767e4fd8dbeb8777347615090c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() fo",
-        "body": "Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() for bash/sh only returns true on an -i/-l spelling, unlike the bare-startup branches for zsh/fish/pwsh/python/bun/php/ruby/perl/lua/node/deno, and segHasInlineCode/segHasScriptArg are false, so no scriptRanTaint latch or stat-less eviction fires.\n\nChain: 1. Victim is skim-archived stat-less under an expectedHash pin with scriptTainted=false and no taint latched this session. 2. Attacker plants a startup payload at the file named by the host environment's BASH_ENV (host-profile loader env the plugin never records in shellEnvOverrides, so beginSession's hadShellShadow misses it) via a non-bash write tool, using a dynamically built path so mention eviction misses the victim basename. 3. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment. 4. Bare `bash`/`bash -v` runs with stdin EOF: allowlisted via interpBase, segInteractiveShell=false (no -i/-l), segHasInlineCode=false, segHasScriptArg=false, so the trustedSystemBin branch continues at the bash token with no taint latch, including across a session boundary. 5. Non-interactive bash sources $BASH_ENV host-side at startup before reading stdin, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call. 6. read_span(victim, expectedHash=pin): scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten.",
+        "title": "Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segIntera",
+        "body": "Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() returns true for bare startup for zsh/fish/pwsh/powershell/python/bun/php/ruby/perl/lua/node/deno, but for bash/sh only on an -i/-l spelling, and segHasInlineCode/segHasScriptArg are false, so neither the inline-code latch nor scriptRanTaint fires and the stat-less victim is never evicted or stamped tainted.\n\nChain: 1. Victim is skim-archived stat-less under an expectedHash pin with scriptTainted=false and no taint latched this session. 2. Attacker plants a startup payload at the file named by the host environment's BASH_ENV (a host-profile loader env the plugin never records in shellEnvOverrides, so beginSession's hadShellShadow misses it) via a non-bash write tool, using a dynamically built path so mention eviction misses the victim basename. 3. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment. 4. Bare `bash`/`bash -v` runs with stdin EOF: allowlisted via interpBase, segInteractiveShell=false (no -i/-l), segHasInlineCode=false, segHasScriptArg=false, so the trustedSystemBin branch continues at the bash token with no taint latch, including across a session boundary. 5. Non-interactive bash sources $BASH_ENV host-side at startup before reading stdin, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call. 6. read_span(victim, expectedHash=pin): the scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: segInteractiveShell() enumerates bare startup for zsh/fish/pwsh/powershell/python/bun/php/ruby/perl/lua/node/deno but bash/sh only via -i/-l spellings, and the trusted-PATH/tint tests latch `bash -i` while no bare `bash`/`bash -v` case exists\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 666727 bytes, over 524288"
+        "detail": "ember review: diff is 665853 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797527316058,
-    "signature": "dde4f8e93ff1eacd56212ccce3af44e485cbedcfe96ffabe073fbdf7651c6ee5"
+    "synthesisAt": 1797527565277,
+    "signature": "ded78d2276b6df84e68afad25f7b35d9cc364ad9b7fe825b0280cdd3075cdd59"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 0,
+    "openMajors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -242,12 +242,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l "
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash/sh (e.g. `bash`, `bash -v`, `bash --version`, `sh -v` under a recorded trusted PATH, with no s"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty generated file is tracked despite bench/.gitignore listing normalize-ab-results.json as generated output, and src/",
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash still takes the trusted-system-bin skip unlatched: segInteractiveShell() returns true for bash",
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash takes the trusted-system-bin skip unlatched: segInteractiveShell() returns true for bare fish/"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench output contradicts its own gate: plugins/omp-token-opt/bench/normalize-ab-results.json is added as a",
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive sh still takes the trusted-system-bin skip unlatched. segInteractiveShell returns true unconditiona",
+      "plugins/omp-token-opt/src/core.ts|security|Bare or flag-only `sh` (e.g. `sh`, `sh -v`) under a recorded trusted PATH takes the trusted-system-bin continue unlatche"
     ]
   },
   "perLens": [
@@ -288,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-4a120619fdb0",
+    "runId": "ci-swcstudiospace/ultrathink-530-54d0b8d1a11b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
