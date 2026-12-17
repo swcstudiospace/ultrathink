@@ -126,12 +126,17 @@ describe("skimSource", () => {
 
 	test("a stat-less span serves only under the correct pin", () => {
 		clearSkimArchive();
-		rememberSkim("virtual-only.ts", "export const a = 1;\nbody\n");
-		expect(skimHashOf("virtual-only.ts")).not.toBeNull();
-		expect(rawReadSkimSpan("virtual-only.ts", 1, 1)).toBeNull();
-		expect(rawReadSkimSpan("virtual-only.ts", 1, 1, "35:other")).toBeNull();
-		expect(rawReadSkimSpan("virtual-only.ts", 1, 1, skimHashOf("virtual-only.ts") ?? "")).toBe("export const a = 1;");
+		const abs = join(tmpdir(), "token-opt-virtual-only-9f3.ts");
+		rememberSkim(abs, "export const a = 1;\nbody\n");
+		expect(skimHashOf(abs)).not.toBeNull();
+		expect(rawReadSkimSpan(abs, 1, 1)).toBeNull();
+		expect(rawReadSkimSpan(abs, 1, 1, "35:other")).toBeNull();
+		expect(rawReadSkimSpan(abs, 1, 1, skimHashOf(abs) ?? "")).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
+		// F-1: a relative unresolved path may belong to a different workspace than this process cwd, so it is never archived stat-less.
+		rememberSkim("virtual-only-rel.ts", "export const a = 1;\nbody\n");
+		expect(skimHashOf("virtual-only-rel.ts")).toBeNull();
+		expect(rawReadSkimSpan("virtual-only-rel.ts", 1, 1, "35:x")).toBeNull();
 		clearSkimArchive();
 	});
 
@@ -253,9 +258,10 @@ describe("readSkimSpan bounds", () => {
 
 	test("a stat-less span is archived and serves under its pin", () => {
 		clearSkimArchive();
-		rememberSkim("virtual-kept.ts", "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan("virtual-kept.ts", 1, 1)).toBeNull();
-		expect(rawReadSkimSpan("virtual-kept.ts", 1, 1, skimHashOf("virtual-kept.ts") ?? "")).toBe("export const a = 1;");
+		const vp = join(tmpdir(), "token-opt-virtual-kept-9f3.ts");
+		rawRememberSkim(vp, "export const a = 1;\nbody\n");
+		expect(rawReadSkimSpan(vp, 1, 1)).toBeNull();
+		expect(rawReadSkimSpan(vp, 1, 1, skimHashOf(vp) ?? "")).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
 		clearSkimArchive();
 	});

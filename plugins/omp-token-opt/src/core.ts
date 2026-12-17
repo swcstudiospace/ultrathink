@@ -369,10 +369,15 @@ function markedSplitRangeAccepts(s: string, originalLength: number, idx: number,
 	const r = markedSplitOmittedRange(s, originalLength, idx, len);
 	return claim >= r.min && claim <= r.max;
 }
-/** F-2: no split-shape gate. Genuine head/tail cuts legitimately deviate far from 60/40: escapeAdjustedCuts truncates a head at an early escape introducer and advances a tail past a long spanning sequence, and graphemeSafeSliceInfo drops orphans at either cut, so a genuine marker can sit at almost any split. The range check in markedSplitRangeAccepts plus the sole-match uniqueness rule in the genuine*For callers are the verification; a split gate only rejected genuine markers (returning -1, after which rewrite/finalize neutralized the sole genuine marker with no replacement disclosure). */
+/** F-3: for plain-ASCII segments the retained range in markedSplitRangeAccepts collapses to a single value at any split, so a forged marker in the retained head tuned to its split range-matches beside the genuine marker; only the genuine 60/40 head/tail generation split discriminates there. Segments with escapes/isolates/non-ASCII keep the wide gate: escape/grapheme adjustments legitimately move genuine cuts far from 60/40 and the range there is widened by balance ambiguity. */
 function markerSplitPlausible(s: string, idx: number, len: number): boolean {
-	void s; void idx; void len;
-	return true;
+	const head = s.slice(0, idx);
+	const tail = s.slice(idx + len);
+	if (head.length === 0 || tail.length === 0) return true;
+	if (/[^\x20-\x7e\n\t]/.test(head) || /[^\x20-\x7e\n\t]/.test(tail)) return true;
+	const tot = head.length + tail.length;
+	const slack = Math.max(64, tot * 0.12);
+	return Math.abs(head.length - tot * 0.6) <= slack && Math.abs(tail.length - tot * 0.4) <= slack;
 }
 /** True omission of a marker our own headTail/emission/sanitize just inserted, verified against the original length: the claim must exactly satisfy omitted = originalLength - retainedCopied (balanceInfo accounting, synthetic PDIs/re-openers excluded), however the marker split or any forged content marker looks, or -1. */
 function markedOmittedFor(s: string, originalLength: number): number {
@@ -466,7 +471,7 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 	return `${neutralizeExcept(null)}\n… omitted ${prior} chars …\n`;
 }
 /** Repairs grapheme-split boundaries (F-2): unsafe head/tail ends at the last omitted marker and at the text end, adjusting the omitted count by dropped chars. Returns `text` unchanged when no boundary is unsafe. `drops[i]` is the chars dropped adjacent to marker i, so callers can advance a known prior by exactly the genuine marker's drop. */
-function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text: string; drops: number[] } {
+function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text: string; drops: number[]; markerIndex: number } {
 	// F-6: neutralize mixed-delimiter marker shapes first; the LF-only search below would miss a forge that a later normalize folds into a well-formed marker.
 	text = neutralizeMixedDelimiterMarkers(text);
 	// Only a single marker is trusted (F-2): multiple marker-like lines mean
@@ -476,10 +481,10 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 	// or a trailing lone RI/ZWJ there is complete legitimate content.
 	const re = /\n… omitted (\d+) chars …\n/g;
 	const markers = [...text.matchAll(re)];
-	if (markers.length === 0) return { text, drops: [] };
+	if (markers.length === 0) return { text, drops: [], markerIndex: -1 };
 	// F-8: only a provenance-verified marker is a genuine cut boundary. Without one, neutralize every marker-shaped line instead of stripping/incrementing claims at a forged boundary; with one, repair boundaries at all markers but increment/keep only the trusted marker and neutralize the rest (unsafe boundaries at genuine cuts are still repaired in the multi-marker case).
 	const trustedIdx = genuineMarkerIndex >= 0 ? markers.findIndex((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) : -1;
-	if (trustedIdx < 0) return { text: text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"), drops: markers.map(() => 0) };
+	if (trustedIdx < 0) return { text: text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"), drops: markers.map(() => 0), markerIndex: -1 };
 	// A second marker-like line in retained content must not disable repair of
 	// the genuine marker-adjacent boundary (F-2): repair the cut-adjacent ends
 	// at every marker, adjusting each marker's count by its adjacent drops.
@@ -509,7 +514,7 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 	});
 	const droppedTotal =
 		headDropped.reduce((a, b) => a + b, 0) + tailDropped.reduce((a, b) => a + b, 0);
-	if (droppedTotal === 0 && markers.length === 1) return { text, drops: markers.map(() => 0) };
+	if (droppedTotal === 0 && markers.length === 1) return { text, drops: markers.map(() => 0), markerIndex: (markers[trustedIdx] as RegExpExecArray).index };
 	let rebuilt = newSegs[0] as string;
 	for (let i = 0; i < markers.length; i += 1) {
 		const mk = markers[i] as RegExpExecArray;
@@ -519,10 +524,13 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 		const dropped = (tailDropped[i] as number) + (headDropped[i + 1] as number);
 		rebuilt += i === trustedIdx ? `\n… omitted ${Number(mk[1]) + dropped} chars …\n${newSegs[i + 1] as string}` : `\n… omitted ${mk[1]} chars … \n${newSegs[i + 1] as string}`;
 	}
+	// F-4: drops before the genuine marker shift its index in `rebuilt`; report the trusted marker's rebuilt index (the sole well-formed LF marker left) so callers never reuse the pre-repair index.
+	const rebuiltMarker = /\n… omitted \d+ chars …\n/.exec(rebuilt);
 	return {
 		text: rebuilt,
 		// Aligned to rebuilt markers (only the trusted one survives), so callers' closest-marker lookup reads the trusted drop.
 		drops: [(tailDropped[trustedIdx] as number) + (headDropped[trustedIdx + 1] as number)],
+		markerIndex: rebuiltMarker !== null ? rebuiltMarker.index : -1,
 	};
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
@@ -545,7 +553,11 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"));
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
-	if (toolName === "bash" && !isError && skimArchiveSize() > 0) {
+	if (toolName === "bash" && skimArchiveSize() > 0) {
+		// F-2: inline interpreter code (python -c, node -e, heredocs) builds targets dynamically with no script file to inspect, and a script may mutate then exit non-zero, so evict stat-less entries fail-closed regardless of isError.
+		for (const s of strs) {
+			if (/(?:\b(?:python[0-9.]*|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh)\s+(?:-\w*[ce]\b|--eval\b|-\s|<<)|<<-?\s*['"]?[A-Za-z_]|\beval\b)/.test(s)) { forgetStatLessSkim(); break; }
+		}
 		// F-4: a bash invocation alone (including read-only listings) must not wipe stat-less entries for paths it never mentions; only paths mentioned in the command (above) or named by a script that actually ran (below) are evicted.
 		// F-3: do not clear unconditionally (that made the script inspection below
 		// dead and evicted every entry on any bash result, incl. read-only
@@ -2569,7 +2581,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const gi = closestMarkerIndex(repaired0.text);
 			const adj = (priorOmitted ?? 0) + (gi >= 0 ? (repaired0.drops[gi] ?? 0) : 0);
 			// F-3: pre-bump the genuine marker by the known prior so a fits-cap finalizeChecked return (which ignores adj when nothing recuts) cannot drop it.
-			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, genuineMarkerIndex), cap, adj, genuineMarkerIndex);
+			return finalizeChecked(bumpMarkerByPrior(repaired0.text, priorOmitted ?? 0, repaired0.markerIndex >= 0 ? repaired0.markerIndex : genuineMarkerIndex), cap, adj, repaired0.markerIndex >= 0 ? repaired0.markerIndex : genuineMarkerIndex);
 		}
 		// Balance-only closure (F-4): never re-run normalizeCheckedOutput here - it strips
 		// shrink-inserted balanced PDIs/re-openers, re-wraps runs fresh, and can expand past
@@ -2636,7 +2648,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const hits = [...repairedDone.text.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => Number(m[1]) === want);
 					if (hits.length === 1) return (hits[0] as RegExpExecArray).index;
 				}
-				return doneMarkerIdx;
+				return repairedDone.markerIndex >= 0 ? repairedDone.markerIndex : doneMarkerIdx;
 			})();
 			return finalizeChecked(bumpMarkerByPrior(repairedDone.text, adj, repairedIdx), cap, adj, repairedIdx);
 		}

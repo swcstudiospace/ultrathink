@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { escapeSequenceEndAt } from "./normalize.ts";
 
@@ -142,6 +142,8 @@ export function rememberSkim(
 	}
 	// Stat-less (virtual/resolver-blind) bodies are archived with a null stat; readSkimSpan serves them only under an exact expectedHash pin while the path stays unresolved.
 	const stat = skimStat(path);
+	// F-1: a relative path not found from this process cwd is ambiguous (the read may have resolved it against a different workspace), so never archive it stat-less to be served blind under its pin after that workspace file mutates.
+	if (stat === null && !isAbsolute(path)) return;
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
