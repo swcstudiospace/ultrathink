@@ -282,7 +282,8 @@ export function findingTitle(body: string): string {
  */
 export function findingMatchKey(input: { path?: string; kind: FindingKind; body: string }): string {
 	const body = input.body.replace(/\s+/g, " ").trim().slice(0, 120);
-	return `${input.path ?? ""}|${input.kind}|${body}`;
+	const path = input.path ? normaliseFindingPath(input.path).toLowerCase() : "";
+	return `${path}|${input.kind}|${body}`;
 }
 
 /** The per-PR ledger of finding records. */
@@ -381,7 +382,12 @@ export function reconcileRound(
 			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
 			existing.headSha = input.headSha;
 			const prevPath = existing.location?.path;
-			if (raw.path && prevPath && prevPath !== raw.path) {
+			if (
+				raw.path &&
+				prevPath &&
+				normaliseFindingPath(prevPath).toLowerCase() !==
+					normaliseFindingPath(raw.path).toLowerCase()
+			) {
 				existing.priorPaths ??= [];
 				if (!existing.priorPaths.includes(prevPath)) existing.priorPaths.push(prevPath);
 			}
@@ -600,7 +606,16 @@ export function readjudicateLedger(
 			if (!confirmedDeleted) continue;
 			// F-7: any added file may be the defect's new home (differently
 			// named), so any added file defers supersession to reconcile.
-			const relocationCandidates = [...(snapshot.addedFiles ?? [])];
+			const candidatePaths = new Set(
+				[
+					...(snapshot.addedFiles ?? []),
+					...snapshot.changedFiles.filter((p) =>
+						treeByLower.has(normaliseFindingPath(p).toLowerCase()),
+					),
+				].map((p) => normaliseFindingPath(p).toLowerCase()),
+			);
+			candidatePaths.delete(path.toLowerCase());
+			const relocationCandidates = [...candidatePaths];
 			if (relocationCandidates.length > 0) {
 				// Added files are unverified relocation candidates (a benign
 				// same-basename decoy, or the defect at a new name): never
@@ -617,7 +632,7 @@ export function readjudicateLedger(
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
-					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} same-basename added file(s) are unverified relocation candidates; stays open at ${headToken}`,
+					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} altered file(s) in the head tree are unverified relocation candidates; stays open at ${headToken}`,
 				};
 				continue;
 			}
@@ -671,7 +686,7 @@ function linesOutsideFences(body: string): string[] {
 			if (line.includes("-->")) inHtmlComment = false;
 			continue;
 		}
-		const fence = /^(`{3,}|~{3,})/.exec(line.trimStart());
+		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
 		if (fenceChar) {
 			const run = fence?.[1];
 			// F-3: a closing fence must be blank after the run (CommonMark);
@@ -680,7 +695,7 @@ function linesOutsideFences(body: string): string[] {
 				run &&
 				run.startsWith(fenceChar) &&
 				run.length >= fenceLen &&
-				/^\s*$/.test(line.trimStart().slice(run.length))
+				/^\s*$/.test(line.slice((fence?.[0] ?? run).length))
 			) {
 				fenceChar = "";
 				fenceLen = 0;
@@ -691,7 +706,7 @@ function linesOutsideFences(body: string): string[] {
 			const run = fence[1] as string;
 			// A backtick fence whose info string contains a backtick is
 			// inline code on a paragraph line, not a fence (CommonMark).
-			if (run.startsWith("`") && line.trimStart().slice(run.length).includes("`")) {
+			if (run.startsWith("`") && line.slice(fence[0].length).includes("`")) {
 				lines.push(line);
 				continue;
 			}
@@ -953,6 +968,59 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				)
 			)
 				return undefined;
+			const loc = f.location;
+			if (
+				loc !== undefined &&
+				(typeof loc !== "object" ||
+					loc === null ||
+					typeof loc.path !== "string" ||
+					loc.path.length === 0 ||
+					(loc.lineStart !== undefined &&
+						!(Number.isInteger(loc.lineStart) && loc.lineStart > 0)) ||
+					(loc.lineEnd !== undefined &&
+						!(Number.isInteger(loc.lineEnd) && loc.lineEnd > 0)) ||
+					(loc.side !== undefined && loc.side !== "LEFT" && loc.side !== "RIGHT"))
+			)
+				return undefined;
+			const d = f.disposition;
+			if (
+				!Number.isInteger(f.roundRaised) ||
+				f.roundRaised < 0 ||
+				(f.roundResolved !== undefined &&
+					(!Number.isInteger(f.roundResolved) ||
+						f.roundResolved < 0 ||
+						f.roundResolved < f.roundRaised)) ||
+				(d.round !== undefined && !(Number.isInteger(d.round) && d.round >= 0)) ||
+				(d.fixSha !== undefined && typeof d.fixSha !== "string") ||
+				(d.by !== undefined && typeof d.by !== "string") ||
+				(d.reason !== undefined && typeof d.reason !== "string") ||
+				(d.evidence !== undefined && typeof d.evidence !== "string") ||
+				(d.headSha !== undefined && typeof d.headSha !== "string") ||
+				(f.evidence !== undefined && typeof f.evidence !== "string") ||
+				(f.kbPackPresent !== undefined && typeof f.kbPackPresent !== "boolean") ||
+				(f.lineCommentId !== undefined &&
+					!(Number.isInteger(f.lineCommentId) && f.lineCommentId > 0)) ||
+				(f.priorPaths !== undefined &&
+					(!Array.isArray(f.priorPaths) ||
+						f.priorPaths.some((p) => typeof p !== "string" || p.length === 0)))
+			)
+				return undefined;
+			if (
+				d.status !== "open" &&
+				d.status !== "disputed" &&
+				d.round === undefined
+			)
+				return undefined;
+			if (
+				d.status === "superseded" &&
+				!(typeof d.evidence === "string" && d.evidence.includes("readjudicated:"))
+			)
+				return undefined;
+			if (
+				(d.status === "waived" || d.status === "false-positive") &&
+				!(typeof d.reason === "string" && d.reason.trim().length > 0)
+			)
+				return undefined;
 			seenIds.add(f.id);
 			maxId = Math.max(maxId, Number(f.id.slice(2)));
 			maxRound = Math.max(maxRound, f.roundRaised, f.roundResolved ?? 0, f.disposition.round ?? 0);
@@ -962,7 +1030,14 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			pr: ledger.pr,
 			rubricVersion: ledger.rubricVersion,
 			nextId: maxId + 1,
-			lastRound: maxRound,
+			lastRound: Math.max(
+				maxRound,
+				typeof ledger.lastRound === "number" &&
+					Number.isInteger(ledger.lastRound) &&
+					ledger.lastRound >= 0
+					? ledger.lastRound
+					: 0,
+			),
 			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
 				? ledger.appliedDispositionCommentIds.filter(
 						(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,

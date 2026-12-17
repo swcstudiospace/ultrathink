@@ -418,7 +418,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const { closed } = readjudicateLedger(
 			ledger,
 			{
-				changedFiles: ["src/other.ts", "src/a.ts"],
+				changedFiles: ["src/a.ts"],
 				deletedFiles: ["src/a.ts"],
 				treeFiles: new Set(["src/other.ts"]),
 			},
@@ -657,6 +657,55 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				{ round: 2, headSha: HEAD_B },
 			).closed,
 		).toHaveLength(1);
+	});
+	test("F-3/F-5/F-6/F-8/F-9 regressions", () => {
+		const moved = seeded({ location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" } });
+		const rel = readjudicateLedger(
+			moved,
+			{
+				changedFiles: ["src/old/util.ts", "src/existing.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				treeFiles: new Set(["src/existing.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(rel.closed).toEqual([]);
+		expect(moved.findings[0]?.disposition.status).toBe("open");
+		const caseLed = seeded();
+		const { raised } = reconcileRound(caseLed, [raw({ path: "SRC/A.TS" })], {
+			round: 2,
+			headSha: HEAD_B,
+		});
+		expect(raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(caseLed.findings).toHaveLength(1);
+		const fenceLed = seeded();
+		const fenceRes = applyDispositionMarkers(
+			fenceLed,
+			[
+				{
+					id: 777,
+					author: "acme",
+					body: "```\n    ```\nmuse-disposition: F-1 waived accepted risk here",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(fenceRes.applied).toEqual([]);
+		const blob = (obj: unknown) =>
+			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
+		expect(
+			parseLedgerFromComment(
+				blob({ repo: "acme/app", pr: 7, rubricVersion: "v2", nextId: 1, lastRound: 7, findings: [] }),
+			)?.lastRound,
+		).toBe(7);
+		const badLoc = JSON.parse(serialiseLedger(seeded())) as { findings: [Record<string, unknown>] };
+		(badLoc.findings[0] as { location: unknown }).location = { path: 123 };
+		expect(parseLedgerFromComment(blob(badLoc))).toBeUndefined();
+		const forged = JSON.parse(serialiseLedger(seeded())) as {
+			findings: [{ disposition: Record<string, unknown> }];
+		};
+		forged.findings[0].disposition = { status: "superseded", round: 2 };
+		expect(parseLedgerFromComment(blob(forged))).toBeUndefined();
 	});
 	test("markers: author gate is case-insensitive; replaying an applied comment does not rewrite its round", () => {
 		const ledger = seeded();
