@@ -263,9 +263,10 @@ export function forgetSkimMentioned(text: string): void {
 }
 
 /** Cached mention sets for a script at an exact stat fingerprint (F-6): a hit lets evictSkimForInput skip re-reading/re-scanning an unchanged script. */
-export function cachedScriptMentions(canon: string, fp: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } | null {
+export function cachedScriptMentions(canon: string, fp: string, text?: string): { canonical: Set<string>; basenames: Set<string>; overflow: boolean } | null {
 	const e = scriptTextCache.get(canon);
-	return e !== undefined && e.fp === fp ? { canonical: e.canonical, basenames: e.basenames, overflow: e.overflow } : null;
+	// Exact fingerprint AND text: a same-size edit with preserved mtime collides on fp (mtimeMs:size:dev:ino) and must not reuse stale mention sets.
+	return e !== undefined && e.fp === fp && text !== undefined && e.text === text ? { canonical: e.canonical, basenames: e.basenames, overflow: e.overflow } : null;
 }
 
 /** Populate the script-inspection cache after a fresh scan (F-6), bounded like the per-call script cap. */

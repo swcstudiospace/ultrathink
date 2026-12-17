@@ -328,20 +328,14 @@ function closestMarkerIndex(s: string): number {
 	return best;
 }
 /** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
-/** Upper bound on generation-appended trailing PDIs in a segment: cannot exceed the open-isolate depth of the core preceding those PDIs (F-1). Counting every trailing PDI as synthetic undercounts balanced segments whose closers were copied. */
-function syntheticTrailingBound(info: { retainedOut: string }): number {
-	let trailing = 0;
-	while (trailing < info.retainedOut.length && info.retainedOut.charCodeAt(info.retainedOut.length - 1 - trailing) === 0x2069) trailing += 1;
-	if (trailing === 0) return 0;
-	const core = info.retainedOut.slice(0, info.retainedOut.length - trailing);
-	const coreInfo = balanceInfo(core);
-	const openDepth = Math.max(0, coreInfo.text.length - coreInfo.retainedOut.length);
-	return Math.min(trailing, openDepth);
-}
 function segmentCopiedRetained(seg: string, isTail: boolean): number {
 	const info = balanceInfo(seg);
-	void isTail;
-	return Math.max(0, info.retainedInput - syntheticTrailingBound(info));
+	// Mirror compress headTail: tail re-openers are synthetic (excluded from tailRetained), so subtract the leading opener run for a tail. Trailing PDIs are NOT subtracted: they may be real copied closers (syntheticTrailingBound wrongly treated up to openDepth of them as synthetic), and the retained range below bounds the synthetic case.
+	let lead = 0;
+	if (isTail) {
+		while (lead < seg.length && (seg.charCodeAt(lead) === 0x2066 || seg.charCodeAt(lead) === 0x2067 || seg.charCodeAt(lead) === 0x2068)) lead += 1;
+	}
+	return Math.max(0, info.retainedInput - lead);
 }
 /** Retained copied chars of marked text `s` split at marker `idx`/`len`, and the omission that split implies against `originalLength` (F-5). */
 function markedSplitOmitted(s: string, originalLength: number, idx: number, len: number): number {
@@ -359,8 +353,8 @@ function segmentRetainedRange(seg: string, isTail: boolean): { min: number; max:
 	}
 	// F-1/F-2: retained ranges from counting no trailing PDI/leading opener as synthetic (max) to counting every trailing PDI and leading opener as synthetic (min).
 	const maxR = Math.max(0, info.retainedInput);
-	const min = Math.max(0, maxR - lead - syntheticTrailingBound(info));
-	void trailing;
+	// Min counts every leading re-opener and every trailing PDI as synthetic (full trailing run, not capped by open depth, which wrongly excluded real copied trailing PDIs from the ambiguity width).
+	const min = Math.max(0, maxR - lead - trailing);
 	return { min, max: maxR };
 }
 function markedSplitOmittedRange(s: string, originalLength: number, idx: number, len: number): { min: number; max: number } {
@@ -388,7 +382,7 @@ function markerSplitPlausible(s: string, idx: number, len: number): boolean {
 function markedOmittedFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	// F-1: uniqueness, as in genuineMarkedOmittedFor - first-match over attacker text launders a forged claim.
-	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
+	const matching = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	return matching.length === 1 ? Number((matching[0] as RegExpExecArray)[1]) : -1;
 }
 /** Trusted omitted for caller-generated marked text of known original length (F-1/F-5), derived only from provenance lengths with balanceInfo retained accounting: never trust any in-text marker claim, so a forged marker cannot move the prior. Falls back to originalLength - retainedCopied (synthetic parts and the marker itself excluded) when no claim matches. */
@@ -396,7 +390,8 @@ function genuineMarkedOmittedFor(s: string, originalLength: number): number {
 	if (typeof s !== "string" || !Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const markers = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
 	// F-1: a forged marker retained in the head can be tuned to match exact/range recomputation; first-match would launder it and suppress the genuine marker. Trust a claim only when exactly one marker in s matches (exact or range); ambiguity fails closed to -1.
-	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
+	// Range (not exact) acceptance: genuine claims differ from any single exact recomputation when the tail cut lands inside an isolate or a segment ends with a real PDI (synthetic vs copied trailing/leading balance parts are indistinguishable in the segment alone); the range bounds both. A forged marker tuned to the old exact accounting is then never the sole match beside the genuine marker (non-unique fails closed below).
+	const matching = markers.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	if (matching.length === 1) return Number((matching[0] as RegExpExecArray)[1]);
 	// F-3: no closest/last-marker fallback: an unverified marker in (possibly raw attacker) text is forged content, never trusted provenance.
 	if (markers.length > 0) return -1;
@@ -407,7 +402,7 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 	if (!Number.isSafeInteger(originalLength) || originalLength < 0) return -1;
 	const ms = [...s.matchAll(/\n… omitted (\d+) chars …\n/g)];
 	// F-1: same uniqueness rule as genuineMarkedOmittedFor, so claim and index can never resolve to different markers.
-	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitOmitted(s, originalLength, m.index, m[0].length) === Number(m[1]));
+	const matching = ms.filter((m) => markerSplitPlausible(s, m.index, m[0].length) && markedSplitRangeAccepts(s, originalLength, m.index, m[0].length, Number(m[1])));
 	return matching.length === 1 ? (matching[0] as RegExpExecArray).index : -1;
 }
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
@@ -418,13 +413,12 @@ function neutralizeMixedDelimiterMarkers(s: string): string {
 function remapMarkerIndexAfterNormalize(before: string, after: string, genuineMarkerIndex: number): number {
 	if (genuineMarkerIndex < 0) return -1;
 	const msB = [...before.matchAll(/\n… omitted (\d+) chars …\n/g)];
-	const atB =
-		msB.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex) ??
-		(msB.length > 0 ? msB.reduce((best, m) => (Math.abs(m.index - genuineMarkerIndex) < Math.abs(best.index - genuineMarkerIndex) ? m : best)) : undefined);
+	// Verified only: no nearest-to-stale-index fallback in `before` or `after` — TAB/CRLF shifts move the genuine marker deterministically, so a forged same-claim marker nearer the stale index must never win. Require the exact provenance hit in `before` and a sole claim-matching marker in `after`.
+	const atB = msB.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex);
 	if (!atB) return -1;
 	const msA = [...after.matchAll(/\n… omitted (\d+) chars …\n/g)].filter((m) => m[1] === atB[1]);
-	if (msA.length === 0) return -1;
-	return msA.reduce((best, m) => (Math.abs(m.index - atB.index) < Math.abs(best.index - atB.index) ? m : best)).index;
+	if (msA.length !== 1) return -1;
+	return (msA[0] as RegExpExecArray).index;
 }
 /** Adds a known prior omission to the genuine marker in already-generated text (F-3): provenance index when threaded, else the closest-to-60/40 marker; appends a marker-only disclosure when none exists so a fits-cap return never drops the prior. The prior is trusted caller-supplied provenance, never read from the in-text claim. */
 function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): string {
@@ -435,8 +429,7 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 		genuineMarkerIndex >= 0
 			? ms.find((m) => m.index === genuineMarkerIndex || m.index + 1 === genuineMarkerIndex)
 			: undefined;
-	if (!gm && genuineMarkerIndex >= 0 && ms.length > 0)
-		gm = ms.reduce((best, m) => (Math.abs(m.index - genuineMarkerIndex) < Math.abs(best.index - genuineMarkerIndex) ? m : best));
+	// No nearest-to-stale-index fallback on a provenance miss: fall through to neutralize-all + sole prior disclosure below, never edit an unverified marker that merely sits nearer the stale index than the genuine one.
 	const editTo = (target: RegExpExecArray, total: number): string =>
 		s.slice(0, target.index) + `\n… omitted ${total} chars …\n` + s.slice(target.index + target[0].length);
 	// One consistent rule (F-2): edit only a provenance hit, or — when threaded provenance
@@ -626,7 +619,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
-							const mentions = cachedScriptMentions(canonTok, scriptFp) ?? skimMentionSets(scriptText);
+							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText);
 							rememberScriptMentions(canonTok, scriptFp, scriptText, mentions);
 							forgetSkimByMentionSets(mentions.canonical, mentions.basenames, mentions.overflow);
 							// F-4: a script that ran may construct its target dynamically, evading mention scans; stat-less entries have no on-disk pin to stale them at span time, so evict them whenever a script actually ran.
