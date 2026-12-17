@@ -592,6 +592,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	// F-4: never wipe every stat-less entry on an unrelated call. Stat-less entries are served only under an exact expectedHash pin while unresolved, and skimSource archives the omitted body as the sole recovery path, so an unconditional forgetStatLessSkim here (for every tool result, and again for bash/on overflow/after any script run below) destroyed pinned lines for paths never mentioned. Only mentioned/archived paths (below) and paths named by a script that actually ran are evicted.
 	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
 	if (overflow) forgetStatLessSkim();
+	// F-5: host-omitted bash input collects no strings and would skip every eviction below; an unknown bash call fails closed for stat-less entries.
+	if (toolName === "bash" && strs.length === 0) forgetStatLessSkim();
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"), baseRoot);
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
@@ -609,8 +611,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						for (let j = i + 1; j < toks.length && j <= i + 8; j += 1) {
 							const t = toks[j] as string;
 							if (/^-\w*[ce]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
-							// F-2: a non-flag token right after a flag is that flag's separated argument (--require ./setup.js, -I ./lib); keep scanning past it for a later -c/-e instead of breaking.
-							if (!t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && j > i + 1 && !(toks[j - 1] as string).startsWith("-")) break;
+							// F-1: flag arguments (python3 -W ignore -c, bash -o pipefail -c) are non-flag tokens whose predecessor is not a flag; never break on them — scan the whole window for a later -c/-e.
 						}
 					}
 					if (inlineHit) break;
@@ -633,6 +634,16 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b : "";
 		};
 		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs", ".", "source", "timeout", "stdbuf", "nohup", "setsid"]);
+		// F-2: flags of a command prefix that take a separated argument (sudo -u user, nice -n 10, timeout -s KILL); that argument is never the command/script.
+		const WRAP_FLAG_ARGS: Record<string, Set<string>> = {
+			sudo: new Set(["-u", "-g", "-h", "-p", "-C", "-T", "-U", "--user", "--group", "--host", "--prompt", "--chroot", "--close-from", "--login-class"]),
+			nice: new Set(["-n", "--adjustment"]),
+			timeout: new Set(["-k", "-s", "--kill-after", "--signal"]),
+			env: new Set(["-u", "-C", "-S", "--unset", "--chdir", "--split-string"]),
+			stdbuf: new Set(["-i", "-o", "-e", "--input", "--output", "--error"]),
+			xargs: new Set(["-a", "-d", "-E", "-I", "-L", "-P", "-s", "-S", "-n", "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-procs", "--max-chars", "--max-args"]),
+			exec: new Set(["-a"]),
+		};
 		outer: for (const s of strs) {
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
@@ -646,6 +657,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			let cdDashDash = false;
 			let cdUnknown = false;
 			let expectModule = false;
+			let wrapPrefix: string | null = null;
+			let wrapFlagPending = false;
+			let timeoutDurPending = false;
 			const expandShellPath = (tok: string): string | null => {
 				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
 				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${out0(tok)}` : tok;
@@ -678,7 +692,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
 				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) {
 					if (pendingCd && prevTokEnd >= 0) { const home = expandShellPath("~"); if (home !== null) { segCwd = resolve(home); cdUnknown = false; } else cdUnknown = true; }
-					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false;
+					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false; wrapPrefix = null; wrapFlagPending = false; timeoutDurPending = false;
 					if (gap.includes("(")) cwdStack.push({ cwd: segCwd, unknown: cdUnknown });
 					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; }
 				}
@@ -721,7 +735,16 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					if (hit !== undefined) scriptTok = hit; else moduleUnresolved = true;
 					if (isModuleTarget) expectModule = false;
 				}
-				// F-1: a prefix's flag argument (timeout 5, sudo -u user, nice -n 10) must not overwrite segLastNonFlag, or the following script loses command position and skips inspection.
+				// F-2: wrapper arguments (timeout duration, sudo -u user, nice -n 10, env VAR=val) are consumed here: never inspected as scripts (even when a same-named file exists in segCwd) and never advance segPrev/segLastNonFlag, so the following token keeps command position.
+				{
+					const bareBase = bareTok.slice(Math.max(bareTok.lastIndexOf("/"), bareTok.lastIndexOf("\\")) + 1);
+					const isEnvAssign = wrapPrefix === "env" && /^[A-Za-z_][A-Za-z0-9_]*=/.test(bareTok);
+					const isWrapArg = !isCdTarget && !isModuleTarget && inlineModule === null && (isEnvAssign || ((wrapFlagPending || (wrapPrefix === "timeout" && timeoutDurPending)) && !bareTok.startsWith("-")));
+					if (isWrapArg) { wrapFlagPending = false; if (wrapPrefix === "timeout") timeoutDurPending = false; prevTokEnd = tokMatch.index + tok.length; continue; }
+					if (wasCmdPos && cmdPrefix.has(bareBase)) { wrapPrefix = bareBase; timeoutDurPending = bareBase === "timeout"; wrapFlagPending = false; }
+					else if (wrapPrefix && bareTok.startsWith("-") && !bareTok.includes("=")) { const fl = bareTok; if (WRAP_FLAG_ARGS[wrapPrefix]?.has(fl)) wrapFlagPending = true; }
+				}
+				// F-1: a prefix's flag argument must not overwrite segLastNonFlag, or the following script loses command position and skips inspection.
 				{ const prevBeforeUpd = segPrev; segPrev = bareTok; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
 				prevTokEnd = tokMatch.index + tok.length;
 				// F-1: candidates are listed-extension scripts, extensionless/PATH scripts (./mutate, sub/mutate, an interpreter's extensionless argument, a bare command existing in segCwd) and python -m modules; an unresolvable module fails closed for stat-less entries instead of skipping inspection.
@@ -761,7 +784,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				// F-6: a script token that does not exist cannot have run or mutated anything.
 				if (!existsSync(canonTok)) { forgetStatLessSkim(); continue; }
 				// F-3: do NOT wipe every stat-less entry here: a script evicts only the paths its mention sets name (below, plus overflow fail-closed inside forgetSkimByMentionSets); stat-less entries for unmentioned paths survive under their expectedHash pin.
-				if (scriptTok.length > 1024) { forgetSkim(canonTok); continue; }
+				if (scriptTok.length > 1024) { forgetSkim(canonTok); forgetStatLessSkim(); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -771,8 +794,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						if (!st.isFile()) throw new Error("not a regular file");
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						if (st.size > scriptReadBudget) {
-							// F-5: an oversize script evicts only its own entry; stat-pinned unrelated entries revalidate at span time.
+							// F-7: an oversize (or budget-exhausted by a preceding script) script is never scanned, so its target mentions are unknown; fail closed for stat-less entries like an unreadable script.
 							forgetSkim(canonTok);
+							forgetStatLessSkim();
 						} else {
 							const buf = Buffer.alloc(Math.min(st.size, scriptReadBudget));
 							let filled = 0;
@@ -795,8 +819,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						closeSync(fd);
 					}
 				} catch {
-					// Unreadable script (F-5): evict only that script's own entry; unrelated stat-pinned entries revalidate at span time.
+					// F-8: an unreadable/execute-only script cannot be inspected post-hoc, so its mutation targets are unknown; fail closed for stat-less entries (stat-pinned entries revalidate at span time).
 					forgetSkim(canonTok);
+					forgetStatLessSkim();
 				}
 			}
 		}
@@ -3386,10 +3411,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	});
 
 	// The rtk rewrite spawns a local program and replaces the call's input.
-	if (caps.rewriteToolInput && caps.inProcess) {
+	{
 		host.on("toolCall", async (event) => {
 			try {
 				if (event.toolName !== "bash") return undefined;
+				// F-6: inspect scripts/inline code BEFORE execution (a script may rewrite itself benign during the run, defeating post-hoc toolResult inspection); targets named pre-run are evicted now, and toolResult re-inspection still applies.
+				evictSkimForInput(event.input, "bash", false, event.cwd);
+				if (!caps.rewriteToolInput || !caps.inProcess) return undefined;
 				const command = event.input?.command;
 				if (typeof command !== "string") return undefined;
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
@@ -3800,7 +3828,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					const baseline = baselineTokens;
 					const skimRecut = skimPrior !== undefined && skimBase.length > capNow() && /\n… omitted \d+ chars …\n/.test(skimBase);
 					const skimClaim = !skimRecut && shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimBase.length) : -1;
-					const emitted = rewrite(shrunkSkim.text, true, skimChecked ? skimChecked.priorOmitted + (skimClaim > 0 ? skimClaim : 0) : skimClaim > 0 ? skimClaim : shrunkSkim.saved > 0 ? genuineMarkedOmittedFor(shrunkSkim.text, skimmedRaw.length) : -1, skimRecut ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length + (skimPrior ?? 0)) : skimClaim >= 0 ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length) : skimChecked ? skimChecked.preCapMarkerIndex : genuineMarkerIndexFor(shrunkSkim.text, skimmedRaw.length));
+					// F-9: when shrink saved, never fall back to pre-shrink marker indices or drop the claim on a -1 genuine lookup; derive both from the shrunk text (length-derived claim, genuine index in shrunk coordinates, -1 when unverifiable so finalize appends the prior disclosure).
+					const skimLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
+					const skimClaimEff = skimClaim >= 0 ? skimClaim : shrunkSkim.saved > 0 ? skimLenClaim(shrunkSkim.text, skimBase.length) : -1;
+					const skimIdxEff = skimRecut ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length + (skimPrior ?? 0)) : shrunkSkim.saved > 0 ? genuineMarkerIndexFor(shrunkSkim.text, skimBase.length) : skimChecked ? skimChecked.preCapMarkerIndex : genuineMarkerIndexFor(shrunkSkim.text, skimmedRaw.length);
+					const emitted = rewrite(shrunkSkim.text, true, skimChecked ? skimChecked.priorOmitted + (skimClaimEff > 0 ? skimClaimEff : 0) : skimClaimEff > 0 ? skimClaimEff : -1, skimIdxEff);
 					bookTelescoped(
 						baseline,
 						skimChecked?.sanitized && !skimChecked.preCapped ? baseline - Math.max(0, estimateTokens(skimmedRaw) - estimateTokens(skimBase)) : baseline,
@@ -3838,9 +3870,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const baseline = baselineTokens;
 			// F-3: thread the known prior omission (checked.priorOmitted already includes boundedEmission.omitted) so a balance-expansion recut in finalizeAlreadyNormalized ignores any forged in-text marker claim instead of trusting the marker closest to the 60/40 split.
 			// F-5: shrinkToolText already marked `out` when it saved, so its genuine omission is the known prior; -1 (recompute, never trust a claim) only when shrink returned the raw text unchanged.
-			const shrinkClaimMain = !alreadyMarked && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
-			const mainPrior = checked ? checked.priorOmitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : boundedEmission ? boundedEmission.omitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : flags.normalizeOutput ? 0 : shrinkClaimMain > 0 ? shrinkClaimMain : shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
-			const mainIdx = shrinkClaimMain >= 0 ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : boundedEmission ? boundedEmission.markerIndex : -1; // F-2: unshrunk raw text has no genuine marker; any marker-shaped line in it is forged content. Flag-off keeps the bounded emission's own marker index instead of dropping it to -1.
+			// F-9: when shrink saved but the genuine claim lookup returns -1, derive the claim from lengths (never an in-text claim) and take the marker index in shrunk coordinates; pre-shrink indices (preCap/bounded) must never be applied to shrunk `out`.
+			const shrinkLenClaim = (o: string, orig: number): number => { const m = /\n… omitted \d+ chars …\n/.exec(o); return Math.max(0, orig - (o.length - (m ? m[0].length : 0))); };
+			const shrinkClaimRaw = !alreadyMarked && shrunk.saved > 0 ? genuineMarkedOmittedFor(out, text.length) : -1;
+			const shrinkClaimMain = shrinkClaimRaw >= 0 ? shrinkClaimRaw : shrunk.saved > 0 ? shrinkLenClaim(out, text.length) : -1;
+			const mainPrior = checked ? checked.priorOmitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : boundedEmission ? boundedEmission.omitted + (shrinkClaimMain > 0 ? shrinkClaimMain : 0) : flags.normalizeOutput ? shrinkClaimMain > 0 ? shrinkClaimMain : 0 : shrinkClaimMain > 0 ? shrinkClaimMain : -1;
+			const mainIdx = shrunk.saved > 0 && !alreadyMarked ? genuineMarkerIndexFor(out, text.length) : alreadyMarked ? genuineMarkerIndexFor(out, text.length + (checked?.priorOmitted ?? boundedEmission?.omitted ?? 0)) : checked ? checked.preCapMarkerIndex : boundedEmission ? boundedEmission.markerIndex : -1; // F-2: unshrunk raw text has no genuine marker; any marker-shaped line in it is forged content. Flag-off keeps the bounded emission's own marker index instead of dropping it to -1.
 			const emitted = rewrite(out, true, mainPrior, mainIdx);
 			// Returning undefined makes the host emit the FULL original, so this is allowed only when
 			// the true joined length fits the cap and the bounded view is the whole text (F-1);

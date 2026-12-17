@@ -271,6 +271,14 @@ export function forgetSkimMentioned(text: string, baseDir?: string): void {
 	const seenTokens = new Set<string>();
 	const canonical = new Set<string>();
 	const tokenBasenames = new Set<string>();
+	// F-3: quoted spans are single tokens even with spaces (echo x > "my file.ts"), so capture them whole before the whitespace split below mangles them.
+	for (const qm of scanText.matchAll(/"([^"\n]{1,1024})"|'([^'\n]{1,1024})'/g)) {
+		const t = qm[1] ?? qm[2] ?? "";
+		if (t.length === 0 || seenTokens.has(t)) continue;
+		seenTokens.add(t);
+		canonical.add(cachedCanonicalSkimPath(t, baseDir));
+		tokenBasenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
+	}
 	// F-3: cap distinct canonicalizations per scan well below the old 1024; overflow fails closed below instead of paying a realpath per attacker token.
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
 		if (t.length > 1024) scanOverflow = true;
@@ -329,6 +337,16 @@ export function skimMentionSets(text: string, baseDir?: string): { canonical: Se
 	const scanText = text.slice(0, 262_144);
 	if (text.length > 262_144) overflow = true;
 	const seen = new Set<string>();
+	// F-3: quoted spans with spaces are single path tokens, captured whole before splitting.
+	for (const qm of scanText.matchAll(/"([^"\n]{1,1024})"|'([^'\n]{1,1024})'/g)) {
+		const t = qm[1] ?? qm[2] ?? "";
+		if (t.length === 0 || seen.has(t)) continue;
+		seen.add(t);
+		const c = cachedCanonicalSkimPath(t, baseDir);
+		canonical.add(c);
+		basenames.add(c.slice(c.lastIndexOf("/") + 1));
+		basenames.add(t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1));
+	}
 	for (const t of scanText.split(/[\s"'`;<>()[\]{}|&]+/)) {
 		if (t.length > 1024) overflow = true;
 		// F-3: 256 distinct canonicalizations per script scan (was 1024); overflow fails closed in forgetSkimByMentionSets.
@@ -466,6 +484,9 @@ export function readSkimSpan(
 				return null;
 			}
 		}
+	} else if (!isAbsolute(path) && skimBaseDir === undefined) {
+		// F-4: a relative stat-less entry with no host root resolved against process.cwd() (possibly a decoy) and cannot be validated; fail closed instead of serving under expectedHash while unresolved.
+		return null;
 	} else if (skimStat(path) !== null) {
 		// F-4: restore the previous span contract for stat-less entries: serve while the caller's own spelling still does not stat (hash mismatch already returned above). Judging by `path`, not the resolved key, keeps relative entries archived with no host root servable when a decoy exists at the process-cwd key (skimStat refuses relative paths with no root), while an absolute/host-root path that appears on disk still fails closed.
 		return null;
