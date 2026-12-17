@@ -1,19 +1,19 @@
 {
-  "briefHash": "880c1d459b8478d1250534907e3e30b153726810529f162810474f169a504f2e",
+  "briefHash": "12f649a5901ee2c8248df36526eff612390998b5e177726f94c07bfc052c32fe",
   "verdict": {
-    "briefHash": "880c1d459b8478d1250534907e3e30b153726810529f162810474f169a504f2e",
+    "briefHash": "12f649a5901ee2c8248df36526eff612390998b5e177726f94c07bfc052c32fe",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+    "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 4,
-      "openMinors": 1,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts streamConfigNames/hostGitRecords: fdStamp is captured only after the git child exits and compared only around the read loop, so a same-uid survivor writing through /proc/<",
-        "body": "src/ship/trex/runner-host.ts streamConfigNames/hostGitRecords: fdStamp is captured only after the git child exits and compared only around the read loop, so a same-uid survivor writing through /proc/<pid>/fd in the post-git window can forge config and ls-files listings that driverOverrides/verifyPristine then trust, hiding a filter driver or forged index entries from host/pinned git.",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor: a baseline plant above tempRoot is tolerated when its pin is unchanged and isTrackedAncestorPlant is true; that check only requires a .git ancestor with t",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor: a baseline plant above tempRoot is tolerated when its pin is unchanged and isTrackedAncestorPlant is true; that check only requires a .git ancestor with the plant committed and intact, which a planter can self-satisfy by git init plus commit before first acquire, so a pinned bunfig.toml/package.json/tsconfig.json above tempRoot can later be loaded by upward resolution in the trusted spawn, contrary to the F-6 comment claiming no tracked exemption above tempRoot.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts plantedAncestor: a baseline plant above tempRoot is tolerated when its pin is unchanged and isTrackedAncestorPlant is true; tracked status is planter-satisfiable by git-in",
-        "body": "src/ship/trex/runner-host.ts plantedAncestor: a baseline plant above tempRoot is tolerated when its pin is unchanged and isTrackedAncestorPlant is true; tracked status is planter-satisfiable by git-init+commit before first acquire, so a pre-planted bunfig.toml/package.json/tsconfig.json is content-pinned and later loaded by upward resolution in the trusted spawn.",
+        "title": "src/ship/trex/runner-host.ts run: gitDir and the index are deliberately excluded from tamperFingerprints (parents.delete(gitDir)) and index integrity relies only on content indexDigest polled at pollM",
+        "body": "src/ship/trex/runner-host.ts run: gitDir and the index are deliberately excluded from tamperFingerprints (parents.delete(gitDir)) and index integrity relies only on content indexDigest polled at pollMs scaling to 1000ms; a forged index swapped in and restored within one poll interval leaves matching digest and no inode/ctime evidence, while pinned-code git can read forged entries during the window and post-run verifyPristine sees only the restored index.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts run(): the index is excluded from raw fingerprints (gitDir removed from parents) and integrity relies on indexDigest checked at a poll interval scaling to 1000ms with fing",
-        "body": "src/ship/trex/runner-host.ts run(): the index is excluded from raw fingerprints (gitDir removed from parents) and integrity relies on indexDigest checked at a poll interval scaling to 1000ms with fingerprint count; a forged index swapped and restored within one poll interval leaves matching digest and no ctime evidence, while pinned-code git can read the forged index during the window.",
+        "title": "src/ship/trex/runner-host.ts run: indexDigestAtSpawn is captured immediately after hostGit update-index --refresh with no ls-files stage revalidation between verifyPristine and capture, so a forged in",
+        "body": "src/ship/trex/runner-host.ts run: indexDigestAtSpawn is captured immediately after hostGit update-index --refresh with no ls-files stage revalidation between verifyPristine and capture, so a forged index landing in that gap is baselined for all poll/post-run digest comparisons and the refresh itself runs before the forged state is pinned.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated to inside tempRoot despite root-wide comments, so a plant created above tempRoot during a handle is retained, pinned at the next a",
-        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated to inside tempRoot despite root-wide comments, so a plant created above tempRoot during a handle is retained, pinned at the next acquire, and then refuses every later acquire/run for the host lifetime (permanent brick by a detached survivor).",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated by insideHost to tempRoot despite root-wide deletion comments, so a plant created above tempRoot during a handle is retained, pinn",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated by insideHost to tempRoot despite root-wide deletion comments, so a plant created above tempRoot during a handle is retained, pinned at the next acquire via pinPlantPaths, and then refuses every later acquire/run for the host lifetime (permanent brick by a detached survivor), or becomes tolerated if self-tracked per plantedAncestor.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,79 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "d1a31f4053e5021c7a91a581dd58423239dc0b98",
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "Scratch-fd readback forgery (config + ls-files) chained with the post-enumeration host-git guard and pre-spawn index baselining gives irreversible filter-driver execution and a forged verdict in one r",
-        "body": "Scratch-fd readback forgery (config + ls-files) chained with the post-enumeration host-git guard and pre-spawn index baselining gives irreversible filter-driver execution and a forged verdict in one run, bypassing every post-hoc guard that reuses the same forged listing.\n\nChain: 1. Run-1 payload leaves a detached same-uid survivor (documented process-group escape) holding the shared common dir. 2. Survivor plants filter.evil smudge/clean/process in common-dir config plus $GIT_DIR/info/attributes binding a tracked file to filter=evil. 3. Survivor enumerates /proc/<driver-pid>/fd for the O_TMPFILE scratch fd used by streamConfigNames/hostGitRecords and tight-loops pwrite at offset 0 of a forged listing: it omits filter.evil from config listings and reports expected mode/oid/H ls-files records for a second, attacker index entry (survivor wrote attacker blob via hash-object -w and rewrote pinned GIT_INDEX_FILE). 4. streamConfigNames/hostGitRecords capture fdStamp only after the git child exits, so survivor pwrites landing after git's last write but before fstat are the stamped content; both driverOverrides listings agree forged, hostGit guardResult's driverSnapshot before/after likewise agrees forged (its configGuardStamp only discards the result after exec — execution is already done), and verifyPristine's stage/-v passes all parse forged records. 5. In run(), hostGit update-index --refresh runs before indexDigestAtSpawn is captured from the already-forged index, so the digest baselines attacker entries and poll/post-run digest checks pass on stability alone. 6. The next host update-index --refresh (or pinned-code git status/checkout in the verdict spawn) executes the un-neutralised filter.evil driver because GIT_ATTR_SOURCE does not suppress $GIT_DIR/info/attributes; driver side-effects (absolute-path writes to source checkout/job workspace or egress) complete immediately and cannot be rolled back by later refusal, while pinned-code git reads the real forged index and returns attacker staged content as a pristine verdict.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"In-diff second signal: driverOverrides trusts two streamConfigNames listings, hostGitRecords/stage checks trust the same post-git fdStamp pattern, guardResult re-snapshots drivers through the same streamConfigNames path, and run() calls update-index --refresh before capturing indexDigestAtSpawn — three independent trust decisions all fed by the forgeable scratch-fd readback\" is not driver-verifiable and does not lift the ceiling",
+        "title": "hostGit's post-enumeration guard discards the result only after the git child has already run, so a driver planted in the enumeration-to-exec gap executes during that host operation even though the re",
+        "body": "hostGit's post-enumeration guard discards the result only after the git child has already run, so a driver planted in the enumeration-to-exec gap executes during that host operation even though the result is later refused.\n\nChain: 1. A detached same-uid survivor from an earlier payload (documented process-group escape) watches for host-git config listings. 2. After driverOverrides/driverSnapshot enumeration but before the main git exec in hostGit, it plants filter.evil smudge/clean/process in the shared common-dir config and binds a tracked file via $GIT_DIR/info/attributes, which GIT_ATTR_SOURCE does not suppress. 3. The host git child (e.g. update-index --refresh called from run() before indexDigestAtSpawn is captured, or a verifyPristine ls-files/checkout-affecting call) invokes the un-neutralised driver as the driver user; side effects via absolute paths to the source checkout/job workspace are already complete. 4. guardResult then detects the stamp/driver change and discards the result, but cannot roll back driver execution. Repeated hostGit calls per verify/run give repeated race windows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: the driverOverrides comment admits the residual window between the agreeing second listing and the git exec, and guardResult in the same function only invalidates the result after spawnSync returns.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "The pinned index is excluded from raw fingerprints and protected only by a digest polled at up to 1000ms intervals, so a forged index swapped in and restored between polls is read by pinned-code git d",
+        "body": "The pinned index is excluded from raw fingerprints and protected only by a digest polled at up to 1000ms intervals, so a forged index swapped in and restored between polls is read by pinned-code git during the window while every poll/post-run check sees the restored digest.\n\nChain: 1. Survivor pre-writes an attacker blob object into the shared object store before the next run's fingerprint capture. 2. During the trusted spawn it replaces the pinned GIT_INDEX_FILE with a forged index (attacker oid/stage for a tracked path) between poll iterations; pollMs scales to 1000ms with fingerprint count. 3. Pinned-code git inside the verdict spawn reads the forged index and returns attacker staged content as the verdict. 4. Survivor restores the original index before the next poll; because gitDir/index are deliberately excluded from raw fingerprints, the restore leaves no checked ctime evidence and indexDigest matches at poll and post-run. 5. verifyPristine on the restored index passes and the forged verdict is returned as pristine.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: code comments state the index and gitDir are deliberately not raw-fingerprinted and integrity relies on indexDigest at capture/poll/post-run, while parents.delete(gitDir) is executed before fingerprint capture in run().\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "A tracked plant created above tempRoot during one handle is retained by cleanup, pinned at the next acquire, and then tolerated by plantedAncestor because tracked status is self-satisfiable, after whi",
+        "body": "A tracked plant created above tempRoot during one handle is retained by cleanup, pinned at the next acquire, and then tolerated by plantedAncestor because tracked status is self-satisfiable, after which upward resolution from the next workdir loads it into the trusted spawn.\n\nChain: 1. Run-1 payload leaves a detached survivor. 2. During handle 1 the survivor creates a bunfig.toml/package.json/tsconfig.json above tempRoot, runs git init and commits the plant, making isTrackedAncestorPlant self-satisfiable. 3. cleanPlantedAncestors deletes only inside tempRoot (insideHost gate), so the above-root plant is retained. 4. At the next acquire, pinPlantPaths pins the retained plant once and plantedAncestor tolerates it when the pin is unchanged and isTrackedAncestorPlant is true. 5. The next trusted spawn runs with cwd under tempRoot; Node/Bun upward resolution consults the ancestor plant (package scope/bunfig/tsconfig aliases), influencing or executing attacker configuration inside the supposedly pinned verdict process despite the fresh per-run HOME and env allowlist.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: sourcePlantsViolated contains the explicit F-4 comment that tracked exemptions above the source root are self-satisfiable by git-init+commit, while cleanPlantedAncestors retains its insideHost deletion gate despite root-wide comments.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "4126a5fc274977e7e3cba3c875d74ea604ee449b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "The same retention-plus-pin-once logic turns an untracked above-tempRoot plant into a permanent host brick: never deleted, pinned at the next acquire, and refused on every subsequent acquire/run for t",
+        "body": "The same retention-plus-pin-once logic turns an untracked above-tempRoot plant into a permanent host brick: never deleted, pinned at the next acquire, and refused on every subsequent acquire/run for the host lifetime.\n\nChain: 1. Detached survivor creates an untracked node_modules (or other ancestor plant) above tempRoot during handle 1. 2. cleanPlantedAncestors only deletes plants inside tempRoot, so it survives removal. 3. The next acquire pins it via pinPlantPaths (pin-once, never re-baselined); plantedAncestor refuses because node_modules is never a tracked exemption and the pin/known-plant check requires tracked-and-intact content. 4. No later cleanup deletes it, and the survivor can recreate it if removed externally, so every later acquire/run on this host fails closed indefinitely from a single during-handle plant.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-diff signal: pinPlantPaths states pins are never overwritten, and plantedAncestor refuses known above-root plants failing isTrackedAncestorPlant with no expiry or re-baseline path.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -120,7 +183,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.78"
+        "detail": "score 2 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -130,7 +193,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -145,7 +208,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -249,17 +312,17 @@
         }
       ]
     },
-    "synthesisAt": 1797522101856,
-    "signature": "7d139d96f4d3215e4cc2b6577dd107dd5a4043fd516a64bdc6a5e713496725e6"
+    "synthesisAt": 1797522641958,
+    "signature": "ec3af3529575ff50eba7fcd4aa098c6cef598841b3100f99a047d2d413a64f16"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 4,
-    "openMinors": 1,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -267,11 +330,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 5,
+    "openMajors": 4,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -302,18 +365,24 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|Scratch-fd readback forgery (config + ls-files) chained with the post-enumeration host-git guard and pre-spawn index bas",
-      "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated to inside tempRoot despite root-wide comments, so ",
+      "src/ship/trex/runner-host.ts|security|A tracked plant created above tempRoot during one handle is retained by cleanup, pinned at the next acquire, and then to",
+      "src/ship/trex/runner-host.ts|security|The pinned index is excluded from raw fingerprints and protected only by a digest polled at up to 1000ms intervals, so a",
+      "src/ship/trex/runner-host.ts|security|The same retention-plus-pin-once logic turns an untracked above-tempRoot plant into a permanent host brick: never delete",
+      "src/ship/trex/runner-host.ts|security|hostGit's post-enumeration guard discards the result only after the git child has already run, so a driver planted in th",
+      "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors: deletion is gated by insideHost to tempRoot despite root-wide deleti",
       "|correctness|src/ship/trex/runner-host.ts plantedAncestor: a baseline plant above tempRoot is tolerated when its pin is unchanged and",
-      "|correctness|src/ship/trex/runner-host.ts run(): the index is excluded from raw fingerprints (gitDir removed from parents) and integr",
-      "|correctness|src/ship/trex/runner-host.ts streamConfigNames/hostGitRecords: fdStamp is captured only after the git child exits and co"
+      "|correctness|src/ship/trex/runner-host.ts run: gitDir and the index are deliberately excluded from tamperFingerprints (parents.delete",
+      "|correctness|src/ship/trex/runner-host.ts run: indexDigestAtSpawn is captured immediately after hostGit update-index --refresh with n"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|When the spawn rejects after the poll loop sets tamperDuringRun and aborts, spawnError is thrown without burning the han",
-      "src/ship/trex/runner-host.ts|security|Forged config listings via the post-git scratch-fd stamp combine with run()'s pre-spawn update-index --refresh, whose re",
-      "src/ship/trex/runner-host.ts|security|Forged ls-files listings via the post-git scratch-fd stamp combine with a skip-worktree forged index, the ignored pre-sp",
-      "src/ship/trex/runner-host.ts|security|Transient plant detection is incomplete for tolerated baseline ancestors: plantStampFast stamps only the plant root and ",
-      "src/ship/trex/runner-host.ts|security|streamConfigNames/hostGitRecords capture fdStamp only after the git child exits and then read back through the same scra"
+      "src/ship/trex/runner-host.test.ts|test-quality|The test named 'symlinked node_modules contents are pinned and a poll-loop run completes' asserts acquire throws transpo",
+      "src/ship/trex/runner-host.ts|correctness|cleanPlantedAncestors is documented in its F-2/F-5 comments to delete non-baseline plants root-wide with no tempRoot gat",
+      "src/ship/trex/runner-host.ts|security|A detached survivor's above-tempRoot plant is retained by cleanup, then self-certified as tracked repo content and pinne",
+      "src/ship/trex/runner-host.ts|security|The pinned index digest is baselined from the live index after a host update-index --refresh, with the index deliberatel",
+      "src/ship/trex/runner-host.ts|security|collectConfigIncludes expands '~' against env.HOME/process.env.HOME/homedir(), but host git runs with HOME=tempRoot (san",
+      "src/ship/trex/runner-host.ts|security|hostGit computes driverOverrides and only then takes guardDriversBefore/configGuardStamp, so a driver planted between en",
+      "src/ship/trex/runner-host.ts|security|pinPlantPaths pins every plant seen at any acquire and never checks baselinePlants, despite the comment that only baseli",
+      "src/ship/trex/runner-host.ts|security|run() ignores the result of hostGit(update-index --refresh) and captures indexDigestAtSpawn from whatever index is prese"
     ]
   },
   "perLens": [
@@ -340,7 +409,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -354,7 +423,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-d1a31f4053e5",
+    "runId": "ci-swcstudiospace/ultrathink-539-4126a5fc2749",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

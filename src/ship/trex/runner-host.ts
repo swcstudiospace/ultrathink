@@ -100,7 +100,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { devNull, homedir, tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
@@ -649,14 +649,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			const end = buf.length - hashLen;
 			if (pos > end) return bad();
+			// F-4: extensions are digest-bound (signature+data), so a
+			// re-encode via an ignored extension changes the digest.
+			const extParts: string[] = [];
 			let epos = pos;
 			while (epos < end) {
 				if (epos + 8 > end) return bad();
-				epos += 8 + buf.readUInt32BE(epos + 4);
-				if (epos > end) return bad();
+				const extLen = buf.readUInt32BE(epos + 4);
+				if (epos + 8 + extLen > end) return bad();
+				extParts.push(`${buf.toString("ascii", epos, epos + 4)}:${buf.subarray(epos + 8, epos + 8 + extLen).toString("hex")}`);
+				epos += 8 + extLen;
 			}
 			if (createHash(algo).update(buf.subarray(0, end)).digest("hex") !== buf.subarray(end).toString("hex")) return bad();
-			return createHash("sha256").update(parts.join("\0")).digest("hex");
+			return createHash("sha256").update(`${version}\0${parts.join("\0")}\0${extParts.join("\0")}`).digest("hex");
 		} catch {
 			return bad();
 		}
@@ -1182,33 +1187,31 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			maxBufferBytes?: number;
 		} = {},
 	): SpawnSyncReturns<string> {
-		const overrides = driverOverrides(cwd);
-		if (overrides === null) {
-			// Driver configuration is unstable (changed between the two
-			// listings) or unreadable: refuse the operation instead of
-			// running it with a possibly incomplete override set, which
-			// could leave a just-planted filter/textconv driver armed.
-			return {
-				pid: 0,
-				output: [null, null, null],
-				stdout: "",
-				stderr: "",
-				status: null,
-				signal: null,
-				error: new Error(
-					"git driver configuration changed while enumerating drivers; refusing host git operation",
-				),
-			};
-		}
-		// F-6: post-exec guard — a driver/config planted in the gap
-		// after enumeration changes the driver snapshot or a config
-		// stamp (ctime), so the result is discarded, never trusted.
+		const refused = (message: string): SpawnSyncReturns<string> => ({
+			pid: 0, output: [null, null, null], stdout: "", stderr: "", status: null, signal: null, error: new Error(message),
+		});
+		// F-3: snapshot BEFORE enumeration; a null snapshot fails closed
+		// (never treated as pass). A driver planted between enumeration
+		// and these snapshots is then caught by the post-enumeration
+		// recheck below instead of passing both snapshots.
 		const guardDriversBefore = driverSnapshot(cwd);
 		const guardStampsBefore = configGuardStamp(cwd);
+		if (guardDriversBefore === null || guardStampsBefore === null)
+			return refused("git driver/configuration unreadable before host git operation; refusing");
+		const overrides = driverOverrides(cwd);
+		if (overrides === null) {
+			return refused("git driver configuration changed while enumerating drivers; refusing host git operation");
+		}
+		const guardUnchanged = (): boolean =>
+			driverSnapshot(cwd) === guardDriversBefore && configGuardStamp(cwd) === guardStampsBefore;
+		if (!guardUnchanged())
+			return refused("git driver/configuration changed during host git enumeration; refusing host git operation");
+		// Post-exec guard — a driver/config planted in the gap after
+		// enumeration changes the snapshot/stamp, so result is discarded.
 		const guardResult = <T extends { error?: unknown }>(res: T): T => {
 			if (res.error) return res;
-			const stampsOk = guardStampsBefore === null || configGuardStamp(cwd) === guardStampsBefore;
-			const driversOk = guardDriversBefore === null || driverSnapshot(cwd) === guardDriversBefore;
+			const stampsOk = guardStampsBefore !== null && configGuardStamp(cwd) === guardStampsBefore;
+			const driversOk = guardDriversBefore !== null && driverSnapshot(cwd) === guardDriversBefore;
 			if (stampsOk && driversOk) return res;
 			return { ...res, status: null, error: new Error("git driver/configuration changed during host git operation; refusing result") } as T;
 		};
@@ -1301,6 +1304,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			hostOptions.inputFile !== undefined ||
 			hostOptions.outputFd !== undefined;
 		if (!streamed) {
+			// F-3: last-moment recheck immediately before exec.
+			if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
 			return guardResult(spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
@@ -1335,6 +1340,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const devNullOutFd = outFd === undefined ? openSync(devNull, "w") : undefined;
 			let result: ReturnType<typeof spawnSync<string>>;
 			try {
+				// F-3: last-moment recheck immediately before exec.
+				if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 					timeout: hostGitTimeoutMs,
@@ -2081,7 +2088,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	// per git-config semantics), following nested includes from any
 	// included file. includeIf conditions are over-approximated (all
 	// collected). Returns null when depth/count bounds are exceeded.
-	function collectConfigIncludes(seeds: string[]): string[] | null {
+	function collectConfigIncludes(seeds: string[], homeOverride?: string): string[] | null {
 		// F-5: bounded reads — a planted oversized included config must
 		// fail closed, never OOM/hang the host fingerprinting it.
 		const MAX_INCLUDE_FILE_BYTES = 1024 * 1024;
@@ -2163,7 +2170,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// ~user targets cannot be resolved portably here; fail
 				// closed (null) instead of silently skipping a file git
 				// would read and a survivor could transiently edit.
-				const gitHome = env.HOME || process.env.HOME || homedir();
+				// F-5: expand ~ against the HOME git actually uses (host
+				// git: tempRoot; pinned spawn: per-run trusted home via
+				// homeOverride), never env.HOME/process.env.HOME/homedir().
+				const gitHome = homeOverride ?? tempRoot;
 				if (value === "~") target = gitHome || resolve(file, "..");
 				else if (value.startsWith("~/"))
 					target = join(gitHome || resolve(file, ".."), value.slice(2));
@@ -2257,6 +2267,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// between handles. The first pin stands for the host lifetime.
 		for (const p of paths) {
 			const c = canonPlantPath(p);
+			// F-1: only baseline plants (present at first acquire) may be pinned.
+			if (baselinePlants !== null && !baselinePlants.has(c)) continue;
 			if (!plantPins.has(c)) plantPins.set(c, plantStamp(c));
 			if (!plantFastPins.has(c)) plantFastPins.set(c, plantStampFast(c));
 		}
@@ -2294,7 +2306,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// plant (package.json/node_modules/bunfig.toml) above
 				// tempRoot would be loaded by the pinned process via
 				// upward resolution and could forge its output.
-				return !isTrackedAncestorPlant(path);
+				// F-1: tracked status is planter-satisfiable (git-init+commit
+				// in the ancestor dir), for pre-planted and survivor-created
+				// plants alike; no tracked exemption above tempRoot.
+				return true;
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -2352,12 +2367,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			for (const name of ANCESTOR_PLANTS) {
 				const candidate = join(anc, name);
 				const candCanon = canonPlantPath(candidate);
-				const candDir = dirname(candCanon);
-				// F-2: only delete inside host-owned tempRoot; plants
-				// above it may belong to unrelated/shared processes
-				// and are refused while present, never deleted.
-				const insideHost = candDir === tempRootReal || candDir.startsWith(`${tempRootReal}/`);
-				if (insideHost && !skip.has(candCanon)) {
+				// F-2: delete non-baseline plants wherever found (no
+				// tempRoot gate), root-wide as documented above.
+				if (!skip.has(candCanon)) {
 					try {
 						lstatSync(candidate);
 						// R2 F-5: a plant not in the at-acquire exclude set
@@ -4263,7 +4275,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const included = collectConfigIncludes([
 					join(commonDir, "config"),
 					join(gitDir, "config.worktree"),
-				]);
+				], trustedHome);
 				if (included !== null) {
 					const optional = [
 						join(commonDir, "config"),
@@ -4404,8 +4416,24 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// a transient index.lock rename must not abort a
 					// legitimate refresh. Forged entries change
 					// indexDigest and are caught at poll/post-run.
-					hostGit(["update-index", "--refresh"], record.workdir);
-					indexDigestAtSpawn = indexDigest(join(gitDir, "index"), record.pinnedSha.length);
+					// F-4: check refresh result, then revalidate ls-files
+					// stage/-v against the pinned tree before baselining
+					// the digest — a forged index at capture fails here.
+					const refreshRes = hostGit(["update-index", "--refresh"], record.workdir);
+					let indexBaselineOk = !refreshRes.error && refreshRes.status === 0;
+					if (indexBaselineOk) {
+						const stageNow = hostGitRecords(record.workdir, ["ls-files", "--stage", "-z"]);
+						const flagsNow = hostGitRecords(record.workdir, ["ls-files", "-v", "-z"]);
+						const normStage = (rs: string[] | null): string[] | null => rs === null ? null : rs.filter((r) => r.length > 0).map((r) => (r.startsWith("100664 ") ? `100644 ${r.slice(7)}` : r));
+						const sNow = normStage(stageNow);
+						const fNow = flagsNow?.filter((r) => r.length > 0) ?? null;
+						const expectedStage = tamperEntries.map((e) => `${e.mode} ${e.oid}\t${e.path}`);
+						indexBaselineOk = sNow !== null && fNow !== null &&
+							[...sNow].sort().join("\0") === [...expectedStage].sort().join("\0") &&
+							fNow.every((r) => r[0] === "H" && (r[1] === " " || r[1] === "\t")) &&
+							[...fNow.map((r) => r.slice(2))].sort().join("\0") === [...tamperEntries.map((e) => e.path)].sort().join("\0");
+					}
+					indexDigestAtSpawn = indexBaselineOk ? indexDigest(join(gitDir, "index"), record.pinnedSha.length) : null;
 					
 					parents.delete(gitDir);
 					const required = [
@@ -4433,6 +4461,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// being baselined as clean; after capture only pure-fs
 					// rechecks run before the synchronous spawn call.
 					tamperFingerprints =
+						!indexBaselineOk ||
 						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 						sourcePlantsViolated(record.source, trackedPaths)
 							? null
@@ -4510,24 +4539,32 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
 			// starving abort delivery); detection lag stays bounded by pollMs.
 			const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
+			// F-4: index digest (entries+extensions) is checked every
+			// <=25ms slice, not only at the scaled pollMs (up to 1000ms).
+			const pollSliceMs = Math.min(pollMs, 25);
+			const fullEvery = Math.ceil(pollMs / pollSliceMs);
+			let pollSlice = 0;
 			while (!spawnSettled) {
 				await Promise.race([
 					runPromise.then(
 						() => undefined,
 						() => undefined,
 					),
-					new Promise((resolveDelay) => setTimeout(resolveDelay, pollMs)),
+					new Promise((resolveDelay) => setTimeout(resolveDelay, pollSliceMs)),
 				]);
 				if (!spawnSettled) {
+					pollSlice += 1;
+					const doFullPoll = pollSlice % fullEvery === 0;
 					let pollTampered = false;
 					try {
 						pollTampered =
-							!fingerprintsUnchanged(tamperFingerprints) ||
-							plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
 								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-							sourcePlantsViolated(record.source, trackedPaths);
+							(doFullPoll &&
+								(!fingerprintsUnchanged(tamperFingerprints) ||
+									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
+									sourcePlantsViolated(record.source, trackedPaths)));
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}

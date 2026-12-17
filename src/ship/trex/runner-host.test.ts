@@ -1309,7 +1309,7 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 			rmSync(parent, { recursive: true, force: true });
 		}
 	});
-	test("F-8-F1/F-6: symlinked node_modules contents are pinned and a poll-loop run completes", async () => {
+	test("F-8-F1/F-6: symlinked node_modules above tempRoot refuses acquire (never tolerated, no run)", async () => {
 		const parent = mkdtempSync(join(tmpdir(), "trex-above-symlink-"));
 		const targetParent = mkdtempSync(join(tmpdir(), "trex-symlink-target-"));
 		const isoTempRoot = join(parent, "temp");
