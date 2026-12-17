@@ -363,7 +363,8 @@ export function readSkimSpan(
 				try {
 					const st = fstatSync(fd);
 					const bodyBytes = Buffer.byteLength(entry.body);
-					const toRead = entry.truncated ? bodyBytes : st.size;
+					// F-7: a body decoded from invalid UTF-8 re-encodes longer (U+FFFD = 3 bytes) than its on-disk bytes, so reading bodyBytes bytes overreads/shifts the prefix and may exceed st.size; read at most the on-disk size and judge the decoded prefix directly below.
+					const toRead = entry.truncated ? Math.min(bodyBytes, st.size) : st.size;
 					const bound = Math.max(SKIM_ARCHIVE_MAX_BODY, bodyBytes);
 					if (!st.isFile() || st.mtimeMs !== entry.stat.mtimeMs || st.size !== entry.stat.size || (entry.stat.ino !== undefined && st.ino !== entry.stat.ino) || (entry.stat.dev !== undefined && st.dev !== entry.stat.dev) || toRead > bound || st.size < toRead) {
 						return null;
@@ -376,7 +377,7 @@ export function readSkimSpan(
 						filled += n;
 					}
 					const content = buf.subarray(0, filled).toString("utf8");
-					const ok = filled === toRead && (entry.truncated ? skimHash(content.slice(0, entry.body.length)) === entry.prefixHash : skimHash(content) === entry.contentHash);
+					const ok = filled === toRead && (entry.truncated ? content.startsWith(entry.body) : skimHash(content) === entry.contentHash);
 					// F-2: deliberately not cached — a fingerprint-keyed success would serve a stale body after a same-size/mtime-restored edit.
 					if (!ok) {
 						return null;
