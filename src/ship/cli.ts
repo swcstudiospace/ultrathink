@@ -2622,7 +2622,7 @@ function sessionsDirResetProven(
 		// contrary sidecar) must not re-anchor. Require the MACed sidecar
 		// to name THIS candidate, exactly as on the mismatched-anchor path.
 		if (allowSidecarShortcut)
-			return sidecarNamesCandidate && (deletionOk || sidecarNamesCandidate);
+			return sidecarNamesCandidate && deletionOk;
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2714,18 +2714,27 @@ function readEstablishedMarkerKeyFileBound(
 	finally { if (fd !== undefined) closeSync(fd); }
 }
 function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	// Only a marker key generated and pinned by THIS process at genuine
-	// establishment counts. A merely present on-disk marker key (planted
-	// with a known anchor key + forged marker before first genuine
-	// anchoring) is adopted by no one: with no in-process pin this returns
-	// undefined and hasEstablishedMarker fails closed, so sessionsPin
-	// rotates the unestablished key instead of trusting it.
-	const pin = productionEstablishedMarkerKeys.get(lexical);
-	if (!pin) return undefined;
+	// F-4: pin on FIRST bound read in a fresh process, exactly like
+	// readTrustedAnchorKey pins the anchor key: a marker key this process
+	// generated at establishment (or a prior production process did) is
+	// bound-read, validated (0600 regular file, exact hex), and pinned by
+	// dev/ino+hash here, so later replacement fails closed. Requiring an
+	// in-process generation pin made hasEstablishedMarker false on every
+	// fresh invocation, rotating the genuine anchor key (and invalidating
+	// every seal under it) on read-only bound/find too. A replaced marker
+	// key after the pin still fails closed; the unestablished/pre-marker
+	// cases are handled by the rotation/legacy-establish checks in
+	// sessionsPin, which consult hasEstablishedMarker's MAC verification
+	// (marker MAC binds candidate core + anchor key hash + key dev/ino),
+	// not mere file presence.
 	const bound = readEstablishedMarkerKeyFileBound(lexical);
 	if (!bound) return undefined;
 	const hash = createHash("sha256").update(bound.key).digest("hex");
-	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash) return undefined;
+	const pin = productionEstablishedMarkerKeys.get(lexical);
+	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
+		return undefined;
+	if (!pin)
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3270,7 +3279,16 @@ function sessionsPin(): SessionsPin | undefined {
 				// under. No verifying seal exists to invalidate, so genuine
 				// (unsealed) records lose nothing; once a record verifies
 				// under the key, the matching anchor pins as established.
-				if (!writeAnchorWithBootstrapKey(lexical, candidate, true)) {
+				// F-4: a pre-marker upgraded install (no marker file/key at
+				// all) whose records genuinely verify under the existing
+				// key is established in place (marker written, key reused)
+				// instead of rotating the key and invalidating its seals;
+				// every other unestablished key rotates as before.
+				const legacyPreMarker =
+					fileIdentity(establishedMarkerPath(lexical)) === null &&
+					fileIdentity(establishedMarkerKeyPath(lexical)) === null &&
+					hasVerifyingSealedRecord(lexical);
+				if (!writeAnchorWithBootstrapKey(lexical, candidate, !legacyPreMarker)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
 					fd = undefined;
@@ -3300,7 +3318,17 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-7: reuse the existing key here — the proof above verified
 			// seals under it (or no key exists to reuse), so rotating would
 			// invalidate the very seals that proved this directory.
-			!writeAnchorWithBootstrapKey(lexical, candidate, false)
+			// F-5: never reuse+establish an unestablished pre-existing key
+			// here: proven seals/sidecar MACed under that very key are
+			// circular proof for a key planted before first genuine
+			// anchoring. Rotate it (like the matching-anchor path) unless
+			// production already established it (valid marker); an absent
+			// key is created fresh by ensureAnchorKey regardless.
+			!writeAnchorWithBootstrapKey(
+				lexical,
+				candidate,
+				readTrustedAnchorKey(lexical) !== null && !hasEstablishedMarker(lexical, candidate),
+			)
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;

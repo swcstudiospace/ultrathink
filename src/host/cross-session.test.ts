@@ -141,7 +141,7 @@ describe("edit attribution", () => {
 		expect(record?.repoMismatch).toEqual({ labelled: "acme/widgets", edited: ["acme/other"] });
 	});
 
-	test("F-4: a seal-absent record in a key-present dir is pruned, not resealed over carried plan/result", () => {
+	test("F-6: a seal-absent legacy record in a key-present dir carries and migrates to a fresh seal", () => {
 		const root = tempRoot();
 		const dir = join(root, "ultrathink");
 		repoAt(root, "acme/widgets");
@@ -152,14 +152,13 @@ describe("edit attribution", () => {
 
 		const warning = recordEditAttribution(dir, "s1", join(other, "src", "widget.ts"));
 
-		expect(warning).toBeUndefined();
+		expect(warning).toContain("acme/other");
 		const record = readSession(dir, "s1");
-		// F-9: a seal-stripped record is preserved verbatim (plan/result
-		// kept) and honestly unsealed - never pruned to a minimal template
-		// under a fresh verifying seal with no tamper evidence.
+		// F-6: a seal-absent legacy record carries (plan kept) and migrates
+		// to a fresh verifying seal under the present key.
 		expect(record?.plan).toBeDefined();
 		expect(record?.workRepos).toEqual(["acme/other"]);
-		expect(record?.originSeal).toBeUndefined();
+		expect(typeof record?.originSeal).toBe("string");
 		// The preserved record keeps attribution, so a second edit appends to it.
 		recordEditAttribution(dir, "s1", join(root, "acme-widgets", "src", "widget.ts"));
 		expect(readSession(dir, "s1")?.workRepos).toEqual(["acme/other", "acme/widgets"]);

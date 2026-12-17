@@ -64,7 +64,7 @@ async function main(): Promise<void> {
 			// migrates to a fresh seal below instead of being destroyed.
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				(record.originSeal !== undefined || anchorKey0 !== null);
+				record.originSeal !== undefined;
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
@@ -95,7 +95,7 @@ async function main(): Promise<void> {
 				if (!tampered) {
 					// Seal-absent legacy record: migrate to a fresh seal under
 					// the captured key (honestly unsealed only when no key).
-					const migratedSeal: string | undefined = undefined; // F-5/F-9: an unverified prior is never resealed over carried provenance; write honestly unsealed
+					const migratedSeal = sealForRecordWithKey(anchorKey, next, stem);
 					if (migratedSeal === undefined) {
 						const { originSeal: _seal, ...rest } = next;
 						return rest;

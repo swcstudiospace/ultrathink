@@ -237,10 +237,26 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 	test("hooks/answers.ts (outside src/) stamps clarifications/result returns", () => {
 		const answers = readFileSync(join(srcRoot, "..", "hooks", "answers.ts"), "utf8");
 		expect(answers).toContain("verifyOriginSealWithKey(anchorKey, record, stem)");
-		const sealAt = answers.indexOf("sealForRecordWithKey(anchorKey, next, stem)");
-		expect(sealAt).toBeGreaterThan(-1);
-		const stampedReturn = answers.indexOf("return { ...next, originSeal: seal }");
-		expect(stampedReturn).toBeGreaterThan(sealAt);
+		// Every return in the updateSession callback must be stamped, a
+		// migrated stamp, or honestly unsealed (seal dropped via rest /
+		// preserved destructure) - a new unstamped return fails here.
+		const cbStart = answers.indexOf("updateSession(");
+		const cbEnd = answers.indexOf("HOOK_LOCK", cbStart);
+		expect(cbStart).toBeGreaterThan(-1);
+		expect(cbEnd).toBeGreaterThan(cbStart);
+		const cb = answers.slice(cbStart, cbEnd);
+		const returns = [...cb.matchAll(/return\s+([^;]+);/gs)].map((m) => m[0] + m[1]);
+		expect(returns.length).toBeGreaterThan(0);
+		for (const r of returns) {
+			expect(
+				/originSeal:\s*(seal|migratedSeal)/.test(r) ||
+					/return rest;/.test(r) ||
+					/\.\.\.preserved/.test(r),
+			).toBe(true);
+		}
+		// The preserved (tampered) return is preceded by dropping the seal.
+		expect(cb).toContain("const { originSeal: _droppedSeal, ...preserved } = record");
+		expect(cb).toContain("sealForRecordWithKey(anchorKey, next, stem)");
 	});
 
 	test("savePlanRecord stamps the final object; recordEditAttribution stamps and self-heals", () => {
@@ -256,6 +272,7 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 
 	test("no non-test source file touches workRepos outside the audited set", () => {
 		const allowed = new Set([
+			"../hooks/answers.ts",
 			"claude/hook.ts",
 			"claude/origin-seal.ts",
 			"claude/state.ts",
@@ -276,11 +293,13 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 			}
 		};
 		walk(srcRoot);
+		walk(join(srcRoot, "..", "hooks"));
 		expect(offenders).toEqual([]);
 	});
 
 	test("no session-record writer of the other MAC fields (plan.task.repo, ship, clarifications, decisions) outside the audited set", () => {
 		const allowed = new Set([
+			"../hooks/answers.ts",
 			"claude/hook.ts",
 			"claude/origin-seal.ts",
 			"claude/state.ts",
@@ -312,6 +331,7 @@ describe("writer audit (V3-4): every writer of the origin fields re-stamps", () 
 			}
 		};
 		walk2(srcRoot);
+		walk2(join(srcRoot, "..", "hooks"));
 		expect(bad).toEqual([]);
 	});
 });

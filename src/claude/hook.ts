@@ -703,8 +703,8 @@ export function savePlanRecord(
 			// seal-absent prior with no key (null) carries honestly unsealed.
 			const priorUnverified =
 				prior !== undefined &&
-				!verifyOriginSealWithKey(anchorKey, prior, stem) &&
-				(prior.originSeal !== undefined || anchorKey !== null);
+				prior.originSeal !== undefined &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
 				// F-5: merged is the FRESH record, not the prior - keep its own
@@ -748,7 +748,7 @@ export function savePlanRecord(
 			// F-9: the former stamp-time recheck was dead code (a subset of
 			// priorUnverified under the same captured anchorKey); the live
 			// priorUnverified prune above under that single key read is the gate.
-			const stamp = priorUnverified ? undefined : sealForRecordWithKey(anchorKey, merged, stem);
+			const stamp = sealForRecordWithKey(anchorKey, merged, stem);
 			merged =
 				stamp === undefined
 					? (() => {
