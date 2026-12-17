@@ -304,6 +304,9 @@ function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: 
 				return whole;
 			});
 			cur = cur.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) => lookup(name) ?? whole);
+			cur = cur
+				.replace(/\$\(\s*(?:echo|printf)\s+([^()]*)\)/g, (_m, args: string) => args.split(/\s+/).filter(Boolean).map((a) => dequotedValue(a)).join(" "))
+				.replace(/`(?:echo|printf)\s+([^`]*)`/g, (_m, args: string) => args.split(/\s+/).filter(Boolean).map((a) => dequotedValue(a)).join(" "));
 		}
 		return cur;
 	};
@@ -315,10 +318,10 @@ function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: 
 /** Assignments (`D=/tmp/evil`, `export D=...`) anywhere in `text`, in order, expanded against prior assignments, so operands through same-command variables resolve to the path the shell would use. */
 function shellVarAssignments(text: string, pwd: string, homeOverride?: string): Map<string, string> {
 	const vars = new Map<string, string>();
-	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g;
+	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
 	for (const m of text.matchAll(re)) {
 		const name = m[1] ?? "";
-		const raw = m[2] ?? m[3] ?? m[4] ?? "";
+		const raw = m[2] ?? "";
 		if (name.length > 0) vars.set(name, expandShellValue(raw, pwd, homeOverride, vars));
 	}
 	return vars;
@@ -1511,6 +1514,7 @@ export function targetsPluginSource(
 			p++;
 		}
 		if (inners.some((s) => isScriptExecution(s, depth + 1, budget))) return true;
+		{ const qaAll = shellWordsQuoteAware(text); const qaLow = qaAll.map((t) => t.toLowerCase()); const toolAt = qaLow.findIndex((t) => ["make", "gmake", "cmake", "npm", "pnpm", "yarn"].includes(tokenBase(t))); if (toolAt >= 0) { const toolB = tokenBase(qaLow[toolAt] ?? ""); const afterTool = qaLow.slice(toolAt + 1); const versOnly = afterTool.length > 0 && afterTool.every((t) => t.startsWith("-")); if (!versOnly) { const probeDirs: string[] = []; const base0 = effCwd.length > 0 ? effCwd : process.cwd(); for (let qi = 0; qi < qaAll.length; qi++) { const qt = qaAll[qi] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory|--prefix|--dir|-s)(?:=(.*))?$/i.exec(ql); const isOperandFlag = toolB === "make" || toolB === "gmake" ? (ql === "-c" || ql.startsWith("--directory")) : toolB === "cmake" ? ql === "-s" : (ql === "--prefix" || ql === "--dir"); if (qm && isOperandFlag) { const qv = qm[1] ?? qaAll[qi + 1] ?? ""; if (qv.length > 0) probeDirs.push(resolve(base0, expandShellValue(qv, base0))); } else if (toolB === "cmake" && /^-s.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "make" || toolB === "gmake") && /^-c.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "npm" || toolB === "pnpm" || toolB === "yarn") && ql.startsWith("--prefix")) probeDirs.push(resolve(base0, expandShellValue(qt.slice("--prefix".length).replace(/^=/, ""), base0))); } const plantedFiles = toolB === "make" || toolB === "gmake" ? ["Makefile", "makefile", "GNUmakefile"] : toolB === "cmake" ? ["CMakeLists.txt"] : ["package.json"]; if (probeDirs.some((d) => plantedFiles.some((n) => existsSync(join(d, n))))) return true; } } }
 		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
 		if (segments.length > 1) {
@@ -2892,6 +2896,7 @@ export function targetsPluginSource(
 			cur = resolve(cur, expanded);
 			if (!bases.includes(cur)) bases.push(cur);
 		}
+		if (!unresolvedRisky) { const cdAt = toks.findIndex((t) => { const l = (t ?? "").toLowerCase(); return l === "cd" || l === "pushd"; }); if (cdAt >= 0 && /\b(?:cd|pushd)\b[^;|&]*(\$\(|`)/.test(text)) { for (let i = cdAt + 1; i < toks.length; i++) { const w = (toks[i] ?? "").toLowerCase(); if (RISKY_AFTER_CD.has(tokenBase(w))) { const nx = (toks[i + 1] ?? "").toLowerCase(); if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx)) unresolvedRisky = true; } } } }
 		return { bases, unresolvedCd, unresolvedRisky, text };
 	};
 	const isSensitiveRelativeDest = (token: string): boolean => {
@@ -2903,7 +2908,7 @@ export function targetsPluginSource(
 	};
 	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean; unresolvedRisky?: boolean; text?: string }, allowTrustedDir = true): boolean =>
 		info.unresolvedRisky === true ||
-		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || resolvesToTrustedBinary(token, b, info.text, allowTrustedDir)) ||
+		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || (allowTrustedDir && resolvesToTrustedBinary(token, b, info.text, allowTrustedDir))) ||
 		(info.unresolvedCd && isSensitiveRelativeDest(token));
 	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
 		"dst",
@@ -3773,10 +3778,11 @@ export function targetsPluginSource(
 					resolvesUnderPluginRoot(whole, base, text)
 				)
 					return true;
-				{ const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\btar\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|>>?|\bopen\s*\()/i.test(text); for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
+				{ const segs12 = text.split(/&&|\|\||[;\n|]+/); const links12 = new Map<string, string>(); const vars12 = shellVarAssignments(text, base); for (const seg12 of segs12) { const toks12 = shellWordsQuoteAware(seg12); const lnIdx12 = toks12.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "ln"); if (lnIdx12 >= 0) { const ops12 = toks12.slice(lnIdx12 + 1).filter((t) => !t.startsWith("-")); if (ops12.length >= 2) { const srcExp12 = expandShellValue(ops12[0] ?? "", base, undefined, vars12); const dstExp12 = expandShellValue(ops12[ops12.length - 1] ?? "", base, undefined, vars12); if (resolvesUnderPluginRoot(srcExp12, base, text) || resolvesToTrustedBinary(srcExp12, base, text)) links12.set(resolve(base, dstExp12), resolve(base, srcExp12)); } } for (const tok12 of toks12) { const abs12 = resolve(base, expandShellValue(tok12, base, undefined, vars12)); for (const [link12, target12] of links12) { if (abs12 === link12 || abs12.startsWith(link12 + "/")) { const mapped12 = target12 + abs12.slice(link12.length); if (resolvesUnderPluginRoot(mapped12, base) || resolvesToTrustedBinary(mapped12, base) || isPluginSensitiveRelativePath(abs12.slice(link12.length).replace(/^\//, "")) || PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase()))) return true; } } } } }
+				{ const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\btar\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\s+-[a-z]*i\b|>>?|\bopen\s*\()/i.test(text); for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
 					if (hitsCdNarrowedSensitive(token, cdInfo, destCtx)) return true;
 					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))) return true;
-					if (cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, destCtx))) return true;
+					if (destCtx && cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, destCtx))) return true;
 					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
 					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
 					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b)))
@@ -3974,8 +3980,11 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const gitIdxs: number[] = [];
 		for (let i2 = 0; i2 < toks.length; i2++) if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
 		if (gitIdxs.length === 0) return false;
+		const computedCdRoots: string[] = [];
+		let computedCdUnresolved = false;
+		{ const cdAt0 = toks.findIndex((t) => { const l = (t ?? "").toLowerCase(); return l === "cd" || l === "pushd"; }); if (cdAt0 >= 0 && toks.slice(cdAt0 + 1).some((t) => (t ?? "").includes("$") || (t ?? "").includes("`"))) { computedCdUnresolved = true; const varsGc = shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()); for (const fm of text.matchAll(/find\s+("[^"]*"|'[^']*'|[^\s;|&]+)[^;|&]*?-name\s+("[^"]*"|'[^']*'|[^\s;|&]+)/g)) { let rootGc = expandShellValue(fm[1] ?? "", cwd.length > 0 ? cwd : process.cwd(), undefined, varsGc).replace(/^['"]|['"]$/g, ""); if (rootGc.startsWith("$HOME")) rootGc = join(homedir(), rootGc.slice(5)); if (rootGc.includes("$")) continue; const nameGc = (fm[2] ?? "").replace(/^['"]|['"]$/g, ""); const queueGc: { d: string; depth: number }[] = [{ d: resolve(cwd.length > 0 ? cwd : process.cwd(), rootGc), depth: 0 }]; let visitedGc = 0; while (queueGc.length > 0 && visitedGc < 400) { const curGc = queueGc.shift()!; visitedGc++; if ((curGc.d.split("/").pop() ?? "") === nameGc) computedCdRoots.push(curGc.d); if (curGc.depth >= 6) continue; let kids: string[] = []; try { kids = readdirSync(curGc.d).map((n) => join(curGc.d, n)); } catch { continue; } for (const kGc of kids) { try { if (statSync(kGc).isDirectory()) queueGc.push({ d: kGc, depth: curGc.depth + 1 }); } catch { /* keep walking */ } } } } } }
 		// Env roots (F-10): GIT_DIR/GIT_WORK_TREE point git at another repo, GIT_CONFIG* name alternate config files, and GIT_CONFIG_COUNT/KEY_/VALUE_ inject config directly -- all execute regardless of the extracted subcommand, so scan before the version/help/config early return below.
-		const extraRoots: string[] = [];
+		const extraRoots: string[] = [...computedCdRoots];
 		const gitDirs: string[] = [];
 		const envFiles: string[] = [];
 		{
@@ -4074,6 +4083,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			}
 		}
 		const webHelp = allSubs.has("help") && (toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) || /\b(?:help|web)\.browser\s*=/i.test(text));
+		if (computedCdUnresolved && computedCdRoots.length === 0 && allSubs.size > 0 && ![...allSubs].every((s) => s.length === 0 || s === "version" || s === "help") && !forcePaginate) return true;
 		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0 && !webHelp) return false;
 		const files: string[] = [...envFiles];
 		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }

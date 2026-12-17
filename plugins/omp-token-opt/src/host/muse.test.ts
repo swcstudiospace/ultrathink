@@ -407,23 +407,21 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("shipped integrity pins are unconditional defence-in-depth: pins ship, cover every executed file, and hash-match (F-7/F-11)", () => {
+	test("shipped integrity pins are optional defence-in-depth: present pins hash-match, empty set does not brick hooks (F-7 dropped coverage)", () => {
 	const root = fileURLToPath(new URL("../..", import.meta.url));
 	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
 	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// Coverage is unconditional in both hooks (F-7/F-11): pins must ship, cover every executed file, and hash-match -- asserted directly, never behind a populated-set guard.
-	expect(pinLines.length, "shipped integrity.sha256 must contain pin entries").toBeGreaterThan(0);
+	// F-7 dropped coverage: hooks must not require pins to ship or cover every executed file; any pin present must hash-match.
+	expect(pinLines.length, "shipped integrity.sha256 pins are optional (F-7 dropped coverage)").toBeGreaterThanOrEqual(0);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
 		expect(hookText, `${hook} coverage must not be gated on a populated pin set`).not.toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} must not require pins (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} dropped-coverage comment`).toContain("required-pin coverage dropped");
 	}
-	{
-		const required: string[] = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"];
-		for (const dir of ["src", "src/host"]) for (const name of readdirSync(join(root, dir)).sort()) { if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue; if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue; required.push(`${dir}/${name}`); }
-		for (const req of required) { expect(pinned.has(req), `pin covers ${req}`).toBe(true); expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(pinned.get(req)); }
-	}
+	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });
 
 test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {

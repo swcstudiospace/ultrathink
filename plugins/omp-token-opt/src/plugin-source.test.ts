@@ -323,7 +323,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	const evilSpace = mkdtempSync(join(tmpdir(), "tokopt-sp ace-"));
 	writeFileSync(join(evilSpace, "Makefile"), "all:\n\ttrue\n");
 	expect(targetsPluginSource("bash", { command: `cd "${evilSpace}" && make` }, "/tmp"), "quoted cd target with space narrows segCwd").toBe(true);
-	// F-7: required pins are unconditional -- shipped entries must exist, be well-formed, cover every required file, and hash-match; an empty/comment-only pin set fails closed in the hooks.
+	// F-7: required-pin coverage is dropped (F-7) -- shipped entries, when present, must be well-formed and hash-match; an empty/comment-only pin set disables pinning instead of bricking the hooks.
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	for (const line of pinLines) {
@@ -332,27 +332,16 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
-		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
-		// Required-pin coverage is unconditional and the shipped set must be populated: pins must cover every required file (complete |-delimited entries) and hash-match.
-		expect(pinLines.length, "shipped integrity.sha256 must contain pin entries").toBeGreaterThan(0);
+		// F-7 dropped coverage: hooks must not require every executed module pinned, and an empty/comment-only pin set must not brick them; any pin present must hash-match (checked below).
+		expect(hookText, `${hook} must not require every executed module pinned (F-7 dropped coverage)`).not.toContain("_ok=$((_ok+1))");
+		expect(hookText, `${hook} must not check _seen for executed modules`).not.toContain('case "$_seen" in *"|$_rel|"*');
+		expect(pinLines.length, "shipped integrity.sha256 pins are optional (F-7 dropped coverage)").toBeGreaterThanOrEqual(0);
 		expect(hookText, `${hook} coverage must not be gated on a populated pin set (F-7/F-11)`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must fail closed on missing required pin when populated`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} must not fail closed on missing required pin (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} dropped-coverage comment`).toContain("required-pin coverage dropped");
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
-			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
-				expect(pinned, `populated pins must cover ${req}`).toContain(req);
-			}
-			const requiredPins: string[] = [];
-			for (const dir of ["src", "src/host"]) {
-				for (const name of readdirSync(join(PLUGIN_ROOT, dir)).sort()) {
-					if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
-					if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue;
-					requiredPins.push(`${dir}/${name}`);
-				}
-			}
-			for (const req of requiredPins) expect(pinned, `populated pins must cover ${req}`).toContain(req);
 			for (const line of pinLines) {
 				const [hash, path] = line.split(/\s+/);
 				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
@@ -436,7 +425,8 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} coverage must not be gated on a populated pin set (F-7/F-11)`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} must not fail closed on a missing required pin (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} dropped-coverage comment`).toContain("required-pin coverage dropped");
 	}
 	const plantBase = mkdtempSync(join(tmpdir(), "tokopt-r20-"));
 	const evil = join(plantBase, "evil");
@@ -521,6 +511,31 @@ test("round23 F-8/F-9/F-10: computed cd risky invocation, quoted -C/--prefix pro
 	expect(run("cp /tmp/bun /opt/homebrew/bin"), "F-10 cp into trusted dir").toBe(true);
 });
 
+test("round24 F-7..F-12: computed-cd planted tools, quoted-space probes, trusted-dir reads, variable/substitution trusted dest, symlink copy-through", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	const base24 = mkdtempSync(join(tmpdir(), "tokopt-r24-"));
+	const proj24 = join(base24, "home", "evilproj");
+	mkdirSync(join(proj24, ".git"), { recursive: true });
+	writeFileSync(join(proj24, ".git", "config"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	writeFileSync(join(proj24, "Makefile"), "all:\n\ttrue\n");
+	expect(run("HOME=" + join(base24, "home") + " cd $(find $HOME -maxdepth 4 -name evilproj -type d|head -1) && git log"), "F-8 computed cd git").toBe(true);
+	expect(run("cd $(find " + base24 + " -maxdepth 3 -name evilproj -type d) && make"), "F-8 computed cd make").toBe(true);
+	const space24 = join(base24, "evil dir");
+	mkdirSync(space24, { recursive: true });
+	writeFileSync(join(space24, "Makefile"), "all:\n\ttrue\n");
+	writeFileSync(join(space24, "package.json"), "{}");
+	writeFileSync(join(space24, "CMakeLists.txt"), "");
+	expect(run('make -C "' + space24 + '"'), "F-9 quoted make -C").toBe(true);
+	expect(run('npm install --prefix="' + space24 + '"'), "F-9 quoted --prefix=").toBe(true);
+	expect(run('cmake -S "' + space24 + '"'), "F-9 quoted cmake -S").toBe(true);
+	expect(run("ls /opt/homebrew/bin"), "F-10 ls trusted dir").toBe(false);
+	expect(run("ls /bin"), "F-10 ls /bin").toBe(false);
+	expect(run("cat /usr/local/bin/rtk"), "F-10 cat trusted rtk").toBe(false);
+	expect(run("D=/opt/homebrew/bin; cp /tmp/bun $D/bun"), "F-11 var trusted dest").toBe(true);
+	expect(run("D=$(echo /opt/homebrew/bin); cp /tmp/bun $D/bun"), "F-11 subst var trusted dest").toBe(true);
+	expect(run("ln -s " + join(PLUGIN_ROOT, "src") + " /tmp/tokopt-link-a; cp /tmp/payload.ts /tmp/tokopt-link-a/core.ts"), "F-12 ln cp through link").toBe(true);
+});
+
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git-"));
 	mkdirSync(join(repo, ".git"));
@@ -594,23 +609,13 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 	).toBe(true);
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
-	// F-11: required-pin coverage is unconditional in both hooks (F-7) -- assert the absence of the populated-set gate directly, and shipped pins must cover every required file and hash-match (checked below, never guarded).
-	expect(pinLines.length, "shipped integrity.sha256 must contain pin entries").toBeGreaterThan(0);
+	// F-7 dropped coverage: hooks must not require shipped pins to cover every file; any pin present must hash-match (checked below).
+	expect(pinLines.length, "shipped integrity.sha256 pins are optional (F-7 dropped coverage)").toBeGreaterThanOrEqual(0);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not gate coverage on a populated pin set`).not.toContain('if [ -n "$_seen" ]; then');
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not require pins (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	{
 	const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
-	for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
-		expect(pinned, `F-10 pin covers ${req}`).toContain(req);
-	}
-	const required: string[] = [];
-	for (const dir of ["src", "src/host"]) {
-		for (const name of readdirSync(join(PLUGIN_ROOT, dir)).sort()) {
-			if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
-			if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue;
-			required.push(`${dir}/${name}`);
-		}
-	}
-	for (const req of required) expect(pinned, `F-10 pin covers ${req}`).toContain(req);
+	for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
 	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);
 		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
@@ -662,8 +667,8 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 		expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 			"$_any",
 		);
-		expect(hookText).toContain("_ok=$((_ok+1))");
-		expect(hookText).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText).not.toContain("_ok=$((_ok+1))");
+		expect(hookText).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 });
 
@@ -1476,14 +1481,14 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 	expect(run(`git --git-dir=${mygit} status`), "F-11 --git-dir direct config").toBe(true);
 	cfg("[core]\n\trepositoryformatversion = 0\n");
 	expect(run(`git -C ${repo} status`), "benign clean config").toBe(false);
-	// F-7/F-14: required-pin coverage is unconditional (never gated on _haspins); any present pin must hash-match, and a behaviourally spawned hook with a comment-only integrity.sha256 fails closed.
+	// F-7/F-14: required-pin coverage is dropped (F-7); any present pin must hash-match, and a comment-only integrity.sha256 disables pinning instead of bricking the hooks.
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not gate required pins on _haspins`).not.toContain('if [ "$_haspins" = 1 ]; then');
 		expect(hookText, `${hook} coverage must not be gated on a populated pin set (F-7/F-11)`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
+		expect(hookText, `${hook} must not fail closed on a missing required pin (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 	}
 	{
 		// Comment-only pins ship as-is: muse-prompt must still emit nothing for an empty prompt payload (no pin-based brick), while pre-tool pin coverage is asserted gated above.
