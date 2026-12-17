@@ -358,6 +358,10 @@ describe("tokenOpt", () => {
 				["sess-taint-xargs-I-bracket", "xargs -I [] ./mutate.sh"], // F-1: bracket form likewise
 				["sess-taint-home-inline", "HOME=/abs/evil bash -i"], // F-4: inline HOME is a loader hit like BASH_ENV/ENV/ZDOTDIR
 				["sess-taint-ps1-inline", "PS1='$(./mutate.sh) ' bash -i"], // F-5: inline PS1 is a loader hit like PROMPT_COMMAND
+				["sess-taint-ps4-inline", "PS4='$(./mutate.sh) ' bash -i"], // F-2: PS4 is the xtrace prompt, expanded with command substitution like PS1 when set -x is on
+				["sess-taint-bash-i-bare", "bash -i"], // F-3: bare interactive bash sources the default rc host-side with no env redirect
+				["sess-taint-sh-i-bare", "sh -i"], // F-3: bare interactive sh likewise
+				["sess-taint-fish-bare", "fish"], // F-3: bare fish sources its default config host-side
 				["sess-taint-ld-prefix", "export LD_FOO_BAR=./payload.so"], // F-3: arbitrary LD_* names match the loader prefix
 				["sess-taint-dyld-prefix", "export DYLD_FOO_BAR=./payload.dylib"], // F-3: arbitrary DYLD_* names likewise
 				["sess-taint-nodeopt", "NODE_OPTIONS=--import=./payload.mjs node dummy"],
@@ -438,6 +442,26 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r3Hash)).toBeNull();
 			}
+			// F-2/F-3/F-4: persisted PS4, bare interactive shells under a trusted PATH, and opaque-writer (unrecorded) loader state fail closed on a later bare token for a victim archived before it.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r-ps4-int" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PS4='$(./mutate.sh) '" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const ps4Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "true" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, ps4Hash)).toBeNull();
+			for (const cmd of ["bash -i", "sh -i", "fish"]) {
+				handlers.get("session_start")?.({ sessionId: `sess-skim-r-int-${cmd}` }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const intHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, intHash), cmd).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r-opaque-cat" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "printf -v LD_PRELOAD ./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const opaqueHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, opaqueHash)).toBeNull();
 			// F-2: a pipe-fed bare interpreter under a recorded trusted PATH executes its stdin as code host-side (no -c/-e/-stdin token in its segment): a victim archived before is evicted and one archived after is stamped tainted, while a pipe-fed non-interpreter (cat) still survives.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });

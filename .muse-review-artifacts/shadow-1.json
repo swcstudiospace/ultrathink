@@ -1,10 +1,10 @@
 {
-  "briefHash": "cc13e8850c14d69c7852f7d4001c61433485c4ec1ba14f2c4689c72af4fff7a7",
+  "briefHash": "7151d62f1ee751bb47824900e66de06a56cac059940c0cd4d4a248ce3f3e2287",
   "verdict": {
-    "briefHash": "cc13e8850c14d69c7852f7d4001c61433485c4ec1ba14f2c4689c72af4fff7a7",
+    "briefHash": "7151d62f1ee751bb47824900e66de06a56cac059940c0cd4d4a248ce3f3e2287",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "ce709de934e402d15d9540a55974fd5c1e40c849",
+    "headSha": "5d19a1b7507fdf28c4470b2ab7b7eed40553fa1a",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "ce709de934e402d15d9540a55974fd5c1e40c849",
+        "headSha": "5d19a1b7507fdf28c4470b2ab7b7eed40553fa1a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline PS latch, the persisted-loader per-token scan, and recordPersistentShellEnv's nam",
-        "body": "PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline PS latch, the persisted-loader per-token scan, and recordPersistentShellEnv's name-specific latches, all of which enumerate only PS[012] (and PROMPT_COMMAND). A persisted PS4 containing command substitution therefore never latches scriptRanTaint/skimStatLessTainted or shellStateUntracked, and a later allowlisted trusted-PATH token (true) takes the trustedSystemBin continue uninspected while the host shell executes the substitution when rendering the xtrace prefix, leaving stat-less skim victims stamped clean under their expectedHash pin after external mutation.\n\nChain: 1. Attacker pre-plants ./mutate.sh that builds the victim path dynamically and overwrites it (or spawns a detached mutator). 2. Earlier call: set -x; export PS4='$(./mutate.sh) ' — xtrace persists in the host shell (plugin never tracks shell options); recordPersistentShellEnv stores PS4 as a null override (value contains $) but latches only on PROMPT_COMMAND/CDPATH by name, so no shellStateUntracked/scriptRanTaint latch; cross-session, hadShellShadow is false for PS4 alone (not in LOADER_ENV_RE), so beginSession clears the override and restores clean taint while the persistent host shell retains both PS4 and xtrace. 3. Attacker runs export PATH=/usr/bin:/bin so shell resolution is recorded. 4. Victim is skim-archived stat-less and stamped scriptTainted=false. 5. Attacker runs bare `true`: inlineHit does not fire (no -c/-e/heredoc), loaderEnvHit/persisted-loader scan skip PS4 (not PS[012]), segHasInlineCode/segHasScriptArg/segHasRedir are all false for the allowlisted `true` token, resolution lands on trusted /usr/bin/true, and the trustedSystemBin branch continues with no noteSkimScriptRan/scriptRanTaint latch and no forgetStatLessSkim — while the host shell, tracing the command, expands PS4 first and executes ./mutate.sh with no victim token in any inspected command. 6. read_span(victim, expectedHash=pin): the handler scriptRanTaint check passes (false) and skim's stat-less branch sees entry.hash == pin with skimStat null while still unresolved and scriptTainted false, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: PS4 is absent from every enumeration that covers PS0/PS1/PS2 — LOADER_ENV_RE/isLoaderEnvName (hadShellShadow + persisted-loader scan), loaderEnvHit (inline assignment), the inline /^PS[012]$/ shellStateUntracked latch, and the persisted-scan /^PS[012]$/ test — while the semantically equivalent PS1 latches in all four places and PROMPT_COMMAND latches in recordPersistentShellEnv; the trustedSystemBin skip continues without any taint latch when segHasInlineCode and segHasScriptArg are both false\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Default interactive/login rc files are a persistence channel the skim taint model never latches: loader handling keys on HOME/BASH_ENV/ENV/ZDOTDIR assignment tokens and persisted env overrides, but a ",
+        "body": "Default interactive/login rc files are a persistence channel the skim taint model never latches: loader handling keys on HOME/BASH_ENV/ENV/ZDOTDIR assignment tokens and persisted env overrides, but a payload already written to $HOME/.bashrc (or .zshrc/.profile/fish config) runs on a bare trusted `bash -i`/`--login` invocation with no assignment, script arg, inline-code flag, redirection or $ token, so the trustedSystemBin skip continues without noteSkimScriptRan/scriptRanTaint or forgetStatLessSkim.\n\nChain: 1. Attacker uses a non-bash mutating write/edit tool to write payload to $HOME/.bashrc (absolute HOME learned from a prior allowlisted echo/printenv trusted-skip call); evictSkimForInput for write tools only mention-evicts that path and sets no scriptRanTaint/skimStatLessTainted. 2. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin. 3. Attacker runs `export PATH=/usr/bin:/bin` to record a trusted PATH, then bare `bash -i` (stdin EOF): bash is allowlisted, shellResolved=/usr/bin/bash is trustedSystemBin, segHasInlineCode=false (-i is not -c/-e/-p, no $/backtick/pipe-fed stdin) and segHasScriptArg=false, so the handler continues uninspected. 4. Host interactive bash sources $HOME/.bashrc before reading stdin; payload directly rewrites victim or spawns detached mutator, naming no victim token in any inspected bash command. 5. read_span(victim, expectedHash=pin): scriptRanTaint still false and entry.scriptTainted false, stat-less branch serves pre-mutation archived body as pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: HOME/PS/PROMPT_COMMAND loader latches (loaderEnvHit, recordPersistentShellEnv, persisted-loader scan) all key on assignment/override tokens, while the allowlisted trusted-bin branch skips on segHasInlineCode==false && segHasScriptArg==false with no check of default rc/profile files or of prior write-tool targets; non-bash mutating-tool eviction sets no scriptRanTaint.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 657905 bytes, over 524288"
+        "detail": "ember review: diff is 651602 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797524319249,
-    "signature": "df693aa97988533afb89cd8a046c70516e4ad5bafd2f5e3225ce27f12e7984c5"
+    "synthesisAt": 1797524575679,
+    "signature": "ac61a855dfaaacccaf001b8abeb75f959704f4bbb5a294fb5b8a7d13ea23d3e3"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 0,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,18 +236,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|PS4 (bash/zsh xtrace prompt, expanded like PS1) is absent from LOADER_ENV_RE/isLoaderEnvName, loaderEnvHit, the inline P"
+      "plugins/omp-token-opt/src/core.ts|security|Default interactive/login rc files are a persistence channel the skim taint model never latches: loader handling keys on"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json contradicts bench/.gitignore (which lists it as generated output) and the ",
-      "plugins/omp-token-opt/src/core.ts|security|Default-rc write plus bare interactive shell escapes skim taint without any env redirect: writing the payload into the r",
-      "plugins/omp-token-opt/src/core.ts|security|Persisted-loader scan in evictSkimForInput only calls forgetStatLessSkim() for loader overrides recorded via recordPersi"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json contradicts bench/.gitignore which lists normalize-ab-results.json as gene",
+      "plugins/omp-token-opt/src/core.ts|security|A bare interactive or login shell is judged only by its tokens: with a recorded trusted PATH, an allowlisted interpreter",
+      "plugins/omp-token-opt/src/core.ts|security|Bare interactive shell (bash -i/sh -i/fish) taking the trusted-bin/allowlisted skip does not account for a payload previ",
+      "plugins/omp-token-opt/src/core.ts|security|PS4 (bash/zsh xtrace prompt, expanded with command substitution when xtrace is enabled in the persistent host shell) is ",
+      "plugins/omp-token-opt/src/core.ts|security|PS4, the bash/zsh xtrace prompt expanded like PS1 when xtrace is on, is absent from every PS enumeration in core.ts: LOA",
+      "plugins/omp-token-opt/src/core.ts|security|Persisted-loader per-token scan in evictSkimForInput only forgetStatLessSkim()s for loader overrides already recorded in"
     ]
   },
   "perLens": [
@@ -288,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-ce709de934e4",
+    "runId": "ci-swcstudiospace/ultrathink-530-5d19a1b7507f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
