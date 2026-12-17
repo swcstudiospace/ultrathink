@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { FLAG_ENV } from "./flags.ts";
@@ -434,6 +434,37 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r11cHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r11cHash)).toBeNull();
+			// F-3: a symlinked/unreadable config (rejected by the O_NOFOLLOW bounded open) or one whose scripts/tasks lie past the 262144-byte read fails closed instead of continuing up-directory or skipping, so bun run/deno task evicts a stat-less victim.
+			{
+				const cfgSymDir = tempDir("token-opt-cfg-symlink-");
+				writeFileSync(join(cfgSymDir, "real-pkg.json"), JSON.stringify({ scripts: { build: "true" } }));
+				symlinkSync(join(cfgSymDir, "real-pkg.json"), join(cfgSymDir, "package.json"));
+				handlers.get("session_start")?.({ sessionId: "sess-r12-cfg-symlink" }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const cfgSymHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: cfgSymDir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cfgSymHash)).toBeNull();
+			}
+			{
+				const cfgUnreadDir = tempDir("token-opt-cfg-unreadable-");
+				writeFileSync(join(cfgUnreadDir, "package.json"), JSON.stringify({ scripts: { build: "true" } }));
+				chmodSync(join(cfgUnreadDir, "package.json"), 0o000);
+				handlers.get("session_start")?.({ sessionId: "sess-r12-cfg-unreadable" }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const cfgUnreadHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: cfgUnreadDir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cfgUnreadHash)).toBeNull();
+				chmodSync(join(cfgUnreadDir, "package.json"), 0o644);
+			}
+			for (const [sess, cfgName, key, command] of [
+				["sess-r12-cfg-pastbound", "package.json", "scripts", "bun run build"],
+				["sess-r12-cfg-deno-pastbound", "deno.json", "tasks", "deno task build"],
+			] as const) {
+				const cfgHugeDir = tempDir("token-opt-cfg-pastbound-");
+				writeFileSync(join(cfgHugeDir, cfgName), `{"pad":"${"x".repeat(300_000)}","${key}":{"build":"true"}}`);
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const cfgHugeHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: cfgHugeDir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cfgHugeHash)).toBeNull();
+			}
 			// F-2: pushd in an earlier call (and popd) moves the persistent host cwd unrecorded, so a later ./subonly.sh evicts fail-closed instead of existsSync-skipping at baseRoot.
 			handlers.get("session_start")?.({ sessionId: "sess-r12-pushd" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "pushd sub" }, content: [{ type: "text", text: "ok" }] });
@@ -448,6 +479,20 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r12popHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r12popHash)).toBeNull();
+			// F-2: trailing bare/flag-only cd/pushd at end of input moves the host cwd with no following token to flush it, so a later ./subonly.sh (existing only in sub/) fails closed instead of seeding at baseRoot and existsSync-skipping.
+			for (const [sess, cmd] of [
+				["sess-r12-trail-cd", "cd"],
+				["sess-r12-trail-cdflag", "cd -P"],
+				["sess-r12-trail-pushd", "pushd"],
+				["sess-r12-trail-pushd-plus", "pushd +1"],
+				["sess-r12-trail-pushd-n", "pushd -n"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const trailHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, trailHash)).toBeNull();
+			}
 			// F-3: a cd inside a sourced file or a quoted eval payload persists host-side unrecorded by the token loop, so a later ./subonly.sh fails closed instead of seeding at baseRoot.
 			for (const [sess, cmd] of [
 				["sess-r12-source-cd", ". ./evil-cd.sh"],
