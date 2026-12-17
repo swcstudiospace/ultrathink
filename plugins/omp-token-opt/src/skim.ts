@@ -47,7 +47,16 @@ export function skimWorkspaceRoot(): string {
 }
 /** Set the host workspace root (F-2): the archive key, stat pin, content pin and script-token eviction must resolve relative paths against the directory the host read/mutated in, never a coincidental decoy at the plugin cwd. Changing it clears the token cache so stale cwd-relative resolutions cannot survive. */
 export function setSkimWorkspaceRoot(root: string | undefined): void {
-	if (typeof root !== "string" || root.length === 0 || !isAbsolute(root)) return;
+	// F-5: an explicit undefined/non-string root resets to the process-cwd fallback (a later session omitting cwd must not inherit the previous workspace); invalid strings below still no-op.
+	if (root === undefined || typeof root !== "string") {
+		if (skimBaseDir === undefined) return;
+		const sameAsFallback = skimBaseDir === resolve(process.cwd());
+		skimBaseDir = undefined;
+		if (sameAsFallback) { skimTokenCanonCache.clear(); return; }
+		skimArchive.clear(); skimMemo.clear(); scriptTextCache.clear(); skimTokenCanonCache.clear();
+		return;
+	}
+	if (root.length === 0 || !isAbsolute(root)) return;
 	let r: string;
 	try { if (!statSync(root).isDirectory()) return; r = realpathSync(root); } catch { return; }
 	if (r === skimBaseDir) return;
@@ -132,6 +141,7 @@ export function forgetStatLessSkim(): void {
 
 /** Drop in-memory skim bodies. Does not touch the ledger or disk. */
 export function clearSkimArchive(): void {
+	skimBaseDir = undefined;
 	skimArchive.clear();
 	skimMemo.clear();
 	scriptTextCache.clear();
@@ -456,8 +466,8 @@ export function readSkimSpan(
 				return null;
 			}
 		}
-	} else if (expectedHash === undefined || skimStat(key) !== null) {
-		// F-1: stat-less entries serve only under the exact expectedHash pin (checked above) and only while the canonical path still does not resolve to a real file from this process; once it appears on disk the archived body cannot be validated against it, so fail closed (forgetStatLessSkim evictions in core.ts cover mutating-script cases meanwhile).
+	} else if (skimStat(path) !== null) {
+		// F-4: restore the previous span contract for stat-less entries: serve while the caller's own spelling still does not stat (hash mismatch already returned above). Judging by `path`, not the resolved key, keeps relative entries archived with no host root servable when a decoy exists at the process-cwd key (skimStat refuses relative paths with no root), while an absolute/host-root path that appears on disk still fails closed.
 		return null;
 	}
 	const body = entry.body;

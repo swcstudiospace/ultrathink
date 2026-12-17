@@ -254,8 +254,8 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		const len = cp > 0xffff ? 2 : 1;
 		const inEsc = i < escapeEnd;
 		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
-		// F-8/F-7: lone surrogates outside escapes are not copied by balanceInfo, so they neither count toward copied coverage nor advance it (they are omitted, not covered).
-		if (!inEsc && len === 1 && cp >= 0xd800 && cp <= 0xdfff) {
+		// F-8/F-7/F-6: lone surrogates and Cf points balanceInfo drops (its copied=false set, U+200D excepted) outside escapes are not copied, so they neither count toward copied coverage nor advance it.
+		if (!inEsc && len === 1 && (cp >= 0xd800 && cp <= 0xdfff || cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0x200b && cp <= 0x200f && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb))) {
 			loneDropped += 1;
 			i += len;
 			continue;
@@ -280,7 +280,7 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 				break;
 			}
 			// Lone surrogates are dropped by balanceInfo (excluded from retainedInput), so they must not advance coverage here either (F-6); a following stray PDI covers only itself, not the lone drops skipped before it.
-			if (cp >= 0xd800 && cp <= 0xdfff) { loneDropped += 1; i += 1; continue; } if (cp !== 0x2069) break;
+			if (cp >= 0xd800 && cp <= 0xdfff || cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0x200b && cp <= 0x200f && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb)) { loneDropped += 1; i += 1; continue; } if (cp !== 0x2069) break;
 			i += 1;
 			coverage = i - loneDropped;
 		}

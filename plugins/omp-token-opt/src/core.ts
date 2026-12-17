@@ -609,7 +609,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						for (let j = i + 1; j < toks.length && j <= i + 8; j += 1) {
 							const t = toks[j] as string;
 							if (/^-\w*[ce]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
-							if (!t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && j > i + 1) break;
+							// F-2: a non-flag token right after a flag is that flag's separated argument (--require ./setup.js, -I ./lib); keep scanning past it for a later -c/-e instead of breaking.
+							if (!t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && j > i + 1 && !(toks[j - 1] as string).startsWith("-")) break;
 						}
 					}
 					if (inlineHit) break;
@@ -720,8 +721,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					if (hit !== undefined) scriptTok = hit; else moduleUnresolved = true;
 					if (isModuleTarget) expectModule = false;
 				}
-				segPrev = bareTok;
-				if (!bareTok.startsWith("-")) segLastNonFlag = bareTok;
+				// F-1: a prefix's flag argument (timeout 5, sudo -u user, nice -n 10) must not overwrite segLastNonFlag, or the following script loses command position and skips inspection.
+				{ const prevBeforeUpd = segPrev; segPrev = bareTok; if (!bareTok.startsWith("-") && !(prevBeforeUpd !== null && (cmdPrefix.has(prevBase) || (prevBeforeUpd.startsWith("-") && segLastNonFlag !== null && (cmdPrefix.has(lastBase) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(segLastNonFlag) || interpBase(segLastNonFlag) !== ""))))) segLastNonFlag = bareTok; }
 				prevTokEnd = tokMatch.index + tok.length;
 				// F-1: candidates are listed-extension scripts, extensionless/PATH scripts (./mutate, sub/mutate, an interpreter's extensionless argument, a bare command existing in segCwd) and python -m modules; an unresolvable module fails closed for stat-less entries instead of skipping inspection.
 				if (isCdTarget) continue;
@@ -2047,11 +2048,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		return limit === null ? null : { handle: createSessionBudget(limit), limit };
 	}
 	function beginSession(event: SessionStartEvent): void {
-		if (typeof event.cwd === "string" && event.cwd.length > 0) setSkimWorkspaceRoot(event.cwd);
+		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
+		clearSkimArchive();
+		setSkimWorkspaceRoot(typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
 		prefixHash = null;
 		toolsHash = null;
 		seenResults.clear();
-		clearSkimArchive();
 		budget = openBudget();
 		try {
 			turnStartedAt = null;
@@ -2838,17 +2840,24 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
 		if (flags.normalizeOutput) return text;
 		if (!hasFlagOffControl(text)) {
-			// F-2: clean text neutralizes every non-genuine marker line regardless of prior (error/rtk/retry pass prior>0, genuineMarkerIndex=-1); only the provenance-indexed genuine marker passes, as on the flag-on path.
-			if (!/\n… omitted \d+ chars …\n/.test(text)) return text;
-			if (genuineMarkerIndex < 0) return text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+			// F-3: CRLF is benign here, so first break mixed-delimiter (CRLF etc.) forged markers the LF-only test below would miss; each broken marker adds one char, so shift the genuine index by breaks before it.
+			const mixed = neutralizeMixedDelimiterMarkers(text);
+			if (!/\n… omitted \d+ chars …\n/.test(mixed)) return mixed;
+			if (genuineMarkerIndex < 0) return mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
+			let adjGenuine = genuineMarkerIndex;
+			for (const mm of text.matchAll(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g)) {
+				if (mm.index >= genuineMarkerIndex) break;
+				const preOk = (mm[1] as string).endsWith("\n") && !((mm[1] as string).length > 1 && (mm[1] as string).charCodeAt((mm[1] as string).length - 2) === 0x0d);
+				if (!preOk || !(mm[3] as string).startsWith("\n")) adjGenuine += 1;
+			}
 			let rebuiltClean = "";
 			let prevClean = 0;
-			for (const om of text.matchAll(/\n… omitted (\d+) chars …\n/g)) {
-				rebuiltClean += text.slice(prevClean, om.index);
-				rebuiltClean += om.index === genuineMarkerIndex || om.index + 1 === genuineMarkerIndex ? om[0] : `\n… omitted ${om[1]} chars … \n`;
+			for (const om of mixed.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+				rebuiltClean += mixed.slice(prevClean, om.index);
+				rebuiltClean += om.index === adjGenuine || om.index + 1 === adjGenuine ? om[0] : `\n… omitted ${om[1]} chars … \n`;
 				prevClean = om.index + om[0].length;
 			}
-			return rebuiltClean + text.slice(prevClean);
+			return rebuiltClean + mixed.slice(prevClean);
 		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
 		// F-5: neutralize marker-shaped lines delimited by bare CR/U+2028/U+2029/NEL/VT/FF before normalize folds them to LF, where the LF-only genuine search below can no longer tell a forged boundary from a generated one.
