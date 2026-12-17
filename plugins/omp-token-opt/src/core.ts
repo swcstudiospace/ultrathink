@@ -1560,7 +1560,7 @@ export function targetsPluginSource(
 			startIdx++;
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
-	{ const _di = stripWrappers(toks); const _exportForm = ["export", "declare", "local", "readonly", "typeset"].includes(tokenBase((toks[0] ?? "").toLowerCase())); for (let _ai = 0; _ai < toks.length; _ai++) { if (_ai >= _di && !_exportForm) break; const _at = toks[_ai] ?? ""; if (_exportForm && (_ai === 0 || _at.startsWith("-"))) continue; if (!isAssignment(_at)) continue; const _eq = _at.indexOf("="); const _an = _at.slice(0, _eq).replace(/\+$/, ""); const _av = _at.slice(_eq + 1); if (_av.length === 0) continue; if (["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_FRAMEWORK_PATH"].includes(_an)) return true; if (_an === "PATH") { for (const _ent of _av.split(":")) { const _e = _ent.trim(); if (_e === "$PATH" || _e === "${PATH}") continue; if (_e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(_e.replace(/\/+$/, ""))) return true; } } } }
+	{ const _di = stripWrappers(toks); const _exportIdx = toks.findIndex((t, i) => i <= _di && ["export", "declare", "local", "readonly", "typeset"].includes(tokenBase((t ?? "").toLowerCase()))); const _exportForm = _exportIdx >= 0; for (let _ai = 0; _ai < toks.length; _ai++) { if (_ai >= _di && !_exportForm) break; const _at = toks[_ai] ?? ""; if (_exportForm && (_ai <= _exportIdx || _at.startsWith("-"))) continue; if (!isAssignment(_at)) continue; const _eq = _at.indexOf("="); const _an = _at.slice(0, _eq).replace(/\+$/, ""); const _av = _at.slice(_eq + 1); if (_av.length === 0) continue; if (["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_FRAMEWORK_PATH"].includes(_an)) return true; if (_an === "PATH") { for (const _ent of _av.split(":")) { const _e = _ent.trim(); if (_e === "$PATH" || _e === "${PATH}") continue; if (_e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(_e.replace(/\/+$/, ""))) return true; } } } }
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
 		// Only the FIRST do/then suffix is recursed on: that call itself checks its own first do/then suffix and then its own first command, so the chain ORs every suffix in O(n^2) worst case instead of the exponential 2^m branching of recursing on every suffix.
 		if (toksRaw.length > 512) {
@@ -2158,7 +2158,7 @@ export function targetsPluginSource(
 					// `-F none`/`--config none` (separate, attached, =-joined, or bundled after other short flags) disables config files ONLY before the destination: after the destination (or `--`) ssh treats it as the remote command, so `ssh example.com -F none` still reads ~/.ssh/config and must flag.
 					let cfgNone = false;
 					{
-						const cfgArgFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s", "-w"]);
+						const cfgArgFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-w"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (((sshRest[k] ?? "") === "-F" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
@@ -2174,7 +2174,7 @@ export function targetsPluginSource(
 					// Only probe tokens before the destination count: tokens after it are the remote command, not local ssh options (`ssh example.com -V` still reads ~/.ssh/config).
 					let sshProbe = false;
 					{
-						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s", "-w"]);
+						const probeFlags = new Set(["-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-w"]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (l === "--version" || l === "-V" || l === "--help" || l === "-h") sshProbe = true;
@@ -2188,7 +2188,7 @@ export function targetsPluginSource(
 						}
 					}
 					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
-						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r", "-s",
+						"-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-r",
 						"-w", "--config",
 					]);
 					let hasOperand = false;
@@ -2759,6 +2759,8 @@ export function targetsPluginSource(
 			}
 			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();
+				// Directory destination (cp into a trusted bin dir, tar/unzip -C/-d into it): the destination is the trusted dir itself, so an archive/copy landing there forges bun/rtk inside it even though the token basename is the dir, not the binary.
+				if ((TRUSTED_BIN_DIRS as readonly string[]).includes(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded)) return true;
 				const binName = basename(folded);
 				if (binName !== "bun" && binName !== "rtk") continue;
 				const dir = dirname(folded);
@@ -3757,10 +3759,10 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 			for (let k = j + 1; k < toks.length; k++) {
 				const raw = toks[k] ?? "";
 				const t = raw.toLowerCase();
-				if (t === "-r" || t === "--repository" || t === "--cwd") { const v = toks[k + 1] ?? ""; if (v.length > 0) roots.push(resolve(curDir, v)); k++; continue; }
-				if (t.startsWith("--repository=")) roots.push(resolve(curDir, raw.slice("--repository=".length)));
-				else if (t.startsWith("--cwd=")) roots.push(resolve(curDir, raw.slice("--cwd=".length)));
-				else if (/^-[a-z]*r/.test(t) && t.length > 2 && !t.startsWith("--")) roots.push(resolve(curDir, raw.slice(raw.toLowerCase().indexOf("r") + 1).replace(/^=/, "")));
+				if (t === "-r" || t === "--repository" || t === "--cwd") { const v = toks[k + 1] ?? ""; if (v.length > 0) roots.push(resolve(curDir, expandShellValue(v, curDir))); k++; continue; }
+				if (t.startsWith("--repository=")) roots.push(resolve(curDir, expandShellValue(raw.slice("--repository=".length), curDir)));
+				else if (t.startsWith("--cwd=")) roots.push(resolve(curDir, expandShellValue(raw.slice("--cwd=".length), curDir)));
+				else if (/^-[a-z]*r/.test(t) && t.length > 2 && !t.startsWith("--")) roots.push(resolve(curDir, expandShellValue(raw.slice(raw.toLowerCase().indexOf("r") + 1).replace(/^=/, ""), curDir)));
 				if (!t.startsWith("-")) break;
 			}
 		}
