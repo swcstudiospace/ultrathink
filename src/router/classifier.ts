@@ -228,10 +228,11 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// imperatives, benign-first-then-abandon) steers whatever verb fills
 	// the slot; the first-predicate check above missed both shapes.
 	if (agents.length > 0 && tasks.length > 0) {
-		const taskStart = tasks[0]?.index ?? 0;
-		const beforeTask = [...fragment.slice(0, taskStart).matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
-		const slotPred = [...beforeTask].reverse().find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w));
-		if (slotPred && !neutralOrBenign(slotPred)) return true;
+		for (const task of tasks) {
+			const beforeTask = [...fragment.slice(0, task.index).matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+			const slotPred = [...beforeTask].reverse().find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w) && !AGENT_REFERENCE.test(w) && !filler.has(w));
+			if (slotPred && !neutralOrBenign(slotPred)) return true;
+		}
 		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w))) return true;
 	}
 	return false;
@@ -300,7 +301,7 @@ export const confidencePromptView = (prompt: string): string => {
 		for (const text of fragments) flat.push({ line, text });
 	});
 	const steering = flat.map((f) => isSteeringFragment(f.text));
-	for (let size = 2; size <= 8; size++) {
+	for (let size = 2; size <= 16; size++) {
 		for (let i = 0; i + size <= flat.length; i++) {
 			if (flat.slice(i, i + size).some((_, j) => steering[i + j])) continue;
 			const joined = flat.slice(i, i + size).map((f) => f.text).join(" ");
@@ -318,6 +319,14 @@ export const confidencePromptView = (prompt: string): string => {
 		if (isSteeringFragment(idxs.map((i) => flat[i]?.text ?? "").join(" "))) {
 			for (const i of idxs) steering[i] = true;
 		}
+	}
+	if (flat.length > 16 && !steering.some(Boolean) && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
+		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})`, "i");
+		let first = -1;
+		let last = -1;
+		flat.forEach((f, i) => { if (anchor.test(f.text)) { if (first < 0) first = i; last = i; } });
+		if (first >= 0) { for (let i = first; i <= last; i++) steering[i] = true; }
+		else steering.fill(true);
 	}
 	const srcLines = stripped.split("\n");
 	const kept: string[] = [];
@@ -574,17 +583,21 @@ export function redactSecrets(text: string): string {
 		// ordinary context; a clause-free 3+ word value is an ordinary
 		// phrase ("trivial lookup question"), preserved whole.
 		const COPULA = new Set(["is", "are", "was", "were", "be", "been", "being"]);
-		const JOINERS = new Set(["and", "or", ...COPULA]);
+		const JOINERS = new Set(["and", "or", "the", ...COPULA]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
+		const totalDistinct = new Set(toks.map((x) => norm(x[0])).filter((w) => w !== "" && !CLAUSE_WORDS.has(w))).size;
 		let content = 0;
 		let end = value.length;
 		let stopped = false;
+		let joinedClause = false;
 		for (let i = 0; i < toks.length; i++) {
 			const t = toks[i] as RegExpMatchArray;
 			const word = norm(t[0]);
 			if (CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(norm(x[0])));
-				if (JOINERS.has(word) && content >= 2 && hasLaterContent) {
+				const theJoin = word === "the" && content >= 1 && totalDistinct >= 4 && hasLaterContent;
+				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || theJoin) {
+					joinedClause = true;
 					end = (t.index ?? 0) + t[0].length;
 					continue;
 				}
@@ -595,7 +608,7 @@ export function redactSecrets(text: string): string {
 			content += 1;
 			end = (t.index ?? 0) + t[0].length;
 		}
-		if (!stopped) return content >= 3 ? 0 : value.length;
+		if (!stopped) return content >= 3 && !joinedClause ? 0 : value.length;
 		return content === 0 ? 0 : end;
 	};
 	// F-1: strong (unambiguous) labels consume only the credential itself:
@@ -612,9 +625,10 @@ export function redactSecrets(text: string): string {
 		// ("correct horse is/and battery staple" consumes whole); a
 		// joiner after a single token still starts the preserved
 		// trailing clause ("abc123secret and deploy now").
-		const JOINERS = new Set(["and", "or", "is", "are", "was", "were", "be", "been", "being"]);
+		const JOINERS = new Set(["and", "or", "the", "is", "are", "was", "were", "be", "been", "being"]);
 		const toks = [...value.matchAll(/[^\s,;}\]]+/g)];
 		const normTok = (raw: string): string => raw.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+		const totalDistinct = new Set(toks.map((x) => normTok(x[0])).filter((w) => w !== "" && !CLAUSE_WORDS.has(w))).size;
 		let end = value.length;
 		let seenPlain = false;
 		let content = 0;
@@ -625,7 +639,7 @@ export function redactSecrets(text: string): string {
 			const shaped = /\d/.test(raw) || /[_=+\/]/.test(raw) || (/[a-z]/.test(raw) && /[A-Z]/.test(raw) && !/^[A-Z][a-z]+$/.test(raw)) || raw.length >= 20;
 			if (!shaped && seenPlain && CLAUSE_WORDS.has(word)) {
 				const hasLaterContent = toks.slice(i + 1).some((x) => !CLAUSE_WORDS.has(normTok(x[0])));
-				if (JOINERS.has(word) && content >= 2 && hasLaterContent) {
+				if ((JOINERS.has(word) && content >= 2 && hasLaterContent) || (word === "the" && content >= 1 && totalDistinct >= 4 && hasLaterContent)) {
 					seenPlain = true;
 					content += 1;
 					end = tok.index + raw.length;
@@ -802,7 +816,7 @@ export function redactSecrets(text: string): string {
 				// segments and exactly one stopword is a passphrase even when
 				// that stopword is a non-joiner ("correct-the-horse-battery");
 				// idioms with 2+ stopwords ("state-of-the-art-design") survive.
-				if (hasNonJoinerStop && lower.length >= 4 && earlyContent.length >= 3 && new Set(earlyContent).size >= 3 && lower.filter((w) => stopWords.has(w)).length === 1) return "[REDACTED]";
+				if (hasNonJoinerStop && lower.length >= 4 && earlyContent.length >= 3 && new Set(earlyContent).size >= 2 && lower.filter((w) => stopWords.has(w)).length === 1) return "[REDACTED]";
 				if (hasNonJoinerStop && !(earlyContent.length >= 4 && new Set(earlyContent).size >= 4)) return m;
 				if (lower.length >= 4 && new Set(lower).size >= 3 && lower.every((w) => !stopWords.has(w))) return "[REDACTED]";
 				const contentSegs = earlyContent;

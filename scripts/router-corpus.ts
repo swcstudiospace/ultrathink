@@ -82,6 +82,9 @@ function writeReport(dest: string, report: string): void {
 	const validated = validatedOutPath(dest);
 	const cwd = canonicalize(process.cwd());
 	const relParts = relative(cwd, validated).split(sep).filter((p) => p !== "" && p !== ".");
+	if (relParts.length === 0 || relParts.some((p) => p === ".." || p === "." || p.includes("/") || p.includes("\\") || p.includes("\0"))) {
+		throw new Error(`report path must name a regular file inside the work tree: ${dest}`);
+	}
 	const nofollow = constants.O_NOFOLLOW ?? 0;
 	const writeChecked = (fd: number): void => {
 		const st = fstatSync(fd);

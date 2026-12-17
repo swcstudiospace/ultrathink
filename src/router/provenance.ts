@@ -49,7 +49,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// and tagged templates (`backend\`...\``) delegate exactly like a
 		// plain call, so the call shape must cover `?.` segments/calls and
 		// a backtick callee terminator (F-1).
-		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|`)/;
+		const callRe = /[\w$]+(?:\s*\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\])*\s*(?:\?\.\s*)?(?:\(|` )|\[[^\]]+\](?:\s*(?:\?\.\s*(?:[\w$]+|\[[^\]]+\])?|\.[\w$]+|\[[^\]]+\]))*\s*(?:\?\.\s*)?(?:\(|` )|\)\s*(?:\[[^\]]+\]|\.[\w$]+)*\s*(?:\(|` )/;
 		const derived = new Set<string>();
 		// Locals picked from a `.answers` result (the Jev adapter's tier:
 		// `result.answers.tier?.choice`) are transformed construction, not
