@@ -773,11 +773,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 */
 	function listTree(cwd: string, sha: string): TreeEntry[] | null {
 		if (!/^[0-9a-f]{40,64}$/.test(sha)) return null;
+		// Bounds against a crafted pinned tree: a huge/deep subtree must
+		// fail closed instead of allocating unbounded entries/stack or
+		// loading whole tree objects into memory.
+		const MAX_TREE_ENTRIES = 1_000_000;
+		const MAX_TREE_DEPTH = 1024;
+		const MAX_TREE_BYTES = 256 * 1024 * 1024;
+		const MAX_ENTRY_BYTES = 1024 * 1024;
 		const scratch = mkdtempSync(join(tmpdir(), "trex-tree-"));
 		try {
 			const commitPath = fetchObjectToFile(cwd, "commit", sha, scratch);
 			if (commitPath === null) return null;
-			const commitText = readFileSync(commitPath, "utf8");
+			const commitText = readLimitedText(commitPath, 1024 * 1024);
+			if (commitText === null) return null;
 			const treeMatch = /^tree ([0-9a-f]{40,64})$/m.exec(commitText);
 			if (treeMatch === null) return null;
 			const oidBytes = sha.length === 64 ? 32 : 20;
@@ -791,34 +799,54 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const { oid: treeOid, prefix } = stack.pop() as { oid: string; prefix: string };
 				if (seenTrees.has(treeOid)) return null;
 				seenTrees.add(treeOid);
+				if (seenTrees.size > MAX_TREE_ENTRIES) return null;
 				const treePath = fetchObjectToFile(cwd, "tree", treeOid, scratch);
 				if (treePath === null) return null;
-				const buf = readFileSync(treePath);
-				let off = 0;
-				while (off < buf.length) {
-					const sp = buf.indexOf(0x20, off);
-					if (sp < 0) return null;
-					const modeRaw = buf.subarray(off, sp).toString("ascii");
-					const nul = buf.indexOf(0, sp + 1);
-					if (nul < 0 || nul + 1 + oidBytes > buf.length) return null;
-					const name = buf.subarray(sp + 1, nul).toString("utf8");
-					const oid = buf.subarray(nul + 1, nul + 1 + oidBytes).toString("hex");
-					off = nul + 1 + oidBytes;
-					if (name.length === 0 || name.includes("/") || name === "." || name === "..")
-						return null;
-					const full = prefix === "" ? name : `${prefix}/${name}`;
-					if (modeRaw === "40000" || modeRaw === "040000") {
-						stack.push({ oid, prefix: full });
-					} else {
-						if (seenPaths.has(full)) return null;
-						seenPaths.add(full);
-						entries.push({
-							mode: modeRaw.padStart(6, "0"),
-							type: modeRaw === "160000" ? "commit" : "blob",
-							oid,
-							path: full,
-						});
+				if (statSync(treePath).size > MAX_TREE_BYTES) return null;
+				const depth = prefix === "" ? 0 : prefix.split("/").length;
+				const fd = openSync(treePath, "r");
+				try {
+					let pending: Buffer = Buffer.alloc(0);
+					const chunk = Buffer.alloc(65536);
+					let eof = false;
+					while (!eof) {
+						const n = readSync(fd, chunk, 0, chunk.length, null);
+						if (n === 0) eof = true;
+						else pending = Buffer.concat([pending, chunk.subarray(0, n)]);
+						for (;;) {
+							const sp = pending.indexOf(0x20);
+							if (sp < 0) break;
+							const nul = pending.indexOf(0, sp + 1);
+							if (nul < 0 || nul + 1 + oidBytes > pending.length) break;
+							if (nul - (sp + 1) > 4096) return null;
+							const modeRaw = pending.subarray(0, sp).toString("ascii");
+							const name = pending.subarray(sp + 1, nul).toString("utf8");
+							const oid = pending.subarray(nul + 1, nul + 1 + oidBytes).toString("hex");
+							pending = pending.subarray(nul + 1 + oidBytes);
+							if (name.length === 0 || name.includes("/") || name === "." || name === "..")
+								return null;
+							const full = prefix === "" ? name : `${prefix}/${name}`;
+							if (modeRaw === "40000" || modeRaw === "040000") {
+								if (depth + 1 > MAX_TREE_DEPTH) return null;
+								if (stack.length >= MAX_TREE_ENTRIES) return null;
+								stack.push({ oid, prefix: full });
+							} else {
+								if (seenPaths.has(full)) return null;
+								seenPaths.add(full);
+								entries.push({
+									mode: modeRaw.padStart(6, "0"),
+									type: modeRaw === "160000" ? "commit" : "blob",
+									oid,
+									path: full,
+								});
+								if (entries.length > MAX_TREE_ENTRIES) return null;
+							}
+						}
+						if (pending.length > MAX_ENTRY_BYTES) return null;
 					}
+					if (pending.length > 0) return null;
+				} finally {
+					closeSync(fd);
 				}
 			}
 			return entries;
@@ -892,7 +920,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			// Batch framing: "<oid> <type> <size>\n<content>\n".
 			const head = Buffer.alloc(512);
-			const headLen = readSync(openSync(raw, "r"), head, 0, head.length, 0);
+			const headFd = openSync(raw, "r");
+			let headLen: number;
+			try {
+				headLen = readSync(headFd, head, 0, head.length, 0);
+			} finally {
+				closeSync(headFd);
+			}
 			const nl = head.subarray(0, headLen).indexOf(0x0a);
 			if (nl < 0) return null;
 			const fields = head.subarray(0, nl).toString("utf8").split(" ");
@@ -1261,6 +1295,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// rule (e.g. `sub/ filter=evil`) can only bind a leaf
 					// through an ancestor directory; without this it was
 					// skipped for every blob and the loud refusal missed.
+					// Ancestor candidates are re-anchored to rule.dir via
+					// `rel` (anchored: full rel prefix; unanchored: its
+					// basename), so a subdir rule never binds leaves
+					// outside its subtree. Propagate only refusal-relevant
+					// assignments: conversion attrs (text/eol/ident) on a
+					// directory do not inherit to descendant files in git,
+					// so binding them would convert wrong leaves' bytes.
 					const parts = rel.split("/");
 					const hit = parts
 						.slice(0, -1)
@@ -1271,7 +1312,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							);
 						});
 					if (!hit) continue;
-					for (const [name, state] of rule.assignments) record[name] = state;
+					for (const [name, state] of rule.assignments) {
+						if (name === "filter" || name === "working-tree-encoding")
+							record[name] = state;
+					}
 					continue;
 				}
 				const candidate = rule.anchored ? rel : rel.slice(rel.lastIndexOf("/") + 1);
@@ -1484,8 +1528,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					chmodSync(full, entry.mode === "100755" ? 0o755 : 0o644);
 				}
 			}
-			const indexPath = join(scratchDir, "index-info");
-			const ifd = openSync(indexPath, "w");
+			const indexPath = join(scratchDir, `index-info-${randomUUID()}`);
+			const ifd = openSync(indexPath, "wx", 0o600);
 			try {
 				for (const entry of entries) writeSync(ifd, `${entry.mode} ${entry.oid}\t${entry.path}\0`);
 			} finally {
@@ -1520,19 +1564,53 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * the pinned tree. No command here runs a clean/smudge filter
 	 * or a hook, so planted drivers cannot execute or hide bytes.
 	 */
-	function verifyPristine(dir: string, sha: string): boolean {
+	function verifyPristine(dir: string, sha: string, sourceRoot: string): boolean {
 		let verifyScratch = "";
 		try {
+			// F3: never trust the worktree `.git` file or resolve
+			// objects through it. Validate it points at the
+			// host-created admin dir under the trusted source's
+			// common dir (back-pointer, commondir, and HEAD all
+			// agree), and fetch/list objects from `sourceRoot`.
+			const canon = (p: string): string => {
+				try {
+					return realpathSync(p);
+				} catch {
+					return resolve(p);
+				}
+			};
+			const expectedCommon = commonDirFor(sourceRoot);
+			if (expectedCommon === null) return false;
+			const dotPath = join(dir, ".git");
+			const dotStat = lstatSync(dotPath);
+			if (!dotStat.isFile() || dotStat.isSymbolicLink()) return false;
+			const dotText = readFileSync(dotPath, "utf8").trim();
+			if (dotText.includes("\n")) return false;
+			const dotMatch = /^gitdir:\s*(.+)$/.exec(dotText);
+			if (dotMatch === null) return false;
+			const gitdir = resolve((dotMatch[1] as string).trim());
+			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees")))
+				return false;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(dotPath)
+			)
+				return false;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(expectedCommon)
+			)
+				return false;
+			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
 			// Ancestor check: Node/Bun resolution from cwd walks up
 			// through workdirParent and tempRoot; a planted
-			// node_modules in either must fail pristine.
+			// node_modules in either must fail pristine. Bounded to
+			// tempRoot: legit entries above it (/tmp, workspace
+			// ancestors) are not this handle's to refuse over (F4).
 			{
-				// F3/F10: resolution/config search from the workdir
-				// continues above tempRoot to the filesystem root, so
-				// the defence must too (node_modules and bunfig.toml).
 				let anc = dirname(resolve(dir));
 				for (;;) {
 					for (const name of ["node_modules", "bunfig.toml"]) {
@@ -1543,14 +1621,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							/* absent */
 						}
 					}
+					if (anc === tempRoot) break;
 					const parent = dirname(anc);
-					if (parent === anc) break;
+					if (parent === anc || (parent !== tempRoot && !parent.startsWith(`${tempRoot}/`)))
+						break;
 					anc = parent;
 				}
 			}
-			const entries = listTree(dir, sha);
+			const entries = listTree(sourceRoot, sha);
 			if (entries === null) return false;
-			const attrs = treeAttrs(dir, entries);
+			const attrs = treeAttrs(sourceRoot, entries);
 			if (attrs === null) return false;
 			for (const entry of entries) {
 				if (!isSafeTreePath(entry.path)) return false;
@@ -1657,7 +1737,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const entry of expectedLeaves) {
 				const actual = leaves.get(entry.path);
 				if (!actual) return false;
-				const blobPath = fetchBlobToFile(dir, entry.oid, verifyScratch);
+				const blobPath = fetchBlobToFile(sourceRoot, entry.oid, verifyScratch);
 				if (blobPath === null) return false;
 				if (entry.mode === "120000") {
 					if (!actual.symlink) return false;
@@ -1733,15 +1813,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		// The per-acquisition parent held only this worktree.
 		rmSync(record.workdirParent, { recursive: true, force: true });
-		// Clean any planted ancestor node_modules/bunfig.toml; the
-		// search reaches the filesystem root, not just tempRoot (F3).
+		// Clean any planted ancestor node_modules/bunfig.toml, but
+		// only within this host's tempRoot (F4): ancestors above it
+		// (/tmp, shared parents) are not entries this handle planted
+		// and must never be deleted. The per-acquisition parent
+		// itself was removed above; this covers the tempRoot level.
 		{
 			let anc = dirname(resolve(record.workdirParent));
 			for (;;) {
 				for (const name of ["node_modules", "bunfig.toml"])
 					rmSync(join(anc, name), { recursive: true, force: true });
+				if (anc === tempRoot) break;
 				const parent = dirname(anc);
-				if (parent === anc) break;
+				if (parent === anc || (parent !== tempRoot && !parent.startsWith(`${tempRoot}/`)))
+					break;
 				anc = parent;
 			}
 		}
@@ -2000,7 +2085,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Pristine verification before yield (see verifyPristine).
 			// `run` re-verifies immediately before the first spawn to
 			// narrow the remaining same-user TOCTOU window.
-			if (!verifyPristine(dir, resolvedSha)) {
+			if (!verifyPristine(dir, resolvedSha, sourceRoot)) {
 				discardPartial();
 				throw new SandboxError(
 					"transport",
@@ -2099,7 +2184,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// close the same-user survivor window between yield and
 			// first run; this narrows it to the check-to-spawn gap
 			// (residual same-user TOCTOU remains, as documented).
-			if (!verifyPristine(record.workdir, record.pinnedSha)) {
+			if (!verifyPristine(record.workdir, record.pinnedSha, record.source)) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
