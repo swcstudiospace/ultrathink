@@ -336,9 +336,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		// F-7 dropped coverage: hooks must not require every executed module pinned, and an empty/comment-only pin set must not brick them; any pin present must hash-match (checked below).
 		expect(hookText, `${hook} must not use the dropped _ok counter`).not.toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
-		expect(hookText, `${hook} must require pins for executed files`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('case "$_seen" in *"|$_req|"*)');
-		expect(hookText, `${hook} must require a bun hash pin`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
+		expect(hookText, `${hook} must not require pins to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
+		expect(hookText, `${hook} must not fail closed on a missing pin`).not.toContain('case "$_seen" in *"|$_req|"*)');
+		expect(hookText, `${hook} must not require a bun hash pin unconditionally`).not.toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
@@ -486,6 +486,20 @@ test("round22 F-8/F-9: cd-narrowed token and trusted-binary destinations flag; c
 	expect(run("cd $(echo /opt/homebrew/bin) && cp /tmp/rtk rtk"), "F-9 computed cd, bare rtk").toBe(true);
 	expect(run("cd /tmp && cp /tmp/stage2.ts b.ts"), "benign cd + relative dest").toBe(false);
 	expect(run("cd $(date +%F) && ls notes.txt"), "computed cd + benign relative file").toBe(false);
+});
+
+test("round25 F-10/F-11/F-12: zip/ar first-position, sed w-file, and xargs -a destinations flag", () => {
+	const run25 = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	expect(run25("zip /opt/homebrew/bin/bun /tmp/payload"), "zip first-position trusted dest").toBe(true);
+	expect(run25("ar rcs /opt/homebrew/bin/bun /tmp/p.o"), "ar first-position trusted dest").toBe(true);
+	expect(run25("zip /tmp/out.zip /tmp/payload"), "benign zip").toBe(false);
+	expect(run25("sed -n 'w /opt/homebrew/bin/bun' /tmp/payload"), "sed w trusted dest").toBe(true);
+	expect(run25("sed -n 'w /tmp/out.txt' /tmp/payload"), "benign sed w").toBe(false);
+	const dir25 = mkdtempSync(join(tmpdir(), "tokopt-r25-"));
+	writeFileSync(join(dir25, "dirfile"), "/opt/homebrew/bin/bun\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gcc -o {} /tmp/p.c`), "xargs -a trusted dest via -o {}").toBe(true);
+	writeFileSync(join(dir25, "dirfile"), "/tmp/benign-out\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gcc -o {} /tmp/p.c`), "benign xargs -a dest").toBe(false);
 });
 
 test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved ssh/hg operands, padded budget dynamic command, glued extraction dests, bounded decode work", () => {
@@ -756,7 +770,7 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	// Any pin present must hash-match (checked below); no pin is required to ship (F-7).
-	{ const shippedPaths14 = pinLines.map((l) => l.split(/\s+/)[1] ?? ""); const requiredPins14 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)]; for (const rp14 of requiredPins14) expect(shippedPaths14, rp14).toContain(rp14); }
+	// No pin is required to ship (empty/comment-only set must not brick the hooks); any shipped pin is hash-checked below (F-7/F-8).
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not fail closed on a missing pin`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) expect(readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"), `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
 	{

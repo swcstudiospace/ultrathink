@@ -231,7 +231,6 @@ _hash256() {
 	return 1
 }
 # A user-owned bun (standard Homebrew) is trusted on the ownership/mode anchor in trusted_meta so the binding works as shipped; TOKEN_OPT_BUN_SHA256, when set, additionally pins its hash.
-[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] || { printf '%s' "$ask"; exit 0; }
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
@@ -252,11 +251,6 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# Required pins: every executed critical file must be pinned above or this
-# hook fails closed -- an empty/comment-only pin set is not trusted.
-for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/core.ts src/host/muse-cli.ts src/host/muse.ts; do
-	case "$_seen" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
-done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

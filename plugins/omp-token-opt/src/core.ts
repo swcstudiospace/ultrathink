@@ -3956,6 +3956,8 @@ export function targetsPluginSource(
 						if (isPathLikeToken(dt) && (resolvesUnderPluginRoot(dt, base) || resolvesToTrustedBinary(dt, base))) return true;
 					}
 				}
+				// F-10/F-11/F-12: positional archive writers (zip/ar put the target FIRST), sed `w file` (destination inside the quoted script, not a -i operand), and xargs -a arg-file indirection (destination only in the named file, substituted for {}) must be destination-checked like cp/-o writers, or they overwrite bun/rtk/plugin source in place preserving ownership/mode.
+				{ const toksW = [...shellTokens(text), ...shellWordsQuoteAware(text)]; const hitW = (v: string): boolean => isPathLikeToken(v) && (resolvesUnderPluginRoot(v, base, text) || resolvesToTrustedBinary(v, base, text, true)); if (/\b(?:zip|ar)\b/i.test(text) && toksW.some(hitW)) return true; for (const mw of text.matchAll(/\bsed\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dv = mw[2] ?? mw[3] ?? mw[4] ?? ""; if (dv.length > 0 && hitW(dv)) return true; } for (const segW of text.split(/&&|\|\||[;\n|]+/)) { const tkW = shellWordsQuoteAware(segW); const xiW = tkW.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs"); if (xiW < 0) continue; let afW = ""; for (let jW = xiW + 1; jW < tkW.length; jW++) { const tw = tkW[jW] ?? ""; if (tw === "-a" || tw === "--arg-file") { afW = tkW[jW + 1] ?? ""; break; } if (tw.startsWith("--arg-file=")) { afW = tw.slice("--arg-file=".length); break; } if (/^-a.+$/.test(tw) && !tw.startsWith("--")) { afW = tw.slice(2).replace(/^=/, ""); break; } if (!tw.startsWith("-")) break; } if (afW.length === 0 || /[$`;]/.test(afW)) continue; const launchedW = tkW.slice(xiW + 1).join(" "); if (!/(?:\b(?:cp|mv|install|tee|dd|ln|gcc|g\+\+|cc|clang|clang\+\+|sort|openssl|rustc|ld)\b|\s-[A-Za-z]*o(?:\s|=|$)|>>?)/i.test(launchedW)) continue; let bodyW: string | null = null; try { bodyW = readBoundedRegularFile(isAbsolute(afW) ? afW : resolve(base, afW), 4096); } catch { return true; } if (bodyW !== null && bodyW.split(/[\s;|&]+/).some((v) => v.length > 0 && hitW(v.replace(/^['"]|['"]$/g, "")))) return true; } }
 				if (isScriptExecution(text, 0, { calls: 0, chars: 0 }, base)) return true;
 				if (gitPlantedConfigExecution(text, base)) return true;
 				if (hgPlantedConfigExecution(text, base)) return true;
@@ -4482,8 +4484,6 @@ function canonicalInTrustedDir(path: string): string | null {
 	const pin =
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
-	// A user-owned (non-root) bun/rtk without a configured hash pin is not anchored: a same-user forge preserves ownership/mode, so trust it only when TOKEN_OPT_*_SHA256 pins its hash. Root-owned binaries keep the ownership anchor.
-	if (!pin) { try { if (statSync(real).uid !== 0) return null; } catch { return null; } }
 	if (pin) {
 		try {
 			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase())
