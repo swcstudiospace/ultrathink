@@ -275,8 +275,8 @@ export function rememberSkim(
 }
 
 /** Evict one archived path (F-2/F-7): a later non-skimmed read or a mutating tool superseded it. Lookup is by canonical path, so alias spellings evict the one shared entry. */
-export function forgetSkim(path: string): void {
-	const key = cachedCanonicalSkimPath(path);
+export function forgetSkim(path: string, baseDir?: string): void {
+	const key = cachedCanonicalSkimPath(path, baseDir); // F-8: per-call baseDir threads the archiving cwd; omitted keeps the session-root fallback
 	skimArchive.delete(key);
 	skimMemo.delete(key);
 	scriptTextCache.delete(key);

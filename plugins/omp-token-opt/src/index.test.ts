@@ -345,6 +345,26 @@ describe("tokenOpt", () => {
 		expect(omitted?.content[0]?.text).toContain("path not in skim archive"); // omitted cwd + relative path fails closed instead of revalidating against A's unchanged file
 		const proven = await tools.get("read_span")?.execute("4", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
 		expect(proven?.content[0]?.text).toContain("export function kept()");
+		const spoofed = await tools.get("read_span")?.execute("6", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA, cwd: a });
+		expect(spoofed?.content[0]?.text).toContain("path not in skim archive"); // F-9: params.cwd is not host-supplied call.cwd, so it must fail closed like omitted cwd
+	});
+
+	// F-8: an empty re-read under a per-call cwd must evict the entry archived under that cwd, not only the session-root spelling.
+	test("empty re-read evicts skim archived under per-call cwd (F-8)", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-empty-a-");
+		const b = tempDir("token-opt-empty-b-");
+		mkdirSync(join(b, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(b, "src", "kept.ts"), body);
+		handlers.get("session_start")?.({ sessionId: "sess-empty-cwd", cwd: a }, {});
+		const skimB = handlers.get("tool_result")?.({ toolName: "read", cwd: b, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashB = skimB?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashB).toBeTruthy();
+		handlers.get("tool_result")?.({ toolName: "read", cwd: b, input: { path: "src/kept.ts" }, content: [{ type: "text", text: "" }] });
+		const span = await tools.get("read_span")?.execute("5", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashB }, { cwd: b });
+		expect(span?.content[0]?.text).toContain("path not in skim archive");
 	});
 });
 

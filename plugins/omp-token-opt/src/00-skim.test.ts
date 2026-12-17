@@ -138,6 +138,22 @@ describe("tokenOpt", () => {
 		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
 	});
 
+	// F-7: with HOME proven at session start and no rc shadow in that clean home, a trusted-PATH cat must preserve a stat-less victim (not be unconditionally fnShadowed).
+	test("clean session-start-proven HOME: trusted cat preserves stat-less entry (F-7)", () => {
+		useHome();
+		const { handlers } = mount();
+		const dir = tempDir("token-opt-proven-home-");
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		try {
+			handlers.get("session_start")?.({ sessionId: "sess-proven-home" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const h = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, h)).not.toBeNull();
+		} finally { rmSync(dir, { recursive: true, force: true }); clearSkimArchive(); }
+	});
+
 	// F-1: a plain cd in a previous session persists in the host shell, so the next session must seed from it: a script existing only there is inspected (and evicts by mention) instead of existsSync-skipping at baseRoot. A stat-pinned victim is used so monotonic script taint latched by earlier tests cannot mask the assertion.
 	test("plain cd in a previous session persists into the next session (F-1)", () => {
 		useHome();

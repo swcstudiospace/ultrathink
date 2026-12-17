@@ -640,11 +640,13 @@ let shellCwdUnknown = false;
 // F-4: shell function definitions from earlier bash calls persist in the host shell and shadow PATH binaries; record affected names (bounded, overflow latches fail-closed).
 const shellFunctions = new Set<string>();
 let shellFunctionsOverflow = false;
+/** F-7: HOME proven at session start from the plugin process env (same process/host env at session open); unrecorded HOME falls back only to this snapshot, never to a later env mutation. Null = unproven, fail closed. */
+let provenHostHome: string | null = null;
 function recordShellFunction(nm: string): void { if (!shellFunctions.has(nm) && shellFunctions.size >= 32) { shellFunctionsOverflow = true; forgetStatLessSkim(); return; } shellFunctions.add(nm); }
 /** F-5 (review): a function/alias defined by the host shell's startup files (never by a bash call, so never in shellFunctions) shadows the PATH binary host-side; scan the bounded known rc files for a definition of this name (recorded HOME/ZDOTDIR/XDG_CONFIG_HOME overrides win over plugin env). */
 function hostProfileFunctionShadow(nm: string): boolean {
 	const ov = (k: string): string | undefined => { const r = shellEnvOverrides.get(k); return typeof r === "string" && r.length > 0 ? r : undefined; }; // F-3 (review): only a HOME/ZDOTDIR/XDG_CONFIG_HOME recorded from a bash call is proven host-shell provenance; the plugin process env may name a different rc tree than the persistent host shell (set by its profile, never assigned via a bash call), so falling back to process.env scanned the wrong files and missed a host-rc shadow. Recorded-null/empty and simply-unrecorded names alike fail closed below, mirroring expandShellPath's $HOME/~ treatment.
-	const home = ov("HOME"); if (home === undefined) return true; // F-3: unproven HOME provenance is treated as a shadow (fnShadowed) so the trusted-system-bin skip cannot continue uninspected
+	const home = shellEnvOverrides.has("HOME") ? ov("HOME") : provenHostHome ?? undefined; if (home === undefined) return true; // F-7: unrecorded HOME uses only the session-start-proven HOME (recorded-null still fails closed via ov undefined), so a clean trusted-PATH command is not unconditionally shadowed // F-3: unproven HOME provenance is treated as a shadow (fnShadowed) so the trusted-system-bin skip cannot continue uninspected
 	if (shellEnvOverrides.get("ZDOTDIR") === null || shellEnvOverrides.get("XDG_CONFIG_HOME") === null) return true; // F-3: a recorded-but-unresolvable ZDOTDIR/XDG_CONFIG_HOME must not silently default to HOME-derived paths that may not be the host's rc locations
 	const zd = ov("ZDOTDIR") ?? home; const xdg = ov("XDG_CONFIG_HOME") ?? join(home, ".config");
 	const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -2399,6 +2401,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		scriptRanTaint = hadScriptTaint;
 		if (hadScriptTaint) noteSkimScriptRan(); // F-3: re-latch skim-level taint after clearSkimArchive so a detached child surviving the session boundary cannot mutate a new-session stat-less victim served under its hash pin
 		shellEnvOverrides.clear();
+		provenHostHome = typeof process.env.HOME === "string" && process.env.HOME.length > 0 ? process.env.HOME : null; // F-7: record HOME provenance at session start for hostProfileFunctionShadow
 		shellEnvLoaderEvicted = false;
 		shellEnvEvicted = false;
 		shellStateUntracked = hadShellShadow || shellCwd !== null || shellCwdUnknown; // F-4 (round+1): retained host-shell shadow/loader state from the previous session is untracked in the new session, so a bare trusted-PATH token must not take the trusted-bin skip (fnShadowed is cleared below); scoped to this boundary only, since a session with no recorded shadow resets it like before // F-1: a plain cd/pushd/popd/trailing bare cd in the previous session likewise persists host-side with neither shadow nor script taint, so the retained cwd state is untracked here too
@@ -3499,7 +3502,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					typeof params.expectedHash === "string" && params.expectedHash.length > 0
 						? params.expectedHash
 						: undefined;
-				const spanCwdRaw = call?.cwd ?? (params as { cwd?: unknown }).cwd;
+				const spanCwdRaw = call?.cwd; // F-9: only host-supplied call.cwd proves the base; params.cwd is not a declared tool parameter and caller/model-supplied values must not defeat spanOmittedRel
 				const spanCwd = typeof spanCwdRaw === "string" && spanCwdRaw.length > 0 ? spanCwdRaw : undefined; // F-3/F-8: resolve relative span paths against the calling cwd, not only the session root
 				const spanOmittedRel = spanCwd === undefined && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path); // F-2 (review): omitted cwd + relative path has no proven resolution base, so resolving against the skimWorkspaceRoot() fallback could serve another workspace's archived body (revalidated against that workspace's unchanged file) as this call's current content; fail closed like the omitted-cwd rememberSkim skip on the read path
 				const text = spanOmittedRel ? null : scriptRanTaint && skimEntryIsStatLess(path, spanCwd) ? null : readSkimSpan(path, start, end, expectedHash, spanCwd); // F-4: stat-less entries archived after a script ran in this session may carry a detached child's mutation with no on-disk revalidation, so fail closed at the handler too
@@ -4035,7 +4038,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				joinedLength <= 8192 &&
 				isEmptyToolResult(joined)
 			)
-				forgetSkim(event.input.path);
+				forgetSkim(event.input.path, event.cwd); // F-8: thread per-call cwd so entries archived under it (not the session root) are evicted
 			if (joinedLength <= 8192 && isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
 				const gated = rewrite(pointer);
