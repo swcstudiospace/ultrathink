@@ -598,11 +598,9 @@ export function readjudicateLedger(
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
-			const basenameOf = (p: string): string =>
-				normaliseFindingPath(p).split("/").at(-1)?.toLowerCase() ?? "";
-			const relocationCandidates = (snapshot.addedFiles ?? []).filter(
-				(p) => basenameOf(p) === basenameOf(path),
-			);
+			// F-7: any added file may be the defect's new home (differently
+			// named), so any added file defers supersession to reconcile.
+			const relocationCandidates = [...(snapshot.addedFiles ?? [])];
 			if (relocationCandidates.length > 0) {
 				// Added files are unverified relocation candidates (a benign
 				// same-basename decoy, or the defect at a new name): never
@@ -613,7 +611,9 @@ export function readjudicateLedger(
 				// new path binds here via kind+body alias matching in a
 				// later round only if retargeted then; otherwise it raises
 				// a new finding there and this one stays scored-open.
-				finding.headSha = input.headSha;
+				// F-4: do NOT stamp finding.headSha here: stamping every round
+				// makes reconcile's changedSince evidence (from the raised
+				// head) unreachable, so the finding could never be addressed.
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
@@ -652,7 +652,7 @@ export interface IgnoredMarker {
 	author: string;
 }
 
-const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)\s*(.*)$/;
+const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)(?:\s+(.*))?$/;
 
 /**
  * Lines outside fenced code blocks (``` / ~~~): a marker line inside a
@@ -673,7 +673,15 @@ function linesOutsideFences(body: string): string[] {
 		}
 		const fence = /^(`{3,}|~{3,})/.exec(line.trimStart());
 		if (fenceChar) {
-			if (fence && fence[1]?.startsWith(fenceChar) && fence[1].length >= fenceLen) {
+			const run = fence?.[1];
+			// F-3: a closing fence must be blank after the run (CommonMark);
+			// a fence-with-info line inside the fence does not close it.
+			if (
+				run &&
+				run.startsWith(fenceChar) &&
+				run.length >= fenceLen &&
+				/^\s*$/.test(line.trimStart().slice(run.length))
+			) {
 				fenceChar = "";
 				fenceLen = 0;
 			}
@@ -911,15 +919,54 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		) {
 			return undefined;
 		}
+		// F-6: never trust the blob verbatim. Validate every finding and
+		// recompute nextId/lastRound from the records themselves, so a
+		// forged blob cannot inflate them or smuggle malformed records.
+		if (
+			typeof ledger.rubricVersion !== "string" ||
+			ledger.rubricVersion !== (match[1] as string)
+		)
+			return undefined;
+		let maxId = 0;
+		let maxRound = 0;
+		const seenIds = new Set<string>();
+		for (const raw of ledger.findings) {
+			if (typeof raw !== "object" || raw === null) return undefined;
+			const f = raw as Finding;
+			if (
+				typeof f.id !== "string" ||
+				!/^F-\d+$/.test(f.id) ||
+				seenIds.has(f.id) ||
+				f.repo !== ledger.repo ||
+				f.pr !== ledger.pr ||
+				typeof f.headSha !== "string" ||
+				!(FINDING_SEVERITIES as readonly string[]).includes(f.severity) ||
+				!(FINDING_KINDS as readonly string[]).includes(f.kind) ||
+				typeof f.provenance !== "string" ||
+				typeof f.title !== "string" ||
+				typeof f.body !== "string" ||
+				typeof f.roundRaised !== "number" ||
+				typeof f.disposition !== "object" ||
+				f.disposition === null ||
+				!["open", "addressed", "superseded", "disputed", "waived", "false-positive"].includes(
+					f.disposition.status,
+				)
+			)
+				return undefined;
+			seenIds.add(f.id);
+			maxId = Math.max(maxId, Number(f.id.slice(2)));
+			maxRound = Math.max(maxRound, f.roundRaised, f.roundResolved ?? 0, f.disposition.round ?? 0);
+		}
 		return {
 			repo: ledger.repo,
 			pr: ledger.pr,
-			rubricVersion:
-				typeof ledger.rubricVersion === "string" ? ledger.rubricVersion : RUBRIC_VERSION,
-			nextId: ledger.nextId,
-			lastRound: typeof ledger.lastRound === "number" ? ledger.lastRound : 0,
+			rubricVersion: ledger.rubricVersion,
+			nextId: maxId + 1,
+			lastRound: maxRound,
 			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
-				? ledger.appliedDispositionCommentIds.filter((id): id is number => typeof id === "number")
+				? ledger.appliedDispositionCommentIds.filter(
+						(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
+					)
 				: [],
 			findings: ledger.findings as Finding[],
 		};

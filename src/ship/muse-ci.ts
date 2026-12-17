@@ -605,6 +605,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					timeoutMs,
 				}))
 		)();
+		// F-6: a seeded ledger must not pre-seed applied ids for comments
+		// that do not exist yet (or are not allowlisted authors); prune to
+		// ids actually present among allowlisted comments before applying.
+		ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter(
+			(id) =>
+				comments.some(
+					(c) =>
+						c.id === id &&
+						allowedMarkerAuthors.some(
+							(a) => a.toLowerCase() === c.author.trim().toLowerCase(),
+						),
+				),
+		);
 		const applied = applyDispositionMarkers(ledger, comments, {
 			round: startRound,
 			headSha: head,
@@ -713,12 +726,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				{ cwd: input.cwd, timeoutMs },
 			);
 			if (listed.exitCode !== 0) {
-				prDiffCache = empty;
-				return prDiffCache;
+				// F-8: do not cache the empty failure result; a later call
+				// this run retries instead of disabling retargeting forever.
+				return empty;
 			}
 			const deletedFiles: string[] = [];
 			const renames = new Map<string, string>();
 			const addedFiles: string[] = [];
+			// Publish the partial result up front so an exception mid-parse
+			// keeps the complete rows already read instead of discarding all.
+			prDiffCache = { deletedFiles, renames, addedFiles };
 			for (const line of listed.stdout.split("\n")) {
 				if (!line.trim()) continue;
 				let row: { status?: unknown; filename?: unknown; previous_filename?: unknown };
@@ -740,9 +757,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				)
 					renames.set(row.previous_filename, row.filename);
 			}
-			prDiffCache = { deletedFiles, renames, addedFiles };
 		} catch {
-			prDiffCache = empty;
+			// F-8: keep any partial rows published above; never cache empty.
+			return prDiffCache ?? empty;
 		}
 		return prDiffCache;
 	};

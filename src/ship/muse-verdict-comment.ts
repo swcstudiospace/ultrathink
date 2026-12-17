@@ -58,15 +58,28 @@ function outcomeLine(outcome: VerdictOutcome): string {
  * an honourable marker. Lines are dropped before any whitespace collapse.
  */
 function stripDispositionMarkerLines(text: string): string {
-	return text
-		.split("\n")
-		.filter(
-			(l) =>
-				!/^\s*muse-disposition:\s+F-\d+\s+(false-positive|waived|disputed)\b/.test(l) &&
-				!l.includes(FINDINGS_LEDGER_MARKER) &&
-				!l.includes("<!--"),
-		)
-		.join("\n");
+	// F-5: drop any line containing the marker token (covers glued statuses
+	// like "waivedaccepted" that a word-boundary filter misses), the line
+	// after it (a marker split across lines), and marker continuations.
+	const out: string[] = [];
+	let dropNext = false;
+	for (const l of text.split("\n")) {
+		const hasToken =
+			l.includes("muse-disposition:") ||
+			/muse-disposition\s*:/.test(l) ||
+			/^\s*F-\d+\s+(false-positive|waived|disputed)/.test(l);
+		if (hasToken) {
+			dropNext = l.includes("muse-disposition");
+			continue;
+		}
+		if (dropNext) {
+			dropNext = false;
+			continue;
+		}
+		if (l.includes(FINDINGS_LEDGER_MARKER) || l.includes("<!--")) continue;
+		out.push(l);
+	}
+	return out.join("\n");
 }
 
 /**
@@ -413,7 +426,7 @@ export function readVerdictCommentBody(input: {
 			`repos/${input.repo}/issues/${input.prNumber}/comments`,
 			"--paginate",
 			"--jq",
-			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | .body`,
+			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | select((.user.login == "muse-code-review[bot]") or (.user.login == "github-actions[bot]")) | .body`,
 		],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
@@ -451,7 +464,7 @@ export function upsertVerdictComment(input: {
 			`repos/${input.repo}/issues/${input.prNumber}/comments`,
 			"--paginate",
 			"--jq",
-			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | .id`,
+			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | select((.user.login == "muse-code-review[bot]") or (.user.login == "github-actions[bot]")) | .id`,
 		],
 		opts,
 	);
