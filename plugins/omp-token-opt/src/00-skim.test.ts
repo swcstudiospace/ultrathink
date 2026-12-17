@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { FLAG_ENV } from "./flags.ts";
@@ -12,6 +12,7 @@ import {
 	useHome,
 	type TextOut,
 } from "./index-test-helpers.ts";
+import { clearSkimArchive, readSkimSpan, rememberSkim, skimHashOf } from "./skim.ts";
 
 afterEach(drainCleanups);
 
@@ -61,4 +62,45 @@ describe("tokenOpt", () => {
 		writeFileSync(join(root, "graphify-out", "graph.json"), "{}\n");
 		expect((await statusOf(commands, { cwd: root })).endsWith("graph ready")).toBe(true);
 	}, 30_000);
+
+	test("bash loader/specifier forms evict stat-less skim entries (F-1..F-7)", () => {
+		useHome();
+		const { handlers } = mount();
+		handlers.get("session_start")?.({ sessionId: "sess-skim-bypass" }, {});
+		const dir = tempDir("token-opt-skim-bypass-");
+		writeFileSync(join(dir, "deno.json"), "{}\n");
+		const sub = join(dir, "sub");
+		mkdirSync(sub, { recursive: true });
+		writeFileSync(join(sub, "package.json"), JSON.stringify({ scripts: { build: "true" } }));
+		const victim = join(dir, "victim.ts");
+		const body = "export const v = 1;\nbody\n";
+		try {
+			for (const command of [
+				"bun install",
+				"deno run mutate",
+				"deno mutate",
+				"ruby -S mutate.rb",
+				"perl -S mutate.pl",
+				"NODE_OPTIONS=--import=./payload.mjs node dummy",
+				"RUBYOPT=-r./payload.rb ruby dummy",
+				"PERL5OPT=-Mpayload perl dummy",
+				"pwsh -File=./payload.ps1 dummy",
+				"pwsh -File:./payload.ps1 dummy",
+				"pwsh -File ./payload.ps1 dummy",
+				"php --define auto_prepend_file=./payload.php missing.php",
+				"php --php-ini ./payload.ini missing.php",
+				`bun --cwd=${sub} run build`,
+				`bun --cwd ${sub} run build`,
+			]) {
+				clearSkimArchive();
+				rememberSkim(victim, body);
+				const hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, hash)).toBeNull();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			clearSkimArchive();
+		}
+	});
 });
