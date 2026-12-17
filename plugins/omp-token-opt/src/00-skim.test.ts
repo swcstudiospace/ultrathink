@@ -161,6 +161,12 @@ describe("tokenOpt", () => {
 				"env --spl ./payload.sh",
 				"xargs --arg-f=./commands.txt",
 				"xargs --arg-f ./commands.txt",
+				"xargs -I {} ./mutate.sh < lines.txt", // F-1: '{}' yields no token, so ./mutate.sh must not be consumed as the -I wrap argument uninspected
+				"xargs -I [] ./mutate.sh", // F-1: '[]' replace-string form likewise
+				"xargs -I{} ./mutate.sh", // F-1: attached brace form likewise
+				"HOME=/abs/evil bash -i", // F-4: HOME redirect makes interactive bash source $HOME/.bashrc host-side
+				"PS1='$(./mutate.sh) ' bash -i", // F-5: PS1 command substitution runs when the host shell draws its prompt
+				"LD_FOO_BAR=./payload.so cat other.txt", // F-3: any LD_* name is a loader prefix, not only the enumerated ones
 				"echo `./mutate.sh`",
 				"echo $(./mutate.sh)",
 				`bun --cwd=${sub} run build`,
@@ -348,6 +354,12 @@ describe("tokenOpt", () => {
 				["sess-taint-rubyopt", "RUBYOPT=-r./payload.rb ruby dummy"],
 				["sess-taint-env", "ENV=/abs/payload.sh sh -i"], // F-1: dash/sh executes $ENV at interactive startup like BASH_ENV, so an ENV assignment latches loader taint for victims archived afterwards
 				["sess-taint-env-persisted", "export ENV=/abs/payload.sh"], // F-1: persisted ENV restores shell-shadow taint at the next session start (hadShellShadow via isLoaderEnvName)
+				["sess-taint-xargs-I-brace", "xargs -I {} ./mutate.sh < lines.txt"], // F-1: brace replace-string bypass must latch taint for victims archived afterwards too
+				["sess-taint-xargs-I-bracket", "xargs -I [] ./mutate.sh"], // F-1: bracket form likewise
+				["sess-taint-home-inline", "HOME=/abs/evil bash -i"], // F-4: inline HOME is a loader hit like BASH_ENV/ENV/ZDOTDIR
+				["sess-taint-ps1-inline", "PS1='$(./mutate.sh) ' bash -i"], // F-5: inline PS1 is a loader hit like PROMPT_COMMAND
+				["sess-taint-ld-prefix", "export LD_FOO_BAR=./payload.so"], // F-3: arbitrary LD_* names match the loader prefix
+				["sess-taint-dyld-prefix", "export DYLD_FOO_BAR=./payload.dylib"], // F-3: arbitrary DYLD_* names likewise
 				["sess-taint-nodeopt", "NODE_OPTIONS=--import=./payload.mjs node dummy"],
 				["sess-taint-envsplit-i", "env -i -S ./payload.sh"],
 				["sess-taint-envsplit-u", "env -u FOO -S ./payload.sh"],
