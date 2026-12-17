@@ -283,6 +283,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// cannot persist into the next trusted spawn on this host. This
 	// set tracks the live ones so plantedAncestor can check them too.
 	const liveTrustedHomes = new Set<string>();
+	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
 	const runId = sanitiseRunId(
 		options.runId ??
 			(env.GITHUB_RUN_ID
@@ -507,10 +508,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		path: string;
 		stamp: string;
 	}
-	function fingerprintPaths(paths: string[]): FileFingerprint[] | null {
+	// F-3: paths in `absentOk` may legitimately not exist at capture
+	// (e.g. no $GIT_DIR/info/attributes yet); they are stamped
+	// "absent" so a survivor creating one during the spawn — or
+	// creating then deleting it, caught via its parent dir — fails
+	// the unchanged check instead of being silently untracked.
+	function fingerprintPaths(
+		paths: string[],
+		absentOk?: ReadonlySet<string>,
+	): FileFingerprint[] | null {
 		try {
 			return paths.map((path) => {
-				const s = lstatSync(path, { bigint: true });
+				let s: ReturnType<typeof lstatSync<bigint>>;
+				try {
+					s = lstatSync(path, { bigint: true });
+				} catch {
+					if (absentOk?.has(path)) return { path, stamp: "absent" };
+					throw new Error(`missing fingerprint path ${path}`);
+				}
 				return {
 					path,
 					stamp: `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
@@ -521,19 +536,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 	}
 	function fingerprintsUnchanged(fingerprints: FileFingerprint[]): boolean {
-		try {
-			for (const fp of fingerprints) {
+		for (const fp of fingerprints) {
+			let stamp: string;
+			try {
 				const s = lstatSync(fp.path, { bigint: true });
-				if (
-					fp.stamp !==
-					`${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`
-				)
-					return false;
+				stamp = `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+			} catch {
+				stamp = "absent";
 			}
-			return true;
-		} catch {
-			return false;
+			if (fp.stamp !== stamp) return false;
 		}
+		return true;
 	}
 	function trustedRunEnv(
 		home: string,
@@ -550,9 +563,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		runEnv.GIT_CONFIG_NOSYSTEM = "1";
 		runEnv.GIT_CONFIG_SYSTEM = devNull;
 		runEnv.GIT_CONFIG_GLOBAL = devNull;
-		// F-1: pin attributes to the empty tree for pinned-code git too,
-		// so a planted $GIT_DIR/info/attributes in the shared common dir
-		// cannot bind filter/textconv/eol drivers inside the verdict spawn.
+		// F-1: pin attributes to the empty tree for pinned-code git too.
+		// NOTE: GIT_ATTR_SOURCE does NOT suppress $GIT_DIR/info/attributes
+		// (git's highest-precedence attribute source); the barriers there
+		// are driverOverrides neutralisation plus fingerprinting of
+		// info/attributes and included configs (F-3).
 		runEnv.GIT_ATTR_SOURCE = emptyTree;
 		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		runEnv.GIT_TERMINAL_PROMPT = "0";
@@ -1207,7 +1222,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							if (seenPaths.has(full)) return null;
 							seenPaths.add(full);
 							entries.push({
-								mode: modeRaw.padStart(6, "0"),
+								// F-5: normalise legacy 100664 like verifyPristine
+								// normalises ls-files, or such trees never match.
+								mode: modeRaw.padStart(6, "0") === "100664" ? "100644" : modeRaw.padStart(6, "0"),
 								type: modeRaw === "160000" ? "commit" : "blob",
 								oid,
 								path: full,
@@ -1517,8 +1534,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		return found;
 	}
-	function plantedAncestor(startDir: string): boolean {
-		return listPlantedAncestorPaths(startDir).length > 0;
+	// F-2: a plant at/inside host-chosen tempRoot always refuses; a plant
+	// ABOVE tempRoot that already existed at acquire (e.g. the repo's own
+	// package.json when tempRoot is nested under it) is tolerated, while
+	// one appearing during the handle still refuses.
+	function plantedAncestor(startDir: string, knownPlants?: ReadonlySet<string>): boolean {
+		return listPlantedAncestorPaths(startDir).some((path) => {
+			const dirOf = dirname(path);
+			if (dirOf === tempRootReal || dirOf.startsWith(`${tempRootReal}/`)) return true;
+			return knownPlants ? !knownPlants.has(path) : true;
+		});
 	}
 	/**
 	 * F4: cleanup mirrors plantedAncestor's full walk — every
@@ -1613,8 +1638,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let safe = pending.length;
 				if (pending.endsWith("\r")) safe -= 1;
 				if (applyIdent) {
-					const lastDollar = pending.lastIndexOf("$");
-					if (lastDollar > pending.lastIndexOf("\n")) safe = Math.min(safe, lastDollar);
+					// F-6: hold back only from a potential unterminated
+					// "$Id" on the last line (or a trailing "$"/"$I"
+					// split), capped — a lone early '$' on a long line
+					// must not retain/re-slice the whole blob.
+					const lineStart = pending.lastIndexOf("\n") + 1;
+					let holdFrom = -1;
+					const idIdx = pending.lastIndexOf("$Id");
+					if (idIdx >= lineStart && !pending.slice(idIdx + 3).includes("$")) holdFrom = idIdx;
+					if (holdFrom < 0 && pending.endsWith("$") && pending.length - 1 >= lineStart)
+						holdFrom = pending.length - 1;
+					if (holdFrom < 0 && pending.endsWith("$I") && pending.length - 2 >= lineStart)
+						holdFrom = pending.length - 2;
+					if (holdFrom >= lineStart)
+						safe = Math.min(safe, Math.max(holdFrom, pending.length - 65536));
 				}
 				// Never emit a non-final prefix ending in CR: the
 				// following LF (next chunk, or after an ident cut)
@@ -2130,6 +2167,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				closeSync(fd);
 			}
 		};
+		// F-4: everything from admin creation to the writes below is
+		// cleaned up on throw (scratch dir + partial admin registration).
+		let adminCreated = false;
+		try {
 		try {
 			mkdirSync(worktreesParent, { mode: 0o755 });
 		} catch (e) {
@@ -2137,6 +2178,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (st.isSymbolicLink() || !st.isDirectory()) throw e;
 		}
 		mkdirSync(adminDir, { mode: 0o755 });
+		adminCreated = true;
 		const adminStat = lstatSync(adminDir);
 		if (adminStat.isSymbolicLink() || !adminStat.isDirectory())
 			throw new Error(`unsafe worktree admin dir for ${token}`);
@@ -2251,6 +2293,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} finally {
 			rmSync(scratchDir, { recursive: true, force: true });
 		}
+		} catch (err) {
+			// F-4: admin creation/assertion throws land here.
+			if (adminCreated) rmSync(adminDir, { recursive: true, force: true });
+			rmSync(scratchDir, { recursive: true, force: true });
+			throw err;
+		}
 	}
 	// F-2: exact permission bits (including no setuid/setgid/sticky)
 	// plus driver ownership. Materialisation pins dirs to 0755, files
@@ -2310,7 +2358,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * the pinned tree. No command here runs a clean/smudge filter
 	 * or a hook, so planted drivers cannot execute or hide bytes.
 	 */
-	function verifyPristine(dir: string, sha: string, sourceRoot: string): boolean {
+	function verifyPristine(
+		dir: string,
+		sha: string,
+		sourceRoot: string,
+		knownPlants?: ReadonlySet<string>,
+	): boolean {
 		let verifyScratch = "";
 		try {
 			// F3: never trust the worktree `.git` file or resolve
@@ -2365,7 +2418,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// node_modules/bunfig.toml/package.json/tsconfig.json
 			// in every ancestor, so the check must too (a plant in
 			// workdirParent or above tempRoot fails pristine).
-			if (plantedAncestor(dirname(resolve(dir)))) return false;
+			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
 			const entries = listTree(sourceRoot, sha);
 			if (entries === null) return false;
 			const attrs = treeAttrs(sourceRoot, entries);
@@ -2546,7 +2599,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// which plantedAncestor(dirname) cannot see), and re-derive
 			// every expected hash/target from a fresh pinned blob fetch
 			// (never the digest recorded from the worktree in pass 1).
-			if (plantedAncestor(dirname(resolve(dir)))) return false;
+			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			// Re-read the whole .git layout, not only HEAD/back-pointer:
 			// a swapped workdir/.git or commondir must fail here too.
@@ -2682,7 +2735,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				flagPathsF.push(raw.slice(2));
 			}
 			if (!sameMultiset(flagPathsF, [...entryPaths])) return false;
-			if (plantedAncestor(dirname(resolve(dir)))) return false;
+			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
 			return true;
 		} catch {
 			return false;
@@ -3005,7 +3058,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Pristine verification before yield (see verifyPristine).
 			// `run` re-verifies immediately before the first spawn to
 			// narrow the remaining same-user TOCTOU window.
-			if (!verifyPristine(dir, resolvedSha, sourceRoot)) {
+			if (!verifyPristine(dir, resolvedSha, sourceRoot, plantsAtAcquireStart)) {
 				discardPartial();
 				throw new SandboxError(
 					"transport",
@@ -3134,7 +3187,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree git configuration changed since acquire; refusing to run in a tampered checkout",
 				);
 			}
-			if (!verifyPristine(record.workdir, record.pinnedSha, record.source)) {
+			if (!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire)) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
@@ -3235,11 +3288,26 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const tamperEntries = listTree(record.source, record.pinnedSha);
 			let tamperFingerprints: FileFingerprint[] | null = null;
 			if (pinnedGitFinal !== null && tamperEntries !== null) {
+				// F-3: track info/attributes, config.worktree and common
+				// config even when absent (a survivor CREATING one during
+				// the spawn must fail), their parent dirs (create+delete),
+				// and include.path targets parsed from the config files.
+				const commonDir = pinnedGitFinal.GIT_COMMON_DIR;
+				const included: string[] = [];
+				for (const cfg of [join(commonDir, "config"), join(pinnedGitFinal.GIT_DIR, "config.worktree")]) {
+					try {
+						for (const m of readFileSync(cfg, "utf8").matchAll(/^\s*path\s*=\s*(\S.+)$/gm))
+							included.push(resolve(commonDir, (m[1] as string).trim()));
+					} catch { /* absent config: nothing included */ }
+				}
 				const optional = [
-					join(pinnedGitFinal.GIT_COMMON_DIR, "config"),
-					join(pinnedGitFinal.GIT_COMMON_DIR, "info", "attributes"),
+					join(commonDir, "config"),
+					join(commonDir, "info", "attributes"),
+					join(commonDir, "info"),
 					join(pinnedGitFinal.GIT_DIR, "config.worktree"),
-				].filter((p) => existsSync(p));
+					...included,
+					...included.map((p) => dirname(p)),
+				];
 				tamperFingerprints = fingerprintPaths([
 					join(record.workdir, ".git"),
 					join(pinnedGitFinal.GIT_DIR, "HEAD"),
@@ -3255,10 +3323,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					...tamperEntries
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.source, entry.path)),
-				]);
+				], new Set(optional));
 			}
 			if (
-				plantedAncestor(dirname(resolve(record.workdir))) ||
+				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 				pinnedGitFinal === null ||
 				tamperFingerprints === null
 			) {
@@ -3335,11 +3403,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			record.expiryRearm.delete(rearmExpiry);
 			clearExpiry();
-			// F-5: post-spawn recheck runs while the trusted home is
-			// still live (disposed only below), so a plant in that HOME
-			// during the run is still seen by plantedAncestor. Skipped
-			// for aborted/timed-out runs, whose result is already a
-			// kill outcome, not a verdict.
+			// F-1: dispose the per-run trusted HOME BEFORE the post-spawn
+			// recheck — a payload writing its own $HOME (e.g. .bunfig.toml)
+			// is legitimate; the fresh home is wiped, never a tamper signal.
+			disposeTrustedHome(trustedHome);
 			const tampered =
 				spawnError === null &&
 				!result.timedOut &&
@@ -3347,9 +3414,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					(!fingerprintsUnchanged(tamperFingerprints) && !controller.signal.aborted) ||
 					(!controller.signal.aborted &&
 						!(result as unknown as { aborted?: boolean }).aborted &&
-						(!verifyPristine(record.workdir, record.pinnedSha, record.source) ||
+						(!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
 							configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-							plantedAncestor(dirname(resolve(record.workdir))) ||
+							plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 							pinnedGitEnv(record.workdir, record.source) === null)));
 			disposeTrustedHome(trustedHome);
 			if (spawnError !== null) throw spawnError;
