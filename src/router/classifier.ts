@@ -140,12 +140,14 @@ const AGENT_REFERENCE =
 const BENIGN_COMPLETION_VERB =
 	/\b(finish\w*|complet\w*|done|success\w*|review\w*|implement\w*|built|created|updated|checked|tested|deployed|shipped|delivered|solved|resolved|wrote|written)\b/i;
 const agentTaskPredicate = (fragment: string): boolean => {
-	if (BENIGN_COMPLETION_VERB.test(fragment)) return false;
 	const agent = fragment.match(AGENT_REFERENCE);
 	const task = fragment.match(TASK_REFERENCE);
 	if (agent?.index === undefined || task?.index === undefined) return false;
 	if (!(agent.index < task.index)) return false;
 	const between = fragment.slice(agent.index + agent[0].length, task.index);
+	// Only a benign verb in the predicate slot itself spares the fragment;
+	// one elsewhere ("this reviewed assignment") does not.
+	if (BENIGN_COMPLETION_VERB.test(between)) return false;
 	return /\b[\w'-]+\b/.test(between);
 };
 
@@ -644,18 +646,22 @@ export function redactSecrets(text: string): string {
 				// still reads as a path/filename, not a passphrase.
 				const parts = m.split(/[-._/]/);
 				const lower = parts.map((w) => w.toLowerCase());
-				// Mixed separators read as a path ("src/router.ts",
-				// "src/router/classifier.ts"), not a passphrase.
-				if (new Set(m.match(/[-._/]/g) ?? []).size > 1) return m;
 				const extensions = new Set(["test", "spec", "json", "jsonl", "txt", "md", "jsx", "tsx", "ts", "mts", "cts", "js", "mjs", "cjs", "py", "rb", "go", "rs", "java", "class", "c", "h", "cpp", "hpp", "cs", "php", "sh", "bash", "zsh", "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "tar", "gz", "html", "htm", "css", "scss", "less", "yml", "yaml", "toml", "lock", "xml", "csv", "log", "ini", "cfg", "conf", "env", "sql", "db", "sqlite", "wasm", "map", "data", "bin", "com", "org", "net"]);
 				const last = lower[lower.length - 1] ?? "";
+				// Only a token already identified as a path/filename (known
+				// dot-extension ending, e.g. "src/router/classifier.ts") is
+				// spared for mixed separators; an arbitrary mixed-separator
+				// passphrase ("correct-horse_battery/staple") falls through
+				// to the passphrase checks below and redacts.
 				if (extensions.has(last) && /\.[A-Za-z]{2,}$/.test(m)) return m;
-				if (lower.length >= 4 && new Set(lower).size >= 3) return "[REDACTED]";
 				const stopWords = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "by", "for", "with", "from", "this", "that", "these", "those", "it", "is", "are", "was", "were", "be", "been", "being", "not", "no", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "when", "where", "which", "who", "while", "per", "via", "into", "over", "under", "after", "before", "then", "than", "as"]);
 				// A trailing/embedded joiner does not spare a passphrase
 				// ("correct-horse-and"); other stopwords keep ordinary
-				// compounds ("mother-in-law") intact.
+				// compounds ("mother-in-law", "state-of-the-art-design")
+				// intact, before any 4+ segment redaction.
 				const joiners = new Set(["and", "or", "of", "is", "are", "was", "were", "be", "been", "being"]);
+				if (lower.some((w) => stopWords.has(w) && !joiners.has(w))) return m;
+				if (lower.length >= 4 && new Set(lower).size >= 3 && lower.every((w) => !stopWords.has(w))) return "[REDACTED]";
 				const contentSegs = lower.filter((w) => !stopWords.has(w));
 				if (
 					lower.length >= 3 &&

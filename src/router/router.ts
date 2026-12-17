@@ -107,6 +107,11 @@ interface IssuedWonderTrace {
 	escalationAt: number;
 }
 const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
+// Separate audit ledger for the accounting guardrail (F-4): never FIFO-
+// evicted, so genuine creators stay traceable past MAX_ISSUED_WONDER_TRACES.
+// Bounds inheritance only via issuedWonderTraces above; audit holds just
+// id -> fingerprint, and accounting decisions are themselves retained.
+const auditedWonderTraces = new Map<string, string>();
 
 // F-4: with no host key, stamp/verify under a process-local random key
 // instead of the public empty key: issuance and restore agree within
@@ -171,6 +176,7 @@ const registerIssuedWonderTrace = (
 	d.wonderTraceMac = computeTraceMac(d, depth, escalationAt, config);
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, { fingerprint, depth, escalationAt });
+	auditedWonderTraces.set(d.id, fingerprint);
 	// F-8: the ledger is actually bounded: past MAX_ISSUED_WONDER_TRACES
 	// the oldest traces are FIFO-evicted, so a long-lived host grows
 	// O(MAX), not O(Wonder turns). An evicted trace can be recovered by
@@ -178,6 +184,15 @@ const registerIssuedWonderTrace = (
 	// (its MAC still verifies); hop/TTL bounds gate new inheritance.
 	evictIssuedWonderTraces();
 };
+
+/** True iff this module minted this exact Wonder trace in this process, even if FIFO-evicted from the bounded inheritance ledger (guardrail audit). */
+export function hasAuditedWonderTrace(d: RoutingDecision): boolean {
+	try {
+		return auditedWonderTraces.get(d.id) === traceFingerprint(d);
+	} catch {
+		return false;
+	}
+}
 
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
 export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
@@ -278,6 +293,7 @@ export function restoreIssuedWonderTraces(
 			if (d.wonderTraceMac !== computeTraceMac(d, depth, escalationAt, config)) continue;
 			issuedWonderTraces.delete(d.id);
 			issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
+			auditedWonderTraces.set(d.id, traceFingerprint(d));
 			evictIssuedWonderTraces();
 			resolved.set(d.id, { depth, escalationAt, rootId });
 			restored += 1;

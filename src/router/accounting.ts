@@ -11,7 +11,7 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import { hasIssuedWonderTrace } from "./router.ts";
+import { hasAuditedWonderTrace, hasIssuedWonderTrace } from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -195,6 +195,10 @@ export class RouterAccounting {
 		// config, and a forged creator must not redefine it.
 		const wonderModel =
 			config?.tiers.high ?? this.#wonderTierModel ?? DEFAULT_ROUTER_CONFIG.tiers.high;
+		// F-4: accept the unbounded audit ledger too, so genuine traces
+		// FIFO-evicted from the bounded inheritance ledger still trace.
+		const traceOk = (d: RoutingDecision): boolean =>
+			hasIssuedWonderTrace(d) || hasAuditedWonderTrace(d);
 		const escalations = new Map<
 			string,
 			{ classifierTier: string; confidenceScore: number; decisionId: string }
@@ -207,7 +211,7 @@ export class RouterAccounting {
 			// creator, tier high, finite adverse score. A forged/replayed
 			// self-consistent record cannot certify any Wonder turn.
 			if (
-				hasIssuedWonderTrace(decision) &&
+				traceOk(decision) &&
 				esc &&
 				typeof esc.at === "number" &&
 				Number.isFinite(esc.at) &&
@@ -296,13 +300,13 @@ export class RouterAccounting {
 						traceable =
 							decision.escalation.id === escalationId &&
 							record0.decisionId === decision.id &&
-							hasIssuedWonderTrace(decision);
+							traceOk(decision);
 					} else if (
 						(decision.decidingClassifier === "sticky" ||
 							decision.decidingClassifier === "direct-rule") &&
 						typeof decision.inheritedFromId === "string" &&
 						decision.inheritedFromId.length > 0 &&
-						hasIssuedWonderTrace(decision)
+						traceOk(decision)
 					) {
 						let curId: string | undefined = decision.inheritedFromId;
 						const seen = new Set<string>();

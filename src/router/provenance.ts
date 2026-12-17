@@ -58,8 +58,9 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			}
 		}
 		// Plain assignments (F-1): `let r; r = await backend(x); return r`
-		// derives r exactly like a declaration init does.
-		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
+		// derives r exactly like a declaration init does. Computed/member
+		// stores (`a[0] = await backend(x); return a[0]`) derive the base.
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)(?:\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*=(?![=>])\s*([^\n;]+)/g)) {
 			const rhs = (decl[2] as string).trim();
 			const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
 			if (rhsDerived || callRe.test(rhs)) derived.add(decl[1] as string);
@@ -71,8 +72,10 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			let expr = rawExpr.trim().replace(/;$/, "");
 			expr = expr.replace(/^await\s+/, "");
 			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim().replace(/^await\s+/, "");
-			// Freshly constructed outcome: independent construction (below).
-			if (expr.startsWith("{") && /status\s*:\s*["']/.test(expr)) continue;
+			// A `status:` literal is independent only when no call/derived
+			// value feeds it: the anchored-call, derived-local and
+			// call-anywhere checks below must run first, so a wrapper that
+			// picks fields off a backend result is still delegation.
 			const callTarget = expr.replace(/[\s}]+$/, "");
 			if (/^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(callTarget) && callTarget.endsWith(")")) return true;
 			const refsDerived = (expr.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
