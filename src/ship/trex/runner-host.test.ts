@@ -890,34 +890,37 @@ describe("review round-4 fixes (F1/F4)", () => {
 	test("F1: per-run trusted HOME is fresh and wiped — a $HOME/.bunfig.toml plant does not persist into the next run", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
-		const plant = await sandbox.run(
-			handle,
-			[
-				BUN,
-				"-e",
-				"const fs=require('fs'); const path=require('path'); fs.writeFileSync(path.join(process.env.HOME, '.bunfig.toml'), 'x'); console.log(process.env.HOME);",
-			],
-			{ timeoutMs: 10_000, now: 1 },
-		);
-		expect(plant.exitCode).toBe(0);
-		expect(plant.stdout).toContain(".trex-home-");
+		// F-5: a $HOME config plant during the spawn is tamper,
+		// detected before the trusted HOME is disposed.
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs=require('fs'); const path=require('path'); fs.writeFileSync(path.join(process.env.HOME, '.bunfig.toml'), 'x'); console.log(process.env.HOME);",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle().catch(() => undefined);
+		const again = sandbox.acquire(source, { now: 2 });
 		const second = await sandbox.run(
-			handle,
+			again,
 			[
 				BUN,
 				"-e",
-				"const fs=require('fs'); const path=require('path'); console.log(process.env.HOME); console.log(fs.existsSync(path.join(process.env.HOME, '.bunfig.toml')) ? 'present' : 'absent');",
+				"const fs=require('fs'); const path=require('path'); console.log(fs.existsSync(path.join(process.env.HOME, '.bunfig.toml')) ? 'present' : 'absent');",
 			],
-			{ timeoutMs: 10_000, now: 2 },
+			{ timeoutMs: 10_000, now: 3 },
 		);
 		expect(second.exitCode).toBe(0);
 		expect(second.stdout).toContain("absent");
-		expect(second.stdout.trim().split("\n")[0]).not.toBe(plant.stdout.trim());
-		sandbox.yield(handle);
+		sandbox.yield(again);
 		await sandbox.whenIdle();
 	});
 
-	test("F-1: a plant above tempRoot is refused on run and deleted on removal", async () => {
+	test("F-1: a plant above tempRoot is refused on run and NOT deleted on removal", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -930,7 +933,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			expect(existsSync(planted)).toBe(false);
+			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(planted, { recursive: true, force: true });
 		}

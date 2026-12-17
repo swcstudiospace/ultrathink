@@ -97,8 +97,8 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { devNull, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { devNull, homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
 import {
@@ -522,8 +522,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let s: ReturnType<typeof lstatSync<bigint>>;
 				try {
 					s = lstatSync(path, { bigint: true });
-				} catch {
-					if (absentOk?.has(path)) return { path, stamp: "absent" };
+				} catch (error) {
+					// F-6: only ENOENT may stamp "absent" for an absentOk
+					// path; EACCES/ENOTDIR/etc. fail closed (null) instead
+					// of being silently treated as absent.
+					if (
+						absentOk?.has(path) &&
+						(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+					)
+						return { path, stamp: "absent" };
 					throw new Error(`missing fingerprint path ${path}`);
 				}
 				return {
@@ -541,12 +548,34 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			try {
 				const s = lstatSync(fp.path, { bigint: true });
 				stamp = `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
-			} catch {
+			} catch (error) {
+				// F-6: only ENOENT is "absent"; any other lstat failure
+				// (EACCES, ENOTDIR from a swapped parent, ELOOP) is a
+				// change, never a pass.
+				if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") return false;
 				stamp = "absent";
 			}
 			if (fp.stamp !== stamp) return false;
 		}
 		return true;
+	}
+	// F-6: parent directories of fingerprinted files. Creating then
+	// deleting a plant file inside a tracked directory changes that
+	// directory's ctime even though no fingerprinted file's own stamp
+	// moves, so every ancestor dir down to `root` (inclusive) is
+	// fingerprinted alongside the files.
+	function parentDirsDownTo(filePath: string, root: string): string[] {
+		const dirs: string[] = [];
+		let cur = dirname(resolve(filePath));
+		const rootResolved = resolve(root);
+		for (;;) {
+			dirs.push(cur);
+			if (cur === rootResolved) break;
+			const parent = dirname(cur);
+			if (parent === cur) break;
+			cur = parent;
+		}
+		return dirs;
 	}
 	function trustedRunEnv(
 		home: string,
@@ -1503,6 +1532,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * plants that appeared during a handle are removed (see
 	 * `cleanPlantedAncestors`).
 	 */
+	// F-3: canonical plant identity (realpath of the plant itself when
+	// present, else realpath of its parent + name), so snapshot/exclude
+	// comparisons never break on symlink-vs-realpath spelling.
+	function canonPlantPath(p: string): string {
+		try {
+			return realpathSync(p);
+		} catch {
+			return join(realpathOrResolve(dirname(p)), basename(p));
+		}
+	}
 	function listPlantedAncestorPaths(startDir: string): string[] {
 		const found: string[] = [];
 		let anc = realpathOrResolve(startDir);
@@ -1510,7 +1549,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const name of ANCESTOR_PLANTS) {
 				try {
 					lstatSync(join(anc, name));
-					found.push(join(anc, name));
+					found.push(canonPlantPath(join(anc, name)));
 				} catch {
 					/* absent */
 				}
@@ -1525,11 +1564,226 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				for (const name of ANCESTOR_PLANTS) {
 					try {
 						lstatSync(join(base, name));
-						found.push(join(base, name));
+						found.push(canonPlantPath(join(base, name)));
 					} catch {
 						/* absent */
 					}
 				}
+			}
+		}
+		return found;
+	}
+	// F-3/F-2: a file plant above the host-owned tempRoot (or above the
+	// source root) is exempt only when it is tracked-and-intact content
+	// of the git repo rooted at its own directory (e.g. the repo's own
+	// package.json when tempRoot is nested under it). Untracked plants
+	// are never tolerated, pre-existing or not. node_modules is never
+	// exempt above the bound. Cached by lstat stamp.
+	const trackedExemptCache = new Map<string, { stamp: string; exempt: boolean }>();
+	function isTrackedAncestorPlant(plantPath: string): boolean {
+		const canon = canonPlantPath(plantPath);
+		if (basename(canon) === "node_modules") return false;
+		let stamp: string;
+		try {
+			const s = lstatSync(canon, { bigint: true });
+			stamp = `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+		} catch {
+			return false;
+		}
+		const cached = trackedExemptCache.get(canon);
+		if (cached && cached.stamp === stamp) return cached.exempt;
+		let exempt = false;
+		try {
+			let root: string | null = dirname(canon);
+			for (;;) {
+				try {
+					lstatSync(join(root as string, ".git"));
+					break;
+				} catch {
+					const parent = dirname(root as string);
+					if (parent === root) {
+						root = null;
+						break;
+					}
+					root = parent;
+				}
+			}
+			if (root !== null) {
+				const rel = relative(root, canon).split("\\").join("/");
+				const shaHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], root);
+				const sha = typeof shaHost.stdout === "string" ? shaHost.stdout.trim() : "";
+				if (!shaHost.error && shaHost.status === 0 && /^[0-9a-f]{40,64}$/.test(sha)) {
+					const staged = listTree(root, sha);
+					const entry = staged?.find((e) => e.path === rel);
+					if (staged !== null && entry && entry.mode !== "160000") {
+						if (entry.mode === "120000") {
+							const scratch = mkdtempSync(join(tempRoot, "trex-exempt-"));
+							try {
+								const blob = fetchBlobToFile(root, entry.oid, scratch);
+								if (blob !== null) {
+									try {
+										const target = readLimitedTextFd(blob);
+										exempt = target !== null && readlinkSync(canon) === target;
+									} finally {
+										closeSync(blob.fd);
+									}
+								}
+							} finally {
+								rmSync(scratch, { recursive: true, force: true });
+							}
+						} else {
+							exempt = sourceLeafIntact(root, entry, entry.oid);
+						}
+					}
+				}
+			}
+		} catch {
+			exempt = false;
+		}
+		trackedExemptCache.set(canon, { stamp, exempt });
+		return exempt;
+	}
+	// F-2: untracked plants at the source root (where the trusted
+	// driver is launched from) or at its ancestors are violations even
+	// though tracked source files are intact. Tracked-and-intact
+	// plants (sourceLeafIntact-verified elsewhere) and tracked
+	// ancestor-repo plants are exempt.
+	function sourcePlantsViolated(sourceRoot: string, trackedPaths: ReadonlySet<string>): boolean {
+		const rootReal = realpathOrResolve(sourceRoot);
+		for (const name of ANCESTOR_PLANTS) {
+			const p = join(rootReal, name);
+			try {
+				lstatSync(p);
+			} catch {
+				continue;
+			}
+			if (trackedPaths.has(name)) continue;
+			if (name === "node_modules") {
+				const under = [...trackedPaths].filter((t) => t.startsWith("node_modules/"));
+				if (under.length === 0) return true;
+				const found: string[] = [];
+				const walkNm = (abs: string, relBase: string): boolean => {
+					let names: string[];
+					try {
+						names = readdirSync(abs);
+					} catch {
+						return false;
+					}
+					for (const n of names) {
+						if (found.length > under.length + 64) return false;
+						const rel2 = relBase === "" ? n : `${relBase}/${n}`;
+						const full = join(abs, n);
+						let st: ReturnType<typeof lstatSync>;
+						try {
+							st = lstatSync(full);
+						} catch {
+							return false;
+						}
+						if (st.isDirectory() && !st.isSymbolicLink()) {
+							if (!walkNm(full, rel2)) return false;
+						} else found.push(rel2);
+					}
+					return true;
+				};
+				if (!walkNm(p, "") || [...found].sort().join("\0") !== [...under].sort().join("\0"))
+					return true;
+				continue;
+			}
+			return true;
+		}
+		let anc = dirname(rootReal);
+		for (;;) {
+			for (const name of ANCESTOR_PLANTS) {
+				const p = join(anc, name);
+				try {
+					lstatSync(p);
+				} catch {
+					if (anc === dirname(anc)) break;
+					continue;
+				}
+				if (!isTrackedAncestorPlant(p)) return true;
+			}
+			const parent = dirname(anc);
+			if (parent === anc) break;
+			anc = parent;
+		}
+		return false;
+	}
+	// F-1: recursive include.path/includeIf collection. Parses git
+	// config syntax faithfully enough for fingerprinting (comments
+	// outside quotes, quoted values with escapes, ~/ expansion, and
+	// relative paths resolved against the including file's directory,
+	// per git-config semantics), following nested includes from any
+	// included file. includeIf conditions are over-approximated (all
+	// collected). Returns null when depth/count bounds are exceeded.
+	function collectConfigIncludes(seeds: string[]): string[] | null {
+		const found: string[] = [];
+		const seen = new Set<string>();
+		const queue: string[] = [...seeds];
+		let depthGuard = 0;
+		while (queue.length > 0) {
+			if (found.length > 128 || depthGuard > 256) return null;
+			depthGuard += 1;
+			const file = queue.shift() as string;
+			const key = resolve(file);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			let text: string;
+			try {
+				text = readFileSync(file, "utf8");
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+				return null;
+			}
+			let inInclude = false;
+			for (const rawLine of text.split("\n")) {
+				let stripped = "";
+				let inQuotes = false;
+				for (let i = 0; i < rawLine.length; i += 1) {
+					const ch = rawLine[i] as string;
+					if (ch === "\\" && inQuotes && i + 1 < rawLine.length) {
+						stripped += ch + rawLine[++i];
+						continue;
+					}
+					if (ch === '"') inQuotes = !inQuotes;
+					else if (!inQuotes && (ch === ";" || ch === "#")) break;
+					stripped += ch;
+				}
+				const section = /^\s*\[\s*([^\]\s"]+)/.exec(stripped);
+				if (section) {
+					const name = (section[1] as string).toLowerCase();
+					inInclude = name === "include" || name === "includeif";
+					continue;
+				}
+				if (!inInclude) continue;
+				const kv = /^\s*([A-Za-z0-9.-]+)\s*=\s*(.*)$/.exec(stripped);
+				if (!kv || (kv[1] as string).toLowerCase() !== "path") continue;
+				let value = "";
+				let q = false;
+				const rawVal = kv[2] as string;
+				for (let i = 0; i < rawVal.length; i += 1) {
+					const ch = rawVal[i] as string;
+					if (ch === "\\" && q && i + 1 < rawVal.length) {
+						const nxt = rawVal[++i] as string;
+						value += nxt === "n" ? "\n" : nxt === "t" ? "\t" : nxt === "b" ? "\b" : nxt;
+						continue;
+					}
+					if (ch === '"') {
+						q = !q;
+						continue;
+					}
+					value += ch;
+				}
+				value = q ? value : value.trim();
+				if (value.length === 0) continue;
+				let target: string;
+				if (value === "~") target = homedir() || resolve(file, "..");
+				else if (value.startsWith("~/"))
+					target = join(homedir() || resolve(file, ".."), value.slice(2));
+				else if (/^~[^/]/.test(value)) continue;
+				else target = resolve(dirname(key), value);
+				found.push(target);
+				queue.push(target);
 			}
 		}
 		return found;
@@ -1539,10 +1793,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// package.json when tempRoot is nested under it) is tolerated, while
 	// one appearing during the handle still refuses.
 	function plantedAncestor(startDir: string, knownPlants?: ReadonlySet<string>): boolean {
+		void knownPlants;
 		return listPlantedAncestorPaths(startDir).some((path) => {
 			const dirOf = dirname(path);
 			if (dirOf === tempRootReal || dirOf.startsWith(`${tempRootReal}/`)) return true;
-			return knownPlants ? !knownPlants.has(path) : true;
+			return !isTrackedAncestorPlant(path);
 		});
 	}
 	/**
@@ -1561,7 +1816,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	): void {
 		// F-4: plants present before the acquire are never deleted;
 		// only plants that appeared during the handle are removed.
-		const skip = exclude ?? new Set<string>();
+		const skip = new Set<string>(
+			[...(exclude ?? new Set<string>())].map((p) => canonPlantPath(p)),
+		);
 		// F-1: deletion mirrors detection's full walk to the
 		// filesystem root, so a plant at `dirname(tempRoot)` (or
 		// higher) made during this handle is deleted on removal and
@@ -1571,11 +1828,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
 		void stopDir;
+		// F-3: deletion is bounded to the host-owned tempRoot only;
+		// plants above it are refused by detection but never deleted
+		// (they may belong to unrelated processes).
 		let anc = realpathOrResolve(startDir);
+		if (anc !== tempRootReal && !anc.startsWith(`${tempRootReal}/`)) anc = tempRootReal;
 		for (;;) {
-			for (const name of ANCESTOR_PLANTS)
-				if (!skip.has(join(anc, name)))
-					rmSync(join(anc, name), { recursive: true, force: true });
+			for (const name of ANCESTOR_PLANTS) {
+				const candidate = join(anc, name);
+				if (!skip.has(canonPlantPath(candidate))) {
+					try {
+						lstatSync(candidate);
+						rmSync(candidate, { recursive: true, force: true });
+					} catch {
+						/* absent */
+					}
+				}
+			}
+			if (anc === tempRootReal) break;
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
@@ -3286,47 +3556,68 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-3: fingerprint every file the spawn may consume,
 			// before spawn; checked during and after the run.
 			const tamperEntries = listTree(record.source, record.pinnedSha);
+			const trackedPaths = new Set((tamperEntries ?? []).map((e) => e.path));
 			let tamperFingerprints: FileFingerprint[] | null = null;
 			if (pinnedGitFinal !== null && tamperEntries !== null) {
-				// F-3: track info/attributes, config.worktree and common
-				// config even when absent (a survivor CREATING one during
-				// the spawn must fail), their parent dirs (create+delete),
-				// and include.path targets parsed from the config files.
+				// F-1/F-6: recursively collect included configs, and
+				// fingerprint parent dirs of every tracked file so a
+				// create+delete plant in a tracked directory (whose
+				// ctime moves even when file stamps restore) is caught.
 				const commonDir = pinnedGitFinal.GIT_COMMON_DIR;
-				const included: string[] = [];
-				for (const cfg of [join(commonDir, "config"), join(pinnedGitFinal.GIT_DIR, "config.worktree")]) {
-					try {
-						for (const m of readFileSync(cfg, "utf8").matchAll(/^\s*path\s*=\s*(\S.+)$/gm))
-							included.push(resolve(commonDir, (m[1] as string).trim()));
-					} catch { /* absent config: nothing included */ }
-				}
-				const optional = [
+				const gitDir = pinnedGitFinal.GIT_DIR;
+				const included = collectConfigIncludes([
 					join(commonDir, "config"),
-					join(commonDir, "info", "attributes"),
-					join(commonDir, "info"),
-					join(pinnedGitFinal.GIT_DIR, "config.worktree"),
-					...included,
-					...included.map((p) => dirname(p)),
-				];
-				tamperFingerprints = fingerprintPaths([
-					join(record.workdir, ".git"),
-					join(pinnedGitFinal.GIT_DIR, "HEAD"),
-					join(pinnedGitFinal.GIT_DIR, "commondir"),
-					join(pinnedGitFinal.GIT_DIR, "gitdir"),
-					...optional,
-					...tamperEntries
+					join(gitDir, "config.worktree"),
+				]);
+				if (included !== null) {
+					const optional = [
+						join(commonDir, "config"),
+						join(commonDir, "info", "attributes"),
+						join(gitDir, "config.worktree"),
+						...included,
+					];
+					const optSet = new Set(optional);
+					for (const p of included) optSet.add(dirname(p));
+					optSet.add(join(commonDir, "info"));
+					const workdirFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
-						.map((entry) => join(record.workdir, entry.path)),
-					// F-3: also fingerprint source tracked files, so a
-					// swap-and-restore of a pinned driver file in the
-					// source checkout during the spawn is caught.
-					...tamperEntries
+						.map((entry) => join(record.workdir, entry.path));
+					const sourceFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
-						.map((entry) => join(record.source, entry.path)),
-				], new Set(optional));
+						.map((entry) => join(record.source, entry.path));
+					const parents = new Set<string>([
+						...workdirFiles.flatMap((p) => parentDirsDownTo(p, record.workdir)),
+						...sourceFiles.flatMap((p) => parentDirsDownTo(p, record.source)),
+						...parentDirsDownTo(join(commonDir, "info", "attributes"), commonDir),
+						...parentDirsDownTo(join(gitDir, "config.worktree"), gitDir),
+						dirname(record.workdir),
+						tempRootReal,
+						gitDir,
+						commonDir,
+						join(commonDir, "worktrees"),
+					]);
+					const required = [
+						join(record.workdir, ".git"),
+						join(gitDir, "HEAD"),
+						join(gitDir, "commondir"),
+						join(gitDir, "gitdir"),
+						...optional,
+						...[...optSet].filter((p) => !optional.includes(p)),
+						...workdirFiles,
+						...sourceFiles,
+						...parents,
+					];
+					// Parents of absent-optional included files may not
+					// exist yet; they are absentOk like their files.
+					for (const p of parents) {
+						if (!existsSync(p)) optSet.add(p);
+					}
+					tamperFingerprints = fingerprintPaths([...new Set(required)], optSet);
+				}
 			}
 			if (
 				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+				sourcePlantsViolated(record.source, trackedPaths) ||
 				pinnedGitFinal === null ||
 				tamperFingerprints === null
 			) {
@@ -3391,7 +3682,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					),
 					new Promise((resolveDelay) => setTimeout(resolveDelay, 25)),
 				]);
-				if (!spawnSettled && !fingerprintsUnchanged(tamperFingerprints)) {
+				if (
+					!spawnSettled &&
+					(!fingerprintsUnchanged(tamperFingerprints) ||
+						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+						sourcePlantsViolated(record.source, trackedPaths))
+				) {
 					tamperDuringRun = true;
 					controller.abort();
 				}
@@ -3403,10 +3699,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			record.expiryRearm.delete(rearmExpiry);
 			clearExpiry();
-			// F-1: dispose the per-run trusted HOME BEFORE the post-spawn
-			// recheck — a payload writing its own $HOME (e.g. .bunfig.toml)
-			// is legitimate; the fresh home is wiped, never a tamper signal.
-			disposeTrustedHome(trustedHome);
+			// F-5: recheck BEFORE disposing the trusted HOME, exactly
+			// once — verifyPristine/plantedAncestor must see the HOME
+			// actually used during the spawn, not an already-wiped dir.
 			const tampered =
 				spawnError === null &&
 				!result.timedOut &&
@@ -3417,6 +3712,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						(!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
 							configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
 							plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+							sourcePlantsViolated(record.source, trackedPaths) ||
 							pinnedGitEnv(record.workdir, record.source) === null)));
 			disposeTrustedHome(trustedHome);
 			if (spawnError !== null) throw spawnError;
