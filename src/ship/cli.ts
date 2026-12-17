@@ -2527,6 +2527,8 @@ function sessionsDirResetProven(
 		const external = externalBefore;
 		if (external === undefined) return false;
 		if (proven === 0) return false;
+		// F-8: an unsealed record in a key-present dir blocks reset proof (never ignored): a replacement dir mixing copied sealed records with planted unsealed records must not re-anchor.
+		if (unsealed > 0) return false;
 		// F-5: a PRESENT sidecar naming a DIFFERENT dir vetoes re-anchor outright,
 		// even with boundary deletion proof: seals bind stem+content, not dev/ino,
 		// so a replacement dir holding copied genuine records + deletion proof of
@@ -2540,13 +2542,11 @@ function sessionsDirResetProven(
 			external.pdev === candidate.pdev &&
 			external.pino === candidate.pino;
 		if (external !== null && !sidecarNamesCandidate) return false;
-		if (sidecarShortcut || sidecarNamesCandidate) return true;
-		// F-7: no sidecar (absent/removed, legacy): seal proof alone suffices on
-		// the missing-anchor path (allowSidecarShortcut); on the strict
-		// mismatched-anchor path require boundary deletion proof and no unsealed
-		// records. Unsealed legacy records otherwise never block a mixed dir.
+		if (sidecarShortcut) return true;
+		// F-7: on the missing-anchor path (allowSidecarShortcut) seal proof with no contrary sidecar suffices; unsealed records already blocked above (F-8).
 		if (allowSidecarShortcut) return true;
-		return recreatedDeletionProven && unsealed === 0;
+		// F-6: on the mismatched-anchor path boundary deletion proof + copied sealed records alone never suffices (seals bind stem+content, not candidate dev/ino/real): also require the MACed state-parent sidecar to name THIS candidate dir.
+		return recreatedDeletionProven && sidecarNamesCandidate;
 	} catch {
 		return false;
 	}
@@ -2587,23 +2587,7 @@ function establishedMarkerPath(lexical: string): string {
 function establishedMarkerKeyPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established.key");
 }
-function readEstablishedMarkerKey(lexical: string): Buffer | null | undefined {
-	let fd: number | undefined;
-	try {
-		fd = openSync(establishedMarkerKeyPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
-		const st = fstatSync(fd);
-		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-		if (!st.isFile() || st.nlink !== 1 || (euid !== undefined && st.uid !== euid) || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
-		const buf = Buffer.alloc(st.size);
-		let off = 0;
-		while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) return undefined; off += n; }
-		const text = buf.toString("utf8", 0, off).trim();
-		if (!/^[0-9a-f]{64}$/.test(text)) return undefined;
-		const k = Buffer.from(text, "hex");
-		return k.length === 32 ? k : undefined;
-	} catch (error) { return (error as { code?: string })?.code === "ENOENT" ? null : undefined; }
-	finally { if (fd !== undefined) closeSync(fd); }
-}
+{}
 /** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
 const productionEstablishedMarkerKeys = new Map<string, { dev: number; ino: number; hash: string }>();
 function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
@@ -3090,7 +3074,7 @@ function sessionsPin(): SessionsPin | undefined {
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasEstablishedMarker(lexical, candidate),
+						!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3104,7 +3088,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical, candidate)) {
+			} else if (!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3280,6 +3264,7 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 		typeof boundHead === "string" &&
 		boundHead !== "" &&
 		!/\s/.test(boundHead) &&
+		!isValidHead(boundHead) &&
 		isValidHead(status.headSha)
 	);
 }
