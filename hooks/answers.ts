@@ -104,12 +104,21 @@ async function main(): Promise<void> {
 				// F-8: rebuild from a trusted template, never spread the
 				// tampered record: attacker-planted top-level fields
 				// beside the known stripped ones must not survive.
-				return {
+				// F-7: stamp the rebuilt template (built only from the
+				// trusted live answers and dropped tampered fields) when a
+				// key is present, exactly like the fresh-record path above;
+				// left unsealed it would satisfy prunePrior again next time
+				// (unverified && keyPresent) and discard this answer's
+				// clarifications/XML on every subsequent answer.
+				const rebuilt = {
 					sessionId: record.sessionId,
 					at: record.at,
 					result: { xml },
 					clarifications: applied.list,
 				} as unknown as typeof next;
+				const rebuiltSeal = sealForRecordWithKey(anchorKey, rebuilt, stem);
+				if (rebuiltSeal === undefined) return rebuilt;
+				return { ...rebuilt, originSeal: rebuiltSeal };
 			}
 			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {

@@ -381,6 +381,7 @@ function writeRecordConfined(
 				try {
 					for (const name of readdirSync(dir)) {
 						if (
+							name !== basename(tmp) &&
 							name.startsWith(`.${basename(statePath)}.`) &&
 							(name.endsWith(".bak") || name.endsWith(".tmp"))
 						) {

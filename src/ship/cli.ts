@@ -2450,6 +2450,7 @@ function sessionsDirResetProven(
 	lexical: string,
 	candidate?: SessionsAnchor,
 	recreatedDeletionProven = false,
+	allowSidecarShortcut = true,
 ): boolean {
 	const key = readTrustedAnchorKey(lexical);
 	// F-5: last.json is the never-stamped mirror (stem "last"), so it can
@@ -2481,21 +2482,33 @@ function sessionsDirResetProven(
 	// least one sealed record verifying under the key, require every
 	// sealed record to verify, and ignore unsealed legacy records (they
 	// carry no proof either way) plus the never-stamped last.json.
-	// F-6: sidecar identity shortcut BEFORE the record loop, so a
-	// sidecar-proven genuine directory with one corrupt/stray file can
-	// still re-anchor (the loop previously returned false first).
-	if (candidate !== undefined && sessionsDirIdentityProven(lexical, candidate)) return true;
+	// F-6: a sidecar match alone must never satisfy identity proof - its MAC
+	// verifies under the very key whose provenance is in doubt on a reset,
+	// so a planted key+sidecar pair naming a swapped-in dir would pass with
+	// no sealed-record proof and then overwrite the genuine sidecar. The
+	// sidecar only relaxes stray-file strictness (below) when allowed, and
+	// at least one record must still verify its seal under the key.
+	const sidecarShortcut =
+		allowSidecarShortcut &&
+		candidate !== undefined &&
+		sessionsDirIdentityProven(lexical, candidate);
 	try {
 		let proven = 0;
 		let unsealed = 0;
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound) return false;
+			if (!bound) {
+				if (sidecarShortcut) continue;
+				return false;
+			}
 			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) {
 				unsealed++;
 				continue;
 			}
-			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
+			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) {
+				if (sidecarShortcut) continue;
+				return false;
+			}
 			proven++;
 		}
 		const external = readExternalAnchor(lexical);
@@ -2504,7 +2517,14 @@ function sessionsDirResetProven(
 		// inode passes only with boundary deletion proof plus seal proof;
 		// a replacement dir holding a copied record (sidecar present,
 		// mismatched, no deletion proof) still fails.
-		if (external !== null) return recreatedDeletionProven && proven > 0 && unsealed === 0;
+		if (external !== null) {
+			// Sidecar-proven (missing-anchor path only): still require a
+			// verifying sealed record. Mismatched-anchor replaces pass
+			// allowSidecarShortcut=false, so they keep requiring boundary
+			// deletion proof plus proven>0 with no unsealed records.
+			if (sidecarShortcut) return proven > 0;
+			return recreatedDeletionProven && proven > 0 && unsealed === 0;
+		}
 		// No sidecar: operator removed it after verification (or legacy
 		// pre-sidecar anchoring). Seal proof required, or an empty dir.
 		// F-18: an empty replacement dir proves nothing when a key exists.
@@ -2707,7 +2727,8 @@ function sessionsPin(): SessionsPin | undefined {
 						pinWasDeleted(last));
 				// F-5: never rotate the key here. The existing key is the trust root that verified both the anchor MAC and the seal proof; rotating before (or after) the anchor write would invalidate every genuine seal the proof just relied on. writeAnchor MACs under the existing key. F-4: boundary deletion proof does not substitute for sidecar identity here: the candidate dir must also be the dir the MACed state-parent sidecar names, as on the missing-anchor path.
 				const mayReplace =
-					sessionsAnchorReset() && sessionsDirResetProven(lexical, candidate, deletionProven);
+					sessionsAnchorReset() &&
+					sessionsDirResetProven(lexical, candidate, deletionProven, false);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2874,11 +2895,21 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
-	// F-7: a non-hex (legacy branch-style) bound head can never verify on
-	// GitHub's head alone - that comparison is vacuous for any hex status
-	// head, so a PR whose head moved would still verify. headsCompatible
-	// already fails closed for non-hex heads.
-	return headsCompatible(status.headSha, boundHead);
+	if (headsCompatible(status.headSha, boundHead)) return true;
+	// Legacy migration path: a non-hex (branch-style) bound head kept visible
+	// by validatedPrRef/isLegacyPrRef cannot be SHA-compared, so it verifies
+	// on GitHub's authoritative full head alone (plus the callers' author/
+	// url/repo/origin checks, and in find the attemptHeadOk corroboration) -
+	// otherwise stepBound/stepBind/stepMarkMerged/stepFind could never
+	// migrate such a ref. Empty/whitespace/non-string heads and a missing/
+	// non-hex status head still fail closed.
+	return (
+		typeof boundHead === "string" &&
+		boundHead !== "" &&
+		!/\s/.test(boundHead) &&
+		!isValidHead(boundHead) &&
+		isValidHead(status.headSha)
+	);
 }
 
 /**
