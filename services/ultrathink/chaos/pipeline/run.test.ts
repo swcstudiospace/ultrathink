@@ -124,8 +124,13 @@ describe("runPipeline", () => {
 
 	test("a leaking provider scores below 100 and the failing hypothesis names the leak", async () => {
 		const { historyPath, stateRoot } = paths();
+		// F-26 (round 5): the step lines are full sentences (the sanitizer drops
+		// bare filler+index fragments like "1. a"), so the leaked reply stays a
+		// valid 5-step fill by shape and the oracle fails it only for what the
+		// test is about: it is not from an ok call (degraded) and carries a
+		// foreign nonce (isolation).
 		const leak =
-			"<node><rationale>\n1. a\n2. b\n3. c\n4. d\n5. e\n</rationale><conclusion>leak pl-9-000009 here</conclusion></node>";
+			"<node><rationale>\n1. Step 1 of n1: a discrete, self-contained action.\n2. Step 2 of n1: a discrete, self-contained action.\n3. Step 3 of n1: a discrete, self-contained action.\n4. Step 4 of n1: a discrete, self-contained action.\n5. Step 5 of n1: a discrete, self-contained action.\n</rationale><conclusion>leak pl-9-000009 here</conclusion></node>";
 
 		const result = await runPipeline(tiny(), {
 			historyPath,
@@ -218,7 +223,10 @@ describe("pressure", () => {
 		expect(stub.stopped()).toBe(true);
 		expect(asked).toMatchObject({ duty: 1 });
 		expect((asked as { workers: number }).workers).toBeGreaterThan(0);
-	});
+		// Explicit budget: each pressure test below drives a real tiny pipeline run
+		// that outruns the 5 s default under full-suite load on the Bun 1.2 leg
+		// (passes alone in ~4 s there).
+	}, 30000);
 
 	test("pressure below the floor fails the run with pressure-not-applied", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -241,7 +249,7 @@ describe("pressure", () => {
 		expect(result.passed).toBe(false);
 		expect(result.score).toBeLessThan(100);
 		expect(stub.stopped()).toBe(true);
-	});
+	}, 30000);
 
 	test("the scenario's own pressure settings are what is asked for", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -261,7 +269,7 @@ describe("pressure", () => {
 		});
 
 		expect(asked).toMatchObject({ workers: 3, duty: 0.25, memMB: 8 });
-	});
+	}, 30000);
 
 	test("no pressure is started unless it is asked for", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -280,7 +288,7 @@ describe("pressure", () => {
 
 		expect(started).toBe(false);
 		expect(result.hypotheses.some((hypothesis) => hypothesis.id === "pressure")).toBe(false);
-	});
+	}, 30000);
 });
 
 describe("the real-provider guard", () => {
@@ -488,7 +496,7 @@ describe("the stall watchdog and the run's figures", () => {
 			"3/3 terminal: 2 planned, 1 skipped (by design), 0 aborted, stall aborts 0, ceiling aborts 0",
 		);
 		expect(typeof result.details?.loadAvg1).toBe("number");
-	});
+	}, 30000);
 
 	test("the scenario's stallMs and watchdogMs and the concurrency scaling set the budgets", async () => {
 		const a = paths();
@@ -515,7 +523,7 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(notesB).toContain(
 			"stall watchdog 60000 ms, ceiling 900000 ms, stall aborts 0, ceiling aborts 0",
 		);
-	});
+	}, 30000);
 
 	test("the ceiling scales with concurrency above 112 slots: 8 s per slot", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -629,7 +637,9 @@ describe("the stall watchdog and the run's figures", () => {
 		expect(terminal?.observed).toBe(
 			"3/3 terminal: 1 planned, 1 skipped (by design), 1 aborted (1 allowed), stall aborts 0, ceiling aborts 1",
 		);
-	});
+		// Explicit budget: a real tiny pipeline run that outruns the 5 s default
+		// under full-suite load on the Bun 1.2 leg (passes alone in ~3.5 s there).
+	}, 30000);
 
 	test("the recovery probe is compared on the real clock against a recorded real baseline", async () => {
 		const { historyPath, stateRoot } = paths();
@@ -804,7 +814,7 @@ describe("the stall watchdog and the run's figures", () => {
 		});
 
 		expect(notes.some((line) => line.includes("comparison skipped"))).toBe(false);
-	});
+	}, 30000);
 
 	test("a record with the median and all five figures yields the median; one without probeRealMsAll (old) still yields a baseline", () => {
 		const modern = {
@@ -877,7 +887,7 @@ describe("heap tracing", () => {
 			"prompts=4",
 		]);
 		expect(lines.at(-1)).toMatch(/^heap slope: -?[\d.]+ KiB\/prompt over 4 samples$/);
-	});
+	}, 30000);
 
 	test("without traceHeap nothing is sampled", async () => {
 		const { historyPath, stateRoot } = paths();
