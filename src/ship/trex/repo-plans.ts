@@ -10,16 +10,19 @@
  * malformed plan yields a typed reason and no plan, never a throw - the
  * review proceeds without TREX and the verdict records why.
  *
- * Live reproduction requires a real Realm transport. The echo host is
+ * Live reproduction requires a real sandbox host. The echo host is
  * rehearsal-only and is never substituted here: resolution succeeds
- * only from an explicitly injected transport/host seam, or from
+ * only from an explicitly injected transport/host seam, from
  * `REALM_SOCKET` paired with a real Realm daemon client
  * (`connectDaemon`/`selectionOf` from the sibling agent-realm client,
- * loaded dynamically when this checkout bundles one). Anything else is
- * `realm-transport-missing`, recorded as a skipped TREX stage.
+ * loaded dynamically when this checkout bundles one), or - inside
+ * GitHub Actions, where the runner itself is the sandbox - from the
+ * runner host. Anything else is `realm-transport-missing`, recorded as
+ * a skipped TREX stage.
  *
  * Env read here: `REALM_SOCKET` (path of the per-workspace Realm daemon
- * socket). No other environment is consulted.
+ * socket) and `GITHUB_ACTIONS` (set by the Actions runner itself). No
+ * other environment is consulted.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,6 +35,7 @@ import {
 	type RealmDaemonClientLike,
 	type RealmTransport,
 } from "./realm-host.ts";
+import { createRunnerSandboxHost } from "./runner-host.ts";
 import { isRecord } from "../../shared.ts";
 
 /** One line of a failure message, at most 200 chars, secrets masked. */
@@ -112,9 +116,9 @@ export interface TrexHostSeams {
 /** Outcome of host resolution: a live host, or the reason none exists. */
 export interface TrexHostResolution {
 	host?: SandboxHost;
-	/** `injected-host`, `injected-transport`, `realm-socket`, or a `realm-transport-missing...` cause. */
+	/** `injected-host`, `injected-transport`, `realm-socket`, `runner-host`, or a `realm-transport-missing...` cause. */
 	reason: string;
-	/** Awaits tracked Realm teardown (`whenIdle`) when the host has any. */
+	/** Awaits tracked host teardown (`whenIdle`) when the host has any. */
 	drain?: () => Promise<void>;
 }
 
@@ -156,9 +160,22 @@ async function loadBundledRealmClientFactory(): Promise<
 }
 
 /**
- * Resolves the live TREX sandbox host. Only a real Realm transport -
- * injected, or built over the daemon client named by `REALM_SOCKET` -
- * qualifies; the echo host is never substituted for live claims.
+ * Resolves the live TREX sandbox host, in order: an injected seam, a
+ * real Realm transport built over the daemon client named by
+ * `REALM_SOCKET`, then - on a GitHub Actions runner (`GITHUB_ACTIONS`
+ * is `true`) - the runner host, for which the single-use runner VM is
+ * itself the sandbox. The runner host is a real host; the echo host
+ * remains test-only and is never substituted for live claims.
+ *
+ * The runner rung is the TREX-offload design's deliberate isolation
+ * trade (design §6): confinement moves from Realm's per-process
+ * boundary to the per-job VM boundary. The runner VM is single-job,
+ * single-PR and destroyed at job end; run plans are committed,
+ * reviewed code; fork PRs are excluded by the review workflow's
+ * head-repo condition; and checkout credentials are not persisted
+ * into the checkout (`persist-credentials: false`). TREX stays
+ * advisory: this rung changes where TREX executes, never what its
+ * verdict does.
  */
 export async function resolveTrexHost(
 	env: Record<string, string | undefined>,
@@ -170,22 +187,28 @@ export async function resolveTrexHost(
 		return { host, reason: "injected-transport", drain: () => host.whenIdle() };
 	}
 	const socket = env.REALM_SOCKET?.trim();
-	if (!socket) return { reason: "realm-transport-missing" };
-	const clientForWorkdir = seams.realmClientForWorkdir ?? (await loadBundledRealmClientFactory());
-	if (!clientForWorkdir) {
-		return {
-			reason:
-				"realm-transport-missing: REALM_SOCKET is set but no Realm daemon client is available in this checkout (inject realmTransport or realmClientForWorkdir)",
-		};
+	if (socket) {
+		const clientForWorkdir = seams.realmClientForWorkdir ?? (await loadBundledRealmClientFactory());
+		if (!clientForWorkdir) {
+			return {
+				reason:
+					"realm-transport-missing: REALM_SOCKET is set but no Realm daemon client is available in this checkout (inject realmTransport or realmClientForWorkdir)",
+			};
+		}
+		try {
+			const transport = createRealmTransportFromClient((workdir) =>
+				clientForWorkdir(socket, workdir),
+			);
+			const host = createRealmSandboxHost({ transport });
+			return { host, reason: "realm-socket", drain: () => host.whenIdle() };
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			return { reason: `realm-transport-missing: ${short(detail)}` };
+		}
 	}
-	try {
-		const transport = createRealmTransportFromClient((workdir) =>
-			clientForWorkdir(socket, workdir),
-		);
-		const host = createRealmSandboxHost({ transport });
-		return { host, reason: "realm-socket", drain: () => host.whenIdle() };
-	} catch (error) {
-		const detail = error instanceof Error ? error.message : String(error);
-		return { reason: `realm-transport-missing: ${short(detail)}` };
+	if (env.GITHUB_ACTIONS === "true") {
+		const host = createRunnerSandboxHost({ env });
+		return { host, reason: "runner-host", drain: () => host.whenIdle() };
 	}
+	return { reason: "realm-transport-missing" };
 }
