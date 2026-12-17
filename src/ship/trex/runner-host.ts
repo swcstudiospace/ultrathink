@@ -168,7 +168,7 @@ function truncateByBytes(text: string, maxBytes: number): string {
 	const limit = Math.max(0, Math.floor(maxBytes));
 	if (buf.length <= limit) return text;
 	let end = limit;
-	while (end > 0 && end < buf.length && (buf[end] & 0xc0) === 0x80) end -= 1;
+	while (end > 0 && end < buf.length && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1;
 	return buf.subarray(0, end).toString("utf8");
 }
 
@@ -397,7 +397,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// and hook grandchildren cannot start in the first place:
 			// hooks point at /dev/null, attributes come from the empty
 			// tree, and every configured filter driver is overridden.
-			{ encoding: "utf8", env: sanitisedEnv(), timeout: hostGitTimeoutMs, maxBuffer: 10 * 1024 * 1024 },
+			{
+				encoding: "utf8",
+				env: sanitisedEnv(),
+				timeout: hostGitTimeoutMs,
+				maxBuffer: 10 * 1024 * 1024,
+			},
 		);
 	}
 
@@ -593,11 +598,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// payload-managed common dir now points HEAD at.
 			const shaHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], sourceRoot);
 			const resolvedSha = typeof shaHost.stdout === "string" ? shaHost.stdout.trim() : "";
-			if (
-				shaHost.error ||
-				shaHost.status !== 0 ||
-				!/^[0-9a-f]{40,64}$/.test(resolvedSha)
-			) {
+			if (shaHost.error || shaHost.status !== 0 || !/^[0-9a-f]{40,64}$/.test(resolvedSha)) {
 				const detail =
 					shaHost.error?.message ??
 					(String(shaHost.stderr ?? "").trim() || "source HEAD does not resolve to a commit");
