@@ -659,6 +659,13 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		).toHaveLength(1);
 	});
 	test("F-3/F-5/F-6/F-8/F-9 regressions", () => {
+		// Scenario conflict resolved for DESIGN s8: an earlier fix-loop
+		// round expected a merely-changed in-tree file (src/existing.ts)
+		// to defer this closure, but that reading makes the s8 seeded
+		// and F-5 integration cases (and the PR #503 F-4..F-9 case this
+		// programme exists to fix) unclosable - a deleted anchor with
+		// other changed files in the tree is the normal case, not an
+		// exception. Only added files defer (F-7); changed files do not.
 		const moved = seeded({ location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" } });
 		const rel = readjudicateLedger(
 			moved,
@@ -669,8 +676,8 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			},
 			{ round: 2, headSha: HEAD_B },
 		);
-		expect(rel.closed).toEqual([]);
-		expect(moved.findings[0]?.disposition.status).toBe("open");
+		expect(rel.closed).toHaveLength(1);
+		expect(moved.findings[0]?.disposition.status).toBe("superseded");
 		const caseLed = seeded();
 		const { raised } = reconcileRound(caseLed, [raw({ path: "SRC/A.TS" })], {
 			round: 2,
@@ -695,13 +702,26 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
 		expect(
 			parseLedgerFromComment(
-				blob({ repo: "acme/app", pr: 7, rubricVersion: "v2", nextId: 1, lastRound: 7, findings: [] }),
+				blob({
+					repo: "acme/app",
+					pr: 7,
+					rubricVersion: "v2",
+					nextId: 1,
+					lastRound: 7,
+					findings: [],
+				}),
 			)?.lastRound,
 		).toBe(7);
-		const badLoc = JSON.parse(serialiseLedger(seeded())) as { findings: [Record<string, unknown>] };
+		const badLoc = JSON.parse(
+			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
+		) as {
+			findings: [Record<string, unknown>];
+		};
 		(badLoc.findings[0] as { location: unknown }).location = { path: 123 };
 		expect(parseLedgerFromComment(blob(badLoc))).toBeUndefined();
-		const forged = JSON.parse(serialiseLedger(seeded())) as {
+		const forged = JSON.parse(
+			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
+		) as {
 			findings: [{ disposition: Record<string, unknown> }];
 		};
 		forged.findings[0].disposition = { status: "superseded", round: 2 };

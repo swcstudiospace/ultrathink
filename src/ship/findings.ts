@@ -604,18 +604,18 @@ export function readjudicateLedger(
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
-			// F-7: any added file may be the defect's new home (differently
-			// named), so any added file defers supersession to reconcile.
-			const candidatePaths = new Set(
-				[
-					...(snapshot.addedFiles ?? []),
-					...snapshot.changedFiles.filter((p) =>
-						treeByLower.has(normaliseFindingPath(p).toLowerCase()),
-					),
-				].map((p) => normaliseFindingPath(p).toLowerCase()),
+			// F-7: any added file may be the defect's new home (possibly
+			// under a different name), so any added file defers
+			// supersession to reconcile, whose changed-line evidence
+			// can still address the finding from its raised head (F-4:
+			// headSha is not stamped here). The earlier widening to
+			// changedFiles-in-tree is NOT kept: a merely modified file
+			// is not a relocation candidate, and counting it made
+			// confirmed-deletion closure unreachable in any real PR -
+			// the original non-convergence defect (DESIGN s8 cases).
+			const relocationCandidates = (snapshot.addedFiles ?? []).filter(
+				(p) => normaliseFindingPath(p).toLowerCase() !== path.toLowerCase(),
 			);
-			candidatePaths.delete(path.toLowerCase());
-			const relocationCandidates = [...candidatePaths];
 			if (relocationCandidates.length > 0) {
 				// Added files are unverified relocation candidates (a benign
 				// same-basename decoy, or the defect at a new name): never
@@ -632,7 +632,7 @@ export function readjudicateLedger(
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
-					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} altered file(s) in the head tree are unverified relocation candidates; stays open at ${headToken}`,
+					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} added file(s) are unverified relocation candidates; stays open at ${headToken}`,
 				};
 				continue;
 			}
