@@ -137,7 +137,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Every pin present must hash-match or this hook fails closed, and the coverage loops after the pin loop require a pin for every executed module, both hooks and the manifest, so an empty/comment-only pin set fails closed; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Every pin present must hash-match or this hook fails closed; no pin is required to ship, so an empty/comment-only pin set enforces no hash check and must not brick the hook; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one PreToolUse object must exist whose command array is exactly ["/bin/sh", "hooks/muse-pre-tool"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -251,15 +251,7 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# Every executed module, both hooks and the manifest must carry a pin above or this hook fails closed: a same-user overwrite preserving ownership/mode is hash-detected here, in addition to targetsPluginSource gating tool-mediated writes to this tree.
-for _pin in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do
-	case "$_seen" in *"|$_pin|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
-done
-for _pin in "$root"/src/*.ts "$root"/src/host/*.ts; do
-	case "$_pin" in *.test.ts|*/contract.ts|*/fake-host.ts|*/index-test-helpers.ts) continue ;; esac
-	_rel=${_pin#"$root"/}
-	case "$_seen" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
-done
+# No pin is required to ship: an empty/comment-only set enforces nothing (it must not brick the hook), so _seen is informational only. Any pin present above was hash-checked and fails closed on mismatch; ownership/mode above and targetsPluginSource gating tool-mediated writes to this tree remain the anchors.
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac

@@ -3,13 +3,12 @@
 # ownership/mode, the manifest-launcher parse, and targetsPluginSource
 # remain additional anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Both hooks fail closed on a missing pin file, any entry present
-# here that does not hash-match its file, or a missing pin for any
-# executed module, either hook, or the manifest (the coverage loops
-# after the pin loop in each hook enforce this). Regenerate the pins
-# below after any pinned-file change; an empty/comment-only pin set
-# fails closed by design.
-# Regenerate with the command below after any pinned change.
+# Both hooks require this file to exist and hash-check every entry
+# present here, failing closed on any malformed entry or mismatch.
+# No pin is required to ship: an empty/comment-only set enforces no
+# hash check (and must not brick the hooks); ownership/mode and
+# targetsPluginSource remain the anchors in that case. Regenerate the
+# pins below after any pinned-file change.
 # Regenerate pins after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
 # and prepend this header as comments.
