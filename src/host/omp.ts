@@ -1435,7 +1435,9 @@ export function recordEditAttribution(
 		dir,
 		sessionId,
 		(record, recordPath) => {
-			const previous = record.workRepos ?? [];
+			const previous: string[] = Array.isArray(record.workRepos)
+				? record.workRepos.filter((r): r is string => typeof r === "string")
+				: [];
 			// F-6: capture the anchor key ONCE; snapshot, recheck and final
 			// stamp all use this single read, so a key created/rotated by
 			// another process mid-callback cannot seal carried unverified
@@ -1461,7 +1463,7 @@ export function recordEditAttribution(
 			// indistinguishable from a legacy seal-absent record, so carrying
 			// it into a fresh stamp would launder planted provenance. Only a
 			// seal-absent prior with NO key (null) carries, honestly unsealed.
-			const sealable = !verified && (record.originSeal !== undefined || anchorKey === undefined);
+			const sealable = !verified && (record.originSeal !== undefined || anchorKey !== null);
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be

@@ -305,7 +305,7 @@ function writeReviewRound(
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					anchorKey !== undefined);
+					anchorKey === null);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -2574,7 +2574,11 @@ function sessionsDirResetProven(
 		// sidecar naming the anchored dir (verified above, with every
 		// sealed record verifying and no unsealed record) plus the
 		// one-shot operator reset is the cross-process proof instead.
-		const deletionReplace = !allowSidecarShortcut && sidecarNamesAnchored;
+		const deletionReplace =
+			!allowSidecarShortcut &&
+			sidecarNamesAnchored &&
+			recreatedDeletionProven &&
+			unsealed === 0;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		if (sidecarShortcut) return true;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
@@ -2591,7 +2595,7 @@ function sessionsDirResetProven(
 		// it proved deleted) with verifying seals suffices on the
 		// operator-reset mismatched-anchor path; in-process deletion proof
 		// is unavailable in a fresh process and must not block recovery.
-		return sidecarNamesCandidate || sidecarNamesAnchored;
+		return sidecarNamesCandidate || deletionReplace;
 	} catch {
 		return false;
 	}
@@ -2697,12 +2701,7 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
 	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)) return undefined;
-	// TOFU-pin on first bound read (like the anchor key): a marker key
-	// established by a prior process must verify in a fresh process, or
-	// hasEstablishedMarker is false in every fresh process and anchors
-	// rotate unstably. A later replacement fails the pin.
-	if (!pin)
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	if (!pin) return undefined;
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {

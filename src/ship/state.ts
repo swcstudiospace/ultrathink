@@ -67,13 +67,8 @@ function stampRecord(
 	// ship/workRepos/plan/result. (No-key writers strip below via the
 	// undefined seal, so legacy migration never launders provenance.)
 	if (anchorKey !== null && anchorKey !== undefined && priorVerified !== true) {
-		// Present-but-invalid seal (or a caller that never verified): strip.
-		// Seal-absent legacy with an explicit unverified check migrates:
-		// fall through and reseal over the caller's cleaned patch.
-		if (record.originSeal !== undefined || priorVerified === undefined) {
-			const { originSeal: _dropped, ...rest } = record;
-			return rest;
-		}
+		const { originSeal: _dropped, ...rest } = record;
+		return rest;
 	}
 	const seal = sealForRecordWithKey(
 		anchorKey,
