@@ -594,6 +594,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const repoOwner = input.repo.split("/")[0] ?? "";
 	const allowedMarkerAuthors = [repoOwner].filter((a) => a.length > 0);
 	let ignoredMarkers: IgnoredMarker[] = [];
+	// Marker application is deferred to the first reconcile (F-8) so it stamps
+	// that round's reviewed head, not the run-start head.
+	let pendingDispositionComments: DispositionComment[] | undefined;
 	try {
 		let comments: DispositionComment[] | undefined;
 		try {
@@ -622,17 +625,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// waived/false-positive/disputed against the live marker comments and
 		// reopen superseded for this run's readjudication snapshot.
 		rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
-		if (comments !== undefined) {
-			const applied = applyDispositionMarkers(ledger, comments, {
-				round: startRound,
-				headSha: head,
-				allowedAuthors: allowedMarkerAuthors,
-				verdictMarker: MUSE_VERDICT_MARKER,
-			});
-			ignoredMarkers = applied.ignored;
-			for (const marker of ignoredMarkers)
-				console.error(`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`);
-		}
+		// F-8: defer application to first reconcile, where reviewedHead is
+		// known; stamping run-start `head` here mis-provenances markers when
+		// the reviewed head differs per round.
+		pendingDispositionComments = comments;
 	} catch {
 		// Fail-open: marker reading never blocks a review.
 	}
@@ -953,6 +949,27 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		lastStageRuns = security.stageRuns;
 		const reviewedHead = result.headSha ?? head;
 		if (FULL_SHA.test(reviewedHead)) priorHeads.add(reviewedHead.toLowerCase());
+		// F-8: apply deferred disposition markers against this round's
+		// reviewed head (the same head readjudicate/reconcile use below).
+		if (pendingDispositionComments !== undefined) {
+			const markerComments = pendingDispositionComments;
+			pendingDispositionComments = undefined;
+			try {
+				const applied = applyDispositionMarkers(ledger, markerComments, {
+					round,
+					headSha: reviewedHead,
+					allowedAuthors: allowedMarkerAuthors,
+					verdictMarker: MUSE_VERDICT_MARKER,
+				});
+				ignoredMarkers = applied.ignored;
+				for (const marker of ignoredMarkers)
+					console.error(
+						`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`,
+					);
+			} catch {
+				// Fail-open: marker application never blocks a round.
+			}
+		}
 		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
 		try {
 			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {

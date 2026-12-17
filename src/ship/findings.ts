@@ -399,8 +399,18 @@ export function reconcileRound(
 					)
 				)
 					existing.priorPaths.push(prevNorm);
+				// Re-raise at a new path confirms the location: clear any
+				// unverified-relocation deferral blocking auto-address (F-5).
+				if (finding.disposition.evidence?.includes("unverified relocation candidate"))
+					delete finding.disposition.evidence;
 			}
 			if (raw.path) {
+				if (existing.priorPaths) {
+					const cur = normaliseFindingPath(raw.path).toLowerCase();
+					existing.priorPaths = existing.priorPaths.filter(
+						(p) => normaliseFindingPath(p).toLowerCase() !== cur,
+					);
+				}
 				existing.location = {
 					path: normaliseFindingPath(raw.path),
 					...(raw.line ? { lineStart: raw.line, side: "RIGHT" as const } : {}),
@@ -471,7 +481,11 @@ export function reconcileRound(
 		if (
 			finding.disposition.status !== "open" ||
 			seen.has(finding.id) ||
-			finding.headSha === input.headSha
+			finding.headSha === input.headSha ||
+			// Unverified delete+add relocation: deletion churn at the old path
+			// must never address the finding on silence while the defect may
+			// live at a candidate new path (F-5/F-7).
+			finding.disposition.evidence?.includes("unverified relocation candidate") === true
 		) {
 			continue;
 		}
@@ -486,7 +500,12 @@ export function reconcileRound(
 			? locationChanged(ranges, locationKey, location.lineStart)
 			: ranges?.has(locationKey) === true;
 		if (!changed) continue;
-		finding.disposition = { status: "addressed", round: input.round };
+		finding.disposition = {
+			status: "addressed",
+			round: input.round,
+			headSha: input.headSha,
+			evidence: `addressed: location ${evidenceToken(location.path)} changed between ${evidenceToken(finding.headSha)} and ${evidenceToken(input.headSha)}`,
+		};
 		finding.roundResolved = input.round;
 		addressed.push(finding);
 	}
@@ -653,19 +672,57 @@ export function readjudicateLedger(
 					(n.split("/").at(-1)?.toLowerCase() ?? "") === basename
 				);
 			});
-			if (relocationCandidates.length > 0) {
-				// Unverified relocation candidate(s): never retarget on name
-				// alone and never supersede while one exists. Stay open at
-				// the original path and stamp finding.headSha to this head
-				// (F-4) so this round's reconcile cannot address the finding
-				// on silence/changed-line evidence from the raised head -
-				// the defect may merely have relocated. A reviewer
-				// re-raising it at its real new path raises there and this
-				// record stays scored-open until a human disposition.
+			if (relocationCandidates.length === 1) {
+				// Exactly one same-basename candidate (DESIGN §3.1): retarget
+				// like a confirmed rename - prior-path alias + new location,
+				// stays open/scored. The head stamp is one-shot here (the
+				// retargeted path is in the tree, so this branch cannot
+				// re-enter next run), and the unverified-relocation evidence
+				// blocks reconcile addressing on silence until a re-raise
+				// confirms the location (F-5).
+				const target = normaliseFindingPath(relocationCandidates[0] as string);
+				if (finding.location) {
+					const prevNorm = normaliseFindingPath(finding.location.path);
+					if (prevNorm.toLowerCase() !== target.toLowerCase()) {
+						finding.priorPaths ??= [];
+						if (
+							!finding.priorPaths.some(
+								(p) => normaliseFindingPath(p).toLowerCase() === prevNorm.toLowerCase(),
+							)
+						)
+							finding.priorPaths.push(prevNorm);
+					}
+					finding.location = { ...finding.location, path: target };
+				}
 				finding.headSha = input.headSha;
 				finding.disposition = {
 					...finding.disposition,
 					headSha: input.headSha,
+					evidence: `readjudicated: path ${shownPath} retargeted to ${evidenceToken(target)} via unverified delete+add relocation candidate at ${headToken}; stays open`,
+				};
+				continue;
+			}
+			if (relocationCandidates.length > 1) {
+				// Ambiguous relocation: never supersede and never guess the
+				// target. Stay open at the original path, alias every
+				// candidate path so a re-raise at any of them binds this id
+				// instead of allocating a duplicate (F-5), and do NOT stamp
+				// finding.headSha (F-7): the raised-head baseline must survive
+				// across runs while candidates persist; the relocation
+				// evidence blocks churn addressing in reconcile.
+				finding.priorPaths ??= [];
+				for (const cand of relocationCandidates) {
+					const n = normaliseFindingPath(cand);
+					if (
+						n.toLowerCase() !== path.toLowerCase() &&
+						!finding.priorPaths.some(
+							(p) => normaliseFindingPath(p).toLowerCase() === n.toLowerCase(),
+						)
+					)
+						finding.priorPaths.push(n);
+				}
+				finding.disposition = {
+					...finding.disposition,
 					evidence: `readjudicated: path ${shownPath} absent from head tree and confirmed deleted, but ${relocationCandidates.length} added file(s) are unverified relocation candidates; stays open at ${headToken}`,
 				};
 				continue;
@@ -737,18 +794,31 @@ function linesOutsideFences(body: string): string[] {
 			rest = rest.slice(start + 4);
 		}
 	};
+	// Strip blockquote/list container prefixes so a fence GitHub renders as
+	// code inside a container ("- ```", "> ```", "1. ```") still opens fence
+	// mode here (F-6); fail-closed over-detection only skips quoted markers.
+	const stripContainers = (value: string): string => {
+		let rest = value;
+		for (let i = 0; i < 8; i++) {
+			const m = /^\s*(?:>\s?|[-*+]\s+|\d{1,9}[.)]\s+)/.exec(rest);
+			if (!m) break;
+			rest = rest.slice(m[0].length);
+		}
+		return rest;
+	};
 	for (const rawLine of body.split("\n")) {
 		if (fenceChar) {
 			// F-6: a closing fence may be indented past 3 spaces (e.g. in a
 			// container); it must still be blank after the run.
-			const close = /^\s*(`{3,}|~{3,})/.exec(rawLine);
+			const closeLine = stripContainers(rawLine);
+			const close = /^\s*(`{3,}|~{3,})/.exec(closeLine);
 			const run = close?.[1];
 			if (
 				close &&
 				run &&
 				run.startsWith(fenceChar) &&
 				run.length >= fenceLen &&
-				/^\s*$/.test(rawLine.slice(close[0].length))
+				/^\s*$/.test(closeLine.slice(close[0].length))
 			) {
 				fenceChar = "";
 				fenceLen = 0;
@@ -761,12 +831,13 @@ function linesOutsideFences(body: string): string[] {
 			lines.push(line);
 			continue;
 		}
-		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+		const strippedLine = stripContainers(line);
+		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(strippedLine);
 		if (fence) {
 			const run = fence[1] as string;
 			// A backtick fence whose info string contains a backtick is
 			// inline code on a paragraph line, not a fence (CommonMark).
-			if (run.startsWith("`") && line.slice(fence[0].length).includes("`")) {
+			if (run.startsWith("`") && strippedLine.slice(fence[0].length).includes("`")) {
 				lines.push(line);
 				continue;
 			}
@@ -972,7 +1043,10 @@ export function rederiveImportedDispositions(
 	};
 	for (const finding of ledger.findings) {
 		const d = finding.disposition;
-		if (d.status === "superseded") {
+		// Imported addressed closures carry no verifiable evidence (a forged
+		// blob copies the shape freely): reopen unconditionally like
+		// superseded, to be re-earned by this run's reconcile (F-3).
+		if (d.status === "superseded" || d.status === "addressed") {
 			reopen(finding);
 			continue;
 		}
@@ -1156,6 +1230,18 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				!(typeof d.evidence === "string" && /^readjudicated: path \S+ absent from head tree/.test(d.evidence))
 			)
 				return undefined;
+			// F-3: addressed closures must carry the exact evidence/headSha
+			// shape reconcileRound emits, not merely a round.
+			if (
+				d.status === "addressed" &&
+				!(
+					typeof d.evidence === "string" &&
+					/^addressed: location .+ changed between \S+ and \S+$/.test(d.evidence) &&
+					typeof d.headSha === "string" &&
+					d.headSha.length > 0
+				)
+			)
+				return undefined;
 			if (
 				(d.status === "waived" || d.status === "false-positive") &&
 				!(typeof d.reason === "string" && isSufficientDispositionReason(d.reason))
@@ -1179,23 +1265,35 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			maxId = Math.max(maxId, Number(f.id.slice(2)));
 			maxRound = Math.max(maxRound, f.roundRaised, f.roundResolved ?? 0, f.disposition.round ?? 0);
 		}
+		// F-4: keep only applied ids actually cited by a marker disposition
+		// in this blob; uncited pre-populated ids would one-shot-block
+		// genuine future markers. Cited ids are re-verified by
+		// rederiveImportedDispositions against live comments.
+		const citedCommentIds = new Set<number>();
+		for (const raw of ledger.findings as Finding[]) {
+			const m = /^disposition marker in comment (\d+) by .+$/.exec(raw.disposition.evidence ?? "");
+			if (m) citedCommentIds.add(Number(m[1]));
+		}
 		return {
 			repo: ledger.repo,
 			pr: ledger.pr,
 			rubricVersion: ledger.rubricVersion,
 			nextId: maxId + 1,
-			lastRound: Math.max(
-				maxRound,
-				typeof ledger.lastRound === "number" &&
-					Number.isInteger(ledger.lastRound) &&
-					ledger.lastRound >= 0
-					? ledger.lastRound
-					: 0,
-			),
+			// F-4: recomputed from the records only; ledger.lastRound verbatim
+			// would let a forged blob inflate the round sequence arbitrarily.
+			lastRound: maxRound,
 			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
-				? ledger.appliedDispositionCommentIds.filter(
-						(id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0,
-					)
+				? [
+						...new Set(
+							ledger.appliedDispositionCommentIds.filter(
+								(id): id is number =>
+									typeof id === "number" &&
+									Number.isInteger(id) &&
+									id > 0 &&
+									citedCommentIds.has(id),
+							),
+						),
+					]
 				: [],
 			// F-7: canonicalise stored paths on import so variant
 			// spellings in a blob cannot split alias matching later.

@@ -714,7 +714,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 					findings: [],
 				}),
 			)?.lastRound,
-		).toBe(7);
+		).toBe(0);
 		const badLoc = JSON.parse(
 			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
 		) as {
@@ -857,7 +857,9 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		);
 		expect(rel.closed).toEqual([]);
 		expect(relocated.findings[0]?.disposition.status).toBe("open");
-		expect(relocated.findings[0]?.location?.path).toBe("src/old/util.ts");
+		// F-5: exactly one candidate retargets (DESIGN §3.1) with a prior-path alias.
+		expect(relocated.findings[0]?.location?.path).toBe("src/new/util.ts");
+		expect(relocated.findings[0]?.priorPaths).toContain("src/old/util.ts");
 		const ambiguous = seeded({
 			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
 		});
@@ -898,6 +900,86 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			changedSince: () => changed("src/old/util.ts", 12, 12),
 		});
 		expect(silent.addressed).toEqual([]);
+	});
+	test("round3 F-3/F-4/F-5/F-6 regressions", () => {
+		const blob = (obj: unknown) =>
+			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
+		// F-4: lastRound/nextId recomputed, uncited applied ids dropped.
+		const empty = parseLedgerFromComment(
+			blob({
+				repo: "acme/app",
+				pr: 7,
+				rubricVersion: "v2",
+				nextId: 99,
+				lastRound: 99,
+				appliedDispositionCommentIds: [4242],
+				findings: [],
+			}),
+		);
+		expect(empty?.lastRound).toBe(0);
+		expect(empty?.nextId).toBe(1);
+		expect(empty?.appliedDispositionCommentIds).toEqual([]);
+		// F-3: addressed without evidence/headSha rejected whole; a
+		// well-formed imported addressed still reopens in rederive.
+		const forged = JSON.parse(
+			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
+		) as { findings: [{ disposition: Record<string, unknown> }] };
+		forged.findings[0].disposition = { status: "addressed", round: 2 };
+		expect(parseLedgerFromComment(blob(forged))).toBeUndefined();
+		const addr = seeded();
+		Object.assign(addr.findings[0] as Finding, {
+			disposition: {
+				status: "addressed",
+				round: 2,
+				headSha: HEAD_B,
+				evidence: "addressed: location src/a.ts changed between x and y",
+			},
+		});
+		addr.roundResolved = 2;
+		rederiveImportedDispositions(addr, { comments: [], allowedAuthors: ["acme"] });
+		expect(addr.findings[0]?.disposition.status).toBe("open");
+		// F-6: a list-indented fence is code on GitHub; its marker is quoted.
+		const listLed = seeded();
+		const listRes = applyDispositionMarkers(
+			listLed,
+			[
+				{
+					id: 950,
+					author: "acme",
+					body: "- ```\nmuse-disposition: F-1 waived accepted risk after review\n- ```",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(listRes.applied).toEqual([]);
+		expect(listLed.findings[0]?.disposition.status).toBe("open");
+		// F-5/F-7: ambiguous candidates never stamp the raised head, silence
+		// never addresses on deletion churn, and a re-raise at any candidate
+		// binds the same id via the alias.
+		const amb = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		const snap = {
+			changedFiles: ["src/old/util.ts", "src/x/util.ts", "src/y/util.ts"],
+			deletedFiles: ["src/old/util.ts"],
+			addedFiles: ["src/x/util.ts", "src/y/util.ts"],
+			treeFiles: new Set(["src/x/util.ts", "src/y/util.ts"]),
+		};
+		readjudicateLedger(amb, snap, { round: 2, headSha: HEAD_B });
+		readjudicateLedger(amb, snap, { round: 3, headSha: "c".repeat(40) });
+		expect(amb.findings[0]?.headSha).toBe("a".repeat(40));
+		const ambSilent = reconcileRound(amb, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () => changed("src/old/util.ts", 12, 12),
+		});
+		expect(ambSilent.addressed).toEqual([]);
+		const raised = reconcileRound(amb, [raw({ path: "src/y/util.ts" })], {
+			round: 4,
+			headSha: "d".repeat(40),
+		});
+		expect(raised.raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(amb.findings).toHaveLength(1);
 	});
 	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
 		// No PR-author self-waiver ban: on this single-operator estate the
