@@ -427,7 +427,7 @@ describe("tokenOpt", () => {
 			// F-2: a pipe-fed bare interpreter under a recorded trusted PATH executes its stdin as code host-side (no -c/-e/-stdin token in its segment): a victim archived before is evicted and one archived after is stamped tainted, while a pipe-fed non-interpreter (cat) still survives.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
-			for (const command of ["echo code | python3", "cat payload | python3", "printf code | bash", "echo code | node", "echo code | python3 -u"]) {
+			for (const command of ["echo code | python3", "cat payload | python3", "printf code | bash", "echo code | node", "echo code | python3 -u", "echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg"]) {
 				clearSkimArchive(); rememberSkim(victim, body); const pfHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, pfHash), command).toBeNull();
@@ -440,6 +440,13 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "echo code | python3" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive(); rememberSkim(victim, body); const pfAfterHash = skimHashOf(victim) as string;
 			expect(readSkimSpan(victim, 1, 1, pfAfterHash)).toBeNull();
+			// F-2 (pipe-fed -s, plugin-only PATH): no PATH recorded this session, so resolution is plugin-only; `bash -s arg` reads stdin as code and arg is $0 (not a script file), so a victim archived before is evicted at the interpreter token.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed-s" }, {});
+			for (const command of ["echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const pfSHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, pfSHash), command).toBeNull();
+			}
 			// F-4: a PATH assignment inside a closed subshell must not resolve a later outer token (trusted inside the subshell, fail-closed after it).
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r4" }, {});
 			clearSkimArchive(); rememberSkim(victim, body); const r4InHash = skimHashOf(victim) as string;
