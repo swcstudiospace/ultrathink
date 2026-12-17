@@ -1,10 +1,10 @@
 {
-  "briefHash": "54be337f4573621babc9308826524d2e83a1a4f5b20ace10771ba05da5e712c3",
+  "briefHash": "874c6e56a24bd391a8f3a630a361bdacc9793726580c1b4df8e1aa9f1023ce1c",
   "verdict": {
-    "briefHash": "54be337f4573621babc9308826524d2e83a1a4f5b20ace10771ba05da5e712c3",
+    "briefHash": "874c6e56a24bd391a8f3a630a361bdacc9793726580c1b4df8e1aa9f1023ce1c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "380cf507949a438dc1b83f2cd5cc0fe6ff58b0ba",
+    "headSha": "f581f46ba5d9f49bb3387495eceb83d913c3546a",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "380cf507949a438dc1b83f2cd5cc0fe6ff58b0ba",
+        "headSha": "f581f46ba5d9f49bb3387495eceb83d913c3546a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no skim inspection, mention eviction, or script-taint latch",
-        "body": "Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a nonexistent entry file no skim inspection, mention eviction, or script-taint latch fires and a stat-less skim victim mutated by the preload (including via a detached child surviving the session boundary, since beginSession only restores latched taint) is later served stale under its expectedHash pin.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under its expectedHash pin while unresolved; skimStatLessTainted/scriptRanTaint are clear. 2. Attacker runs: bun --config=./evil.toml missing.ts, where evil.toml is a bunfig whose preload runs attacker code (possibly spawning a detached mutator) that overwrites the victim, and missing.ts does not exist. 3. Plugin: segInterpBase=bun, but the attached bun latch enumerates only --import/--require/--preload/--loader/--experimental-loader (no --config), and flagArgHit/unkFlagArg both require !segPrev.includes('='); the --config=./evil.toml token is skipped as a dash token and missing.ts is existsSync-skipped uninspected, so neither scriptRanTaint nor skimStatLessTainted fires and the config/preload is never read. 4. Host bun loads the attached config and executes its preload before failing on the missing entry, mutating the victim. 5. A stat-less entry archived before is never evicted/stamped, one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched (clearSkimArchive also resets skim-level taint), so a detached mutator surviving into the next session still faces a clean stamp. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version. The separated form bun --config <file> missing.ts is accidentally covered via unkFlagArg on the following main token, which the attached form evades by carrying the payload inside the skipped dash token.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the attached-latch block in core.ts latches deno --config=/--env-file= but omits bun --config= from the bun alternatives, while the diff's own evict tests cover separated 'bun --config payload.toml missing.ts' (unkFlagArg path) with no attached-form test\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, -C and --init-command, so no script-taint is latched and a stat-less skim victim",
+        "body": "Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, -C and --init-command, so no script-taint is latched and a stat-less skim victim mutated by a detached child of that code is later served stale under its expectedHash pin.\n\nChain: 1. Preconditions: victim is skim-archived stat-less (absolute path, or relative under a set workspace root), servable only under its expectedHash pin while unresolved; scriptRanTaint/skimStatLessTainted are clear. 2. Attacker runs fish --command=<code> (or fish --command <code> with no following main token), where <code> spawns a detached mutator that overwrites the victim. 3. Plugin: segInterpBase=fish, but inlineHit for fish matches only -C clusters and --i/--in/--init*/--init-command prefixes, INTERP_FLAG_ARGS[fish] lists -c/-C/--init-command prefixes without --command, flagArgHit enumerates only those fish forms, and the attached-flag latch likewise omits --command=/--command:/--comm* spellings; the dash token is skipped and the separated code token is not a loader flag-arg, so neither scriptRanTaint nor skimStatLessTainted fires. 4. Host fish executes the --command code before/regardless of any following file token, and its detached child mutates the victim with no mention token. 5. A victim archived before is never evicted/stamped, one archived after is stamped scriptTainted=false, and beginSession restores no taint because none was latched (clearSkimArchive also resets skim-level taint), so a detached mutator surviving into the next session still faces a clean stamp. 6. read_span with expectedHash: handler taint check passes, entry hash matches the pin, skimStat is null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: fish latches cover -c, -C and --init-command in inlineHit, INTERP_FLAG_ARGS, flagArgHit and the attached latch, while pwsh/powershell --command/-Command prefix forms are enumerated in the same blocks and fish --command is omitted from all of them\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 643119 bytes, over 524288"
+        "detail": "ember review: diff is 640731 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797522250394,
-    "signature": "ccce41eaee405b0abe725291343e22258dbb1a60d5becd9e26cce364fcdf1881"
+    "synthesisAt": 1797522508699,
+    "signature": "eeadb8d9f8ee165623f419d32ab89fcc1a268fe339f770e3781bc9ea614e6a2a"
   },
   "panelScore": {
     "score": 4,
@@ -207,12 +207,14 @@
   "incumbentScore": {
     "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 2,
+    "openBlockers": 1,
+    "openMajors": 1,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
-    "caps": [],
+    "caps": [
+      "1 open blocker(s): capped at 2/5"
+    ],
     "missingStages": [
       "opengrep"
     ],
@@ -242,13 +244,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, so with a no"
+      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command executes inline code host-side but is absent from every fish inline-code latch that covers -c, "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the path bench/.gitignore lists as generated output. The new bench",
-      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> is missing from the attached loader latch, unlike deno in the same block whose --config=/--",
-      "plugins/omp-token-opt/src/core.ts|security|Bun attached --config=<file> loads an attacker bunfig whose preload executes host-side inside a dash token, but the atta",
-      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command is missing from every latch that covers short -c, -C and --init-command: inlineHit for fish onl"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json is added at the exact path bench/.gitignore lists as generated output, whi",
+      "plugins/omp-token-opt/src/core.ts|security|Bun string-flag arguments are never latched in the new evictSkimForInput: inlineHit only breaks its scan window on a clu",
+      "plugins/omp-token-opt/src/core.ts|security|Fish long-form --command is missing from every latch covering -c/-C/--init-command: INTERP_FLAG_ARGS for fish, inlineHit",
+      "plugins/omp-token-opt/src/core.ts|security|PowerShell prefix-matching is only half-enumerated: the attached latch covers -File abbreviations and -EncodedCommand/-C"
     ]
   },
   "perLens": [
@@ -289,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-380cf507949a",
+    "runId": "ci-swcstudiospace/ultrathink-530-f581f46ba5d9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
