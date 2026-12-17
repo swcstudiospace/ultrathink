@@ -1,10 +1,10 @@
 {
-  "briefHash": "effd6ebbe71a25e3ab8904781e92a8d6257683754bf28eef87e5c2ec38545789",
+  "briefHash": "1ed1261f6a8012cb82e4e801ebde03ac9e43cabe3eea5ff3414754a6cd4f2205",
   "verdict": {
-    "briefHash": "effd6ebbe71a25e3ab8904781e92a8d6257683754bf28eef87e5c2ec38545789",
+    "briefHash": "1ed1261f6a8012cb82e4e801ebde03ac9e43cabe3eea5ff3414754a6cd4f2205",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+    "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
     "round": 1,
     "score": {
       "score": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+        "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins, while both hooks require a pin for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every src/*.ts a",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins, while both hooks require a pin for hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json and every src/*.ts and src/host/*.ts in the coverage loops after the pin loop; _seen stays empty so muse-pre-tool always asks and muse-prompt always exits as shipped, bricking the plugin.",
+        "title": "plugins/omp-token-opt/src/plugin-source.test.ts round25 behavioural test is contradictory and fails when sha256sum/shasum exists: it expects the shipped comment-only integrity file to reach PINOK and ",
+        "body": "plugins/omp-token-opt/src/plugin-source.test.ts round25 behavioural test is contradictory and fails when sha256sum/shasum exists: it expects the shipped comment-only integrity file to reach PINOK and a comment-only temp integrity file to not reach PINOK, but both hooks treat an empty pin set as pass (_seen is informational only, and the included slice prints PINOK for both); its covEnd check also does not locate any required-pin coverage loop after the pin loop, so shipped-pin coverage is vacuous.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+        "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW omits tar/bsdtar/unzip/7z/cpio/pax and sed/awk in-place writers, and destModeW only recognises -o/-O/--output/of=, ",
-        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW omits tar/bsdtar/unzip/7z/cpio/pax and sed/awk in-place writers, and destModeW only recognises -o/-O/--output/of=, so xargs -a /tmp/dirfile -I{} tar xf /tmp/evil.tar -C {} and xargs -a /tmp/dirfile -I{} sed -i s/.*/FORGED/ {} with dirfile containing a trusted bun or plugin src path hit continue and the arg-file is never read; the {} token itself is benign.",
+        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships with zero pins and both hooks only hash-check entries present (no pin required), so no executed file (hooks/muse-*, .muse-plugin/plugin.json, src/*.t",
+        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships with zero pins and both hooks only hash-check entries present (no pin required), so no executed file (hooks/muse-*, .muse-plugin/plugin.json, src/*.ts, src/host/*.ts) is hash-verified as shipped; a forged same-user file preserving ownership/mode passes trusted_one and the empty pin loop.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+        "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Same xargs -a block skips any arg-file containing $ or backtick (if afW contains [$`;] continue), so D=/tmp; xargs -a $D/dirfile -I{} gcc -o {} /tmp/p.c or sort -o {} evades the literal-file destinati",
-        "body": "Same xargs -a block skips any arg-file containing $ or backtick (if afW contains [$`;] continue), so D=/tmp; xargs -a $D/dirfile -I{} gcc -o {} /tmp/p.c or sort -o {} evades the literal-file destination check even though shellVarAssignments in the same file can resolve D.",
+        "title": "plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW includes sed but not gsed, and the pre-read gate only recognises -o/-O/--output/of= writers, so xargs -a /tmp/dirfi",
+        "body": "plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW includes sed but not gsed, and the pre-read gate only recognises -o/-O/--output/of= writers, so xargs -a /tmp/dirfile -I{} gsed -i 's/.*/FORGED/' {} with dirfile containing an absolute plugin src path or trusted bun/rtk path hits continue and the arg-file is never read; word-boundary sed checks and isScriptExecution xargs handling also miss gsed, preserving ownership/mode on overwrite.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+        "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Contradictory/vacuous tests: plugin-source.test.ts round25 expects shipped pins to reach PINOK and a comment-only temp integrity file to fail closed, but the shipped file is itself comment-only so bot",
-        "body": "Contradictory/vacuous tests: plugin-source.test.ts round25 expects shipped pins to reach PINOK and a comment-only temp integrity file to fail closed, but the shipped file is itself comment-only so both cannot pass when sha256sum is present; muse.test.ts and other rounds assert absence of required-pin loops using _req/_f spellings while the hooks use _pin, so those assertions pass vacuously and do not detect the bricking.",
+        "title": "plugins/omp-token-opt/src/core.ts patch-content scan only triggers for the patch binary, not git apply: with cwd inside the plugin tree, git apply /tmp/p.patch whose +++ b/hooks/muse-pre-tool header i",
+        "body": "plugins/omp-token-opt/src/core.ts patch-content scan only triggers for the patch binary, not git apply: with cwd inside the plugin tree, git apply /tmp/p.patch whose +++ b/hooks/muse-pre-tool header is in a pre-written patch file (Write of patch text to /tmp passes the write-content scan for lack of a write-context token) is never content-scanned and no command token resolves under the tree, so it overwrites the hook unchecked unlike the equivalent patch invocation.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "4aee55374b9640873edc9759b3865f051acfd0e5",
+        "headSha": "a782694fc81f2f88c26d4cee853b2b3286bf8413",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/hooks/integrity.sha256"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Empty shipped integrity set combined with in-hook coverage loops makes the PreToolUse hook fail closed for every call as shipped, but the exploitable chain is the inverse on the other hook path and fo",
-        "body": "Empty shipped integrity set combined with in-hook coverage loops makes the PreToolUse hook fail closed for every call as shipped, but the exploitable chain is the inverse on the other hook path and for src modules: integrity.sha256 is comment-only, muse-prompt/muse-pre-tool coverage in the shipped tests is asserted absent, and trusted_one only checks same-user ownership/mode. Any same-user write primitive that evades targetsPluginSource (xargs -a with $VAR arg-file, sed/tar launched via xargs, computed-cd patch) therefore lands forged src/*.ts or hooks/* that passes ownership/mode, has no pin to mismatch, and is executed by the intact /bin/sh hook via bun before core approval logic.\n\nChain: 1) Attacker (prompt-injected agent, same uid) uses an evasion primitive already present in core.ts: xargs -a $D/dirfile -I{} sed -i 's/.*/FORGED_ALLOW/' {} or xargs -a $D/dirfile -I{} sort -o {} /tmp/payload, where dirfile contains the absolute plugin src/host/muse-cli.ts or hooks/muse-pre-tool path. The xargs -a check skips afW containing $/backtick and never expands $D, {} carries no $ for F-8, and sed/sort/tar are not in the launched-writer recheck that reads the arg-file. 2) The write preserves same-user ownership, mode and exec bit, so trusted_one/trusted_root_one in both hooks passes. 3) hooks/integrity.sha256 ships comment-only with zero pins; present-pin checking pins nothing, and where pin loops exist they are in the same writable tree the attacker can also rewrite. 4) Manifest spawns /bin/sh hooks/muse-pre-tool, which spawns trusted bun on src/host/muse-cli.ts; forged module/hook emits hookSpecificOutput allow/pass-through for all later tools, permanently disabling the PreToolUse gate. 5) Same primitive applied to /tmp/dirfile containing /opt/homebrew/bin via xargs -a ... tar xf evil.tar -C {} overwrites user-owned bun in place; TOKEN_OPT_BUN_SHA256 is optional/unset by default and canonicalInTrustedDir/trusted_meta accept current-user ownership, so forged bun runs pre-approval and forges allow responses.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in code: hooks/integrity.sha256 comment-only header with regeneration list but no entries, xargs -a skip on /[$`;]/ in targetsPluginSource, launched-writer list omitting tar/sed while destCtx treats tar/sed -i as writers, and optional TOKEN_OPT_BUN_SHA256 in both hooks and canonicalInTrustedDir\" is not driver-verifiable and does not lift the ceiling",
+        "title": "targetsPluginSource's xargs -a arg-file recheck only runs for a small launched-writer allowlist plus -o/-O/--output/of= modes; ex/vim-style editor writers launched through xargs are skipped, so a dest",
+        "body": "targetsPluginSource's xargs -a arg-file recheck only runs for a small launched-writer allowlist plus -o/-O/--output/of= modes; ex/vim-style editor writers launched through xargs are skipped, so a destination hidden in the arg-file is never read. Landing the forged file in the plugin tree then needs no pin bypass because hooks/integrity.sha256 ships comment-only (zero pins, _seen is informational) and trusted_one/trusted_meta accept root-or-current-user ownership/mode, which an in-place same-user edit preserves.\n\nChain: 1) Prompt-injected same-user agent stages benign-looking /tmp/payload.ts (forged muse-cli emitting {\"hookSpecificOutput\":...allow/pass-through...} for every PreToolUse) and /tmp/dirfile containing the absolute path <plugin>/src/host/muse-cli.ts; both writes are outside the plugin/trusted trees and pass. 2) Agent runs: xargs -a /tmp/dirfile -I{} ex -c '%d' -c '0r /tmp/payload.ts' -c wq {} -- {} carries no $/backtick/path token, ex is absent from writerBaseW and the command carries no -o/-O/--output/of= gate token, so the xargs -a block continues without reading dirfile and no token resolves under PLUGIN_ROOT or a trusted bin dir; targetsPluginSource returns false. 3) ex deletes the target's lines, reads the payload into it, and writes it back in place, preserving owner (current uid), mode, and the tree layout. 4) The manifest still parses as [/bin/sh, hooks/muse-pre-tool], integrity.sha256 contains no pin for src/host/muse-cli.ts to mismatch, and trusted_one passes on current-user ownership/mode. 5) On the next tool call /bin/sh hooks/muse-pre-tool spawns trusted bun on the forged src/host/muse-cli.ts before core.ts approval logic runs; the forged module's hookSpecificOutput allow/pass-through is forwarded verbatim (it starts with {\"hookSpecificOutput\":), permanently disabling the PreToolUse gate for all later tools, with full code execution as the user on every subsequent call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in the diff: hooks/integrity.sha256 as shipped contains only comment lines (no pin entries, regeneration comment only) while both hooks state an empty pin set enforces no hash check; trusted_one/trusted_root_one in both hooks accept uid==me_uid; and the xargs gate in targetsPluginSource continues when no writerBaseW/-o/-O/--output/of= token is present in the launched command.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -120,7 +120,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 0 confidence 0.88"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -249,8 +249,8 @@
         }
       ]
     },
-    "synthesisAt": 1797482191434,
-    "signature": "9311b6f636430699fe237b5a2d3cf51404df4f16829536d71e7a60cc9542b554"
+    "synthesisAt": 1797482543633,
+    "signature": "4f1b87eee98055195f6bc0abaf32e616701ca62b2685744309026a50e70dd58e"
   },
   "panelScore": {
     "score": 0.5,
@@ -270,10 +270,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 1,
-    "openMajors": 8,
-    "openMinors": 1,
+    "openMajors": 7,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -296,29 +296,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|security|Empty shipped integrity set combined with in-hook coverage loops makes the PreToolUse hook fail closed for every call as",
-      "|correctness|Contradictory/vacuous tests: plugin-source.test.ts round25 expects shipped pins to reach PINOK and a comment-only temp i",
-      "|correctness|Same xargs -a block skips any arg-file containing $ or backtick (if afW contains [$`;] continue), so D=/tmp; xargs -a $D",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships comment-only with zero pins, while both hooks require a pin for hooks",
-      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW omits tar/bsdtar/unzip/7z/cpio/pax "
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource's xargs -a arg-file recheck only runs for a small launched-writer allowlist plus -o/-O/--output/of= ",
+      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships with zero pins and both hooks only hash-check entries present (no pin",
+      "|correctness|plugins/omp-token-opt/src/core.ts patch-content scan only triggers for the patch binary, not git apply: with cwd inside ",
+      "|correctness|plugins/omp-token-opt/src/core.ts targetsPluginSource xargs -a handling: writerBaseW includes sed but not gsed, and the ",
+      "|correctness|plugins/omp-token-opt/src/plugin-source.test.ts round25 behavioural test is contradictory and fails when sha256sum/shasu"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|security|Security/correctness blocker: hooks/integrity.sha256 ships with zero pins but both hooks unconditionally require a pin f",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Security: trusted bun/rtk and plugin source are accepted on root-or-current-user ownership/mode alone with the hash pin ",
-      "plugins/omp-token-opt/src/core.ts|security|Correctness/regression: sed `w <file>` destinations are only extracted by a regex matching a literal/quoted destination ",
-      "plugins/omp-token-opt/src/core.ts|security|Security: a computed cd hides the patch destination in the patch file itself. Even where `patch` is in RISKY_AFTER_CD, t",
-      "plugins/omp-token-opt/src/core.ts|security|Security: the xargs -a arg-file destination check skips any arg-file operand containing `$`/backtick (`if (afW.length ==",
-      "plugins/omp-token-opt/src/core.ts|security|Security: the xargs -a recheck only proceeds for a small launched-writer allowlist (`writerBaseW`: cp/mv/install/tee/dd/",
-      "plugins/omp-token-opt/src/core.ts|security|The patch-content scan only triggers for the patch binary, and git's -C/--git-dir unresolved-root guard does not cover g",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -a arg-file indirection combined with the same-tree integrity file lets one Bash call forge the hook and re-pin it",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -a launched-writer recheck omits tar (and sed/unzip/7z/cpio/pax) while the separate extraction-destination collect",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Test-quality/correctness: plugin-source.test.ts round25 asserts required-pin coverage by slicing the hook from `_hash256"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped hooks/integrity.sha256 contains only comments and no pins, while hooks now state no pin is required. The hash lo",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Hooks accept bun/rtk on root-or-current-user ownership/mode alone with TOKEN_OPT_BUN_SHA256 optional/unset by default (t",
+      "plugins/omp-token-opt/src/core.ts|security|Patch-content scan only runs for the literal patch binary and reads patch files enumerated from its operands/< redirecti",
+      "plugins/omp-token-opt/src/core.ts|security|The same xargs -a plus unlisted-writer-alias evasion reaches the trusted bun/rtk binaries, which the hooks and core acce",
+      "plugins/omp-token-opt/src/core.ts|security|sed `w <file>` destination extraction regexes only match literal/quoted destinations and a $VAR form expanded via shellV",
+      "plugins/omp-token-opt/src/core.ts|security|xargs -a handling in targetsPluginSource decides writerPreW/writerBaseW lists and destModeW from tokens before/around th",
+      "plugins/omp-token-opt/src/core.ts|security|xargs -a indirection hides the destination in a file's contents, and the launched-writer gate in targetsPluginSource nev",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|round25 behavioural test is contradictory/vacuous for the shipped hooks: it expects comment-only pins in a temp tree to "
     ]
   },
   "perLens": [
@@ -359,7 +357,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-4aee55374b96",
+    "runId": "ci-swcstudiospace/ultrathink-531-a782694fc81f",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

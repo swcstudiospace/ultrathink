@@ -229,9 +229,14 @@ _hash256() {
 	done
 	return 1
 }
-# A user-owned bun (standard Homebrew) is trusted on the ownership/mode anchor in trusted_meta so the binding works as shipped; TOKEN_OPT_BUN_SHA256, when set, additionally pins its hash.
-if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+# Root-owned bun is trusted on the trusted_meta ownership/mode anchor alone. A non-root-owned bun (e.g. a user-owned Homebrew install, overwritable by same-user prompt injection) additionally requires a TOKEN_OPT_BUN_SHA256 pin matching its hash, or this hook fails closed.
+_bu=$("$statbin" -c %u "$bun" 2>/dev/null)
+case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
+if [ "$_bu" != "0" ] || [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+	[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] || exit 0
 	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
+	[ ${#_pin} -eq 64 ] || exit 0
+	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
 	_got=$(_hash256 "$bun") || exit 0
 	[ "$_got" = "$_pin" ] || exit 0
 fi
@@ -250,7 +255,11 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# No pin is required to ship: an empty/comment-only set enforces nothing (it must not brick the hook), so _seen is informational only. Any pin present above was hash-checked and fails closed on mismatch; ownership/mode above and targetsPluginSource gating tool-mediated writes to this tree remain the anchors.
+# Every executed module must be pinned: the hooks, the manifest, and each non-test src file (except test-support modules) must appear in _seen, or this hook fails closed. A same-user overwrite must therefore also rewrite this pin file (visible in any diff), on top of the ownership/mode check and targetsPluginSource gating.
+for _req in hooks/muse-pre-tool hooks/muse-prompt; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
+case "|$_seen|" in *"| .muse-plugin/plugin.json|"*|*"|.muse-plugin/plugin.json|"*) ;; *) exit 0 ;; esac
+for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
+for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac
