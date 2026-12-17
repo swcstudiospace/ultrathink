@@ -1892,9 +1892,11 @@ async function trexDigestWithCurrentArtefactRestoredToHead(cwd: string): Promise
 }
 /** F-69/F-71 (round 3): driver-pid native-task baseline captured ONCE at the first loop entry in this process (never re-taken per round, so a dormant same-pid pthread/POSIX-timer thread created by captured FFI in an earlier round is never adopted as trusted). A thread cannot survive its pid, so a fresh process captures its own baseline at entry. */
 let trexNativeTaskBaseline: Set<string> | undefined;
+let trexTimerHandleBaseline: Set<unknown> | undefined; // F-71 (round 4): JS Timeout/Immediate handles present at first loop entry -- a timer armed via a captured reference (or FFI POSIX timer backed by a JS/timer handle) in a failing round survives restore/pid sweeps and must block later digest minting
 function trexNativeTaskIds(): Set<string> { const s = new Set<string>(); try { for (const n of readdirSync("/proc/self/task")) s.add(String(n)); } catch { /* no /proc */ } return s; }
-function trexEnsureNativeTaskBaseline(): void { if (trexNativeTaskBaseline === undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) trexNativeTaskBaseline = ids; } }
-function trexDriverThreadsClean(): boolean { trexEnsureNativeTaskBaseline(); if (trexNativeTaskBaseline === undefined) return true; const ids = trexNativeTaskIds(); if (ids.size === 0) return true; for (const id of ids) if (!trexNativeTaskBaseline.has(id)) return false; return true; }
+function trexTimerHandlesNow(): Set<unknown> { const s = new Set<unknown>(); try { const hs = (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.call(process) ?? []; for (const h of hs) { try { const cn = (h as { constructor?: { name?: string } }).constructor?.name; if (cn === "Timeout" || cn === "Immediate") s.add(h); } catch { /* ignore */ } } } catch { /* no handle surface */ } return s; }
+function trexEnsureNativeTaskBaseline(): void { if (trexNativeTaskBaseline === undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) trexNativeTaskBaseline = ids; } if (trexTimerHandleBaseline === undefined) trexTimerHandleBaseline = trexTimerHandlesNow(); }
+export function trexDriverThreadsClean(): boolean { trexEnsureNativeTaskBaseline(); if (trexNativeTaskBaseline !== undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) for (const id of ids) if (!trexNativeTaskBaseline.has(id)) return false; } if (trexTimerHandleBaseline !== undefined) for (const h of trexTimerHandlesNow()) if (!trexTimerHandleBaseline.has(h)) return false; return true; } // F-71 (round 4): mint/revalidate also require no NON-BASELINE pending JS timer handles (POSIX timers armed via captured FFI that materialise a Timeout/handle or a helper thread are caught here/thread ledger; a bare signal timer with no handle/thread remains a documented residual closed by the settle syscr/thread audits in-session)
 /** F-70: re-check a durable quarantine against the tree -- a clean finish digest recorded in another process (or after late settlement) revalidates and clears the marker instead of wedging every later session until TTL. */
 export async function trexRevalidateQuarantine(cwd: string): Promise<boolean> {
 	if (!trexQuarantineMarkerExists(cwd) && !unrestoredTrexCwds.has(cwd)) return true;
@@ -3921,6 +3923,7 @@ async function snapshotTree(
 	const outsideDirFingerprint = (abs: string): string => {
 		const parts: string[] = [];
 		let count = 0;
+		let entryCount = 0; // F-70 (round 4): bound TOTAL entries (per-entry stat + parts growth), not only directories -- a symlink to / or $HOME truncates after a bounded entry budget instead of walking until the snapshot deadline on every pass
 		const rec = (dir: string, rel: string, depth: number): void => {
 			if (truncated) return;
 			count += 1;
@@ -3929,6 +3932,8 @@ async function snapshotTree(
 			try { ents = readdirSync(dir, { withFileTypes: true }); } catch { parts.push(`${rel}:unreadable`); truncated = true; return; }
 			ents.sort((a, b) => a.name.localeCompare(b.name));
 			for (const e of ents) {
+				entryCount += 1;
+				if (entryCount > 4096 || parts.length > 4096) { truncated = true; parts.push(":truncated"); return; }
 				if (truncated || Date.now() > deadline || opts.signal?.aborted) { truncated = true; return; }
 				const p = rel ? `${rel}/${e.name}` : e.name;
 				try {
@@ -4916,6 +4921,7 @@ function classify(
 
 /** Runs the full TREX loop for one PR and returns its artefact. Never throws for check outcomes. */
 export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefact> {
+	trexEnsureNativeTaskBaseline(); // F-71 (round 4): capture the native-task/timer-handle baseline at first loop entry, before any fixer round can arm a dormant timer/thread that a later first-call baseline would adopt as trusted
 	const { config } = input;
 	const now = input.now ?? Date.now;
 	const roundBudget = Math.max(
@@ -5635,13 +5641,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-52: record-only targeted descendant BFS on a 50ms timer (no
 		// full-/proc synchronous scan, no event-loop starvation of the
 		// worktree heartbeat timers); killing happens at settle below.
+		let driverReadBytes = 0; // F-69 (round 4): rchar/syscr the DRIVER itself spends in-session (fixer poll + sampler + sanctioned runner) -- measured around those driver-owned segments and credited at settle, so long honest sessions no longer exceed the allowance
+		let driverSyscr = 0;
+		const ioCountersNow = (): { rchar: number; syscr: number } | null => { try { const o = { rchar: 0, syscr: 0 }; for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const cols = l.trim().split(/\s+/); if (cols[0] === "rchar") o.rchar = Number(cols[1]); else if (cols[0] === "syscr") o.syscr = Number(cols[1]); } return o; } catch { return null; } };
+		const creditDriverIo = <T,>(fn: () => T): T => { const a = ioCountersNow(); const r = fn(); const b = ioCountersNow(); if (a && b) { driverReadBytes += Math.max(0, b.rchar - a.rchar - 300); driverSyscr += Math.max(0, b.syscr - a.syscr - 2); } return r; };
 		const fixerPoll = setInterval(() => {
-			try {
+			creditDriverIo(() => { try {
 				recordOwnDescendantPids(fixerPidsBefore);
 				recordNewWindowPids(fixerPidsBefore);
 			} catch {
 				/* next poll */
-			}
+			} });
 		}, 50);
 		(fixerPoll as { unref?: () => void }).unref?.();
 		try {
@@ -5812,7 +5822,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						throw new Error(mediationViolated);
 					}
 					const guardRes = (orig as (...a: unknown[]) => unknown).apply(this, args); // F-67: count legitimately mediated read bytes for the rchar settle ledger
-					if (guardRes && typeof (guardRes as { then?: unknown }).then === "function") void (guardRes as Promise<unknown>).then((v) => countSanctionedRead(v)).catch(() => undefined); else countSanctionedRead(guardRes);
+					// F-68 (round 4): mediated FIXER reads earn NO rchar/syscr credit -- padding with a large in-cwd guarded read must not mask a later unmediated FFI read; only measured driver-owned reads are credited at settle
 					return guardRes;
 				} as AnyFn;
 			for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir", "existsSync", "statSync", "lstatSync", "readlinkSync", "accessSync"]) {
@@ -5927,7 +5937,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							throw new Error(mediationViolated);
 						}
 						const fdRes = (orig as (...a: unknown[]) => unknown).apply(this, args); // F-67: count mediated fd reads for the rchar ledger (writes never counted as reads)
-						if (isRead) countSanctionedRead(fdRes);
+						void isRead; void fdRes; // F-68 (round 4): no settle credit for fixer-mediated fd reads (see guardFs)
 						return fdRes;
 					} as AnyFn;
 				const fm = nodeFs as unknown as Record<string, unknown>;
@@ -6103,7 +6113,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:")) socketInodesBefore.add(t); } catch { /* raced */ } } } catch { /* no /proc */ }
 			const seenSocketInodes = new Set<string>(socketInodesBefore);
 			let sessionSampler: ReturnType<typeof setInterval> | undefined;
-			try { sessionSampler = origSetIntervalForSampler(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI/dloopen binding during session (in-session thread ledger)"; } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }, 10); (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
+			try { sessionSampler = origSetIntervalForSampler(() => { creditDriverIo(() => { try { for (const row of netTableSnapshot()) if (!netBefore.has(row) && !row.endsWith(":0A") && !seenSocketInodes.has(row)) { seenSocketInodes.add(row); mediationViolated = mediationViolated || "fixer used a captured network binding during session (in-session net ledger)"; } } catch { /* ledger best-effort */ } try { for (const n of origReaddirForAudit("/proc/self/fd")) { try { const t = origReadlinkForAudit(join("/proc/self/fd", String(n))); if (t.startsWith("socket:") && !seenSocketInodes.has(t)) { seenSocketInodes.add(t); mediationViolated = mediationViolated || "fixer opened a socket via a captured binding during session (in-session fd ledger)"; } } catch { /* raced close */ } } } catch { /* no /proc */ } try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI/dloopen binding during session (in-session thread ledger)"; } catch { /* no /proc */ } try { sweepUntrackedTimers(); } catch { /* sweep best-effort */ } }); }, 10); // F-69 (round 4): sampler reads credited via creditDriverIo above (sessionSampler as { unref?: () => void }).unref?.(); } catch { /* sampler unavailable */ }
 			// F-67: a Worker/child created via a binding captured before mediation and exited between sampler polls leaves no prototype record, active handle, or net-ledger row -- but its async-resource init is synchronous at construction. Record it in a hook (exempt only inside the sanctioned runner) so detection never depends on poll timing; any such resource voids trust regardless of what it read (/proc/<pid>/environ initial block) or sent (UDP send+close).
 			let capturedAsyncResource = false;
 			let asyncHookEnabled = false; // F-67 (overlap): RUSAGE_CHILDREN sanctioned subtraction is allowed only when this deterministic hook was live for the whole session
@@ -6123,11 +6133,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const ioRcharNow = (): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === "rchar") return Number(v); } } catch { /* no /proc */ } return null; };
 			const ioFieldNow = (field: string): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === field) return Number(v); } } catch { /* no /proc */ } return null; }; // F-70 (round 3): durable per-task kernel counters (syscr/read_bytes) -- a synchronous captured-FFI open/read/sendto block increments these even though no sampler/ledger can interleave mid-block
 			const tcpActiveOpensNow = (): number | null => { try { const lines = readFileSync("/proc/net/snmp", "utf8").split("\n"); for (let i = 0; i + 1 < lines.length; i += 1) { if (lines[i]?.startsWith("Tcp:")) { const names = (lines[i] as string).slice(4).trim().split(/\s+/); const idx = names.indexOf("ActiveOpens"); if (idx < 0) return null; return Number(((lines[i + 1] as string).slice(4).trim().split(/\s+/))[idx]); } } } catch { /* no /proc */ } return null; };
-			sanctionedReadBytes = 0; sanctionedReadCalls = 0; // F-70 (round 3)
+			sanctionedReadBytes = 0; sanctionedReadCalls = 0; driverReadBytes = 0; driverSyscr = 0; // F-70 (round 3) + F-69 (round 4): driver counters start at the same baselines
 			const rcharBefore = ioRcharNow(); const tcpOpensBefore = tcpActiveOpensNow(); const syscrBefore = ioFieldNow("syscr"); const readBytesBefore = ioFieldNow("read_bytes"); // F-70 (round 3): settle ledgers for sync captured-FFI reads
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
-				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; const rootsBefore = sanctionedRootCount; sandboxDepth += 1; sanctionedSandboxDepth += 1; try { const sbRes = await runner(command, { ...options, onSpawn: (pid) => { sanctionedRootCount += 1; const st = pidStartTime(pid); sanctionedPids.add(st ? `${pid}:${st}` : `${pid}:`); } }); countSanctionedRead(sbRes.stdout); countSanctionedRead(sbRes.stderr); return sbRes; } finally { // F-67: sanctioned sandbox output bytes are driver pipe reads -- counted so the rchar ledger only sees unmediated reads sandboxDepth -= 1; sanctionedSandboxDepth -= 1; if (outermost && childBefore !== null && asyncHookEnabled && sanctionedRootCount > rootsBefore) { // F-67 (overlap): subtract the RUSAGE_CHILDREN delta only for a run that registered an exact sanctioned root AND ran under the live provenance hook (which independently flags any captured-binding spawn overlapping the run) -- never the whole outermost delta by depth alone
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; const rootsBefore = sanctionedRootCount; sandboxDepth += 1; sanctionedSandboxDepth += 1; try { const ioWinBefore = ioCountersNow(); const drvWinBefore = driverReadBytes; const sysWinBefore = driverSyscr; const sbRes = await runner(command, { ...options, onSpawn: (pid) => { sanctionedRootCount += 1; const st = pidStartTime(pid); sanctionedPids.add(st ? `${pid}:${st}` : `${pid}:`); } }); { const ioWinAfter = ioCountersNow(); if (ioWinBefore && ioWinAfter) { driverReadBytes += Math.max(0, Math.max(0, ioWinAfter.rchar - ioWinBefore.rchar - 600) - (driverReadBytes - drvWinBefore)); driverSyscr += Math.max(0, Math.max(0, ioWinAfter.syscr - ioWinBefore.syscr - 4) - (driverSyscr - sysWinBefore)); } } // F-69 (round 4): credit the runner window's driver reads (pipe/RSS polling), net of sampler/poll credits taken inside the window return sbRes; // F-69 (round 4): runner-window driver reads are credited by the io-window measurement wrapped around this await (ioWinBefore above), not by attacker-influenced output lengths } finally { // F-67: sanctioned sandbox output bytes are driver pipe reads -- counted so the rchar ledger only sees unmediated reads sandboxDepth -= 1; sanctionedSandboxDepth -= 1; if (outermost && childBefore !== null && asyncHookEnabled && sanctionedRootCount > rootsBefore) { // F-67 (overlap): subtract the RUSAGE_CHILDREN delta only for a run that registered an exact sanctioned root AND ran under the live provenance hook (which independently flags any captured-binding spawn overlapping the run) -- never the whole outermost delta by depth alone
 										const childAfter = childUsageNow(); if (childAfter !== null) { sanctionedChildUsage.time += Math.max(0, childAfter.time - childBefore.time); sanctionedChildUsage.switches += Math.max(0, childAfter.switches - childBefore.switches); } } } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
 				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
 				if (prototypePolluted() || globalsPolluted()) mediationViolated = mediationViolated || "fixer polluted shared prototypes/global bindings during session (pre-audit restore)"; restorePrototypes(); restoreGlobals(); applyGlobalLockdown(); // F-69 (overlap): restore Date/Buffer/intrinsics before post-session audits read the clock // F-69: restore before any post-session audit reads String/Array/Map via includes/indexOf, and void trust if polluted
@@ -6148,9 +6158,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				try { for (const line of readFileSync("/proc/self/maps", "utf8").split("\n")) { const p = line.trim().split(/\s+/).slice(5).join(" "); if (p && !p.startsWith("[") && !nativeMapsBefore.has(p)) { mediationViolated = mediationViolated || "fixer loaded a native library via a captured dlopen binding during session (maps ledger)"; break; } } } catch { /* no /proc */ }
 				if (prototypePolluted()) mediationViolated = mediationViolated || "fixer reassigned builtin module exports or shared prototypes during session (module-exports audit)";
 				// F-67: captured-FFI settle ledger -- an unmediated FFI read (rchar beyond every mediated/sanctioned byte) or sync TCP connect in one native block left no handle for the sampler; either delta voids trust even though maps/thread ledgers are unchanged (already-mapped libc).
-				try { const rc = ioRcharNow(); if (rc !== null && rcharBefore !== null && rc - rcharBefore > sanctionedReadBytes) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (rchar ledger)"; } catch { /* no /proc */ }
-				try { const sc = ioFieldNow("syscr"); if (sc !== null && syscrBefore !== null && sc - syscrBefore > sanctionedReadCalls * 32 + 512) mediationViolated = mediationViolated || "fixer made unmediated syscalls via a captured FFI binding during session (syscr ledger)"; } catch { /* no /proc */ } // F-70 (round 3): an FFI open/read of /proc/self/environ + sendto in one sync block is invisible to the 10ms sampler, but its syscalls land in the monotonic syscr counter; mediated reads are counted per call (generous per-call allowance, padding reads cannot mask a block that adds syscalls without adding sanctioned calls)
-				try { const rb = ioFieldNow("read_bytes"); if (rb !== null && readBytesBefore !== null && rb - readBytesBefore > sanctionedReadBytes) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (read_bytes ledger)"; } catch { /* no /proc */ } // F-70 (round 3)
+				try { const rc = ioRcharNow(); if (rc !== null && rcharBefore !== null && rc - rcharBefore > sanctionedReadBytes + driverReadBytes + 16384) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (rchar ledger)"; } catch { /* no /proc */ }
+				try { const sc = ioFieldNow("syscr"); if (sc !== null && syscrBefore !== null && sc - syscrBefore > sanctionedReadCalls * 32 + driverSyscr + 512) mediationViolated = mediationViolated || "fixer made unmediated syscalls via a captured FFI binding during session (syscr ledger)"; } catch { /* no /proc */ } // F-70 (round 3): an FFI open/read of /proc/self/environ + sendto in one sync block is invisible to the 10ms sampler, but its syscalls land in the monotonic syscr counter; mediated reads are counted per call (generous per-call allowance, padding reads cannot mask a block that adds syscalls without adding sanctioned calls)
+				try { const rb = ioFieldNow("read_bytes"); if (rb !== null && readBytesBefore !== null && rb - readBytesBefore > sanctionedReadBytes + driverReadBytes + 16384) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (read_bytes ledger)"; } catch { /* no /proc */ } // F-70 (round 3)
 				try { const to = tcpActiveOpensNow(); if (to !== null && tcpOpensBefore !== null && to > tcpOpensBefore) mediationViolated = mediationViolated || "fixer opened a TCP connection via an unmediated (captured FFI) binding during session (ActiveOpens ledger)"; } catch { /* no /proc */ }
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.

@@ -83,6 +83,7 @@ import {
 	trexEnsurePersistentLayerFor,
 	trexGitConfigOverrideArgs,
 	trexHostSecretValues,
+	trexDriverThreadsClean,
 	trexValidatedRemoteUrls,
 	trexExpectedRemoteUrl,
 	trexRemoteUrlMatchesRepo,
@@ -1142,7 +1143,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			try { if (atHead.exitCode === 0) writeFileNoFollow(p, Buffer.from(atHead.stdout)); else { const st = lstatSync(p); if (st.isFile() && !st.isSymbolicLink()) rmSync(p, { force: true }); } } catch { /* best-effort restore; digest still compares */ }
 			return await trexTreeDigest(input.cwd);
 		} finally {
-			if (savedBuf !== undefined) { try { const st = lstatSync(p); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(p, savedBuf); } catch { /* best-effort */ } }
+			// F-72 (round 4): when the artefact was absent from HEAD the restore deleted it, so lstat throws here -- rewrite the saved bytes in that case too (only a live symlink/non-file is refused), otherwise the evidence file ci-suites wrote is silently lost while the digest passes.
+			if (savedBuf !== undefined) { try { const st = lstatSync(p); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(p, savedBuf); } catch { try { writeFileNoFollow(p, savedBuf); } catch { /* best-effort */ } } }
 		}
 	};
 	const trexSafeToCollectPatch = async (
@@ -1186,6 +1188,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				}
 				// F-69: re-compare the committed content with the TREX finish baseline instead of only pinning the first observed post-fix digest -- (a) no surviving native thread in this pid beyond the verified pre-fix thread baseline (a pthread_create survivor from captured FFI has no JS handle/pid row and kills no sweep), and (b) every path in base..tip byte-equals its blob in the validated HEAD commit and differs from its base blob exactly as the range diff states, so content written during the fix window that rode into the commit -- or written after it -- cannot pass on a clean-porcelain technicality (ignored/assume-unchanged paths).
 				if (driverThreadBaseline !== undefined) { const tc = selfThreadCount(); if (tc < 0 || tc > driverThreadBaseline) return false; }
+				if (!trexDriverThreadsClean()) return false; // F-71 (round 4): thread-count alone misses a pending timer armed via captured FFI/JS during the fix window -- the shared clean check (native tasks vs entry baseline + non-baseline Timeout/Immediate handles) must also pass before any post-fix digest is pinned/trusted
 				{
 					const tipTree = run([...safeGit, "ls-tree", "-r", expectedHeadSha], { cwd: input.cwd, timeoutMs });
 					if (tipTree.exitCode !== 0) return false;
@@ -1572,7 +1575,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						const next = new Map(dp);
 						for (const [i2, used] of dp) {
 							for (let len = 1; len <= sn.length - i2; len += 1) {
-								if (len < 4 && !labelledLine) continue;
+								if (len < 4 && !labelledLine && len < 2) continue; // F-67 (round 4): 2-3 char fragments count from ANY line -- a secret split into 3-char pieces embedded mid-line in long unlabelled filler lines must tile; 1-char fragments still require labelled context, and the >=8-char secret gate plus distinct-lines DP bound false positives
 								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
@@ -1637,6 +1640,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					}
 					return false;
 				})();
+				const xorTokenNums = (x: string): number[] => { const out: number[] = []; for (const m of x.matchAll(/0[xX][0-9a-fA-F]{1,2}\b|\b\d{1,3}\b/g)) { const tok = m[0]; const n = tok[1] === "x" || tok[1] === "X" ? parseInt(tok, 16) : Number(tok); if (Number.isInteger(n) && n >= 0 && n <= 255) out.push(n); if (out.length >= 200_000) break; } return out; };
+				const xorHasSecret = (nums: readonly number[], sb: Buffer): boolean => { if (sb.length < 4 || nums.length < sb.length) return false; for (let s0 = 0; s0 + sb.length <= nums.length; s0 += 1) { const k = (nums[s0] as number) ^ (sb[0] as number); let ok = true; for (let i = 1; i < sb.length; i += 1) { if (((nums[s0 + i] as number) ^ k) !== (sb[i] as number)) { ok = false; break; } } if (ok) return true; for (let kl = 2; kl <= Math.min(8, sb.length - 1); kl += 1) { const mk = Array.from({ length: kl }, (_: unknown, i: number) => (nums[s0 + i] as number) ^ (sb[i] as number)); let ok2 = true; for (let i = kl; i < sb.length; i += 1) { if (((nums[s0 + i] as number) ^ (mk[i % kl] as number)) !== (sb[i] as number)) { ok2 = false; break; } } if (ok2) return true; } } return false; }; // F-67 (round 4): XOR sequences split across filler -- byte tokens collected from the WHOLE audited text in order, consecutive windows tested (single-byte + repeating keys shorter than the secret, so matches are non-trivial), instead of only xorDec's contiguous-sequence regex
+				const addedXorNums = xorTokenNums(audited);
+				const beforeXorNums = xorTokenNums(beforeText);
 				let fragLeak75 = hostSecrets.length > 0 && !decodedAddedObj.complete; // F-69: partial decode fails closed
 				if (!fragLeak75) {
 					for (const s of hostSecrets) {
@@ -1646,6 +1653,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (sn.length < 1 || t.startsWith("/")) continue;
 						const exactIn = (forms: string[]): boolean => forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
 						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
+						{ const sbF67 = Buffer.from(t, "utf8"); if (xorHasSecret(addedXorNums, sbF67) && !(decodedBeforeObj.complete && xorHasSecret(beforeXorNums, sbF67))) { fragLeak75 = true; break; } } // F-67 (round 4): fragmented-XOR publication across filler lines
 						if (sn.length < 8) continue; // F-72: short/common (<8) secrets are exact-match only above; distinct-line tiling of 4-7 char values across ordinary lines is a fail-closed DoS on legitimate fixes
 						let tilesAdded = false;
 						for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesAdded = true; break; }
