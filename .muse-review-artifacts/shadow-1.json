@@ -1,19 +1,19 @@
 {
-  "briefHash": "bd2c4d6ea720958dfd985e3a5419d59492c076d44dd0adcf11478fb5c581d703",
+  "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
   "verdict": {
-    "briefHash": "bd2c4d6ea720958dfd985e3a5419d59492c076d44dd0adcf11478fb5c581d703",
+    "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 515,
-    "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
+    "pr": 538,
+    "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -24,13 +24,19 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts headVerified(): after headsCompatible fails, the fallback returns true for any non-empty whitespace-free boundHead whenever status.headSha is 7-64 hex, without requiring boundHead to b",
-        "body": "src/ship/cli.ts headVerified(): after headsCompatible fails, the fallback returns true for any non-empty whitespace-free boundHead whenever status.headSha is 7-64 hex, without requiring boundHead to be a legacy non-hex head or prefix-compatible, so a mismatched hex head passes bind/bound/mark-merged/find head-change protection.",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 1151,
+          "side": "RIGHT"
+        },
+        "title": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite ",
+        "body": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite a future genuine owner marker id, survive parse because that id is cited, and—once the owner posts the marker—pass rederiveImportedDispositions verification (present comment, allowlisted author, by==author, appliedIds has the cited id, same marker line via the same linesOutsideFences classifier) long before applyDispositionMarkers would legitimately record it. The bot then re-emits the forged disposition as its own genuine trailing ledger, permanently converting attacker-planted provenance into trusted history and suppressing a later corrective marker as already-applied/resolved.\n\nChain: 1) Attacker influences a finding title/body/path/summary rendered in the bot verdict (or otherwise gets a muse-findings-ledger:v2 blob placed last in the adopted verdict comment; parseLedgerFromComment trusts only the last blob and muse-ci adopts on repo/pr match). 2) Blob contains a waived/false-positive F-1 with fabricated evidence 'disposition marker in comment <N> by <owner>', sufficient reason, and appliedDispositionCommentIds=[N], where N is predicted/known as the id the owner's forthcoming corrective marker will receive (comment ids are sequential/observable) or is a genuine marker the owner has already posted but the bot has not yet applied in this run. 3) parseLedgerFromComment keeps N because it is cited by finding evidence (uncited-id filtering does not remove it), validates the reason/evidence shape, and recomputes nextId/lastRound from the forged records. 4) muse-ci reads live comments, then rederiveImportedDispositions finds comment N allowlisted, by==author, appliedIds.has(N), and a matching visible marker line—verification checks presence/match, not that the bot ever applied N—and keeps the closure waived. 5) applyDispositionMarkers later skips N as already applied, and buildVerdictComment re-serialises the adopted ledger as the bot's genuine trailing blob. 6) computeDriverScore arms on the forged-but-laundered disposition; a subsequent genuine owner disputed/corrective marker is the only recourse and must fight the permanent one-shot record.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: parse-time cited-id retention in parseLedgerFromComment converging with rederiveImportedDispositions appliedIds.has(commentId) verification and last-blob-only adoption in muse-ci.ts/SHADOW F-1 in diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -41,13 +47,19 @@
       {
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsDirResetProven(): freshRecreated is computed but never used, and deletionOk depends only on recreatedDeletionProven or in-process pin proof that is empty in a fresh operator-re",
-        "body": "src/ship/cli.ts sessionsDirResetProven(): freshRecreated is computed but never used, and deletionOk depends only on recreatedDeletionProven or in-process pin proof that is empty in a fresh operator-reset process, so a key-present missing/mismatched anchor reset always fails even when the MACed sidecar names the anchored old dir and the candidate is a legitimate recreated inode.",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 348,
+          "side": "RIGHT"
+        },
+        "title": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopt",
+        "body": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopted ledger that contains only benign decoy findings (or a single finding at a candidate relocation path) passes strict validation, replaces the genuine ledger wholesale on repo/pr match, and—combined with reconcileRound's silence+changed-line addressing and readjudicateLedger's priorPaths aliasing—lets the attacker close the decoy on a benign touch while the real defect, present only in the erased genuine ledger or at a non-aliased moved path, scores nothing and the bot re-emits the replacement as genuine history.\n\nChain: 1) Genuine ledger has open major F-1 at src/old/util.ts. 2) Attacker deletes/moves it, adding benign same-basename decoys and placing the defect at a differently-named path never aliased. 3) A last-position forged blob (via any remaining unsanitised rendered field or a stale genuine verdict the attacker can get adopted) replaces the ledger with only decoy-path records or a record whose priorPaths alias the decoys; priorPaths are accepted from the blob after only string/non-empty and not-current filtering, and findings are validated individually, not against the genuine prior ledger. 4) readjudicateLedger aliases every same-basename candidate into priorPaths and sets unverified-relocation evidence; a reviewer re-raise at any decoy binds the same id via aliasByKey and reconcileRound deletes the unverified-relocation evidence because the path differs. 5) Attacker makes a benign commit touching the decoy's cited line; reviewer is silent next round; reconcileRound addresses F-1 on changed-line evidence at the decoy. 6) isOpenForScoring false, computeDriverScore reaches 5, verdict re-emits the adopted/closed ledger, and the live defect at src/z/other.ts was never in openByKey/aliasByKey, so no later round binds it to F-1.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: priorPaths accepted on import in parseLedgerFromComment plus alias binding and unverified-relocation evidence deletion in reconcileRound, converging with readjudicateLedger candidate aliasing in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -58,13 +70,19 @@
       {
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/cli.ts trustedEstablishedMarkerKey(): it now pins and trusts any bound-valid marker key on first read in a process, so a marker key, marker, anchor key, anchor and sidecar planted before firs",
-        "body": "src/ship/cli.ts trustedEstablishedMarkerKey(): it now pins and trusts any bound-valid marker key on first read in a process, so a marker key, marker, anchor key, anchor and sidecar planted before first genuine establishment validate as established and are never rotated, defeating the never-adopt-planted-key design used for the anchor key.",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 700,
+          "side": "RIGHT"
+        },
+        "title": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every",
+        "body": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every later import re-verifies the closure against live comments with the same misclassifier, so the forged/misread closure is laundered instead of reopened, and the one-shot applied id plus waived/false-positive terminality blocks the owner's corrective marker.\n\nChain: 1) Attacker-influenced finding text supplies a muse-disposition example; owner quotes it in a comment using a construction linesOutsideFences misclassifies versus GitHub/CommonMark (e.g. closing fence indented past 3 spaces, container/indented-code edge), where GitHub renders the marker as code/quoted but the classifier exits fence mode early and returns it as visible. 2) applyDispositionMarkers sees allowlisted owner author and sufficient reason, marks F-1 waived/false-positive, records the comment id one-shot. 3) Bot verdict re-emits the ledger; on later runs rederiveImportedDispositions re-checks the cited comment with the same linesOutsideFences, so the misread marker matches id/status/reason and verifies as genuine—no independent rendering oracle ever reopens it. 4) Waived/false-positive is terminal for scoring and the comment id is in appliedDispositionCommentIds, so a later corrective owner marker (disputed/waived reversal) is either skipped as replay or must overcome latest-wins only if a new comment id is used, while the misattributed closure already armed computeDriverScore in intervening runs. 5) Inverse divergence likewise hides a genuine marker inside a fence the classifier thinks is still open, and one-shot recording of the ignored comment prevents its replay once the fence semantics are fixed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: single shared linesOutsideFences used by both applyDispositionMarkers and rederiveImportedDispositions verification, plus one-shot appliedDispositionCommentIds recording in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -75,76 +93,19 @@
       {
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Seal-strip laundering across writers: src/host/omp.ts sealable, src/claude/hook.ts priorUnverified and hooks/answers.ts prunePrior all treat a record as tampered only when originSeal is present; after",
-        "body": "Seal-strip laundering across writers: src/host/omp.ts sealable, src/claude/hook.ts priorUnverified and hooks/answers.ts prunePrior all treat a record as tampered only when originSeal is present; after a tampered write strips the seal and writes honestly unsealed, the next omp/hook/answers write sees a seal-absent record, carries the preserved plan/ship/workRepos, and stamps a fresh verifying seal over it, while src/ship/state.ts stampRecord instead strips any unverified key-present prior, so legacy migration and tamper handling are inconsistent and stripped provenance becomes sealed on the following write.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/omp.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 1500,
+          "side": "RIGHT"
         },
-        "title": "Host writers launder a seal-stripped record: src/host/omp.ts (sealable = !verified && originSeal !== undefined; the !verified && !sealable self-heal/new-edit branches call sealForRecordWithKey over th",
-        "body": "Host writers launder a seal-stripped record: src/host/omp.ts (sealable = !verified && originSeal !== undefined; the !verified && !sealable self-heal/new-edit branches call sealForRecordWithKey over the carried record), src/claude/hook.ts savePlanRecord (priorUnverified requires originSeal !== undefined, otherwise carryRepoAttribution carries the prior and the final stamp seals it), and hooks/answers.ts (prunePrior requires a present seal, otherwise migratedSeal stamps the spread record) all treat seal-absent in a key-present dir as migratable legacy, sealing unobserved carried workRepos/plan/ship/result. src/ship/state.ts stampRecord and src/ship/cli.ts writeReviewRound implement the opposite rule (strip/no-carry when priorVerified is not true), so the host-writer path is an independent resealing oracle for tampered content.\n\nChain: 1) Attacker confined to state/sessions strips originSeal from a genuine record (or plants a new seal-absent s.json) and edits workRepos/plan.task.repo/ship to forged origins and provenance. 2) Attacker triggers any host writer for that session: an omp edit whose repo is already in the planted workRepos (self-heal branch stamps the record as-is), a plan save (carry + final stamp), or an answers hook (migratedSeal over the spread record). 3) The writer stamps a fresh verifying seal under the genuine anchor key over content it never observed. 4) sessionOriginRepos() in src/ship/cli.ts now verifies the seal and returns the forged origins, so bind/bound/find accept a session-to-PR attribution for a repo the session never worked in, with forged ship rounds/history carried as host-attested.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: src/ship/state.ts stampRecord and src/ship/cli.ts writeReviewRound treat seal-absent with a key present as tampered (strip seal / no carry), opposite to the omp/hook/answers migration branches\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "headVerified() in src/ship/cli.ts falls back to true for any non-empty whitespace-free boundHead when status.headSha is 7-64 hex, with no check that boundHead is a legacy non-hex head or prefix-compat",
-        "body": "headVerified() in src/ship/cli.ts falls back to true for any non-empty whitespace-free boundHead when status.headSha is 7-64 hex, with no check that boundHead is a legacy non-hex head or prefix-compatible, so a mismatched hex head passes. validatedPrRef() still admits legacy non-hex heads, and attemptHeadOk()'s first branch corroborates attempt==entry via headsCompatible(attempt,entry) without ever consulting status. Together they let a forged head verify in bound/find despite GitHub naming a different head.\n\nChain: 1) Attacker plants a seal-absent record naming a victim-authored PR (public author/mergedAt/mergeSha copied from GitHub) but with pr.head set to a mismatched hex head (e.g. deadbeef...) or branch-style string, and a passed merge attempt whose headSha equals that forged head; the record is resealed by a host writer (seal-absent migration) or originates from a writer-stamped record. 2) bound: validatedPrRef accepts the ref and headVerified passes on the fallback (status.headSha is hex), so bound reports the PR GitHub-verified at a head GitHub does not report for it. 3) find: verifyEntry passes via the same fallback, and verifyHistory's attemptHeadOk passes via the attempt==entry equality branch without checking status.headSha; absent gh mergedAt/mergeSha fields are excused. 4) find/bound report a verified session-to-PR binding for a commit that was never bound or reviewed, laundering the forged head's provenance.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: attemptHeadOk in src/ship/cli.ts has an attempt==entry branch that returns true on headsCompatible(attempt,entry) alone and never compares to status.headSha, and validatedPrRef admits non-hex legacy heads to the same fallback\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 515,
-        "headSha": "c3585206c89252635bd4f8f5db59e7dc16e4db74",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "trustedEstablishedMarkerKey() in src/ship/cli.ts now pins any bound-valid marker key on first read in a fresh process (productionEstablishedMarkerKeys.set when unpinned), contradicting ensureEstablish",
-        "body": "trustedEstablishedMarkerKey() in src/ship/cli.ts now pins any bound-valid marker key on first read in a fresh process (productionEstablishedMarkerKeys.set when unpinned), contradicting ensureEstablishedMarkerKey()'s stated rule to never adopt a pre-existing marker key at the predictable path. hasEstablishedMarker() verifies the marker MAC under that first-read key, and the matching-anchor default branch in sessionsPin() rotates an unestablished key only when hasEstablishedMarker is false, so a correctly pre-planted marker key+marker disables the rotation that is supposed to retire a planted anchor key.\n\nChain: 1) Before first genuine use, an attacker who can write the state parent plants the anchor key, anchor+sidecar MACed under it naming the genuine sessions candidate (stat-ed or attacker-created dir), plus a 0600 marker key file and a marker MACed under that marker key over the candidate core, anchor keyHash and key dev/ino. 2) First fresh ship process: trustedEstablishedMarkerKey() bound-reads and pins the planted marker key; hasEstablishedMarker() verifies. 3) Matching-anchor path skips writeAnchorWithBootstrapKey rotation because a marker is present, so the planted anchor key becomes the permanent trust root. 4) Host writers seal genuine records under the attacker-known key, and the attacker can thereafter forge origin seals for arbitrary workRepos/ship content that bind/bound/find accept, despite the rotation design for pre-planted keys.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: ensureEstablishedMarkerKey() always generates a fresh marker key by rename-overwrite and states a pre-existing marker key is never adopted, while trustedEstablishedMarkerKey() adopts and pins one on first bound read\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), di",
+        "body": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), disputed closures are kept and score open, but waived/false-positive closures reopen while ALL applied ids are cleared—so a genuine owner marker already consumed in a prior run can be replayed, and conversely a forged ledger whose cited ids are cleared passes with its findings reopened only to be re-closed the same run by silence-addressing/readjudication on attacker-chosen changed lines, then re-emitted as genuine.\n\nChain: 1) Attacker induces or waits for a disposition-read failure (gh exit!=0/exception => comments undefined in muse-ci) on a run adopting a forged-or-stale ledger. 2) rederiveImportedDispositions clears every imported applied id and reopens waived/false-positive/superseded/addressed closures, but keeps imported disputed findings as-is. 3) In the same run, pendingDispositionComments is undefined so no marker application corrects state, yet readjudicateLedger and reconcileRound still run: a finding whose location the attacker touches (changed line between forged headSha and current head, headSha strings in the blob are only shape-validated, priorHeads fetching is gated but reconcile addressing uses changedSince on stored heads) is addressed on reviewer silence. 4) computeDriverScore arms on that same-run re-earned closure. 5) The verdict re-emits the ledger with the cleared applied-id set as genuine history. 6) Next successful read, the owner's genuine corrective marker—whose id was cleared—replays and can flip state arbitrarily late, or, if the attacker also plants a decoy marker with that id in preserved evidence, the replay overwrites the legitimate disposition; either way merge already armed on unverified state.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: comments===undefined branch in rederiveImportedDispositions (clear-all applied ids, keep disputed) converging with deferred marker application and fail-open readjudicate/reconcile in muse-ci.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -157,12 +118,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "5 parts across 15 files"
+        "detail": "4 parts across 10 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 0 confidence 0.86"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -172,7 +133,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -182,12 +143,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -291,17 +252,17 @@
         }
       ]
     },
-    "synthesisAt": 1797531400133,
-    "signature": "7511b9cd79ef90609a5c260ff26f30de9db783f9a68cac994bfa621d58f6b8d2"
+    "synthesisAt": 1797504696863,
+    "signature": "47d48ecb67fd1c5b87a4602df46a7ee27b70791661c51abbd5abf4a4127aca04"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -312,10 +273,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 2,
+    "openMajors": 5,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -333,7 +294,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -344,25 +305,22 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/omp.ts|security|Host writers launder a seal-stripped record: src/host/omp.ts (sealable = !verified && originSeal !== undefined; the !ver",
-      "src/ship/cli.ts|security|headVerified() in src/ship/cli.ts falls back to true for any non-empty whitespace-free boundHead when status.headSha is ",
-      "src/ship/cli.ts|security|trustedEstablishedMarkerKey() in src/ship/cli.ts now pins any bound-valid marker key on first read in a fresh process (p",
-      "|correctness|Seal-strip laundering across writers: src/host/omp.ts sealable, src/claude/hook.ts priorUnverified and hooks/answers.ts ",
-      "|correctness|src/ship/cli.ts headVerified(): after headsCompatible fails, the fallback returns true for any non-empty whitespace-free",
-      "|correctness|src/ship/cli.ts sessionsDirResetProven(): freshRecreated is computed but never used, and deletionOk depends only on recr",
-      "|correctness|src/ship/cli.ts trustedEstablishedMarkerKey(): it now pins and trusts any bound-valid marker key on first read in a proc"
+      "src/ship/findings.ts|security|Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing s",
+      "src/ship/findings.ts|security|Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genu",
+      "src/ship/findings.ts|security|Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical cl",
+      "src/ship/findings.ts|security|Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger p"
     ],
     "incumbentOnly": [
-      "hooks/answers.ts|security|Strip-detection in the host writers keys only on a present-but-invalid seal, not on seal-absence in a key-present direct",
-      "src/host/omp.ts|security|sealable is defined as unverified plus record.originSeal !== undefined, so a seal-absent record in a key-present dir tak",
-      "src/ship/cli.ts|correctness|sessionsDirResetProven computes freshRecreated (sidecar names the anchored dir and candidate dev/ino differs) but never ",
-      "src/ship/cli.ts|security|First-read pinning of both trust roots defeats the establishment-marker rotation. readTrustedAnchorKey pins the first an",
-      "src/ship/cli.ts|security|On the mismatched-anchor path, deletionReplace lets a sidecar naming the old anchored directory plus in-memory boundary ",
-      "src/ship/cli.ts|security|headVerified returns true via its fallback for any non-empty whitespace-free boundHead whenever status.headSha is 7-64 h",
-      "src/ship/cli.ts|security|headVerified's fallback accepts any bound head that is non-empty and whitespace-free whenever GitHub's status head is 7-",
-      "src/ship/cli.ts|security|trustedEstablishedMarkerKey pins and trusts any bound-valid marker key on first read in a fresh process, and hasEstablis",
-      "src/ship/origin-seal.test.ts|test-quality|The writer-audit walks compute rel as path.slice(srcRoot.length+1) with srcRoot equal to src/, including for files under",
-      "src/ship/state.ts|correctness|stampRecord strips the seal whenever priorVerified !== true with a key present, including seal-absent legacy records, an"
+      "src/ship/findings.ts|correctness|parseLedgerFromComment recomputes lastRound/maxRound from records only, and muse-ci rejects empty ledgers, but a legacy ",
+      "src/ship/findings.ts|correctness|rederiveImportedDispositions on failed read (comments===undefined) clears ALL imported applied ids, contradicting the mu",
+      "src/ship/findings.ts|security|Ambiguous delete+add relocation: readjudicate aliases every same-basename candidate into priorPaths and sets unverified-",
+      "src/ship/findings.ts|security|Chained disposition suppression: a forged cited appliedDispositionCommentIds entry plus linesOutsideFences divergence pl",
+      "src/ship/findings.ts|security|Imported appliedDispositionCommentIds that are uncited are dropped at parse (cited-only filter), contradicting the F-4/F",
+      "src/ship/findings.ts|security|Relocation-alias plus silence-addressing chain survives the F-4/F-5 deferral because reconcileRound clears the unverifie",
+      "src/ship/findings.ts|security|Residual forged-blob adoption chain remains when a bot verdict comment is the adoption source and attacker-controlled re",
+      "src/ship/findings.ts|security|linesOutsideFences closing-fence detection accepts any indentation (stripContainers + /^\\s*(`{3,}|~{3,})/) including >3 ",
+      "src/ship/muse-ci.ts|security|Empty imported ledger is rejected in muse-ci only when findings.length===0, but parseLedgerFromComment still accepts it ",
+      "src/ship/muse-ci.ts|security|Failed-read fail-open chain: muse-ci wraps rederiveImportedDispositions and applyDispositionMarkers in fail-open catches"
     ]
   },
   "perLens": [
@@ -375,9 +333,9 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -389,7 +347,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -403,7 +361,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-c3585206c892",
+    "runId": "ci-swcstudiospace/ultrathink-538-6b1b92170223",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

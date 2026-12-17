@@ -56,6 +56,14 @@ function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 		// `git diff -U0` between the raised head and the reviewed head: what the fix changed.
 		if (argv[0] === "git" && argv.includes("diff"))
 			return { exitCode: 0, stdout: diff, stderr: "" };
+		if (argv[0] === "git" && argv[1] === "ls-tree")
+			return {
+				exitCode: 0,
+				stdout: "src/f.ts\0src/c.ts\0src/d.ts\0src/e.ts\0src/a.ts\0src/ship/c.ts\0",
+				stderr: "",
+			};
+		if (argv[0] === "git" && argv[1] === "show")
+			return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 		if (argv[0] === "git" && argv[1] === "status")
 			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
@@ -459,6 +467,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
 	function cleanTreeRun(files: string[] = []): Run {
 		return (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
 				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
 			}
@@ -535,6 +547,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		let statusCalls = 0;
 		let commits = 0;
 		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "git" && argv[1] === "status") {
 				statusCalls++;
 				// Three productive fix rounds, then the fixer has nothing left.
@@ -1286,5 +1302,409 @@ describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () 
 		const body = h.verdicts[0]?.body ?? "";
 		expect(body).toContain("**KB feed:** not fed");
 		expect(body).toContain("injected");
+	});
+});
+
+describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
+	test("seeded ledger with deleted-file finding and lastRound=3: one run supersedes it at round 4 and rescores", async () => {
+		const prior = createLedger("acme/app", 7);
+		prior.lastRound = 3;
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "stale finding on a deleted artifact",
+					path: ".muse-review-artifacts/shadow-1.json",
+					line: 4,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 3, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [],
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/f.ts", ".muse-review-artifacts/shadow-1.json"],
+				deletedFiles: [".muse-review-artifacts/shadow-1.json"],
+				treeFiles: new Set(["src/f.ts"]),
+			}),
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts.at(-1)?.body ?? "";
+		expect(body).toContain("Re-adjudicated this run:");
+		expect(body).toContain("F-1");
+		const parsed = parseLedgerFromComment(body);
+		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
+		expect(parsed?.findings[0]?.roundResolved).toBe(4);
+		expect(parsed?.lastRound).toBe(4);
+		const lastRoundResult = out.rounds.at(-1);
+		expect(lastRoundResult?.driverScore?.score).toBe(5);
+	});
+
+	test("default snapshot: ls-tree/git show read the reviewed headSha, not cwd HEAD (F-3/F-4/F-5)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const calls: string[][] = [];
+		const run: Run = (argv) => {
+			calls.push(argv);
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\0src/weird name.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "git" && argv.includes("diff"))
+				return { exitCode: 0, stdout: FIX_TOUCHES_C9, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		expect(calls.some((a) => a[1] === "ls-tree" && a.includes(SHA_B))).toBe(true);
+		expect(calls.some((a) => a[1] === "ls-tree" && a.includes("-z"))).toBe(true);
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("addressed");
+		expect(h.verdicts.at(-1)?.body ?? "").not.toContain("Re-adjudicated this run:");
+	});
+
+	test("default gh marker reader: a non-JSON line fails the whole read (F-24)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const page1 = JSON.stringify({
+			id: 401,
+			author: "Acme",
+			body: "muse-disposition: F-1 waived accepted risk",
+		});
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "pr")
+				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
+				return { exitCode: 0, stdout: `${page1}\nnot-json-line\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({ reviews: [pass], priorVerdict, statuses: [status({ headSha: SHA_B })] });
+		await runMuseCiReview({ ...base, run, ...h });
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		// The read failed closed (undefined): the marker on the valid
+		// first page was never seen, so nothing was applied or recorded.
+		expect(parsed?.findings[0]?.disposition.status).toBe("open");
+		expect(parsed?.appliedDispositionCommentIds ?? []).not.toContain(401);
+	});
+
+	test("default gh marker reader: @json lines across pages, author case-insensitive (F-6/F-7/F-10)", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const page1 = JSON.stringify({
+			id: 401,
+			author: "Acme",
+			body: "muse-disposition: F-1 waived accepted risk",
+		});
+		const page2 = JSON.stringify({ id: 402, author: "acme", body: "unrelated follow-up" });
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/c.ts\0", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "pr")
+				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
+				return { exitCode: 0, stdout: `${page1}\n${page2}\n`, stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files"))
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({ reviews: [pass], priorVerdict, statuses: [status({ headSha: SHA_B })] });
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
+		expect(parsed?.appliedDispositionCommentIds).toContain(401);
+	});
+
+	test("F-5: one non-JSON diff line does not discard confirmed deletions", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "stale finding on a deleted file",
+					path: "src/old.ts",
+					line: 3,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const removed = JSON.stringify({
+			status: "removed",
+			filename: "src/old.ts",
+			previous_filename: null,
+		});
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "ls-tree")
+				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
+			if (argv[0] === "gh" && argv[2]?.includes("/files")) {
+				if (argv.join(" ").includes("previous_filename"))
+					return { exitCode: 0, stdout: `not-json\n${removed}\n`, stderr: "" };
+				return { exitCode: 0, stdout: "src/old.ts\nsrc/f.ts\n", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("superseded");
+	});
+
+	test("F-10 (re-ruled): a rederive throw reopens imported closures and drops their cited applied ids", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const imported = prior.findings[0];
+		if (!imported) throw new Error("expected one imported finding");
+		imported.disposition = {
+			status: "waived",
+			round: 1,
+			by: "acme",
+			reason: "accepted risk after review",
+			headSha: SHA_A,
+			evidence: "disposition marker in comment 920 by acme",
+		};
+		imported.roundResolved = 1;
+		// 920 is cited by the imported closure; 910 is cited by nothing
+		// and is pruned at parse (owner re-ruling 2026-12-18), before
+		// rederive ever runs - so only 920 is in play below.
+		prior.appliedDispositionCommentIds = [920, 910];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			// F-32: the throw is forced through a body GETTER that throws
+			// on access - the same property access production performs -
+			// not an impossible undefined body (the production gh reader
+			// rejects non-string bodies and returns undefined instead).
+			readDispositionComments: () => [
+				{
+					id: 920,
+					author: "acme",
+					get body(): string {
+						throw new Error("comment body access failed");
+					},
+				},
+			],
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/c.ts"],
+				treeFiles: new Set(["src/c.ts"]),
+			}),
+		});
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		const reopened = parsed?.findings.find((f) => f.id === imported.id);
+		expect(reopened?.disposition.status).toBe("open");
+		// 920 dropped with its reopened closure (fail-closed catch);
+		// 910 never entered the run - parse pruned it as uncited.
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(920);
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+	});
+
+	test("F-4 (re-ruled): failed disposition read - no imported closure stands; its cited id drops for re-application", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const importedF4 = prior.findings[0];
+		if (!importedF4) throw new Error("expected one imported finding");
+		importedF4.disposition = {
+			status: "waived",
+			round: 1,
+			by: "acme",
+			reason: "accepted risk after review",
+			headSha: SHA_A,
+			evidence: "disposition marker in comment 910 by acme",
+		};
+		importedF4.roundResolved = 1;
+		prior.appliedDispositionCommentIds = [910];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => undefined,
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/c.ts"],
+				treeFiles: new Set(["src/c.ts"]),
+			}),
+		});
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		// Owner re-ruling (2026-12-18): on a failed read no imported
+		// closure stands unverified - the waived closure reopens, and
+		// its cited id drops so the genuine marker re-applies on the
+		// next successful read instead of being suppressed by the
+		// one-shot record of an unverified closure.
+		expect(parsed?.findings[0]?.disposition.status).toBe("open");
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+	});
+
+	test("F-5 (re-ruled): uncited imported applied ids are pruned at parse, whatever the read outcome", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		prior.appliedDispositionCommentIds = [910];
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const h = harness({ reviews: [pass], priorVerdict });
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [],
+			readjudicationSnapshot: () => ({
+				changedFiles: ["src/c.ts"],
+				treeFiles: new Set(["src/c.ts"]),
+			}),
+		});
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		// Owner re-ruling (2026-12-18): the prune point is PARSE. 910 is
+		// cited by no finding's marker evidence, so it never enters the
+		// run - the empty successful read here proves the read outcome
+		// is irrelevant to the prune (the pre-ruling model made a
+		// successful rederive read the prune point and a failed read a
+		// preservation point; both halves are reversed).
+		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
 	});
 });
