@@ -635,7 +635,9 @@ function updateShip(
 			// verified prior, or a seal-absent prior with no key (null),
 			// carries its ship (honestly unsealed when no key can stamp).
 			const effectiveRecord =
-				!priorVerified && capturedKey !== null
+				!priorVerified &&
+				capturedKey !== null &&
+				(record as { originSeal?: unknown }).originSeal !== undefined
 					? (() => {
 							const { ship: _ship, originSeal: _seal, ...rest } = record;
 							return rest;

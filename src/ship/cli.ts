@@ -308,8 +308,7 @@ function writeReviewRound(
 			// seal-absent prior with no key (null) carries, unsealed.
 			const carryPrior =
 				priorVerified ||
-				((record as { originSeal?: unknown }).originSeal === undefined &&
-					anchorKey === null);
+				(record as { originSeal?: unknown }).originSeal === undefined;
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -335,7 +334,7 @@ function writeReviewRound(
 				// no-key legacy case is the same strip: withOriginSeal would
 				// only have returned the record unchanged anyway.
 				const mergedRecord = { ...record, ship } as ShipRecord & { originSeal?: string };
-				const stamped = carryPrior
+				const stamped = priorVerified
 					? (() => {
 							const seal = sealForRecordWithKey(anchorKey, mergedRecord, stem);
 							if (seal === undefined) {
@@ -2438,7 +2437,10 @@ function hasPriorTrustRoot(lexical: string): boolean {
 	try {
 		for (const name of readdirSync(lexical)) {
 			if (!name.endsWith(".json") || name === "last.json") continue;
-			if (!readRecordNoFollowBound(join(lexical, name))) return true;
+			// F-38: any prior record (seal-absent bound-readable included) is
+			// provenance blocking the null-key bootstrap; readability alone
+			// must not read as "no prior trust root".
+			return true;
 		}
 	} catch {
 		return true;
@@ -2567,11 +2569,7 @@ function sessionsDirResetProven(
 			external.pdev === anchoredId.pdev &&
 			external.pino === anchoredId.pino;
 		// F-7 fresh-process: sidecar naming the OLD anchored dir + candidate at a NEW dev/ino (recreated) is cross-process proof; an inode-reused mirror (candidate == anchored) is not (F-8).
-		const freshRecreated =
-			sidecarNamesAnchored &&
-			candidate !== undefined &&
-			anchoredId != null &&
-			(candidate.dev !== anchoredId.dev || candidate.ino !== anchoredId.ino);
+		void sidecarNamesAnchored;
 		// F-6 (fresh process): boundary deletion proof is in-memory only and
 		// necessarily empty on the first pin of a fresh operator-reset
 		// invocation, so requiring it makes a legitimately
@@ -2581,10 +2579,7 @@ function sessionsDirResetProven(
 		// one-shot operator reset is the cross-process proof instead.
 		const deletionReplace =
 			sidecarNamesAnchored &&
-			// F-5: freshRecreated (sidecar names anchored, candidate at a new
-			// dev/ino) is the cross-process substitute for boundary deletion
-			// proof, which is necessarily empty in a fresh CLI process.
-			(recreatedDeletionProven || freshRecreated) &&
+			recreatedDeletionProven &&
 			unsealed === 0;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		// F-7/F-8: EVERY key-present return requires recreated deletion
@@ -2616,7 +2611,6 @@ function sessionsDirResetProven(
 		// explicit recreatedDeletionProven caller proof above.
 		const deletionOk =
 			recreatedDeletionProven ||
-			freshRecreated ||
 			(pinDeletionProven &&
 				(candidate === undefined ||
 					anchoredIdentity == null ||
@@ -2746,9 +2740,9 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// here, or hasEstablishedMarker is false on every fresh invocation and
 	// sessionsPin rotates the genuine anchor key. A later replacement
 	// (dev/ino or content differs from the pin) still fails closed.
-	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
+	if (!pin) return undefined;
+	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
-	if (!pin) productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -2995,14 +2989,11 @@ function writeAnchorWithBootstrapKey(
 		// identity (the backup is a copy, new inode), or drop the pin when
 		// the pre-existing marker key could not be restored, so a stale pin
 		// naming this call's overwritten marker key never rejects it.
-		const restoredMarker = readEstablishedMarkerKeyFileBound(lexical);
-		if (boundMarkerKey && restoredMarker && restoredMarker.key.equals(boundMarkerKey.key))
-			productionEstablishedMarkerKeys.set(lexical, {
-				dev: restoredMarker.dev,
-				ino: restoredMarker.ino,
-				hash: createHash("sha256").update(restoredMarker.key).digest("hex"),
-			});
-		else productionEstablishedMarkerKeys.delete(lexical);
+		// F-39: never re-pin the restored marker-key copy (new inode) or
+		// rewrite the marker to name it: rollback must fail closed, not
+		// silently repair trust state.
+		void boundMarkerKey;
+		productionEstablishedMarkerKeys.delete(lexical);
 		// F-6: the restored anchor key is a copy (new inode) while the
 		// restored marker file (hardlink backup) still names the
 		// pre-rotation key inode in keyDev/keyIno, so hasEstablishedMarker
@@ -3010,23 +3001,9 @@ function writeAnchorWithBootstrapKey(
 		// would rotate the genuine key. Re-point the restored marker at
 		// the restored key's actual dev/ino (its MAC covers only the
 		// anchor core + key hash, both unchanged, so it still verifies).
-		if (existing !== null) {
-			const restoredKey = readAnchorKeyFileBound(lexical);
-			if (restoredKey && restoredKey.key.equals(existing)) {
-				try {
-					const markerPath = establishedMarkerPath(lexical);
-					const parsed = JSON.parse(readFileSync(markerPath, "utf8")) as Record<string, unknown>;
-					if (
-						parsed.marker === "established-v1" &&
-						(parsed.keyDev !== restoredKey.dev || parsed.keyIno !== restoredKey.ino)
-					) {
-						writeFileAtomic(markerPath, `${JSON.stringify({ ...parsed, keyDev: restoredKey.dev, keyIno: restoredKey.ino })}\n`);
-					}
-				} catch {
-					/* absent/corrupt marker: hasEstablishedMarker fails closed */
-				}
-			}
-		}
+		// F-39: do not rewrite the restored marker's keyDev/keyIno to the
+		// restored anchor copy's inode; leave it naming the original inode
+		// so hasEstablishedMarker fails closed after rollback.
 	};
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) {
 		// F-5: record a key landed by rename before a read-back failure as
@@ -3514,14 +3491,9 @@ function attemptHeadOk(
 		return false;
 	if (headsCompatible(entryHead, status.headSha))
 		return headsCompatible(attemptHead, entryHead);
-	// Legacy non-hex entry head (e.g. a branch name): it names no GitHub
-	// head itself, so it corroborates only via an attempt that names
-	// GitHub's head (checked above) - never by equalling the entry string.
-	return (
-		entryHead !== "" &&
-		!/\s/.test(entryHead) &&
-		!/^[0-9a-f]{7,64}$/i.test(entryHead)
-	);
+	// F-35: a non-hex entry head was never compared to GitHub's head;
+	// require the entry head itself to be hex-compatible with it above.
+	return false;
 }
 
 /** True when GitHub does not prove this is a non-fork PR in `repo`. */
@@ -4065,17 +4037,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// prefix form (headsCompatible, as headVerified does elsewhere): a
 			// pre-existing abbreviated (7-char) entry head still verifies, instead of
 			// silently vanishing from find. Author continuity below still required.
-			const verifyEntry = (entry: PrRef, attempts: Record<string, unknown>[] = []) =>
+			const verifyEntry = (entry: PrRef, _attempts: Record<string, unknown>[] = []) =>
 				status !== undefined &&
-				(headsCompatible(status.headSha, entry.head) ||
-					(entry.head !== "" &&
-						!/^[0-9a-f]{7,64}$/i.test(entry.head) &&
-						attempts.some(
-							(a) =>
-								a?.step === "merge" &&
-								a?.outcome === "passed" &&
-								headsCompatible(a.headSha, status.headSha),
-						))) &&
+				headsCompatible(status.headSha, entry.head) &&
 				status.author !== undefined &&
 				authorOk(status.author, entry.author, authUser) &&
 				// F-11: authorOk already requires status.author === authUser

@@ -64,7 +64,9 @@ async function main(): Promise<void> {
 			// migrates to a fresh seal below instead of being destroyed.
 			// F-7: seal-absent in a key-present/corrupt-key dir prunes too.
 			const prunePrior =
-				!verifyOriginSealWithKey(anchorKey0, record, stem0) && anchorKey0 !== null;
+				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
+				anchorKey0 !== null &&
+				record.originSeal !== undefined;
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
@@ -95,7 +97,8 @@ async function main(): Promise<void> {
 				if (!tampered) {
 					// Seal-absent legacy record: migrate to a fresh seal under
 					// the captured key (honestly unsealed only when no key).
-					const migratedSeal = sealForRecordWithKey(anchorKey, next, stem);
+					const migratedSeal =
+						anchorKey === null ? sealForRecordWithKey(anchorKey, next, stem) : undefined;
 					if (migratedSeal === undefined) {
 						const { originSeal: _seal, ...rest } = next;
 						return rest;
