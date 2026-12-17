@@ -363,6 +363,7 @@ describe("tokenOpt", () => {
 				["sess-taint-xargs-a", "xargs -a ./commands.txt"], // F-2: xargs -a file executes host-side; consuming it as a wrap flag-arg left taint clear
 				["sess-taint-xargs-argfile", "xargs --arg-file ./commands.txt"], // F-2: long form likewise
 				["sess-taint-xargs-a-attached", "xargs -a./commands.txt"], // F-2: attached form likewise
+			["sess-taint-xargs-cluster-a", "xargs -0a ./commands.txt"], // F-4: combined cluster ending in a takes the separated arg-file like -a, so the latch must key on the cluster spell­ing, not only segPrev === "-a"
 			] as const) {
 				writeFileSync(join(dir, "mutate.sh"), "#!/bin/sh\ntrue\n"); writeFileSync(join(dir, "commands.txt"), "./mutate.sh\n");
 				handlers.get("session_start")?.({ sessionId: sess }, {});
@@ -606,6 +607,7 @@ describe("tokenOpt", () => {
 				["sess-r12-source-cd", ". ./evil-cd.sh"],
 				["sess-r12-eval-cd", "eval 'cd sub'"],
 				["sess-r12-eval-dq-cd", 'eval "cd sub"'],
+			["sess-r12-eval-bang-cd", "eval '! cd sub'"], // F-3: negated cd in a replayed (depth>0) eval payload latches cwd-unknown like bare cd, so a later ./subonly.sh fails closed instead of seeding at baseRoot
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				writeFileSync(join(dir, "evil-cd.sh"), "cd sub\n");
@@ -769,6 +771,13 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const trapSrcHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, trapSrcHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-r15-trap-bang-sourced" }, {});
+			writeFileSync(join(dir, "evil-trap-bang.sh"), "! trap './hook.sh' DEBUG\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: ". ./evil-trap-bang.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const trapBangHash = skimHashOf(victim) as string; // F-2: a negated trap replayed from a sourced file (depth 1) latches untracked like bare trap, so a later trusted-bin cat fails closed instead of taking the trusted-bin skip
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, trapBangHash)).toBeNull();
 			handlers.get("session_start")?.({ sessionId: "sess-r15-trap-same" }, {});
 			clearSkimArchive(); rememberSkim(victim, body); const trapSameHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "trap './hook.sh' EXIT" }, content: [{ type: "text", text: "ok" }] });

@@ -1,20 +1,22 @@
 {
-  "briefHash": "980033cfcbf1451257fd2da58c5a802a15af845189f68be014730b8961e4a943",
+  "briefHash": "cb57d5a8d6109a8d88eb0d5242c4bf72f83ae8b38a7ea68f89631398df282840",
   "verdict": {
-    "briefHash": "980033cfcbf1451257fd2da58c5a802a15af845189f68be014730b8961e4a943",
+    "briefHash": "cb57d5a8d6109a8d88eb0d5242c4bf72f83ae8b38a7ea68f89631398df282840",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
+    "headSha": "ac8abf0bad15802f31578c1a48e523e28e825263",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -26,37 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
+        "headSha": "ac8abf0bad15802f31578c1a48e523e28e825263",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor matched by recordPersistentShellEnv's anchored trap regex, so shellStateUntrack",
-        "body": "Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor matched by recordPersistentShellEnv's anchored trap regex, so shellStateUntracked/scriptRanTaint never latch and the hook file is never inspected.\n\nChain: 1. Attacker plants ./hook.sh that mutates a victim via a runtime-built path, naming no inspected token. 2. Attacker runs '! trap \\'./hook.sh\\' DEBUG': '!' is absent from cmdPrefix/prevIsCmdish, so the trap token is not wasCmdPos, the trapRest latch is skipped, and recordPersistentShellEnv's trap anchor (separator/then/do/else only) also misses it; no shellStateUntracked, no taint latch in pre or post phase. 3. Victim is read and skim-archived stat-less (before or after step 2) stamped scriptTainted=false with its expectedHash pin published. 4. A later innocuous '/usr/bin/cat other.txt' takes the trusted-system-bin skip (fnShadowed/shellStateUntracked both false), but host-side the persisted DEBUG trap fires ./hook.sh before cat executes. 5. Hook mutates the victim unseen. 6. read_span: scriptRanTaint is still false and the stat-less pin branch passes, serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the token-loop trap check requires wasCmdPos (which has no '!' entry) and recordPersistentShellEnv's trap regex anchors omit '!' as well, and the post-phase script-taint flush depends on shellStateUntracked that neither path sets for this spelling\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "1b2a3958c20a9ee6c7516d5cd2432ec489d28e7d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clean script tokens are existsSync-skipped at the stale base root while the host she",
-        "body": "Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clean script tokens are existsSync-skipped at the stale base root while the host shell runs them from sub/.\n\nChain: 1. Attacker plants sub/subonly.sh (existing only in sub/) that mutates a victim via a runtime-built path. 2. Call 1 '! cd sub': host persistent shell cwd becomes sub/ (! only inverts exit status), but the cd gate requires wasCmdPos or prevBase in builtin/command/then/do/if/while/until/elif (not '!'), so pendingCd is never set and no cdUnknown latch fires; recordPersistentShellEnv has no depth-0 cd latch either. The post-phase persist therefore stores shellCwd=baseRoot, shellCwdUnknown=false. 3. Victim is skim-archived stat-less stamped clean. 4. Call 2 './subonly.sh' is in clean command position (segPrev=null) but seeds segCwd from the stored baseRoot, canonicalizes to base/subonly.sh, and the !existsSync branch continues with no digest, mention scan, eviction, or taint latch in either phase. 5. Host shell, still in sub/, executes sub/subonly.sh and it mutates the victim. 6. read_span with expectedHash passes both scriptRanTaint and scriptTainted gates (both false) and serves the pre-mutation body as current.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the token-loop cd/pushd pending gate excludes '!' from prevBase/command-position cases and recordPersistentShellEnv only latches cd at replay depth>0, while the post-phase persist writes the unchanged shellSegCwd/shellCdUnknown that the next call seeds from\" is not driver-verifiable and does not lift the ceiling",
+        "title": "`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts (which do include `!`, then/do/e",
+        "body": "`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts (which do include `!`, then/do/else/if/while/until, exec, command and builtin). A coproc-wrapped script therefore never becomes ranScript/wasCmdPos, is continued past uninspected, and latches no scriptRanTaint, digest or mention eviction, while the host shell executes it.\n\nChain: 1. Attacker plants ./mutate.sh that mutates a victim via a runtime-built path, naming no inspected token. 2. Victim is skim-archived stat-less and its expectedHash pin is published, stamped scriptTainted=false because no script has been judged to run. 3. Attacker runs `coproc ./mutate.sh`: coproc is in neither cmdPrefix nor cmdPosWords, so prevIsCmdish/ranScript are false for ./mutate.sh, the !ranScript branch continues with no digest, mention scan, forgetStatLessSkim or scriptRanTaint latch in either phase, and recordPersistentShellEnv has no coproc latch. 4. Host bash runs ./mutate.sh as a coprocess and it mutates the victim unseen. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates (both still false) in the stat-less pin branch and serves the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix/cmdPosWords enumerate every other in-shell transparent prefix (!, then/do/else/if/while/until, exec, command, builtin, time) but omit coproc, and the !ranScript continue plus the scriptRanTaint/stat-less expectedHash serving path in skim.ts complete the chain with no independent latch for this spelling\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 621481 bytes, over 524288"
+        "detail": "ember review: diff is 626631 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +65,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +80,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,18 +184,20 @@
         }
       ]
     },
-    "synthesisAt": 1797518720897,
-    "signature": "9a91b152f9426e4f274a2fbea5424971009ebcaba545221590530faebea631d3"
+    "synthesisAt": 1797519027981,
+    "signature": "ebda39e5df85c244614a5226fd70b524b96d6e81f8eb83fdd21f5b6743d3f828"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -253,22 +236,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Negated cd launders the persistent host cwd: '! cd sub' never sets pendingCd and latches no unknown state, so later clea",
-      "plugins/omp-token-opt/src/core.ts|security|Negated persistent trap installation launders shell state: '! trap ... DEBUG' is neither wasCmdPos in the token loop nor"
+      "plugins/omp-token-opt/src/core.ts|security|`coproc` is a bash reserved word that puts the next word in command position, but it is absent from both cmdPrefix and c"
     ],
     "incumbentOnly": [
       "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this PR, defeating the ign",
-      "plugins/omp-token-opt/src/core.ts|security|Negated and keyword-wrapped plain script execution bypasses ran-script inspection and the stat-less skim pin, serving pr",
-      "plugins/omp-token-opt/src/core.ts|security|Negated and keyword-wrapped scripts bypass ran-script inspection: cmdPrefix has no '!' entry and prevIsCmdish/wasCmdPos/",
-      "plugins/omp-token-opt/src/core.ts|security|The command-substitution transparent-prefix fix covers the substitution token via substSegPre segmentation, but plain sc",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -a <file> executes the contents of its -a file host-side as a command list, but WRAP_FLAG_ARGS.xargs contains '-a'",
-      "plugins/omp-token-opt/src/core.ts|security|xargs -a consumes its file argument as a wrap-argument and never fails closed (unlike env -S/--split-string, whose separ"
+      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourced cd launders the persistent host cwd: ev''al '. ./evil.sh' evades the raw \\beval\\b inline-code latch",
+      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourced trap installs a persistent DEBUG hook unseen: ev''al '. ./evil.sh' evades the raw eval inline latch",
+      "plugins/omp-token-opt/src/core.ts|security|The negated-cd fix is incomplete in recordPersistentShellEnv: its depth>0 cd/pushd/popd latch uses the same separator/th",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv's trap latch anchor is (?:^|[;&|\\n{}(]\\s*|(?:then|do|else)\\s+) followed by optional builtin/com",
+      "plugins/omp-token-opt/src/core.ts|security|xargs handling latches taint at the -a/--arg-file argument token (separated, attached, and --arg-file= forms present), b"
     ]
   },
   "perLens": [
@@ -295,7 +277,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -309,7 +291,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1b2a3958c20a",
+    "runId": "ci-swcstudiospace/ultrathink-530-ac8abf0bad15",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
