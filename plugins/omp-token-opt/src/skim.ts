@@ -654,7 +654,8 @@ export function skimSource(
 		// F-6: bail on the retained subject (what is actually skimmed) before any
 		// memo reuse, in truncated and untruncated cases alike.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(retained)) return body;
-		const memoHit = subjectTruncated ? undefined : skimMemo.get(memoKey);
+		const skimProven = isAbsolute(path) || (typeof baseDir === "string" && isAbsolute(baseDir)); // F-69: memo/archive-pin reuse requires proven resolution (absolute path or explicit absolute base); an omitted/relative/bogus per-call base (unique omitted-cwd sentinel, or the skimWorkspaceRoot() fallback) must never reuse another workspace's memo or archived pin for identical bytes
+		const memoHit = subjectTruncated || !skimProven ? undefined : skimMemo.get(memoKey);
 		if (memoHit && memoHit.hash === bodyHash) {
 			// F-3 (review): never return the first call's random pin verbatim. Reuse the archive entry's hash when it pins this exact body (pin shown == entry.hash == skimHashOf), else mint a fresh pin for the caller to archive via rememberSkim.
 			const archived = skimArchive.get(memoKey);
@@ -686,7 +687,7 @@ export function skimSource(
 		// F-4: publish a random per-skim pin, not the content sha256 (computable by anyone who planted known content).
 		const skimmed = `${selected}\ntoken-opt: skimmed ${omitted} chars hash ${retained.length}:${randomBytes(16).toString("hex")}`;
 		if (skimmed.length >= retained.length) return body;
-		if (subjectTruncated) return skimmed;
+		if (subjectTruncated || !skimProven) return skimmed; // F-69: never memoise under an unproven/fallback base
 		if (skimMemo.has(memoKey)) skimMemo.delete(memoKey);
 		skimMemo.set(memoKey, { hash: bodyHash, selected });
 		while (skimMemo.size > SKIM_ARCHIVE_CAP) {
