@@ -1,5 +1,10 @@
 {
   "toolName": "bash",
   "input": {},
-  "content": []
+  "content": [
+    {
+      "type": "text",
+      "text": "\u001b[31mFAIL\u001b[0m src/example.test.ts\n\u001b[32mPASS\u001b[0m src/example.test.ts (12 tests)\n\u001b[1mbold heading\u001b[0m done\n"
+    }
+  ]
 }

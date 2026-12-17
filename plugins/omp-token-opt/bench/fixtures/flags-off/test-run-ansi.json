@@ -1,5 +1,10 @@
 {
   "toolName": "bash",
   "input": {},
-  "content": []
+  "content": [
+    {
+      "type": "text",
+      "text": "FAIL src/example.test.ts\nPASS src/example.test.ts (12 tests)\nbold heading done\n"
+    }
+  ]
 }

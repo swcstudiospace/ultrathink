@@ -112,6 +112,22 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		i += len;
 	}
 
+	// F-5: a marker split in the input by a dropped stray PDI or lone surrogate recombines into a well-formed LF marker in `out`. Break any marker whose input span contained a dropped code unit (same-length: final ellipsis becomes "x", so retained lengths/accounting are unchanged); contiguous genuine markers have no drop inside their span and pass through.
+	const breakRecombinedMarkers = (retained: string): string => {
+		if (!retained.includes("… omitted")) return retained;
+		return retained.replace(/\n… omitted (\d+) chars …\n/g, (m: string, _d: string, offset: number) => {
+			const start = offset;
+			const end = offset + m.length;
+			let sk = 0;
+			while (sk < metaOutEnd.length && (metaOutEnd[sk] as number) <= start) sk += 1;
+			let ek = sk;
+			while (ek < metaOutEnd.length && (metaOutEnd[ek] as number) < end) ek += 1;
+			if (ek >= metaOutEnd.length) return m;
+			const droppedBefore = (k: number): number => (boundInput[k] ?? 0) - (k > 0 ? (metaOutEnd[k - 1] as number) : 0);
+			if (droppedBefore(ek + 1) - droppedBefore(sk) <= 0) return m;
+			return m.slice(0, m.length - 2) + "x\n";
+		});
+	};
 	const bounded = maxLen !== undefined && Number.isSafeInteger(maxLen) && maxLen >= 0;
 	if (bounded && maxLen !== undefined && out.length + stack.length > maxLen) {
 		let bestPos = 0;
@@ -187,16 +203,18 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			}
 			bestDepth = keptCps > 0 && keptCps <= metaDepth.length ? (metaDepth[keptCps - 1] as number) : 0;
 		}
+		const brokenKept = breakRecombinedMarkers(kept);
 		return {
-			text: kept + "\u2069".repeat(bestDepth),
-			retainedOut: kept,
+			text: brokenKept + "\u2069".repeat(bestDepth),
+			retainedOut: brokenKept,
 			retainedInput: bestInput,
 			trimmed: kept.length < out.length,
 		};
 	}
+	const brokenOut = breakRecombinedMarkers(out);
 	return {
-		text: out + "\u2069".repeat(stack.length),
-		retainedOut: out,
+		text: brokenOut + "\u2069".repeat(stack.length),
+		retainedOut: brokenOut,
 		retainedInput: text.length - loneDropped,
 		trimmed: false,
 	};
@@ -567,15 +585,16 @@ export function shrinkToolText(
 		// Editable-source no-op at any size (F-3): never collapse or re-cut diff/hashline source here; a caller that must cap oversize editable text cuts the full original via headTailWithin, so omission is counted against its true length.
 		if (looksLikeEditableSource(text)) return unchanged(text);
 		const collapsed = collapseDuplicateLines(text);
-		// F-1: core verifies markers with balanceInfo retained accounting, which excludes lone surrogates dropped from the retained text, so a raw length delta understates the omission by every lone surrogate in the collapsed text and the genuine marker then fails verification while a forged marker tuned to the core accounting verifies. Measure the collapse omission against retainedInput, not raw length.
+		// F-1: core verifies markers with balanceInfo retained accounting, which excludes lone surrogates dropped from the retained text. The pure-collapse marker (collapsed text emitted verbatim, lone surrogates still present) therefore claims against retainedInput. But headTail/headTailWithin emit balanceInfo retainedOut slices, which already exclude lone surrogates in the retained head/tail, so passing that retainedInput-based count as extraOmitted would count retained lone surrogates twice (once in the extra, once via the shorter retainedOut). The head/tail paths take only the raw collapse delta (duplicate lines actually removed); retained lone surrogates are counted by headTail's retainedOut lengths.
 		const collapseOmitted = Math.max(0, text.length - balanceInfo(collapsed).retainedInput);
+		const collapseOmittedRaw = Math.max(0, text.length - collapsed.length);
 		let next = collapsed;
 		if (next.length > limit)
-			next = capInclusive ? headTailWithin(next, limit, collapseOmitted) : headTail(next, limit, collapseOmitted);
+			next = capInclusive ? headTailWithin(next, limit, collapseOmittedRaw) : headTail(next, limit, collapseOmittedRaw);
 		else if (next !== text) {
-			// Pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained (core accounting); when the marker cannot fit a cap-inclusive budget, cut the collapsed text with the collapse omission as extraOmitted instead.
+			// Pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained (core accounting); when the marker cannot fit a cap-inclusive budget, cut the collapsed text with the raw collapse delta as extraOmitted instead.
 			const marker = `\n… omitted ${collapseOmitted} chars …\n`;
-			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, collapseOmitted);
+			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, collapseOmittedRaw);
 		}
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);

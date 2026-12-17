@@ -1,4 +1,59 @@
 {
   "method": "estimateTokens, DEFAULT_CAP in both arms (off: raw text capped cap-inclusively by headTailWithin, escapes retained; on: normalizeOutput then same cap); p50 times only the differing step (normalizeOutput vs identity), median of 200 after 30 warm-up",
-  "rows": []
+  "rows": [
+    {
+      "fixture": "bash-long-log",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    },
+    {
+      "fixture": "bash-long-log-b",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    },
+    {
+      "fixture": "empty-grep",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    },
+    {
+      "fixture": "read-src-index",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    },
+    {
+      "fixture": "repeat-first",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    },
+    {
+      "fixture": "repeat-second",
+      "offTokens": 0,
+      "onTokens": 0,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "pass": false
+    }
+  ]
 }

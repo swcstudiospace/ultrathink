@@ -1,16 +1,16 @@
 {
-  "briefHash": "fcc3412cbb578cf82b6c048e2ec614004851833df789355f96348c5a1a7f3660",
+  "briefHash": "e07b8891f6756e6ff3533ebbc4eaf5592b5c0018fbaac4da938eaad9ae31d05f",
   "verdict": {
-    "briefHash": "fcc3412cbb578cf82b6c048e2ec614004851833df789355f96348c5a1a7f3660",
+    "briefHash": "e07b8891f6756e6ff3533ebbc4eaf5592b5c0018fbaac4da938eaad9ae31d05f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+    "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 6,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts segmentCopiedRetained/markedSplitOmitted exact verification diverges from compress.ts headTail emission accounting: syntheticTrailingBound subtracts every trailing PDI up to the core open dept",
-        "body": "core.ts segmentCopiedRetained/markedSplitOmitted exact verification diverges from compress.ts headTail emission accounting: syntheticTrailingBound subtracts every trailing PDI up to the core open depth, so a balanced segment ending in a real PDI (e.g. head slice ending \\u2066a\\u2069) is undercounted by that run, while segmentCopiedRetained ignores isTail and never subtracts synthetic tail re-openers that headTail excludes via tailRetained = retainedOut.length - tailOpeners.length. Genuine markers therefore fail exact matching in genuineMarkedOmittedFor/genuineMarkerIndexFor whenever a head ends in a real PDI or tail isolate depth changes across the tail, losing the trusted prior (later bump/recut can neutralize the genuine marker and append only the smaller prior, understating omission) and leaving a forged marker tuned to the core accounting as the sole exact match.",
+        "title": "compress.ts shrinkToolText/headTail collapse-plus-cut path double-counts lone surrogates in retained slices: collapseOmitted is measured against balanceInfo(collapsed).retainedInput (excluding all lon",
+        "body": "compress.ts shrinkToolText/headTail collapse-plus-cut path double-counts lone surrogates in retained slices: collapseOmitted is measured against balanceInfo(collapsed).retainedInput (excluding all lone surrogates in collapsed), then headTail omitted = collapsed.length + extraOmitted - headInfo.retainedOut.length - tailRetained also excludes lone surrogates dropped from retained slices, so the genuine claim exceeds core.ts markedSplitOmittedRange max by the lone-surrogate count in retained slices and genuineMarkedOmittedFor/genuineMarkerIndexFor fail to verify it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "compress.ts shrinkToolText collapse-plus-cut path: collapseOmitted is measured against balanceInfo(collapsed).retainedInput (all lone surrogates in the collapsed text), but headTail then balances the ",
-        "body": "compress.ts shrinkToolText collapse-plus-cut path: collapseOmitted is measured against balanceInfo(collapsed).retainedInput (all lone surrogates in the collapsed text), but headTail then balances the slices so retained slices already exclude their lone surrogates; against the original length the genuine claim differs from core.ts recomputation by the lone surrogates in the collapsed text (plus synthetic tail openers), so genuine collapse+oversize markers fail verification for the same reason instead of matching the pure-collapse-under-cap case.",
+        "title": "core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to strippedByNormalize for non-preCap tails, but emissionInfoFromBounded tails obtain ",
+        "body": "core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to strippedByNormalize for non-preCap tails, but emissionInfoFromBounded tails obtain balanceInfo(rawTail) which only appends closers and never prepends synthetic re-openers; real leading isolate openers normalize strips are sliced off before countStrippedUnits, understating priorOmitted by the leading opener run.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts bumpMarkerByPrior on a stale provenance index falls back to editing the marker nearest the stale index, and remapMarkerIndexAfterNormalize falls back to the nearest before-marker, both without",
-        "body": "core.ts bumpMarkerByPrior on a stale provenance index falls back to editing the marker nearest the stale index, and remapMarkerIndexAfterNormalize falls back to the nearest before-marker, both without verifying the marker against the known prior/original length; this contradicts the stated never-edit-unverified-marker rule and can legitimize a forged marker placed near the stale index instead of neutralizing it.",
+        "title": "core.ts evictSkimForInput unconditionally calls forgetStatLessSkim() at entry for any non-readonly tool result and again for bash calls, token overflow, and after any ran script, wiping stat-less skim",
+        "body": "core.ts evictSkimForInput unconditionally calls forgetStatLessSkim() at entry for any non-readonly tool result and again for bash calls, token overflow, and after any ran script, wiping stat-less skim entries that skim.ts readSkimSpan would serve safely under an exact expectedHash pin while the path remains unresolved; an unrelated bash or mutating call makes pinned skimmed lines irretrievable for the session.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to strippedByNormalize for non-preCap tails, but emissionInfoFromBounded and preCapRaw",
-        "body": "core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to strippedByNormalize for non-preCap tails, but emissionInfoFromBounded and preCapRaw tails never prepend synthetic re-openers (balanceInfo(rawTail) only appends closers), so real leading isolate openers that normalize strips are sliced off before countStrippedUnits and never added to priorOmitted, understating the prior by the leading opener run.",
+        "title": "core.ts bumpMarkerByPrior after repairGraphemeBoundaries uses the pre-repair genuineMarkerIndex with only index/index+1 tolerance; stripUnsafeTail dropping a lone RI (2 units) or ZWJ+RI shifts the gen",
+        "body": "core.ts bumpMarkerByPrior after repairGraphemeBoundaries uses the pre-repair genuineMarkerIndex with only index/index+1 tolerance; stripUnsafeTail dropping a lone RI (2 units) or ZWJ+RI shifts the genuine marker by more than 1, the provenance hit misses, and the function neutralizes the genuine marker and appends an exact-prior-only marker, understating total omission by the genuine in-text claim.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "skim.ts cachedScriptMentions(canon, fp) returns a hit on fingerprint equality alone and never compares the stored script text that rememberScriptMentions saves, despite the core.ts comment claiming an",
-        "body": "skim.ts cachedScriptMentions(canon, fp) returns a hit on fingerprint equality alone and never compares the stored script text that rememberScriptMentions saves, despite the core.ts comment claiming an exact fingerprint AND text match; a same-size/same-mtime/dev/ino-preserving script edit reuses stale mention sets and can miss evicting its target (only partly mitigated by the span-time content pin).",
+        "title": "core.ts flag-off error and rtk under-cap clean paths return undefined without marker neutralization (error branch books b.text and returns undefined when hasFlagOffControl is false; rtk branch spendBu",
+        "body": "core.ts flag-off error and rtk under-cap clean paths return undefined without marker neutralization (error branch books b.text and returns undefined when hasFlagOffControl is false; rtk branch spendBudget(joined) and returns undefined), so a clean forged LF omitted-marker in such a result is emitted raw by the host unlike the main-path rewrite neutralization.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core.ts evictSkimForInput unconditionally calls forgetStatLessSkim for any non-readonly tool result (including read-only bash listings) and again on token/script-count overflow, wiping stat-less entri",
-        "body": "core.ts evictSkimForInput unconditionally calls forgetStatLessSkim for any non-readonly tool result (including read-only bash listings) and again on token/script-count overflow, wiping stat-less entries that readSkimSpan would serve safely only under an exact expectedHash pin while the path remains unresolved; unrelated bash invocations therefore make pinned skimmed lines irretrievable for the session.",
+        "title": "bench artifacts: plugins/omp-token-opt/bench/.gitignore lists normalize-ab-results.json and both test-run-ansi.json fixtures as generated outputs that must not be committed, yet the diff commits norma",
+        "body": "bench artifacts: plugins/omp-token-opt/bench/.gitignore lists normalize-ab-results.json and both test-run-ansi.json fixtures as generated outputs that must not be committed, yet the diff commits normalize-ab-results.json with rows: [] and empty-content test-run-ansi.json fixtures (content: []), leaving the committed gate evidence empty or vacuous.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "bench artifacts: plugins/omp-token-opt/bench/normalize-ab-results.json is committed as an empty {method: '', rows: []} result and empty test-run-ansi.json fixtures are committed while bench/.gitignore",
-        "body": "bench artifacts: plugins/omp-token-opt/bench/normalize-ab-results.json is committed as an empty {method: '', rows: []} result and empty test-run-ansi.json fixtures are committed while bench/.gitignore lists those same paths as generated outputs that must not be committed.",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Exact/range verification in core.ts diverges from emission accounting in compress.ts headTail: the emitter counts stray PDIs/lone-surrogate drops in retained slices as omitted and subtracts synthetic ",
+        "body": "Exact/range verification in core.ts diverges from emission accounting in compress.ts headTail: the emitter counts stray PDIs/lone-surrogate drops in retained slices as omitted and subtracts synthetic tail re-openers, while segmentCopiedRetained/segmentRetainedRange credit stray-PDI coverage via balanceInfo.retainedInput and bound synthetic trailing PDIs/leading openers only by the attacker-controllable trailing/leading runs. A genuine claim can therefore fall outside markedSplitOmittedRange while a forged claim tuned to the verifier accounting falls inside it and satisfies markerSplitPlausible slack, becoming the sole match threaded as mainPrior/mainIdx.\n\nChain: 1) Attacker oversize tool output opens an isolate before the genuine tail cut and/or plants stray U+2069/lone surrogates and a real trailing-PDI run in the retained head/tail, plus a forged LF omitted-marker near the end of the retained head with a claim computed from core segmentCopiedRetained/retainedInput accounting. 2) compress.ts headTail emits the genuine marker using retainedOut/tailRetained accounting, offset by the stray/re-opener count. 3) genuineMarkedOmittedFor/genuineMarkerIndexFor reject the genuine claim on range mismatch and accept the forged claim as the sole plausible match. 4) The main path threads that forged claim/index as trusted provenance into recutMarkedOmitted/finalizeAlreadyNormalized/bumpMarkerByPrior. 5) A later tighter-cap recut slices at the forged boundary, dropping FAIL-bearing lines between the forged cut and the genuine tail while emitting the PASS tail under a well-formed token-opt marker with understated omission.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts headTail retainedOut/tailRetained omitted arithmetic versus core.ts segmentCopiedRetained/segmentRetainedRange (retainedInput credit, trailing/leading synthetic bounds from attacker-planted PDI runs) combined with sole-exact/range-match provenance adoption; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +148,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/compress.ts"
         },
-        "title": "compress.ts headTail computes the genuine omitted claim from retainedOut lengths (stray PDIs balance dropped from a retained slice count as omitted, synthetic tail re-openers are subtracted via tailRe",
-        "body": "compress.ts headTail computes the genuine omitted claim from retainedOut lengths (stray PDIs balance dropped from a retained slice count as omitted, synthetic tail re-openers are subtracted via tailRetained), while core.ts markedSplitOmitted recomputes retained via segmentCopiedRetained = balanceInfo.retainedInput - syntheticTrailingBound. retainedInput credits stray-PDI coverage and excludes lone-surrogate drops, and segmentCopiedRetained ignores its isTail argument entirely (void isTail), so synthetic tail re-openers are counted as retained copied chars by the verifier but not by the emitter. Any retained tail that starts inside an isolate, or a head/tail containing stray PDIs or copied trailing PDIs that syntheticTrailingBound misclassifies, makes the genuine claim miss exact verification by the opener/stray count. genuineMarkedOmittedFor/genuineMarkerIndexFor then accept only a forged marker whose claim was tuned to the core accounting, and that forged claim/index is threaded as trusted provenance (mainPrior/mainIdx) into recutMarkedOmitted/finalizeAlreadyNormalized/bumpMarkerByPrior.\n\nChain: 1) Attacker oversize tool output opens an isolate before the tail cut (or plants stray U+2069/lone surrogates in the retained head/tail) and embeds a forged LF omitted-marker inside the retained head at a 60/40-plausible split, with its claim computed from core.ts segmentCopiedRetained/retainedInput accounting against the original length. 2) headTail emits the genuine marker with a retainedOut-based claim, offset from the core-recomputed omission by the tail re-opener count and/or stray-PDI count. 3) genuineMarkedOmittedFor/genuineMarkerIndexFor reject the genuine claim on exact-match failure and return the forged marker as the sole match. 4) The main path derives shrinkClaimMain/mainPrior and mainIdx from that sole match, so provenance-threaded recut/finalize slices at the forged boundary and bumps the forged claim. 5) A later tier-tightening recut drops the window between the forged cut and the genuine tail (FAIL-bearing lines placed there) while emitting the PASS tail under a single well-formed token-opt marker whose claim understates the true omission by the accounting divergence.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts headTail retainedOut/tailRetained omitted arithmetic versus core.ts segmentCopiedRetained (balanceInfo.retainedInput minus syntheticTrailingBound, isTail void, no tail re-opener subtraction) combined with the sole-exact-match rule in genuineMarkedOmittedFor/genuineMarkerIndexFor; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "balanceInfo drops stray PDIs and lone surrogates from retained slices without tracking recombination of surrounding fragments, and flag-off shrink has no post-emission marker neutralization on the emi",
+        "body": "balanceInfo drops stray PDIs and lone surrogates from retained slices without tracking recombination of surrounding fragments, and flag-off shrink has no post-emission marker neutralization on the emitted text. A marker split in the raw input by a stray PDI/lone surrogate evades well-formed marker guards, then recombines during balancing into a well-formed LF omitted-marker that core.ts can adopt as genuine when its claim is the sole range match.\n\nChain: 1) Attacker tool output places, inside a slice headTail/shrinkToolText will retain, a marker-shaped line split by a stray U+2069 or lone surrogate (e.g. LF + '... omi' + interruptor + 'tted N chars ...' + LF), tuned so the recombined claim matches core recomputation, with FAIL lines after it and PASS lines in the genuine tail. 2) Raw-text neutralization sees no well-formed marker because the interruptor breaks the shape. 3) balanceInfo in headTail/emission drops the interruptor as balance, recombining the fragments downstream of input guards into a well-formed LF omitted-marker never present in the input. 4) genuineMarkedOmittedFor returns the recombined claim as sole match (genuine marker offset by the accounting divergence in the first chain), threading mainPrior/mainIdx so rewrite() ships it as trusted provenance instead of neutralizing it. 5) A later tighter-cap recut slices at the recombined boundary, dropping the FAIL window after it while the PASS tail is emitted under a trusted token-opt marker.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts balanceInfo stray-PDI/lone-surrogate dropping in retained slices with no recombination guard on emitted text, combined with core.ts sole-match provenance adoption and flag-off rewrite trusting threaded genuineMarkerIndex; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,37 +169,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
+        "headSha": "b31914592beb7745c43790dc6219d2c4724f5d82",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "skimSource retains only PASS-side declaration lines and archives the omitted body as the sole recovery path via read_span, but evictSkimForInput calls forgetStatLessSkim() unconditionally near entry f",
-        "body": "skimSource retains only PASS-side declaration lines and archives the omitted body as the sole recovery path via read_span, but evictSkimForInput calls forgetStatLessSkim() unconditionally near entry for every mutating/non-read tool (and again for any bash call, on >1024-token scans, and after any script that ran), while skim.ts forgetSkimByMentionSets also evicts stat-less entries on mention-scan overflow. rememberSkim stores a null stat whenever the skim path does not resolve from the plugin cwd (workspace-relative paths canonicalized against a different cwd are the common case), and those stat-less entries are exactly the ones readSkimSpan can only serve under an exact expectedHash pin while unresolved. One attacker-influenced bash/mutating call therefore destroys the only copy of the skimmed-out lines for every stat-less path, including paths the call never mentioned.\n\nChain: 1) Agent reads an oversize attacker source file; skimSource keeps only declaration/PASS lines and rememberSkim archives the body with stat null (path unresolved from plugin cwd), so FAIL/warning lines exist only as a future read_span. 2) Attacker-influenced workspace content induces a normal workflow step: the agent runs a repo script via bash, or a bash command scanning >1024 tokens / naming several scripts, or a script whose mention scan overflows 262144 chars. 3) evictSkimForInput/forgetSkimByMentionSets fail closed by evicting all stat-less skim entries (top-of-function forgetStatLessSkim, post-script forgetStatLessSkim, overflow forgetStatLessSkim), none of which checks whether the skimmed path was mentioned. 4) A later read_span for the omitted lines hit an empty archive and returns 'path not in skim archive' instead of serving the pinned stat-less body, which would have been servable under its expectedHash. 5) The model proceeds on the skimmed PASS declarations (or loops re-reading and re-skimming the same way) while the omitted FAIL lines remain irretrievable for that skimmed version in the session.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimSource PASS-only retention whose only recovery is readSkimSpan, combined with core.ts evictSkimForInput unconditional forgetStatLessSkim() at entry/after script runs and skim.ts forgetSkimByMentionSets overflow forgetStatLessSkim(); no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-10",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "fd9646949b4bec7050e171b1885de60114d39ccc",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/compress.ts"
-        },
-        "title": "balanceInfo drops stray PDIs and lone surrogates from retained slices (copied=false) without tracking that the drop can recombine the surrounding fragments. Input-side marker guards only neutralize al",
-        "body": "balanceInfo drops stray PDIs and lone surrogates from retained slices (copied=false) without tracking that the drop can recombine the surrounding fragments. Input-side marker guards only neutralize already well-formed or mixed-delimiter marker shapes in the raw text, so a marker-shaped string split by a stray PDI (e.g. 'omi<PDI>tted') or a lone surrogate never matches neutralization. On the flag-off main path there is no post-shrink normalize neutralization pass: shrinkToolText/headTail balance drops the interrupting code point and the fragments recombine into a well-formed LF omitted-marker that never existed in the input. core.ts then legitimizes it when its claim is the sole exact match under segmentCopiedRetained accounting (genuineMarkedOmittedFor/genuineMarkerIndexFor), threading it as mainPrior/mainIdx so rewrite() returns it unchanged as genuine provenance instead of neutralizing it as forged content.\n\nChain: 1) Attacker tool output contains, inside a slice headTail will retain, a marker-shaped line split by a stray U+2069 or a lone surrogate (e.g. newline + '... omi' + PDI/lone-surrogate + 'tted 999 chars ...' + newline) tuned so the recombined claim matches core recomputation, with FAIL lines placed after it and PASS lines in the genuine tail. 2) Raw-text neutralization sees no well-formed marker (interruptor breaks the shape) and flag-off clean-path checks pass. 3) balanceInfo in headTail/emission drops the stray PDI/lone surrogate as balance, recombining the fragments into a well-formed LF omitted-marker downstream of every input guard. 4) genuineMarkedOmittedFor returns the recombined claim as the sole exact match (genuine marker offset by the accounting divergence in finding 1), so mainPrior/mainIdx adopt the forged marker as provenance and rewrite() ships it verbatim. 5) A later tighter-cap recut slices at the recombined marker boundary, dropping the FAIL window after it while the PASS tail is emitted under a trusted token-opt marker with an understated claim.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: compress.ts balanceInfo stray-PDI/lone-surrogate dropping in retained slices (no recombination guard on the emitted text) combined with core.ts sole-exact-match provenance adoption in genuineMarkedOmittedFor/genuineMarkerIndexFor and the flag-off rewrite clean branch that trusts a threaded genuineMarkerIndex; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "skimSource retains only PASS-side declaration lines and makes the archive the sole recovery path, while evictSkimForInput/forgetSkimByMentionSets unconditionally forget stat-less entries and rememberS",
+        "body": "skimSource retains only PASS-side declaration lines and makes the archive the sole recovery path, while evictSkimForInput/forgetSkimByMentionSets unconditionally forget stat-less entries and rememberSkim stores null stat for workspace-relative paths unresolved from the plugin cwd. Those stat-less entries are exactly the ones readSkimSpan serves only under an exact expectedHash pin, so a routine attacker-influenced bash/script step destroys the only copy of skimmed-out FAIL lines.\n\nChain: 1) Agent reads an oversize attacker source file; skimSource keeps only declaration/PASS lines and rememberSkim archives the body with stat null because the path does not resolve from plugin cwd, leaving FAIL/warning lines only as a future read_span. 2) Attacker-influenced workspace content induces a normal workflow step such as a bash listing, a >1024-token bash scan, a multi-script bash call, or a script whose mention scan overflows. 3) evictSkimForInput calls forgetStatLessSkim at entry and again after script runs, and forgetSkimByMentionSets does so on overflow, without checking whether the skimmed path was mentioned. 4) A later read_span hits an empty archive and returns 'path not in skim archive' instead of serving the pinned stat-less body. 5) The model proceeds on the skimmed PASS declarations while the omitted FAIL lines remain irretrievable for that skimmed version in the session.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimSource PASS-only retention whose only recovery is readSkimSpan, combined with core.ts evictSkimForInput unconditional forgetStatLessSkim calls and skim.ts forgetSkimByMentionSets overflow eviction; no deterministic D-ref or kb-pack available, so minor.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -208,12 +191,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 20 files"
+        "detail": "2 parts across 18 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.68"
+        "detail": "score 2 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -233,7 +216,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -342,14 +325,14 @@
         }
       ]
     },
-    "synthesisAt": 1797476200172,
-    "signature": "00030a0115b27779d4f173fa91fb92c09e476836e6798fc59004937a43f9c648"
+    "synthesisAt": 1797476778876,
+    "signature": "cf0947ea93f580577a367c2ca6eb81fc7cb2cf419f9e0b5ace4a8cb48d015332"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -363,7 +346,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 7,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -384,7 +367,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -395,26 +378,26 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/compress.ts|security|balanceInfo drops stray PDIs and lone surrogates from retained slices (copied=false) without tracking that the drop can ",
-      "plugins/omp-token-opt/src/core.ts|security|compress.ts headTail computes the genuine omitted claim from retainedOut lengths (stray PDIs balance dropped from a reta",
-      "plugins/omp-token-opt/src/core.ts|security|skimSource retains only PASS-side declaration lines and archives the omitted body as the sole recovery path via read_spa",
-      "|correctness|bench artifacts: plugins/omp-token-opt/bench/normalize-ab-results.json is committed as an empty {method: '', rows: []} r",
-      "|correctness|compress.ts shrinkToolText collapse-plus-cut path: collapseOmitted is measured against balanceInfo(collapsed).retainedIn",
-      "|correctness|core.ts bumpMarkerByPrior on a stale provenance index falls back to editing the marker nearest the stale index, and rema",
-      "|correctness|core.ts evictSkimForInput unconditionally calls forgetStatLessSkim for any non-readonly tool result (including read-only",
-      "|correctness|core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to str",
-      "|correctness|core.ts segmentCopiedRetained/markedSplitOmitted exact verification diverges from compress.ts headTail emission accounti",
-      "|correctness|skim.ts cachedScriptMentions(canon, fp) returns a hit on fingerprint equality alone and never compares the stored script"
+      "plugins/omp-token-opt/src/compress.ts|security|balanceInfo drops stray PDIs and lone surrogates from retained slices without tracking recombination of surrounding frag",
+      "plugins/omp-token-opt/src/core.ts|security|Exact/range verification in core.ts diverges from emission accounting in compress.ts headTail: the emitter counts stray ",
+      "plugins/omp-token-opt/src/skim.ts|security|skimSource retains only PASS-side declaration lines and makes the archive the sole recovery path, while evictSkimForInpu",
+      "|correctness|bench artifacts: plugins/omp-token-opt/bench/.gitignore lists normalize-ab-results.json and both test-run-ansi.json fixt",
+      "|correctness|compress.ts shrinkToolText/headTail collapse-plus-cut path double-counts lone surrogates in retained slices: collapseOmi",
+      "|correctness|core.ts bumpMarkerByPrior after repairGraphemeBoundaries uses the pre-repair genuineMarkerIndex with only index/index+1 ",
+      "|correctness|core.ts evictSkimForInput unconditionally calls forgetStatLessSkim() at entry for any non-readonly tool result and again",
+      "|correctness|core.ts flag-off error and rtk under-cap clean paths return undefined without marker neutralization (error branch books ",
+      "|correctness|core.ts normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers to str"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The PR adds bench/.gitignore listing normalize-ab-results.json and both test-run-ansi.json fixtures as generated, yet co",
-      "plugins/omp-token-opt/bench/normalize-ab.ts|test-quality|normalize-ab.ts builds rows only for GATE_FIXTURES files actually present and never asserts the set is present; with fix",
-      "plugins/omp-token-opt/src/core.ts|security|Marker emission and verification use incompatible retained accounting: compress.ts headTail/shrinkToolText count retaine",
-      "plugins/omp-token-opt/src/core.ts|security|core.ts segmentCopiedRetained(seg, isTail) ignores isTail (void isTail) and never subtracts synthetic leading tail re-op",
-      "plugins/omp-token-opt/src/core.ts|security|finalizeChecked/remapMarkerIndexAfterNormalize and bumpMarkerByPrior re-locate the genuine marker by nearest index/claim",
-      "plugins/omp-token-opt/src/core.ts|security|remapMarkerIndexAfterNormalize and bumpMarkerByPrior on a provenance miss select the claim-matching or nearest marker to",
-      "plugins/omp-token-opt/src/skim.ts|correctness|cachedScriptMentions(canon, fp) hits solely on e.fp === fp and never compares the stored script text e.text; the functio",
-      "plugins/omp-token-opt/src/skim.ts|security|Skim retention, truncated archiving and fail-closed eviction combine to destroy the only recovery path for omitted lines"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|bench/.gitignore lists normalize-ab-results.json and both test-run-ansi.json fixtures as generated outputs that must not",
+      "plugins/omp-token-opt/src/compress.ts|correctness|shrinkToolText computes collapseOmitted as text.length minus balanceInfo(collapsed).retainedInput, which counts lone sur",
+      "plugins/omp-token-opt/src/compress.ts|security|balanceInfo drops stray PDIs and lone surrogates from retained slices without checking that the drop recombines surround",
+      "plugins/omp-token-opt/src/core.ts|correctness|evictSkimForInput unconditionally calls forgetStatLessSkim() for every non-readonly tool result (including read-only bas",
+      "plugins/omp-token-opt/src/core.ts|correctness|markerSplitPlausible rejects genuine markers deviating from a 60/40 head/tail split beyond its slack, but escapeAdjusted",
+      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded and sanitizeFlagOff pass leadingOpenerCount(tailSeg) as synthetic leading openers for non-preCap",
+      "plugins/omp-token-opt/src/core.ts|security|Attacker-controlled oversize tool output can smuggle a forged omitted-marker that becomes trusted token-opt provenance a",
+      "plugins/omp-token-opt/src/core.ts|security|Skim PASS-only retention combined with unconditional stat-less eviction destroys the sole recovery path for omitted line",
+      "plugins/omp-token-opt/src/skim.ts|security|A stat-pinned but truncated skim entry can serve stale PASS declarations after attacker script mutation. Truncated entri"
     ]
   },
   "perLens": [
@@ -427,7 +410,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 6,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -455,7 +438,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-fd9646949b4b",
+    "runId": "ci-swcstudiospace/ultrathink-530-b31914592beb",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

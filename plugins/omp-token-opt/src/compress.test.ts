@@ -55,6 +55,17 @@ describe("shrinkToolText", () => {
 		expect(Number(m?.[1] ?? -1) + head.length - 1).toBe(text.length);
 	});
 
+	test("head/tail marker does not double-count lone surrogates in retained slices (F-1)", () => {
+		// Distinct lines (no collapse) each carrying a lone surrogate: balance drops them from the retained head/tail slices, so headTail's retainedOut accounting already counts them once; the collapse extra must be the raw delta (0 here), not the retainedInput delta.
+		const text = Array.from({ length: 300 }, (_, i) => `row ${i} value\ud800 ${(i * 7919) % 10007}`).join("\n");
+		const out = shrinkToolText(text, 500, true).text;
+		const m = out.match(/\n… omitted (\d+) chars …\n/);
+		expect(m).not.toBeNull();
+		const head = out.slice(0, out.indexOf("\n… omitted"));
+		const tail = out.slice(out.indexOf("\n… omitted") + (m?.[0].length ?? 0));
+		expect(Number(m?.[1] ?? -1) + head.length + tail.length).toBe(text.length);
+	});
+
 	test("does not rewrite hashline source", () => {
 		const body = "const value = 1;\n".repeat(2000);
 		const text = `[src/index.ts#A1B2]\n${body}`;
