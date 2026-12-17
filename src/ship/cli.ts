@@ -29,6 +29,7 @@ import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
 import { defaultStateDir, HOOK_LOCK, readControl } from "../claude/state.ts";
 import {
+	anchorKeyPath,
 	effectiveOrigins,
 	ensureAnchorKey,
 	readTrustedAnchorKey,
@@ -2200,7 +2201,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed)";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; if the sessions directory itself was deleted and recreated or replaced, remove the .sessions-anchor-<hash>.key and .sessions-anchor-<hash>.dir.json files in the state directory's parent as well so a fresh key is created, and expect existing records to need re-stamping under it)";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2223,12 +2224,16 @@ const provenDeletedPins = new Map<string, { dev: number; ino: number; boundary: 
 function anchorPath(lexical: string): string {
 	return join(dirname(lexical), ".sessions-anchor.json");
 }
+/** F-4: sidecar of the anchor identity in the state dir's parent (with the key, outside the writable state/sessions dirs), MACed under the same key: a writer confined to those dirs can neither forge nor delete it, so a replacement sessions dir cannot impersonate the genuine dir's dev/ino after .sessions-anchor.json is deleted. */
+function externalAnchorPath(lexical: string): string {
+	return anchorKeyPath(lexical).replace(/\.key$/, ".dir.json");
+}
 /** Persistent anchor (F-7): null = absent, undefined = corrupt/unreadable (fail closed, never overwrite). */
-function readAnchor(lexical: string): SessionsAnchor | null | undefined {
+function readAnchorAt(path: string, lexical: string): SessionsAnchor | null | undefined {
 	if (constants.O_NOFOLLOW === undefined) return undefined;
 	let fd: number | undefined;
 	try {
-		fd = openSync(anchorPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 		const st = fstatSync(fd);
 		if (!st.isFile() || st.size > 4096) return undefined;
 		const buf = Buffer.alloc(st.size);
@@ -2258,13 +2263,23 @@ function readAnchor(lexical: string): SessionsAnchor | null | undefined {
 		if (fd !== undefined) closeSync(fd);
 	}
 }
-function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean): boolean {
+function readAnchor(lexical: string): SessionsAnchor | null | undefined {
+	return readAnchorAt(anchorPath(lexical), lexical);
+}
+function readExternalAnchor(lexical: string): SessionsAnchor | null | undefined {
+	return readAnchorAt(externalAnchorPath(lexical), lexical);
+}
+function writeAnchorFile(
+	target: string,
+	lexical: string,
+	anchor: SessionsAnchor,
+	replace: boolean,
+): boolean {
 	// F-11: never write the anchor without O_NOFOLLOW (a pathname atomic write could follow a swapped-in symlink).
 	// F-7: atomic temp+rename/link with full-write verification - never ftruncate the live anchor,
 	// so a partial write or crash cannot leave a truncated anchor and concurrent readers never see one.
 	if (constants.O_NOFOLLOW === undefined) return false;
-	const dir = dirname(lexical);
-	const target = anchorPath(lexical);
+	const dir = dirname(target);
 	const tmp = join(dir, `.sessions-anchor.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
 	let fd: number | undefined;
 	let landed = false;
@@ -2298,7 +2313,7 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 				landed = true;
 			} catch (error) {
 				if ((error as { code?: string })?.code !== "EEXIST") throw error;
-				const existing = readAnchor(lexical);
+				const existing = readAnchorAt(target, lexical);
 				return (
 					existing !== null &&
 					existing !== undefined &&
@@ -2350,6 +2365,26 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 			}
 		}
 	}
+}
+function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean): boolean {
+	if (!writeAnchorFile(anchorPath(lexical), lexical, anchor, replace)) return false;
+	// F-4: mirror the same MACed identity to the state-parent sidecar so a later missing-anchor recovery can distinguish this dir from a replacement holding copied records.
+	return writeAnchorFile(externalAnchorPath(lexical), lexical, anchor, true);
+}
+/** F-4: with an existing key, the seal proof alone does not prove dir identity (the seal binds stem+content, not dev/ino), so a missing-anchor re-anchor additionally requires the MACed state-parent sidecar to name exactly this candidate dir. No key (null) is the vacuous fresh-bootstrap case; a corrupt key or absent/corrupt/mismatched sidecar fails closed (operator recovery removes the key+sidecar for a fresh bootstrap). */
+function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): boolean {
+	const key = readTrustedAnchorKey(lexical);
+	if (key === null) return true;
+	if (key === undefined) return false;
+	const external = readExternalAnchor(lexical);
+	if (!external) return false;
+	return (
+		external.dev === candidate.dev &&
+		external.ino === candidate.ino &&
+		external.real === candidate.real &&
+		external.pdev === candidate.pdev &&
+		external.pino === candidate.pino
+	);
 }
 /**
  * F-7: in-code legitimacy proof for a reset re-anchor of a missing-anchor dir.
@@ -2558,11 +2593,9 @@ function sessionsPin(): SessionsPin | undefined {
 						last.dev === anchor.dev &&
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
+				// F-5: never rotate the key here. The existing key is the trust root that verified both the anchor MAC and the seal proof; rotating before (or after) the anchor write would invalidate every genuine seal the proof just relied on. writeAnchor MACs under the existing key and updates the sidecar; boundary deletion proof substitutes for sidecar identity on this recreated-dir path.
 				const mayReplace =
-					deletionProven &&
-					sessionsAnchorReset() &&
-					sessionsDirResetProven(lexical) &&
-					ensureAnchorKey(lexical, true) !== undefined;
+					deletionProven && sessionsAnchorReset() && sessionsDirResetProven(lexical);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2587,6 +2620,8 @@ function sessionsPin(): SessionsPin | undefined {
 			// prove itself against the existing anchor key (see
 			// sessionsDirResetProven) before a fresh anchor is written.
 			!sessionsDirResetProven(lexical) ||
+			// F-4: seal proof alone cannot distinguish the genuine dir from a replacement holding one copied genuine record (the seal binds stem+content, not dev/ino); require the state-parent sidecar to name this candidate dir.
+			!sessionsDirIdentityProven(lexical, candidate) ||
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.

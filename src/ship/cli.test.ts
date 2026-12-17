@@ -3224,6 +3224,7 @@ describe("session↔PR binding commands", () => {
 		// remove it before restoring the env so it does not leak into $HOME.
 		try {
 			rmSync(anchorKeyPathForTest(), { force: true });
+			rmSync(externalAnchorPathForTest(), { force: true });
 		} catch {
 			/* already gone */
 		}
@@ -3236,6 +3237,9 @@ describe("session↔PR binding commands", () => {
 		const lexical = resolve(join(defaultStateDir(), "sessions"));
 		const tag = createHash("sha256").update(lexical).digest("hex").slice(0, 16);
 		return join(dirname(dirname(lexical)), `.sessions-anchor-${tag}.key`);
+	}
+	function externalAnchorPathForTest(): string {
+		return anchorKeyPathForTest().replace(/\.key$/, ".dir.json");
 	}
 	const sessionsDir = () => join(defaultStateDir(), "sessions");
 	const bindPath = () => join(sessionsDir(), "s.json");
@@ -3289,6 +3293,7 @@ describe("session↔PR binding commands", () => {
 			join(bindStateDir, ".sessions-anchor.json"),
 			`${JSON.stringify({ ...core, mac })}\n`,
 		);
+		writeFileSync(externalAnchorPathForTest(), `${JSON.stringify({ ...core, mac })}\n`);
 		// F-1: the trusted seeder also stamps the origin seal, via the
 		// PRODUCTION seal function (V2-5 - never a test-side
 		// reimplementation), so a seeded record is a genuine sealed record.
@@ -4650,13 +4655,10 @@ describe("session↔PR binding commands", () => {
 				ok: false,
 			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-			// F-1 (V3-5): the reset ROTATES the anchor key, invalidating every
-			// live originSeal by design - the re-anchored record does not
-			// verify again until a host writer re-stamps it under the new key.
-			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
-				ok: false,
-			});
-			stampFileForTest(bindPath());
+			// F-6 reuse semantics: the missing-anchor reset reuses the existing
+			// anchor key (the sidecar proves this is the same dir and its seals
+			// verify under that key), so the record verifies immediately with no
+			// rotation and no re-stamping needed.
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 				ok: true,
 				pr: { number: 7 },
@@ -4666,6 +4668,36 @@ describe("session↔PR binding commands", () => {
 		}
 		const recovered = JSON.parse(readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8"));
 		expect(recovered).toMatchObject({ dev: expect.any(Number), ino: expect.any(Number) });
+	});
+
+	test("F-4: missing-anchor reset does not re-anchor a replacement dir holding a copied genuine record", async () => {
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: {
+				number: 7,
+				url: "https://github.com/o/r/pull/7",
+				head: "abc1234",
+				base: "main",
+				repo: "o/r",
+				author: "dev",
+			},
+			updatedAt: 1,
+		});
+		const genuine = readFileSync(bindPath(), "utf8");
+		rmSync(sessionsDir(), { recursive: true, force: true });
+		mkdirSync(sessionsDir(), { recursive: true });
+		writeFileSync(bindPath(), genuine);
+		rmSync(join(bindStateDir, ".sessions-anchor.json"));
+		process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
+		try {
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
+		} finally {
+			delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+		}
+		expect(() => readFileSync(join(bindStateDir, ".sessions-anchor.json"), "utf8")).toThrow();
 	});
 
 	test("F-8: bound rejects a cross-repository PR and find rejects a forged history author", async () => {
