@@ -71,8 +71,7 @@ function stampRecord(
 	if (
 		anchorKey !== null &&
 		anchorKey !== undefined &&
-		priorVerified !== true &&
-		record.originSeal !== undefined
+		priorVerified !== true
 	) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;

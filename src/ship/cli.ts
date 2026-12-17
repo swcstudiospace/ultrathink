@@ -308,7 +308,7 @@ function writeReviewRound(
 			const carryPrior =
 				priorVerified ||
 				((record as { originSeal?: unknown }).originSeal === undefined &&
-					anchorKey !== undefined);
+					anchorKey === null);
 			const prior: Partial<ShipState> = carryPrior ? (record.ship ?? {}) : {};
 			const current = prior.rounds ?? [];
 			const { result, replaces } = round;
@@ -2742,10 +2742,9 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	const pin = productionEstablishedMarkerKeys.get(lexical);
 	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash))
 		return undefined;
-	// F-6: only a marker key THIS process generated+pinned at establishment
-	// counts. First-read adoption would trust a marker key planted with a
-	// known anchor key before first genuine anchoring, legitimizing it.
-	if (!pin) return undefined;
+	// F-14: pin on first bound read in a fresh process (like the anchor key), so a genuinely established key verifies in sessionsPin; requiring an in-process generation pin rotated the genuine key on every fresh invocation.
+	if (!pin)
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3941,6 +3940,7 @@ function stepBound(ctx: Ctx): Output {
 		repo === undefined ||
 		originMismatch(record, repo, ctx.statePath) ||
 		forkUnproven(status, repo) ||
+		!/^[0-9a-f]{7,64}$/i.test(pr.head) ||
 		!headVerified(status, pr.head) ||
 		statusUrlRepo(status.url)?.toLowerCase() !== repo.toLowerCase() ||
 		!status.author ||
@@ -4094,16 +4094,24 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// prefix form (headsCompatible, as headVerified does elsewhere): a
 			// pre-existing abbreviated (7-char) entry head still verifies, instead of
 			// silently vanishing from find. Author continuity below still required.
-			const verifyEntry = (entry: PrRef) =>
+			const verifyEntry = (entry: PrRef, attempts: Record<string, unknown>[] = []) =>
 				status !== undefined &&
-				headVerified(status, entry.head) &&
+				(headsCompatible(status.headSha, entry.head) ||
+					(entry.head !== "" &&
+						!/^[0-9a-f]{7,64}$/i.test(entry.head) &&
+						attempts.some(
+							(a) =>
+								a?.step === "merge" &&
+								a?.outcome === "passed" &&
+								headsCompatible(a.headSha, status.headSha),
+						))) &&
 				status.author !== undefined &&
 				authorOk(status.author, entry.author, authUser) &&
 				// F-11: authorOk already requires status.author === authUser
 				// for author-less entries and recorded-author continuity
 				// otherwise; this clause is the recorded-author restatement.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
-			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive) : false;
+			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive, Array.isArray(ship?.attempts) ? (ship.attempts as Record<string, unknown>[]) : []) : false;
 			// F-5: the live slot gets the same merge-provenance gate as history: a merged claim requires GitHub MERGED, and any present mergedAt / merge-SHA token must corroborate. Placement (live vs history) must not change the GitHub proof required.
 			if (liveOk && ship) {
 				const liveAttempts = Array.isArray(ship.attempts)
@@ -4194,7 +4202,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// The origin seal MAC-covers ship/history, so requiring the
 				// public author/mergedAt fields adds no protection against a
 				// planter who copies them.
-				if (!verifyEntry(h.pr)) return false;
+				if (!verifyEntry(h.pr, Array.isArray(h.entry.attempts) ? (h.entry.attempts as Record<string, unknown>[]) : [])) return false;
 				const e = h.entry;
 				// F-4/F-7: phase is unauthenticated file content, so it never
 				// selects the corroboration required. Any claim of merge
@@ -4340,7 +4348,8 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		const authUser = authenticatedGhUser(github);
 		const boundRepo = prRepo(pr);
 		const status = github.prStatus(pr.number, boundRepo);
-		const headMatches = headVerified(status, pr.head);
+		const headMatches =
+			/^[0-9a-f]{7,64}$/i.test(pr.head) && headVerified(status, pr.head);
 		const urlRepo = statusUrlRepo(status?.url);
 		// Authorship continuity, as at bind: the status author must be the authenticated user and,
 		// when recorded, the author bound. A legacy author-less bound PR therefore still requires
