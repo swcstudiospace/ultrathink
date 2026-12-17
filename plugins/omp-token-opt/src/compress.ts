@@ -587,16 +587,21 @@ export function shrinkToolText(
 
 /** Cap-inclusive head+tail for flag-on normalized output: head, omitted marker and tail together never exceed cap. Flag-off shrink keeps headTail. */
 export function headTailWithin(text: string, cap: number, extraOmitted = 0): string {
-	if (text.length <= cap) return text;
+	if (text.length <= cap) {
+		if (!(extraOmitted > 0)) return text;
+		const earlyMarker = `\n… omitted ${extraOmitted} chars …\n`;
+		if (text.length + earlyMarker.length <= cap) return text + earlyMarker;
+		// Marker cannot fit alongside the full text: fall through to the cut below, whose omitted count already includes extraOmitted.
+	}
 	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never
 	// exceeds cap. The omitted count is at most text.length, so its digit count
 	// bounds the marker length.
-	const markerLen = `\n… omitted ${text.length} chars …\n`.length;
+	const markerLen = `\n… omitted ${text.length + Math.max(0, extraOmitted)} chars …\n`.length;
 	const budget = Math.max(0, cap - markerLen);
 	if (budget === 0) {
 		// F-5: a bare head slice discloses no omission; emit the marker itself
 		// (truncated only when cap cannot hold it whole) instead of silent text.
-		const marker = `\n… omitted ${text.length} chars …\n`;
+		const marker = `\n… omitted ${text.length + Math.max(0, extraOmitted)} chars …\n`;
 		return marker.length <= cap ? marker : marker.slice(0, Math.max(0, cap));
 	}
 	const headLen = Math.floor(budget * 0.6);

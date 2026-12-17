@@ -333,8 +333,9 @@ function segmentCopiedRetained(seg: string, isTail: boolean): number {
 	const appended = Math.max(0, info.text.length - info.retainedOut.length);
 	let trailing = 0;
 	while (trailing < info.retainedOut.length && info.retainedOut.charCodeAt(info.retainedOut.length - 1 - trailing) === 0x2069) trailing += 1;
-	// Only PDIs balance appends beyond retainedOut are synthetic; a trailing PDI run in an already-balanced segment is real copied text (e.g. LRI+'x'+PDI), never re-derived by stripping it (F-5).
-	let syntheticTrailing = Math.min(trailing, appended);
+	// `appended` is always 0 here (seg is already balanced), so generation-appended PDIs cannot be re-derived from seg alone: they lie somewhere in the trailing PDI run. Counting the whole run as synthetic gives the minimum retained (maximum omission) that segmentRetainedRange brackets against retainedInput; counting none understated genuine omission by every appended PDI.
+	void appended;
+	let syntheticTrailing = trailing;
 	let synthetic = syntheticTrailing;
 	if (isTail) {
 		let lead = 0;
@@ -1410,7 +1411,7 @@ function markedHeadFallback(source: string, total: number, cap: number): string 
 function emissionInfoFromBounded(
 	bounded: { length: number; prefix: string; tail: string },
 	cap: number,
-): { text: string; omitted: number; markerIndex: number } {
+): { text: string; omitted: number; markerIndex: number; headAppendedPdi: number; tailAppendedPdi: number } {
 	const limit = Number.isSafeInteger(cap) && cap > 0 ? cap : DEFAULT_CAP;
 	let effective = limit;
 	for (let i = 0; i < 4; i += 1) {
@@ -1496,6 +1497,8 @@ function emissionInfoFromBounded(
 			}
 		}
 		const tail = tailInfo.text;
+		const headAppendedPdi = Math.max(0, head.length - Math.min(head.length, headInfo.retainedOutLength));
+		const tailAppendedPdi = Math.max(0, tailInfo.text.length - tailInfo.retainedOut.length);
 		// Omitted in original coordinates (F-3): the gap between head and tail start, plus
 		// the dropped bounded.tail prefix (tailOff escape advance + extend drop), plus any
 		// rawTail suffix balance trimmed. tailInfo.retainedInput is measured on rawTail, so
@@ -1511,11 +1514,11 @@ function emissionInfoFromBounded(
 				(rawTail.length - tailInfo.retainedInput),
 		);
 		const out = `${head}\n… omitted ${omitted} chars …\n${tail}`;
-		if (out.length <= limit) return { text: out, omitted, markerIndex: head.length };
+		if (out.length <= limit) return { text: out, omitted, markerIndex: head.length, headAppendedPdi, tailAppendedPdi };
 		effective -= out.length - limit;
 		if (effective <= 0) break;
 	}
-	return { text: balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit), omitted: bounded.length, markerIndex: -1 };
+	return { text: balanceDirectionalIsolates(markedHeadFallback(bounded.prefix, bounded.length, limit), limit), omitted: bounded.length, markerIndex: -1, headAppendedPdi: 0, tailAppendedPdi: 0 };
 }
 
 function emissionFromBounded(bounded: { length: number; prefix: string; tail: string }, cap: number): string { return emissionInfoFromBounded(bounded, cap).text; }
@@ -2202,24 +2205,22 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 	/** Units normalizeCheckedOutput drops from retained segment `seg` (F-1): delegated to countStrippedUnits in normalize.ts, which mirrors the actual scanner branch-for-branch, so selector/mark/skin-tone/keycap decisions and prevCp updates for dropped points cannot diverge. Synthetic balance parts are sliced off before counting and never counted (F-3): up to `appendedPdi` trailing PDIs (exact generation count from preCapRaw, or syntheticTrailingPdi) and, for emission tails, `leadingOpeners` leading re-openers (0 for raw preCap tails, where leading openers are real retained text normalize drops). */
 	function strippedByNormalize(seg: string, isTail: boolean, appendedPdi = 0, leadingOpeners = 0): number {
-		// Mirror normalizeCheckedOutput on the retained segment exactly (F-3): every
-		// bidi isolate normalize strips counts as a drop, including tail-leading
-		// openers and trailing PDIs in the segment as given. Slicing synthetic
-		// parts off for state purposes must not make their drops vanish; add back
-		// exactly the sliced units. Mark-base decisions come from
-		// countStrippedUnits, whose hasMarkBase accepts \p{Nd} like normalize.
+		// Mirror normalizeCheckedOutput on the retained segment (F-3/F-7): synthetic
+		// balance parts sliced off above were appended at generation and were never
+		// original chars, so they are excluded from the count entirely (never added
+		// back); only units normalize drops from the remaining segment count.
+		// Mark-base decisions come from countStrippedUnits, whose hasMarkBase
+		// accepts \p{Nd} like normalize.
 		let s = seg;
-		let skipped = 0;
 		if (isTail && leadingOpeners > 0) {
 			let n = 0;
 			while (n < leadingOpeners && n < s.length && (s.charCodeAt(n) === 0x2066 || s.charCodeAt(n) === 0x2067 || s.charCodeAt(n) === 0x2068)) n += 1;
-			skipped += n;
 			s = s.slice(n);
 		}
 		if (appendedPdi > 0) {
 			let n = 0;
 			while (n < appendedPdi && n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1;
-			if (n > 0) { skipped += n; s = s.slice(0, s.length - n); }
+			if (n > 0) s = s.slice(0, s.length - n);
 		}
 		return countStrippedUnits(s);
 	}
@@ -2228,6 +2229,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		cap: number,
 		knownPriorOmitted = 0,
 		knownMarkerIndex = -1,
+		knownHeadAppendedPdi = -1,
+		knownTailAppendedPdi = -1,
 	): {
 		text: string;
 		sanitized: boolean;
@@ -2273,12 +2276,14 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const headSeg = bounded.slice(0, mIndex);
 				const tailSeg = bounded.slice(mIndex + mLen);
 				// F-3: exact synthetic counts only — preCap head closers from generation, emission head closers from balanceInfo's appended count (never generic trailing-PDI counting, which exempts real PDIs), preCap tail leading openers are real (0), emission tail re-openers are the leading opener run.
+				// F-4: for a caller-known emission marker use its exact generation-appended PDI counts; syntheticTrailingPdi(headSeg) is 0 on an already-balanced head and a hard-coded tail 0 left generation PDIs counted as stripped originals.
+				const callerKnown = !fromPreCap && knownMarkerIndex >= 0 && mIndex === knownMarkerIndex;
 				priorOmitted +=
-					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(headSeg)) +
-					strippedByNormalize(tailSeg, true, 0, fromPreCap ? 0 : leadingOpenerCount(tailSeg));
+					strippedByNormalize(headSeg, false, fromPreCap ? boundedInfo.headAppendedPdi : callerKnown && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(headSeg)) +
+					strippedByNormalize(tailSeg, true, fromPreCap ? 0 : callerKnown && knownTailAppendedPdi >= 0 ? knownTailAppendedPdi : 0, fromPreCap || callerKnown ? 0 : leadingOpenerCount(tailSeg));
 			} else {
 				// F-2: raw fits pre-cap but normalize strips (and may TAB-expand past cap): stripped retained chars are true omission even with no marker, so a later recut/finalize cannot lose them.
-				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(bounded));
+				priorOmitted += strippedByNormalize(bounded, false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : knownPriorOmitted > 0 && knownHeadAppendedPdi >= 0 ? knownHeadAppendedPdi : syntheticTrailingPdi(bounded));
 			}
 		}
 		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
@@ -2351,7 +2356,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			}
 		}
 		// F-2: neutralizing a forged marker is sanitization: callers must not treat the plain-marker case as unchanged and return undefined (host emits the original forged text).
-		return { text: outText, sanitized: result.sanitized || outText !== result.text, preCapped: preCapped || priorOmitted > 0, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
+		// F-2: stripped-by-normalize units added to priorOmitted above are sanitize-only omission, not pre-capping; preCapped must reflect only actual truncation (preCapRaw cut or a caller-known prior), or callers book normalize-only savings as compress.
+		return { text: outText, sanitized: result.sanitized || outText !== result.text, preCapped, priorOmitted: Number.isSafeInteger(priorOmitted) ? priorOmitted : 0, preCapOmitted: (knownPriorOmitted > 0 ? knownPriorOmitted : 0) + boundedInfo.omitted, preCapMarkerLine, preCapMarkerIndex };
 	}
 
 	function normalizeBounded(text: string, cap: number): string {
@@ -2666,8 +2672,11 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (untrustedMarker) add = adjustedOmitted ?? 0;
 				else if (nm === null) add = fallbackOmitted ?? adjustedOmitted ?? 0;
 				else add = strippedByNormalize(normalized, false, syntheticTrailingPdi(normalized));
-				if (add > 0)
-					return finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
+				if (add > 0) {
+					// F-6: growing the claim can push the text past cap when the digit count grows; recut at cap with the new total instead of returning over-cap.
+					const bumped = finalized.slice(0, fm.index) + `\n… omitted ${Number(fm[1]) + add} chars …\n` + finalized.slice(fm.index + fm[0].length);
+					return bumped.length <= cap ? bumped : recutMarkedOmitted(bumped, cap, Number(fm[1]) + add, fm.index);
+				}
 			}
 		}
 		return finalized;
@@ -3119,7 +3128,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					if (flags.normalizeOutput) {
 						const errEmission = b.truncated ? emissionInfoFromBounded(b, cap) : null;
 						const source = errEmission ? errEmission.text : b.text;
-						const checked = normalizeCheckedBounded(source, cap, errEmission?.omitted ?? 0, errEmission?.markerIndex ?? -1);
+						const checked = normalizeCheckedBounded(source, cap, errEmission?.omitted ?? 0, errEmission?.markerIndex ?? -1, errEmission?.headAppendedPdi ?? -1, errEmission?.tailAppendedPdi ?? -1);
 						const shrunkErr =
 							checked.text.length > cap
 								? /\n… omitted \d+ chars …\n/.test(checked.text)
@@ -3376,6 +3385,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						rtkSource,
 						rtkCap,
 						rtkEmission?.omitted ?? 0,
+						rtkEmission?.markerIndex ?? -1,
+						rtkEmission?.headAppendedPdi ?? -1,
+						rtkEmission?.tailAppendedPdi ?? -1,
 					);
 					if (sanitized || preCapped || joinedLength > rtkCap) {
 						const baseline = baselineTokens;
@@ -3474,7 +3486,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// re-cut the spliced prefix+tail text (understated omission, mismatched spend).
 			const boundedEmission = bounded?.truncated ? emissionInfoFromBounded(collapseBoundedSplice(bounded, headBound, capForJoin), capNow()) : null;
 			const boundedSource = boundedEmission ? boundedEmission.text : joined;
-			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow(), boundedEmission?.omitted ?? 0, boundedEmission?.markerIndex ?? -1) : null;
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(boundedSource, capNow(), boundedEmission?.omitted ?? 0, boundedEmission?.markerIndex ?? -1, boundedEmission?.headAppendedPdi ?? -1, boundedEmission?.tailAppendedPdi ?? -1) : null;
 			const normalizedText = checked ? checked.text : boundedSource;
 			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
 			// shrink the normalized text and book only against the final emitted text. A sanitized
@@ -3541,7 +3553,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							: rawBounded.text
 						: rawTexts.join("\n");
 					const rawBaseline = Math.ceil((rawBounded ? rawBounded.length : raw.length) / 4);
-					const checkedNorm = normalizeCheckedBounded(raw, cap, rawBounded?.truncated ? emissionInfoFromBounded(rawBounded, cap).omitted : 0);
+					const retryEmission = rawBounded?.truncated ? emissionInfoFromBounded(rawBounded, cap) : null;
+					const checkedNorm = normalizeCheckedBounded(raw, cap, retryEmission?.omitted ?? 0, retryEmission?.markerIndex ?? -1, retryEmission?.headAppendedPdi ?? -1, retryEmission?.tailAppendedPdi ?? -1);
 					const normalized = checkedNorm.text;
 					const shrunk = /\n… omitted \d+ chars …\n/.test(normalized) && normalized.length > cap
 						? { text: recutMarkedOmitted(normalized, cap, checkedNorm.priorOmitted, checkedNorm.preCapMarkerIndex), saved: 1 }
