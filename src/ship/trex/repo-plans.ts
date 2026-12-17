@@ -166,6 +166,16 @@ async function loadBundledRealmClientFactory(): Promise<
  * is `true`) - the runner host, for which the single-use runner VM is
  * itself the sandbox. The runner host is a real host; the echo host
  * remains test-only and is never substituted for live claims.
+ *
+ * The runner rung is the TREX-offload design's deliberate isolation
+ * trade (design §6): confinement moves from Realm's per-process
+ * boundary to the per-job VM boundary. The runner VM is single-job,
+ * single-PR and destroyed at job end; run plans are committed,
+ * reviewed code; fork PRs are excluded by the review workflow's
+ * head-repo condition; and checkout credentials are not persisted
+ * into the checkout (`persist-credentials: false`). TREX stays
+ * advisory: this rung changes where TREX executes, never what its
+ * verdict does.
  */
 export async function resolveTrexHost(
 	env: Record<string, string | undefined>,
