@@ -1548,7 +1548,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 					const orders = [paths, [...paths].sort()];
 					for (const s of hostSecrets) {
-						const sn = normAlnum(s.trim());
+						const sn = normAlnum(s.trim()).toLowerCase(); // F-71: tokens below are lowercased into `low`; compare in the same case or mixed-case fragments never match
 						if (sn.length < 8) continue; // F-72: path-fragment tiling only for >=8 secrets; short/common values tile coincidentally across ordinary paths
 						for (const ps of orders) {
 							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
