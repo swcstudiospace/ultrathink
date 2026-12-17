@@ -871,16 +871,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 				}
 				if (!closed) return null;
-				// Validate ranges and escape leading/trailing '-'; exclude '/' from class.
-				{
-					const body = cls;
-					const chk = new RegExp(`^${body}$`);
-					try {
-						new RegExp(`[${body}]`);
-					} catch {
-						return null;
-					}
-					void chk;
+				// Validate the class body inside the guard: '(' etc. are
+				// literals inside [...] but unbalanced outside it, so a
+				// bare-body RegExp would throw instead of failing closed.
+				try {
+					new RegExp(`[${cls}]`);
+				} catch {
+					return null;
 				}
 				if (cls.includes("-") && /(^|[^\\])\]-/.test(cls)) return null;
 				// Reject reversed ranges like z-a (compile would fail); detect char '-' between chars where start>end
@@ -892,11 +889,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let safeCls = cls.replace(/(^|[^\\])\//g, "$1");
 				if (!negate && safeCls.replace(/\\(.)/g, "$1").includes("/"))
 					safeCls = safeCls.split("/").join("");
-				out += negate
-					? `[^/${cls}]`
-					: safeCls.length === 0 || safeCls === "\\]"
-						? `[^\\s\\S]`
-						: `[${safeCls}]`;
+				// '[]]' (cls === "\\]") is a literal-']' class: emit
+				// [\\]] so it matches ']'. Only a class stripped to
+				// empty (e.g. [/]) is a never-match, since glob
+				// classes never match '/'.
+				out += negate ? `[^/${cls}]` : safeCls.length === 0 ? `[^\\s\\S]` : `[${safeCls}]`;
 				i = j + 1;
 			} else if (char === "\\") {
 				if (i + 1 >= pattern.length) return null;
@@ -1190,10 +1187,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (hit && hit.mode !== "160000" && hit.type !== "tree")
 					throw new Error(`unsafe parent collision in pinned tree: ${entry.path}`);
 			}
-			if (entry.mode === "160000")
-				throw new Error(
-					`pinned tree contains submodule gitlink ${entry.path}; refusing to materialise empty submodule`,
-				);
 			if (!isSafeTreePath(entry.path)) throw new Error(`unsafe path in pinned tree: ${entry.path}`);
 			const reason = unsupportedAttrReason(attrs.get(entry.path) as AttrMap);
 			if (reason !== null) {
