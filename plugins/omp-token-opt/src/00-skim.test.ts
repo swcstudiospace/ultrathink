@@ -450,7 +450,7 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const ps4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "true" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, ps4Hash)).toBeNull();
-			for (const cmd of ["bash -i", "sh -i", "fish", "zsh", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell"]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise; F-1: bare zsh sources .zshenv host-side even non-interactive, so it must not take the trusted-bin skip unlatched under a trusted PATH
+			for (const cmd of ["bash -i", "sh -i", "fish", "zsh", "bash --inter", "bash --intera", "bash --log", "bash --logi", "pwsh", "powershell", "python3", "python", "python3 -u", "bun" /* F-1/F-2: bare python imports sitecustomize at startup and bare bun executes bunfig preload at startup, so neither may take the trusted-bin skip unlatched */]) { // F-2: getopt_long abbreviations of --interactive/--login latch like the exact forms under a trusted PATH; F-3: bare pwsh/powershell loads $PROFILE host-side likewise; F-1: bare zsh sources .zshenv host-side even non-interactive, so it must not take the trusted-bin skip unlatched under a trusted PATH
 				handlers.get("session_start")?.({ sessionId: `sess-skim-r-int-${cmd}` }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
 				clearSkimArchive(); rememberSkim(victim, body); const intHash = skimHashOf(victim) as string;
@@ -479,6 +479,15 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "echo code | python3" }, content: [{ type: "text", text: "ok" }] });
 			clearSkimArchive(); rememberSkim(victim, body); const pfAfterHash = skimHashOf(victim) as string;
 			expect(readSkimSpan(victim, 1, 1, pfAfterHash)).toBeNull();
+			// F-1/F-2: bare python3/python (incl. flag-only -u) and bare bun under a recorded trusted PATH latch taint for a victim archived afterwards (clear first so the skim stamp starts clean; the bare invocation itself must re-latch it).
+			handlers.get("session_start")?.({ sessionId: "sess-skim-bare-startup-after" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			for (const command of ["python3", "python3 -u", "bun"]) {
+				clearSkimArchive();
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				rememberSkim(victim, body); const bareAfterHash = skimHashOf(victim) as string;
+				expect(readSkimSpan(victim, 1, 1, bareAfterHash), command).toBeNull();
+			}
 			// F-2 (pipe-fed -s, plugin-only PATH): no PATH recorded this session, so resolution is plugin-only; `bash -s arg` reads stdin as code and arg is $0 (not a script file), so a victim archived before is evicted at the interpreter token.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-pipefed-s" }, {});
 			for (const command of ["echo code | bash -s arg", "echo code | sh -s arg", "echo code | bash -s -- arg"]) {
