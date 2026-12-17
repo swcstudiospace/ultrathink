@@ -454,11 +454,9 @@ function authorOk(
 	authUser: string | undefined | null,
 ): boolean {
 	if (!statusAuthor) return false;
-	// Bot/installation tokens have no user endpoint (authUser undefined): a
-	// recorded author matching GitHub's author is the continuity proof.
-	// A present-but-invalid login (null) still fails closed.
-	if (authUser === undefined)
-		return recordedAuthor !== undefined && statusAuthor.toLowerCase() === recordedAuthor.toLowerCase();
+	// Bot/installation tokens have no user endpoint (authUser undefined):
+	// fail closed exactly as first bind; recorded-author continuity alone
+	// is not proof. A present-but-invalid login (null) also fails.
 	if (!authUser) return false;
 	if (recordedAuthor !== undefined)
 		return (
@@ -2201,7 +2199,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; if the sessions directory itself was deleted and recreated or replaced, remove the .sessions-anchor-<hash>.key and .sessions-anchor-<hash>.dir.json files in the state directory's parent as well so a fresh key is created, and expect existing records to need re-stamping under it)";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; if the sessions directory itself was deleted and recreated or replaced, remove the .sessions-anchor-<hash>.key and .sessions-anchor-<hash>.dir.json files in the state directory's parent as well so a fresh key is created, and expect existing records to need re-stamping under it; first anchoring with no anchor key additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag)";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2371,10 +2369,14 @@ function writeAnchor(lexical: string, anchor: SessionsAnchor, replace: boolean):
 	// F-4: mirror the same MACed identity to the state-parent sidecar so a later missing-anchor recovery can distinguish this dir from a replacement holding copied records.
 	return writeAnchorFile(externalAnchorPath(lexical), lexical, anchor, true);
 }
-/** F-4: with an existing key, the seal proof alone does not prove dir identity (the seal binds stem+content, not dev/ino), so a missing-anchor re-anchor additionally requires the MACed state-parent sidecar to name exactly this candidate dir. No key (null) is the vacuous fresh-bootstrap case; a corrupt key or absent/corrupt/mismatched sidecar fails closed (operator recovery removes the key+sidecar for a fresh bootstrap). */
+/** F-7: first anchoring (no anchor key) requires this separate operator bootstrap flag in addition to the reset flag, so the self-serve reset alone never pins whatever dir sits at the pathname. */
+function sessionsAnchorBootstrap(): boolean {
+	return process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP === "1";
+}
+/** F-4: with an existing key, the seal proof alone does not prove dir identity (the seal binds stem+content, not dev/ino), so a missing-anchor re-anchor additionally requires the MACed state-parent sidecar to name exactly this candidate dir. No key (null) is the fresh-bootstrap case, gated by {@link sessionsAnchorBootstrap}; a corrupt key or absent/corrupt/mismatched sidecar fails closed (operator recovery removes the key+sidecar for a fresh bootstrap). */
 function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): boolean {
 	const key = readTrustedAnchorKey(lexical);
-	if (key === null) return true;
+	if (key === null) return sessionsAnchorBootstrap();
 	if (key === undefined) return false;
 	const external = readExternalAnchor(lexical);
 	if (!external) return false;
@@ -2396,7 +2398,7 @@ function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): 
  * With no usable key there is no trust root to prove against (first anchoring):
  * the rotation path creates a fresh key, so the proof is vacuous.
  */
-function sessionsDirResetProven(lexical: string): boolean {
+function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): boolean {
 	const key = readTrustedAnchorKey(lexical);
 	// F-5: last.json is the never-stamped mirror (stem "last"), so it can
 	// neither prove nor disprove the directory; every other .json is a
@@ -2409,12 +2411,11 @@ function sessionsDirResetProven(lexical: string): boolean {
 	}
 	const records = names.filter((name) => name.endsWith(".json") && name !== "last.json");
 	if (key === null) {
-		// F-4: no key file at all (fresh install, or a corrupt key removed
+		// F-7: no key file at all (fresh install, or a corrupt key removed
 		// per ANCHOR_RECOVERY): no trust root exists to prove against, so
-		// the proof is vacuous and the reset rotation creates a fresh key.
-		// Requiring records here made first anchoring unreachable, since
-		// no host writer ever creates the key.
-		return true;
+		// first anchoring is gated on the operator bootstrap flag, not
+		// the caller-controlled reset flag alone.
+		return sessionsAnchorBootstrap();
 	}
 	if (key === undefined) {
 		// F-4: a corrupt/unreadable key present is not a trust root either,
@@ -2430,17 +2431,24 @@ function sessionsDirResetProven(lexical: string): boolean {
 	// carry no proof either way) plus the never-stamped last.json.
 	try {
 		let proven = 0;
+		let unsealed = 0;
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
 			if (!bound) return false;
-			// F-5: every record must verify; an unsealed record proves
-			// nothing and must not ride along behind one copied genuine
-			// sealed record (the seal binds the stem, not the dir dev/ino).
-			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
+			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) {
+				unsealed++;
+				continue;
+			}
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
 			proven++;
 		}
-		return proven > 0;
+		// F-5: sidecar identity (MACed state-parent dir dev/ino/real) is
+		// sufficient proof even when every record is legitimately unsealed
+		// (written before first anchoring). Without it, an unsealed record
+		// must not ride along behind one copied genuine sealed record:
+		// require proven>0 and zero unsealed records.
+		if (candidate !== undefined && sessionsDirIdentityProven(lexical, candidate)) return true;
+		return proven > 0 && unsealed === 0;
 	} catch {
 		return false;
 	}
@@ -2464,10 +2472,15 @@ function writeAnchorWithBootstrapKey(lexical: string, candidate: SessionsAnchor)
 	if (ensureAnchorKey(lexical, false) === undefined) return false;
 	if (writeAnchor(lexical, candidate, false)) return true;
 	if (createdFresh) {
-		try {
-			unlinkSync(anchorKeyPath(lexical));
-		} catch {
-			/* best effort: operator recovery removes an orphan key */
+		// F-9: writeAnchor lands .sessions-anchor.json before the sidecar, so
+		// also unlink both anchor files written under the fresh key; leaving
+		// the anchor would dead-end a retry as a corrupt anchor (key gone).
+		for (const path of [anchorKeyPath(lexical), anchorPath(lexical), externalAnchorPath(lexical)]) {
+			try {
+				unlinkSync(path);
+			} catch {
+				/* best effort: operator recovery removes orphaned files */
+			}
 		}
 	}
 	return false;
@@ -2607,9 +2620,12 @@ function sessionsPin(): SessionsPin | undefined {
 						last.dev === anchor.dev &&
 						last.ino === anchor.ino &&
 						pinWasDeleted(last));
-				// F-5: never rotate the key here. The existing key is the trust root that verified both the anchor MAC and the seal proof; rotating before (or after) the anchor write would invalidate every genuine seal the proof just relied on. writeAnchor MACs under the existing key and updates the sidecar; boundary deletion proof substitutes for sidecar identity on this recreated-dir path.
+				// F-5: never rotate the key here. The existing key is the trust root that verified both the anchor MAC and the seal proof; rotating before (or after) the anchor write would invalidate every genuine seal the proof just relied on. writeAnchor MACs under the existing key. F-4: boundary deletion proof does not substitute for sidecar identity here: the candidate dir must also be the dir the MACed state-parent sidecar names, as on the missing-anchor path.
 				const mayReplace =
-					deletionProven && sessionsAnchorReset() && sessionsDirResetProven(lexical);
+					deletionProven &&
+					sessionsAnchorReset() &&
+					sessionsDirResetProven(lexical, candidate) &&
+					sessionsDirIdentityProven(lexical, candidate);
 				if (!mayReplace || !writeAnchor(lexical, candidate, true)) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -2633,7 +2649,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-7: env alone never re-anchors a swapped mirror: the dir must
 			// prove itself against the existing anchor key (see
 			// sessionsDirResetProven) before a fresh anchor is written.
-			!sessionsDirResetProven(lexical) ||
+			!sessionsDirResetProven(lexical, candidate) ||
 			// F-4: seal proof alone cannot distinguish the genuine dir from a replacement holding one copied genuine record (the seal binds stem+content, not dev/ino); require the state-parent sidecar to name this candidate dir.
 			!sessionsDirIdentityProven(lexical, candidate) ||
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor

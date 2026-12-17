@@ -1443,11 +1443,12 @@ export function recordEditAttribution(
 			const stem = stemOfPath(recordPath);
 			const anchorKey = anchorKeyForStateDir(dir);
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// F-5: only a present-but-invalid seal is tampered prior content
-			// (sealable, pruned below). A legacy unsealed record (no
-			// originSeal) in a key-present dir is not sealable: it keeps its
-			// plan/result/decisions and is sealed as-is on this edit, instead
-			// of being pruned to only the edited repo and written unsealed.
+			// F-10: sealable is tampered prior content to prune (below). With
+			// a key present sealForRecordWithKey is always defined, so
+			// sealable === !verified; with no key it holds only for a
+			// present-but-invalid seal. There is no legacy seal-as-is path:
+			// an unsealed record in a key-present dir is unverified and
+			// pruned, never sealed as-is.
 			const sealable =
 				!verified &&
 				(record.originSeal !== undefined ||
@@ -1457,11 +1458,7 @@ export function recordEditAttribution(
 				// seal does not verify: carried workRepos/plan repo/ship may be
 				// planted. Prune to only the repo this edit observed (dropping
 				// ship and the unverified plan label) before stamping.
-				// F-7: only a present-but-invalid seal is tampered prior content.
-				// A legacy unsealed record (no originSeal) in a key-present dir
-				// keeps its plan/result/decisions: the first post-anchoring edit
-				// must not destroy a pre-seal session's plan (hook.ts substitutes
-				// a fresh record instead of pruning the only copy).
+				// F-10: sealable (above) is exactly the unverified case here.
 				if (!verified && sealable) {
 					// F-6/F-4: drop unverified prior clarifications, ship, and the
 					// MAC-covered plan/result/decisions bodies too: a seal failure
@@ -1484,11 +1481,10 @@ export function recordEditAttribution(
 					return unsealed as unknown as typeof record;
 				}
 				if (!verified) {
-					// F-5: legacy unsealed prior (sealable is false here): seal
-					// the record as-is under the captured key, preserving
-					// plan/result/decisions; no key -> leave it unsealed/unchanged.
-					const seal = sealForRecordWithKey(anchorKey, record, stem);
-					return seal !== undefined ? { ...record, originSeal: seal } : undefined;
+					// F-10: sealable is false here, so no key is present and no
+					// seal can be stamped; leave the record unchanged rather
+					// than sealing unverified content as-is.
+					return undefined;
 				}
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal

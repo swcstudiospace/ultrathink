@@ -1,19 +1,19 @@
 {
-  "briefHash": "62bb36d6d7a9d40465b2989d8f1c38704cd230bb3283abc2395aec5a8e8e1e04",
+  "briefHash": "b099349c8d136da2684dbe1ba4cb747b45b46e4c03851d7181d83c7799cfce55",
   "verdict": {
-    "briefHash": "62bb36d6d7a9d40465b2989d8f1c38704cd230bb3283abc2395aec5a8e8e1e04",
+    "briefHash": "b099349c8d136da2684dbe1ba4cb747b45b46e4c03851d7181d83c7799cfce55",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
+    "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 7,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "security (major): src/host/omp.ts recordEditAttribution defines sealable = !verified && record.originSeal !== undefined, so a seal-stripped/planted record in a key-present dir (verified=false, sealabl",
-        "body": "security (major): src/host/omp.ts recordEditAttribution defines sealable = !verified && record.originSeal !== undefined, so a seal-stripped/planted record in a key-present dir (verified=false, sealable=false) keeps previous workRepos and plan/result/decisions/clarifications/ship and is sealed as-is via sealForRecordWithKey in both the previous.includes(edited) branch and the new-repo branch; an attacker confined to the sessions dir can strip originSeal, forge workRepos/plan.task.repo/ship to an attacker-chosen repo and a real public PR ref, and the next ordinary edit host-seals that forged provenance, defeating src/claude/origin-seal.ts verifyOriginSeal gates in bind/bound/find/mark-merged. src/claude/hook.ts savePlanRecord and src/ship/state.ts stampRecord correctly treat seal-absent+key-present as unverified and refuse to reseal carried provenance; omp.ts is the inconsistent outlier.",
+        "title": "security (major): src/ship/cli.ts sessionsPin mismatched-anchor mayReplace = deletionProven && sessionsAnchorReset() && sessionsDirResetProven(lexical) with no sessionsDirIdentityProven check, unlike ",
+        "body": "security (major): src/ship/cli.ts sessionsPin mismatched-anchor mayReplace = deletionProven && sessionsAnchorReset() && sessionsDirResetProven(lexical) with no sessionsDirIdentityProven check, unlike the missing-anchor path; sessionsDirResetProven continues past originSeal===undefined records despite its comment that every record must verify, so proven>0 from one copied genuine sealed record (the seal binds stem+content, not dev/ino) plus forged unsealed records in a replacement dir passes and writeAnchor re-pins the replacement dir and its sidecar.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "correctness (major): src/ship/cli.ts sessionsDirResetProven, with a key present, returns false for any non-last.json record with originSeal===undefined and requires proven>0, so a genuine anchored dir",
-        "body": "correctness (major): src/ship/cli.ts sessionsDirResetProven, with a key present, returns false for any non-last.json record with originSeal===undefined and requires proven>0, so a genuine anchored dir containing legitimately unsealed legacy/dormant records (written before first anchoring or while the key was absent/corrupt, when writers write unsealed by design) can never pass the missing/mismatched-anchor operator reset. This contradicts the function's own comment that unsealed legacy records should be ignored, and makes ANCHOR_RECOVERY a dead end for mixed dirs short of deleting the key+sidecar and invalidating every existing seal.",
+        "title": "security (major): src/ship/cli.ts sessionsDirResetProven and sessionsDirIdentityProven both return true vacuously when the anchor key is null, and the ANCHOR_RECOVERY text surfaced in failure output i",
+        "body": "security (major): src/ship/cli.ts sessionsDirResetProven and sessionsDirIdentityProven both return true vacuously when the anchor key is null, and the ANCHOR_RECOVERY text surfaced in failure output instructs re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 and deleting .sessions-anchor.json plus the .sessions-anchor-<hash>.key/.dir.json trust root; following that caller-controlled instruction anchors whatever directory is at the sessions pathname and creates a fresh key over pre-planted contents, with directory legitimacy only an instruction string to the same caller that controls the env and deletions.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "security (major): src/ship/cli.ts sessionsDirResetProven proof is proven>0 plus every present record verifying, but src/claude/origin-seal.ts computeOriginSeal binds only stem+canonical record content",
-        "body": "security (major): src/ship/cli.ts sessionsDirResetProven proof is proven>0 plus every present record verifying, but src/claude/origin-seal.ts computeOriginSeal binds only stem+canonical record content, not sessions-dir dev/ino/realpath. The mismatched-anchor mayReplace path checks only deletionProven + ULTRATHINK_SESSIONS_ANCHOR_RESET + sessionsDirResetProven, with no sessionsDirIdentityProven/sidecar check (that check exists only on the missing-anchor path), so a replacement sessions dir holding one copied genuine sealed record under its original stem satisfies the proof; with boundary-proven deletion of the genuine inode and the caller-controlled reset env set (failure output instructs re-running with it), writeAnchor re-pins the replacement dir and updates the sidecar, locking out the genuine namespace.",
+        "title": "correctness (major): src/host/omp.ts recordEditAttribution computes sealable = !verified && (record.originSeal !== undefined || sealForRecordWithKey(anchorKey, record, stem) !== undefined), which is t",
+        "body": "correctness (major): src/host/omp.ts recordEditAttribution computes sealable = !verified && (record.originSeal !== undefined || sealForRecordWithKey(anchorKey, record, stem) !== undefined), which is true for every unverified record when a key is present, so the legacy seal-as-is branch under if (!verified) is unreachable in a key-present directory and genuine pre-seal unsealed records are instead pruned (plan/result/decisions/clarifications/ship dropped, including the required result) and written unsealed on the first post-anchoring edit, contrary to the branch comments; the new-repo prune also leaves warning set from the unverified labelled repo even though repoMismatch is dropped.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/host/omp.ts"
-        },
-        "title": "Seal-strip downgrade by the answers hook feeds legacy laundering in the host edit writer: a tampered sealed record is converted to a trusted-looking legacy record and then sealed over forged ship prov",
-        "body": "Seal-strip downgrade by the answers hook feeds legacy laundering in the host edit writer: a tampered sealed record is converted to a trusted-looking legacy record and then sealed over forged ship provenance.\n\nChain: 1) Attacker confined to the sessions dir edits a genuine sealed record's ship.pr/history, workRepos, plan.task.repo, result, decisions and clarifications to name an attacker-chosen real public PR; the present seal no longer verifies. 2) The victim answers any clarification: hooks/answers.ts applyAnswers writes the new clarifications over the spread record (ship and origins preserved verbatim) and, because verifyOriginSeal fails, strips originSeal instead of pruning the unverified fields. 3) The record is now seal-absent, indistinguishable from a genuine pre-seal legacy record; src/host/omp.ts recordEditAttribution computes sealable=false solely because originSeal is undefined, preserves previous workRepos/plan/result/decisions/ship, and stamps computeOriginSeal under the anchor key the attacker cannot read. 4) verifyOriginSeal now passes over the forged ship; sessionOriginRepos/effectiveOrigins returns forged origins and originMismatch passes in bind/bound/find/mark-merged, with remaining GitHub checks satisfied by public head/author/base/url copied from the real PR. Neither the answers write alone (unsealed, proves nothing) nor an omp edit on the tampered sealed record alone (sealable=true, prunes and stays unsealed) forges provenance; the strip-then-seal sequence does.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/state.ts stampRecord and src/ship/cli.ts writeReviewRound likewise strip seals from unverified priors without pruning carried fields, while src/host/omp.ts is the only writer treating seal-absent in a key-present dir as seal-as-is legacy; src/claude/hook.ts savePlanRecord by contrast prunes unverified priors\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "security (minor): src/ship/state.ts stampRecord evaluates sealForRecord(...) and then withOriginSeal(...) re-reads the anchor key, unlike src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEd",
+        "body": "security (minor): src/ship/state.ts stampRecord evaluates sealForRecord(...) and then withOriginSeal(...) re-reads the anchor key, unlike src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution which capture anchorKeyForStateDir once; a legacy unverified record checked while no key exists can be sealed if a key is created between the two reads.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Bot-token author continuity is self-certifying once a forged recorded author has been seal-laundered: the recorded author that authorOk trusts in the no-user-endpoint path can be planted unsealed and ",
-        "body": "Bot-token author continuity is self-certifying once a forged recorded author has been seal-laundered: the recorded author that authorOk trusts in the no-user-endpoint path can be planted unsealed and then host-sealed, bypassing the authenticated-author requirement that first bind enforces.\n\nChain: 1) Attacker confined to the sessions dir plants a seal-stripped record naming workRepos=[victim/repo] and ship.pr for a real third-party (mallory-authored) PR in that repo, with pr.author=mallory copied from public GitHub data. 2) A host edit in that repo triggers src/host/omp.ts legacy handling (originSeal undefined => not sealable => seal as-is under the genuine anchor key), so the forged recorded author becomes MAC-covered. 3) In a bot/installation-token environment gh has no user endpoint, so authenticatedGhUser returns undefined; stepBind would refuse a first bind there, but bound/mark-merged/find use authorOk, which with authUser===undefined accepts recordedAuthor===status.author as continuity proof. 4) bound reports the third-party PR as bound, mark-merged stamps it merged, and find reports the session as that PR's shipper, although no bind ever proved the authenticated user authored it. Laundering alone only yields a verifying seal; bot authorOk alone trusts only bind-recorded authors; combined, the plant supplies its own continuity proof.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind in src/ship/cli.ts refuses authUser===undefined for first binds while authorOk in the same file accepts recorded==status author when authUser===undefined, and src/host/omp.ts seal-stamps legacy unsealed priors including ship.pr.author\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "security (minor): src/ship/cli.ts authorOk documentation says the bot-token case (authUser === undefined) fails closed exactly like first bind, but the code returns recordedAuthor !== undefined && sta",
+        "body": "security (minor): src/ship/cli.ts authorOk documentation says the bot-token case (authUser === undefined) fails closed exactly like first bind, but the code returns recordedAuthor !== undefined && statusAuthor equals recordedAuthor; recorded-author continuity is therefore self-certifying when no authenticated user exists and depends entirely on callers separately enforcing the origin-seal gate.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +110,71 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1a46375925ebb31bdf429e216d1bd53e05b21d34",
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "correctness (minor): src/ship/cli.ts writeAnchorWithBootstrapKey rollback unlinks only the fresh key when writeAnchor fails; writeAnchor lands .sessions-anchor.json before writing the sidecar and retu",
+        "body": "correctness (minor): src/ship/cli.ts writeAnchorWithBootstrapKey rollback unlinks only the fresh key when writeAnchor fails; writeAnchor lands .sessions-anchor.json before writing the sidecar and returns false if the sidecar write fails, leaving an anchor MACed under the deleted key that readAnchor then treats as corrupt/fail-closed until manually removed.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "correctness (minor): .muse-review-artifacts/shadow-1.json in the diff records pr 515 and headSha 1a46375925ebb31bdf429e216d1bd53e05b21d34, not the reviewed head 5133e0e6b2c8c2578a29cb558ae5b60070cffcd",
+        "body": "correctness (minor): .muse-review-artifacts/shadow-1.json in the diff records pr 515 and headSha 1a46375925ebb31bdf429e216d1bd53e05b21d34, not the reviewed head 5133e0e6b2c8c2578a29cb558ae5b60070cffcd6, leaving a stale shadow verdict committed in-tree.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Pre-anchor vacuous reset proof plus the recovery instruction plus legacy sealing turns a pre-planted sessions directory into the trusted namespace on its first anchoring.",
-        "body": "Pre-anchor vacuous reset proof plus the recovery instruction plus legacy sealing turns a pre-planted sessions directory into the trusted namespace on its first anchoring.\n\nChain: 1) Before any genuine anchor/key exists (fresh install, or key removed per ANCHOR_RECOVERY), an attacker confined to the sessions dir plants forged unsealed records (workRepos/ship.pr naming a real PR by the authenticated user). 2) A ship CLI run fails closed on the missing anchor and its output (USAGE/ANCHOR_RECOVERY) instructs re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; the invoking agent controls its own environment and re-runs with it set. 3) sessionsPin missing-anchor path: sessionsDirResetProven returns true vacuously when the key is null and sessionsDirIdentityProven also returns true when key is null, so ensureAnchorKey(false) creates a fresh key and writeAnchor pins the planted directory (dev/ino/real/parent) as trusted. 4) A subsequent ordinary host edit seals the planted records as legacy under the new key (src/host/omp.ts), after which bind/bound/find/mark-merged accept the forged session-to-PR provenance. The vacuous proof alone only anchors a directory, and legacy sealing alone needs an existing key; the agent-followed reset creates that key over attacker content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/claude/origin-seal.ts writers never create the anchor key (sealForRecord returns undefined when absent), so first anchoring happens only via the env-gated sessionsPin path in src/ship/cli.ts, whose failure output instructs setting ULTRATHINK_SESSIONS_ANCHOR_RESET=1\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Mismatched-anchor re-anchor lacks the dir-identity proof the missing-anchor path requires: mayReplace is only boundary-deletion proof + ULTRATHINK_SESSIONS_ANCHOR_RESET + sessionsDirResetProven, and s",
+        "body": "Mismatched-anchor re-anchor lacks the dir-identity proof the missing-anchor path requires: mayReplace is only boundary-deletion proof + ULTRATHINK_SESSIONS_ANCHOR_RESET + sessionsDirResetProven, and sessionsDirResetProven passes on one copied genuine sealed record because computeOriginSeal binds stem+content, not sessions-dir dev/ino/realpath, while forged unsealed records are skipped. writeAnchor then re-pins the replacement dir and rewrites the state-parent sidecar, permanently displacing the genuine namespace.\n\nChain: 1) In a long-lived process the genuine sessions dir is pinned; an attacker confined to the sessions dir deletes it after the last pin check of an invocation, so closeSessionsPins records boundary=true deletion proof from the retained fd (nlink 0). 2) Attacker creates a replacement sessions dir at the same lexical path containing one copied genuine sealed record under its original stem plus forged records with originSeal stripped. 3) Next invocation: persistent anchor mismatches the candidate, deletionProven is true via the boundary record, and the agent re-runs with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 as the prior ANCHOR_RECOVERY output instructs. 4) sessionsDirResetProven passes: key present, copied sealed record verifies (seal binds stem+content only), every other record is unsealed and ignored via continue, proven>0. 5) The mismatched-anchor path never calls sessionsDirIdentityProven (the missing-anchor path does), so writeAnchor(candidate, replace=true) re-pins the replacement and updates the external sidecar; restoring the genuine dir thereafter mismatches the updated sidecar/anchor. Deletion proof, copied seal, or the env flag alone do not re-pin; together they convert a replacement dir into the trusted namespace.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: within the same sessionsPin, the missing-anchor branch explicitly gates on sessionsDirIdentityProven with the comment that the seal binds stem+content not dev/ino, while the mismatched-anchor mayReplace branch omits that check; writeAnchor mirrors to the external sidecar on both paths\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "5133e0e6b2c8c2578a29cb558ae5b60070cffcd6",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Reset-proof dead end for unsealed-only genuine dirs is escaped only by deleting the trust root, which makes the proof vacuous: with a key present sessionsDirResetProven requires proven>0 verifying sea",
+        "body": "Reset-proof dead end for unsealed-only genuine dirs is escaped only by deleting the trust root, which makes the proof vacuous: with a key present sessionsDirResetProven requires proven>0 verifying sealed records, but host writers never create the key and write unsealed while it is absent/corrupt, so a genuine dir whose records are all legitimately unsealed can never pass; ANCHOR_RECOVERY then instructs removing the key and sidecar, after which key===null makes both sessionsDirResetProven and sessionsDirIdentityProven return true for whatever dir is present.\n\nChain: 1) Genuine sessions dir is deleted/recreated (or its anchor mismatches) while all its records were written unsealed during a key-absent/corrupt window, as writers are designed to do. 2) Operator reset fails closed forever: key-present sessionsDirResetProven requires at least one verifying sealed record (proven>0) and unsealed legacy records contribute no proof. 3) The surfaced ANCHOR_RECOVERY text instructs removing the .sessions-anchor-<hash>.key and .sessions-anchor-<hash>.dir.json files in the state parent so a fresh key is created, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1. 4) An attacker confined to the sessions dir who has replaced/augmented the recreated dir with forged unsealed records now faces key===null: sessionsDirResetProven and sessionsDirIdentityProven both return true vacuously, ensureAnchorKey creates a fresh key, and writeAnchor pins the present dir and writes a new sidecar. 5) The replacement dir is now the anchored trusted namespace under a fresh trust root, and any genuine sealed records still present no longer verify under the rotated key (lockout). The dead end alone is only denial of recovery, the deletion instruction alone is legitimate recovery, and null-key vacuity alone is fresh-install bootstrap; chained, the recovery path destroys the trust root and then anchors unverified content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: sessionsDirResetProven's key===null branch returns true with the comment that no trust root exists to prove against, and ANCHOR_RECOVERY explicitly names deleting the key+sidecar files for a deleted/recreated/replaced sessions directory\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -145,7 +192,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "detail": "score 2 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -155,7 +202,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -170,7 +217,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -274,17 +321,17 @@
         }
       ]
     },
-    "synthesisAt": 1797515341131,
-    "signature": "42c5267b4183d2c079b3fd5f47601aef51438fdaf6b0d67c2c36355ef91c026b"
+    "synthesisAt": 1797516037317,
+    "signature": "2b1fe74b45f595fca2d5d001b667186f72b943ba674a5ce1fcd17d1f89710ad3"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -295,10 +342,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 2,
-    "openNits": 0,
-    "minorDeduction": 1,
+    "openMajors": 7,
+    "openMinors": 3,
+    "openNits": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -321,28 +368,34 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/omp.ts|security|Seal-strip downgrade by the answers hook feeds legacy laundering in the host edit writer: a tampered sealed record is co",
-      "src/ship/cli.ts|security|Bot-token author continuity is self-certifying once a forged recorded author has been seal-laundered: the recorded autho",
-      "src/ship/cli.ts|security|Pre-anchor vacuous reset proof plus the recovery instruction plus legacy sealing turns a pre-planted sessions directory ",
-      "|correctness|correctness (major): src/ship/cli.ts sessionsDirResetProven, with a key present, returns false for any non-last.json rec",
-      "|correctness|security (major): src/host/omp.ts recordEditAttribution defines sealable = !verified && record.originSeal !== undefined,",
-      "|correctness|security (major): src/ship/cli.ts sessionsDirResetProven proof is proven>0 plus every present record verifying, but src/"
+      "src/ship/cli.ts|security|Mismatched-anchor re-anchor lacks the dir-identity proof the missing-anchor path requires: mayReplace is only boundary-d",
+      "src/ship/cli.ts|security|Reset-proof dead end for unsealed-only genuine dirs is escaped only by deleting the trust root, which makes the proof va",
+      "|correctness|correctness (major): src/host/omp.ts recordEditAttribution computes sealable = !verified && (record.originSeal !== undef",
+      "|correctness|correctness (minor): .muse-review-artifacts/shadow-1.json in the diff records pr 515 and headSha 1a46375925ebb31bdf429e2",
+      "|correctness|correctness (minor): src/ship/cli.ts writeAnchorWithBootstrapKey rollback unlinks only the fresh key when writeAnchor fa",
+      "|correctness|security (major): src/ship/cli.ts sessionsDirResetProven and sessionsDirIdentityProven both return true vacuously when t",
+      "|correctness|security (major): src/ship/cli.ts sessionsPin mismatched-anchor mayReplace = deletionProven && sessionsAnchorReset() && ",
+      "|correctness|security (minor): src/ship/cli.ts authorOk documentation says the bot-token case (authUser === undefined) fails closed e",
+      "|correctness|security (minor): src/ship/state.ts stampRecord evaluates sealForRecord(...) and then withOriginSeal(...) re-reads the a"
     ],
     "incumbentOnly": [
-      "hooks/answers.ts|correctness|answers hook regression: currentXml is now always record.result?.xml instead of reading the existing XML file at xmlPath",
-      "src/host/omp.ts|security|Legacy-unsealed laundering in recordEditAttribution: when the anchor key is present and originSeal is undefined (a seal-",
-      "src/host/omp.ts|security|Writer downgrade-then-upgrade laundering: the answers hook strips the seal from any unverifiable record, and the host ed",
-      "src/ship/cli.ts|correctness|Missing-anchor recovery evaluates ensureAnchorKey(lexical,false) before writeAnchor is known to succeed. If the anchor/s",
-      "src/ship/cli.ts|correctness|sessionsDirResetProven returns false for any non-last.json record with originSeal===undefined when a key exists, despite",
-      "src/ship/cli.ts|security|Recovery-forced trust-root deletion converts the mixed-directory reset dead end into a replacement-directory takeover: a",
-      "src/ship/state.ts|correctness|markShipMerged corrective path: with opts.mergedAt and opts.mergeSha both omitted, needsRepair is always false, so a for",
-      "src/ship/state.ts|security|Second-writer laundering of forged merged history: omp-sealed forged ship history survives a legitimate GitHub-verified "
+      "hooks/answers.ts|security|On verifyOriginSeal failure this writer strips originSeal but returns the unverified record otherwise intact: ship, work",
+      "src/host/omp.ts|pattern-consistency|Legacy-seal comments describe unreachable behaviour: sealable = !verified && (originSeal !== undefined || sealForRecordW",
+      "src/host/omp.ts|security|Answers-hook seal-strip converts a tampered genuine sealed record into indistinguishable legacy, omp legacy sealing then",
+      "src/ship/cli.ts|correctness|sessionsDirResetProven requires proven>0 sealed records when a key is present, so a genuine directory whose records are ",
+      "src/ship/cli.ts|correctness|writeAnchorWithBootstrapKey claims to roll back a fresh key when the anchor write fails so a retry sees the vacuous no-k",
+      "src/ship/cli.ts|security|All-unsealed legacy dirs can never pass sessionsDirResetProven (proven>0 required), and ANCHOR_RECOVERY then instructs d",
+      "src/ship/cli.ts|security|Mismatched-anchor re-anchor lacks the sidecar identity check present on the missing-anchor path and ignores unsealed rec",
+      "src/ship/cli.ts|security|Mismatched-anchor recovery re-pins a replacement sessions dir without the sidecar identity check required on the missing",
+      "src/ship/cli.ts|security|Pre-anchor bootstrap is vacuous: with no key file, sessionsDirResetProven returns true and sessionsDirIdentityProven ret",
+      "src/ship/cli.ts|security|authorOk's doc comment states bot-token continuity (authUser undefined) fails closed exactly as first bind, but the code",
+      "src/ship/state.ts|security|cleanPriorEntry deliberately preserves mergedAt and passed merge attempts across every GitHub-verified bind/mark-merged "
     ]
   },
   "perLens": [
@@ -355,7 +408,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 7,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -369,7 +422,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -383,7 +436,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-1a46375925eb",
+    "runId": "ci-swcstudiospace/ultrathink-515-5133e0e6b2c8",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

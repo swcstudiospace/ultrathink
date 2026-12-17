@@ -11,7 +11,7 @@ import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { isChildInvocation } from "../src/claude/complete.ts";
 import { installChildReaper } from "../src/resilience/child.ts";
 import { defaultStateDir, HOOK_LOCK, updateSession } from "../src/claude/state.ts";
-import { stemOfPath, verifyOriginSeal, withOriginSeal } from "../src/claude/origin-seal.ts";
+import { sealForRecord, stemOfPath, verifyOriginSeal, withOriginSeal } from "../src/claude/origin-seal.ts";
 import { parseEnvelope } from "../src/host/envelope.ts";
 import {
 	applyAnswers,
@@ -63,8 +63,26 @@ async function main(): Promise<void> {
 			// answers only when the prior seal verifies; otherwise write unsealed.
 			const stem = stemOfPath(recordPath);
 			if (!verifyOriginSeal(record, stem, stateDir)) {
-				const { originSeal: _seal, ...rest } = next;
-				return rest;
+				// F-6: a sealable unverified prior (present seal, or stampable
+				// under the current key) is tampered provenance: prune
+				// ship/workRepos/plan/decisions like the other writers, so it
+				// is not laundered into a seal-absent legacy record.
+				const sealable =
+					record.originSeal !== undefined || sealForRecord(record, stem, stateDir) !== undefined;
+				if (!sealable) {
+					const { originSeal: _seal, ...rest } = next;
+					return rest;
+				}
+				const {
+					originSeal: _seal,
+					ship: _ship,
+					workRepos: _workRepos,
+					plan: _plan,
+					decisions: _decisions,
+					repoMismatch: _mismatch,
+					...rest
+				} = next;
+				return rest as unknown as typeof next;
 			}
 			return withOriginSeal(next, stem, stateDir);
 		},

@@ -4009,13 +4009,15 @@ describe("session↔PR binding commands", () => {
 			}),
 		);
 		expect(transferred.output).toMatchObject({ ok: false });
-		// F-10: recorded-author continuity alone suffices (bot token, no user endpoint).
+		// F-10/F-8: bot-token continuity fails closed exactly as first bind:
+		// with no authenticated user, recorded-author continuity alone is
+		// self-certifying and does not suffice.
 		const noAuth = await runShip(
 			["mark-merged", "--state", bindPath()],
 			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: null }),
 		);
-		expect(noAuth.output).toMatchObject({ ok: true, done: true });
-		expect(readShip(bindPath())?.phase).toBe("merged");
+		expect(noAuth.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
@@ -4515,6 +4517,13 @@ describe("session↔PR binding commands", () => {
 			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
 			try {
+				// F-7: first anchoring also needs the operator bootstrap flag;
+				// the reset flag alone is caller-controlled and must not pin
+				// whatever dir sits at the pathname.
+				expect((await runShip(["bound", "--state", fpath], deps())).output).toMatchObject({
+					ok: false,
+				});
+				process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP = "1";
 				// F-1: the reset anchors the dir and creates the key, but this
 				// record was written unsealed - it proves no origins until a host
 				// writer re-stamps it under the new key (V2-2 migration cost).
@@ -4528,6 +4537,7 @@ describe("session↔PR binding commands", () => {
 				});
 			} finally {
 				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET;
+				delete process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP;
 			}
 		} finally {
 			process.env.ULTRATHINK_STATE_DIR = bindStateDir;
