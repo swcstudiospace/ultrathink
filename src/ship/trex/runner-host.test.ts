@@ -14,6 +14,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { deflateSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
@@ -877,6 +878,12 @@ describe("review round fixes (F1-F8)", () => {
 			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("sha256-v1\n");
 			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
 			expect(ok.exitCode).toBe(0);
+			const attr = await sandbox.run(
+				handle,
+				[BUN, "-e", "console.log(process.env.GIT_ATTR_SOURCE ?? '')"],
+				{ timeoutMs: 10_000, now: 1 },
+			);
+			expect(attr.stdout.trim()).toBe(createHash("sha256").update("tree 0\0").digest("hex"));
 			writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
 			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
 				"transport",
@@ -1228,5 +1235,62 @@ describe("review round-8 fixes (F-1..F-3)", () => {
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("review round-9 fixes (F-1/F-2/F-4)", () => {
+	test("F-2: dirty source checkout acquired from HEAD; post-acquire source tamper refused", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-dirty-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, "file.txt"), "v1\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "fixture"]);
+			writeFileSync(join(repo, "file.txt"), "dirty-uncommitted\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("v1\n");
+			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			writeFileSync(join(repo, "file.txt"), "tampered-after-acquire\n");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+	test("F-1: spawn seam always receives streaming stdout/stderr caps", async () => {
+		const seen: { maxStdoutBytes?: number; maxStderrBytes?: number }[] = [];
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "caps",
+			spawn: async (opts) => {
+				seen.push({ maxStdoutBytes: opts.maxStdoutBytes, maxStderrBytes: opts.maxStderrBytes });
+				return {
+					code: 0,
+					signal: null,
+					stdout: "",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 1, maxBytes: 123 });
+		await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 2 });
+		expect(seen).toEqual([
+			{ maxStdoutBytes: 123, maxStderrBytes: 123 },
+			{ maxStdoutBytes: 8 * 1024 * 1024, maxStderrBytes: 256 * 1024 },
+		]);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
 	});
 });

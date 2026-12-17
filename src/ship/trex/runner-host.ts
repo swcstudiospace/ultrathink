@@ -24,7 +24,10 @@
  *   source repository's `HEAD` (resolved to its worktree root, so a
  *   subdirectory of the checkout is accepted): uncommitted or untracked
  *   files in the source are *not* materialised, unlike the Realm
- *   adapter which runs in the caller's directory as-is.
+ *   adapter which runs in the caller's directory as-is. A dirty source
+ *   checkout is accepted: its tracked leaves are pinned (digest/mode/
+ *   link, or absence) at this host's first acquire from that source,
+ *   and later changes to them fail closed instead of re-baselining.
  * - `run` spawns the argv directly (no shell) in the handle workdir
  *   through the `src/resilience/child.ts` runner: the child leads its
  *   own process group, and the timeout race terminates the whole group
@@ -310,12 +313,39 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 */
 	const pinnedHeads = new Map<string, string>();
 	/**
+	 * First-acquire source-leaf descriptors per source checkout (F-2):
+	 * a legitimate dirty checkout is pinned as-is at first acquire and
+	 * never re-baselined, so uncommitted edits do not brick acquire/run
+	 * while a post-acquire overwrite of a tracked source file still
+	 * fails pristine on the same host.
+	 */
+	const pinnedSourceLeaves = new Map<string, Map<string, string>>();
+	/**
 	 * The empty tree: always present in every object store. Used as the
 	 * attribute source for host git so no `.gitattributes` from HEAD, the
 	 * index, or the worktree can name a filter/textconv driver for a
 	 * host-side checkout.
 	 */
-	const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+	// Empty-tree OIDs are format-specific (F-4): derive each from its
+	// hash algorithm (`<type> <size>\0` of an empty tree) instead of
+	// hardcoding the SHA-1 tree for SHA-256 repositories.
+	const emptyTreeSha1 = createHash("sha1").update("tree 0\0").digest("hex");
+	const emptyTreeSha256 = createHash("sha256").update("tree 0\0").digest("hex");
+	const emptyTreeForOid = (oid: string): string =>
+		oid.length === 64 ? emptyTreeSha256 : emptyTreeSha1;
+	/** Empty tree for `cwd`'s object format, from its recorded repo config (pure fs). */
+	function emptyTreeForCwd(cwd: string): string {
+		try {
+			const common = commonDirFor(cwd);
+			if (common !== null) {
+				const cfg = readFileSync(join(common, "config"), "utf8");
+				if (/objectformat\s*=\s*sha256/i.test(cfg)) return emptyTreeSha256;
+			}
+		} catch {
+			/* fall through to the SHA-1 tree */
+		}
+		return emptyTreeSha1;
+	}
 	/** Bound on every synchronous host git call; see `hostGit`. */
 	const hostGitTimeoutMs = 30_000;
 
@@ -327,7 +357,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * config matters because payload code can write ~/.gitconfig; with
 	 * GIT_CONFIG_GLOBAL pinned, that file is never read by host git.
 	 */
-	function sanitisedEnv(attrSource: string = emptyTree): Record<string, string> {
+	function sanitisedEnv(attrSource?: string): Record<string, string> {
 		const gitEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(process.env)) {
 			if (value === undefined) continue;
@@ -361,7 +391,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		gitEnv.GIT_CONFIG_NOSYSTEM = "1";
 		gitEnv.GIT_CONFIG_SYSTEM = devNull;
 		gitEnv.GIT_CONFIG_GLOBAL = devNull;
-		gitEnv.GIT_ATTR_SOURCE = attrSource;
+		if (attrSource !== undefined) gitEnv.GIT_ATTR_SOURCE = attrSource;
 		gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
 		return gitEnv;
@@ -581,6 +611,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		home: string,
 		configPairs: [string, string][],
 		pinnedGit: Record<string, string>,
+		attrSource: string,
 	): Record<string, string> {
 		const runEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(env)) {
@@ -597,7 +628,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// (git's highest-precedence attribute source); the barriers there
 		// are driverOverrides neutralisation plus fingerprinting of
 		// info/attributes and included configs (F-3).
-		runEnv.GIT_ATTR_SOURCE = emptyTree;
+		runEnv.GIT_ATTR_SOURCE = attrSource;
 		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		runEnv.GIT_TERMINAL_PROMPT = "0";
 		Object.assign(runEnv, pinnedGit);
@@ -636,7 +667,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					? ["-C", cwd, "config", "-z", "--list"]
 					: ["-C", cwd, "config", "-z", "--list", "--name-only"],
 				{
-				env: sanitisedEnv(),
+				env: sanitisedEnv(emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 1024 * 1024,
 				stdio: ["ignore", fd, "pipe"],
@@ -1027,7 +1058,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (!streamed) {
 			return spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
-				env: sanitisedEnv(hostOptions.attrSource),
+				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
@@ -1057,7 +1088,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			let result: ReturnType<typeof spawnSync<string>>;
 			try {
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
-					env: sanitisedEnv(hostOptions.attrSource),
+					env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 					timeout: hostGitTimeoutMs,
 					maxBuffer: 10 * 1024 * 1024,
 					stdio: [inFd ?? devNullInFd, outFd ?? devNullOutFd, "pipe"],
@@ -1357,7 +1388,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const check = spawnSync(
 				"git",
 				["--no-replace-objects", "-C", cwd, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
-				{ env: sanitisedEnv(), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
+				{ env: sanitisedEnv(emptyTreeForCwd(cwd)), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
 			);
 			if (check.error || check.status !== 0) return null;
 			const fields = String(check.stdout ?? "").trim().split(/\s+/);
@@ -1386,7 +1417,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// `cat-file <type>` would reformat trees/commits so their
 			// bytes could not be rehashed against the OID at all).
 			const res = spawnSync("git", ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
-				env: sanitisedEnv(),
+				env: sanitisedEnv(emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				input: `${oid}\n`,
 				stdio: ["pipe", rawFd, "pipe"],
@@ -2650,6 +2681,35 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return false;
 		}
 	}
+	/** Current source-leaf descriptor (F-2): file digest+exec category, link target, absence, or other type. */
+	function sourceLeafDescriptor(sourceRoot: string, entry: TreeEntry): string {
+		try {
+			const full = join(sourceRoot, entry.path);
+			const st = lstatSync(full);
+			if (st.isSymbolicLink()) return `link:${readlinkSync(full)}`;
+			if (st.isFile())
+				return `file:${(st.mode & 0o111) !== 0 ? 1 : 0}:${hashFile(sourceRoot, entry.path, entry.oid) ?? "null"}`;
+			return `other:${st.mode & 0o7777}`;
+		} catch (error) {
+			return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "error";
+		}
+	}
+	function pinnedSourceFor(sourceRoot: string): Map<string, string> | undefined {
+		return pinnedSourceLeaves.get(realpathOrResolve(sourceRoot));
+	}
+	/** F-2: pinned-at-first-acquire source leaf must match; unpinned falls back to blob-or-converted. */
+	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
+		const pinned = pinnedSourceFor(sourceRoot);
+		return pinned === undefined
+			? sourceLeafIntact(sourceRoot, entry, convertedDigest)
+			: pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+	}
+	function sourceLinkMatchesPin(sourceRoot: string, entry: TreeEntry, target: string): boolean {
+		const pinned = pinnedSourceFor(sourceRoot);
+		return pinned === undefined
+			? sourceLinkIntact(sourceRoot, entry, target)
+			: pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
+	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
 	 * independent of planted config: HEAD equals `sha`; index
@@ -2875,7 +2935,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
 							return false;
 						if (readlinkSync(join(dir, entry.path)) !== target) return false;
-						if (!sourceLinkIntact(sourceRoot, entry, target)) return false;
+						if (!sourceLinkMatchesPin(sourceRoot, entry, target)) return false;
 						verifiedLinks.set(entry.path, target);
 					} else {
 						if (actual.symlink) return false;
@@ -2890,7 +2950,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const digest = hashFile(dir, entry.path, entry.oid);
 						const expected1 = expectedHash.digest("hex");
 						if (digest === null || digest !== expected1) return false;
-						if (!sourceLeafIntact(sourceRoot, entry, expected1)) return false;
+						if (!sourceFileIntact(sourceRoot, entry, expected1)) return false;
 						verified.set(entry.path, digest);
 					}
 				} finally {
@@ -2956,7 +3016,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						const target2 = readLimitedTextFd(blob2);
 						if (target2 === null || readlinkSync(join(dir, entry.path)) !== target2)
 							return false;
-						if (!sourceLinkIntact(sourceRoot, entry, target2)) return false;
+						if (!sourceLinkMatchesPin(sourceRoot, entry, target2)) return false;
 					} else {
 						if (actual2.symlink) return false;
 						if (!exactMode(actual2, expectedLeafMode(entry))) return false;
@@ -2966,7 +3026,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						);
 						const expected2Digest = expected2.digest("hex");
 						if (hashFile(dir, entry.path, entry.oid) !== expected2Digest) return false;
-						if (!sourceLeafIntact(sourceRoot, entry, expected2Digest)) return false;
+						if (!sourceFileIntact(sourceRoot, entry, expected2Digest)) return false;
 					}
 				} finally {
 					closeSync(blob2.fd);
@@ -2995,7 +3055,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (!actual3.symlink) return false;
 					const want = verifiedLinks.get(entry.path);
 					if (want === undefined || readlinkSync(join(dir, entry.path)) !== want) return false;
-					if (!sourceLinkIntact(sourceRoot, entry, want)) return false;
+					if (!sourceLinkMatchesPin(sourceRoot, entry, want)) return false;
 					if (!symlinkTargetResolvesContained(dir, entry.path, want)) return false;
 				} else {
 					if (actual3.symlink) return false;
@@ -3003,7 +3063,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const wantHash = verified.get(entry.path);
 					if (wantHash === undefined || hashFile(dir, entry.path, entry.oid) !== wantHash)
 						return false;
-					if (!sourceLeafIntact(sourceRoot, entry, wantHash)) return false;
+					if (!sourceFileIntact(sourceRoot, entry, wantHash)) return false;
 				}
 			}
 			// F-2 final recheck: after the long pass-2 loop, re-read
@@ -3284,6 +3344,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					);
 				}
 				if (knownPin === undefined) pinnedHeads.set(sourceRoot, resolvedSha);
+			}
+			// F-2: pin dirty-source leaves at first acquire from this source.
+			if (!pinnedSourceLeaves.has(sourceRoot)) {
+				const pinEntries = listTree(sourceRoot, resolvedSha);
+				if (pinEntries !== null) {
+					pinnedSourceLeaves.set(
+						sourceRoot,
+						new Map(
+							pinEntries
+								.filter((e) => e.mode !== "160000")
+								.map((e) => [e.path, sourceLeafDescriptor(sourceRoot, e)] as [string, string]),
+						),
+					);
+				}
 			}
 			// Cryptographically random token, and a per-acquisition
 			// RANDOM parent (mkdtemp, 0700) instead of the predictable
@@ -3671,12 +3745,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					return await spawn({
 						cmd: [...cmd],
 						cwd: record.workdir,
-						env: trustedRunEnv(trustedHome, configPairs, pinnedGit),
+						env: trustedRunEnv(trustedHome, configPairs, pinnedGit, emptyTreeForOid(record.pinnedSha)),
 						timeoutMs: runOptions.timeoutMs,
 						signal: controller.signal,
-						...(maxBytes === undefined
-							? {}
-							: { maxStdoutBytes: maxBytes, maxStderrBytes: maxBytes }),
+						// F-1: child.ts CappedBuffer enforces these caps streaming
+						// (never buffers past them); pass always so no path relies
+						// on the child's internal defaults alone.
+						maxStdoutBytes: maxBytes ?? 8 * 1024 * 1024,
+						maxStderrBytes: maxBytes ?? 256 * 1024,
 					});
 				} catch (error) {
 					throw new SandboxError(

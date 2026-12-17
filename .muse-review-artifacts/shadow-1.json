@@ -1,1 +1,398 @@
-{}
+{
+  "briefHash": "bac45f1552bafa60857abc850b2b1eab35862465c0c3f2a9b5411389aa745aaf",
+  "verdict": {
+    "briefHash": "bac45f1552bafa60857abc850b2b1eab35862465c0c3f2a9b5411389aa745aaf",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 539,
+    "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 6,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts run(): tamperFingerprints are captured (including tempRootReal via parents) before makeTrustedHome() creates .trex-home-* directly under tempRoot; creating a directory entry updates tem",
+        "body": "runner-host.ts run(): tamperFingerprints are captured (including tempRootReal via parents) before makeTrustedHome() creates .trex-home-* directly under tempRoot; creating a directory entry updates tempRoot's mtime/ctime, so fingerprintsUnchanged() reports tampering on every run - the poll loop aborts long runs and short runs throw transport instead of returning their result.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts createRunnerSandboxHost()/acquire(): tempRoot defaults to os.tmpdir() when RUNNER_TEMP is unset, yet chmodSync(tempRoot, 0o755) runs unconditionally - on the fallback this strips sticky",
+        "body": "runner-host.ts createRunnerSandboxHost()/acquire(): tempRoot defaults to os.tmpdir() when RUNNER_TEMP is unset, yet chmodSync(tempRoot, 0o755) runs unconditionally - on the fallback this strips sticky/world-writable bits from the shared system /tmp, and on any pre-existing private tempRoot it loosens permissions to world-listable, breaking other processes and weakening /tmp isolation.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts cleanPlantedAncestors(): walks every ancestor to the filesystem root and rmSync({recursive: true}) deletes node_modules/package.json/bunfig.toml/tsconfig.json wherever absent at acquire",
+        "body": "runner-host.ts cleanPlantedAncestors(): walks every ancestor to the filesystem root and rmSync({recursive: true}) deletes node_modules/package.json/bunfig.toml/tsconfig.json wherever absent at acquire - files created during a handle by unrelated concurrent processes (another job's /tmp/node_modules, $HOME/package.json) are recursively deleted, causing data loss well beyond the payload it intends to clean.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts plantedAncestor(): the knownPlants parameter is discarded (void knownPlants), so the documented existed-at-acquire vs planted-during-handle distinction is unimplemented; tolerance depen",
+        "body": "runner-host.ts plantedAncestor(): the knownPlants parameter is discarded (void knownPlants), so the documented existed-at-acquire vs planted-during-handle distinction is unimplemented; tolerance depends solely on isTrackedAncestorPlant(), which a same-uid planter can self-satisfy by init-ing a git repo at the ancestor and committing the plant, while a pre-existing untracked plant above tempRoot permanently bricks acquire (discardPartial excludes it from cleanup).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts hostGitRecords(): the git output fd is closed and the scratch file reopened by path with only O_NOFOLLOW (blocks symlinks, not rename-over), unlike the fd-pinned reads in streamConfigNa",
+        "body": "runner-host.ts hostGitRecords(): the git output fd is closed and the scratch file reopened by path with only O_NOFOLLOW (blocks symlinks, not rename-over), unlike the fd-pinned reads in streamConfigNames/fetchObjectToFile - a same-uid survivor can substitute the ls-files records verifyPristine relies on for index entry/flag validation.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner-host.ts run(): makeTrustedHome() (and listTree's mkdtempSync) is called after expiryRearm registration/armExpiry with no try/catch; a throw propagates as a raw fs error instead of SandboxError ",
+        "body": "runner-host.ts run(): makeTrustedHome() (and listTree's mkdtempSync) is called after expiryRearm registration/armExpiry with no try/catch; a throw propagates as a raw fs error instead of SandboxError and leaks the re-arm callback/timer until lease expiry.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "079b865166f7f8a9a50dfd8ab43bf62d48dc1c88",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Tamper evidence in run() does not cover the git metadata a trusted spawn actually consumes: tamperFingerprints includes workdir/source files, configs, info/attributes and parent dirs, but $GIT_DIR/ind",
+        "body": "Tamper evidence in run() does not cover the git metadata a trusted spawn actually consumes: tamperFingerprints includes workdir/source files, configs, info/attributes and parent dirs, but $GIT_DIR/index is explicitly excluded (relying on verifyPristine re-derivation) and common-dir refs/ and objects/ subdirs are not fingerprinted at all. The 25ms poll checks only those fingerprints plus plant existence, and post-run verifyPristine re-derives index/HEAD and rehashes blobs from the end state. A same-uid survivor can therefore swap-and-restore the index (or plant a loose object shadowing a pinned OID) during the spawn and delete/restore it before settle, leaving every check green while pinned-code git status/diff/show consumed forged state. This is the index/objects analogue of the worktree-file swap-and-restore that round-7 F-3 fixed via ctime fingerprints, but for files that were left out of the fingerprint set.\n\nChain: 1) A payload descendant detaches (setsid) during an earlier run, escaping the process-group kill that yield/kill/killAll rely on (documented accepted hole in the file header), and survives with same-uid access to the shared git common dir via workdir/.git -> admin dir -> commondir. 2) During the next handle's trusted spawn, where GIT_DIR/GIT_INDEX_FILE are pinned to the admin dir, the survivor saves the index/as-is objects, then installs a crafted index (attacker blob OIDs/stat entries, or omitted entries) and/or plants a loose object at objects/xx/<pinned-oid-tail> with attacker content. 3) Pinned-code git operations in the spawn (status/diff/show/checkout-style reads) consume the forged index/object and emit attacker-chosen output that the driver treats as its verdict input. 4) Before the spawn settles the survivor restores the original index bytes and deletes the loose plant; the in-flight poll (fingerprints + ancestor-plant existence) never sees refs/objects/index changes, and create+delete in objects/xx does not move any fingerprinted stamp. 5) Post-run, verifyPristine re-derives ls-files --stage/-v and HEAD from the restored state, rehashes blobs from the restored store, and config/plant checks pass, so run() returns the forged result instead of throwing transport tamper.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in code: the F-3 comment on fingerprintPaths states the index is excluded because git status legitimately rewrites its stat cache and its entries are re-derived by verifyPristine (end-state only), and the required-fingerprint list built in run() contains no refs/ or objects/ paths; the round-7 F-3 regression test exercises swap-and-restore only for a worktree file, with no index/object analogue.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 4 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 1 confidence 0.7"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797516512128,
+    "signature": "1b02855a9510e4ca781c8c51b8aeac8075740adb0f577f05d05e0f3d0c0bd099"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|Tamper evidence in run() does not cover the git metadata a trusted spawn actually consumes: tamperFingerprints includes ",
+      "|correctness|runner-host.ts cleanPlantedAncestors(): walks every ancestor to the filesystem root and rmSync({recursive: true}) delete",
+      "|correctness|runner-host.ts createRunnerSandboxHost()/acquire(): tempRoot defaults to os.tmpdir() when RUNNER_TEMP is unset, yet chmo",
+      "|correctness|runner-host.ts hostGitRecords(): the git output fd is closed and the scratch file reopened by path with only O_NOFOLLOW ",
+      "|correctness|runner-host.ts plantedAncestor(): the knownPlants parameter is discarded (void knownPlants), so the documented existed-a",
+      "|correctness|runner-host.ts run(): makeTrustedHome() (and listTree's mkdtempSync) is called after expiryRearm registration/armExpiry ",
+      "|correctness|runner-host.ts run(): tamperFingerprints are captured (including tempRootReal via parents) before makeTrustedHome() crea"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|.muse-review-artifacts/shadow-1.json is replaced with {} discarding briefHash/verdict/signature/incumbentScore. Any cons",
+      "src/ship/trex/runner-host.ts|correctness|Empty-tree constant is hardcoded SHA-1 empty tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 but tests/init support SHA-25",
+      "src/ship/trex/runner-host.ts|correctness|verifyPristine/sourceLeafIntact require source tracked files to match blob-or-converted digest. A legitimate dirty sourc",
+      "src/ship/trex/runner-host.ts|runtime|maxBytes truncates via sanitizeRunResult only after child.ts has buffered up to its internal cap; a payload emitting out",
+      "src/ship/trex/runner-host.ts|security|The per-run trusted HOME is created after the last synchronous recheck and handed to spawn, but nothing fingerprints the",
+      "src/ship/trex/runner-host.ts|security|Trusted spawns inherit the full driver environment except GIT_* (trustedRunEnv copies every other var, including GITHUB_"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 6,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-539-079b865166f7",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
