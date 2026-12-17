@@ -761,13 +761,19 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		});
 		genuine.appliedDispositionCommentIds = [999];
 		rederiveImportedDispositions(genuine, {
-			comments: [{ id: 999, author: "acme", body: "muse-disposition: F-1 waived accepted risk here" }],
+			comments: [
+				{ id: 999, author: "acme", body: "muse-disposition: F-1 waived accepted risk here" },
+			],
 			allowedAuthors: ["acme"],
 		});
 		expect(genuine.findings[0]?.disposition.status).toBe("waived");
 		const forgedSuperseded = seeded();
 		Object.assign(forgedSuperseded.findings[0] as Finding, {
-			disposition: { status: "superseded", round: 2, evidence: "readjudicated: path src/a.ts absent" },
+			disposition: {
+				status: "superseded",
+				round: 2,
+				evidence: "readjudicated: path src/a.ts absent",
+			},
 		});
 		rederiveImportedDispositions(forgedSuperseded, { comments: [], allowedAuthors: ["acme"] });
 		expect(forgedSuperseded.findings[0]?.disposition.status).toBe("open");

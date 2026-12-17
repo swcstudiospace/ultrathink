@@ -933,7 +933,9 @@ export function rederiveImportedDispositions(
 			const by = (d.by ?? "").trim().toLowerCase();
 			const isVerdict = comment?.body
 				.split("\n")
-				.some((l) => l.trim() === VERDICT_COMMENT_MARKER || l.trim().startsWith(VERDICT_COMMENT_MARKER));
+				.some(
+					(l) => l.trim() === VERDICT_COMMENT_MARKER || l.trim().startsWith(VERDICT_COMMENT_MARKER),
+				);
 			if (
 				comment &&
 				!isVerdict &&

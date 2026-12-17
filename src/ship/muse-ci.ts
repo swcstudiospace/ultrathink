@@ -615,12 +615,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reader failed, not that no comments exist; pruning then would erase
 		// one-shot history and let ignored markers replay next run.
 		if (comments !== undefined) {
-			ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter((id) =>
-				comments.some(
-					(c) =>
-						c.id === id &&
-						allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
-				),
+			ledger.appliedDispositionCommentIds = (ledger.appliedDispositionCommentIds ?? []).filter(
+				(id) =>
+					comments.some(
+						(c) =>
+							c.id === id &&
+							allowedMarkerAuthors.some((a) => a.toLowerCase() === c.author.trim().toLowerCase()),
+					),
 			);
 		}
 		// F-3: never trust imported closures from the blob verbatim; re-derive
