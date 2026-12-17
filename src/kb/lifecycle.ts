@@ -925,7 +925,7 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 		try {
 			orphanSubdirs.add(kbRepoSubdir(repo));
 		} catch {
-			continue;
+			// Unmappable repo name: nothing to prune for it.
 		}
 	}
 	try {
