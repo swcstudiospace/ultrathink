@@ -694,7 +694,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// of being silently treated as absent.
 					if (
 						absentOk?.has(path) &&
-						(error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+						["ENOENT", "ENOTDIR"].includes(
+							(error as NodeJS.ErrnoException | undefined)?.code ?? "",
+						)
 					)
 						return { path, stamp: "absent" };
 					throw new Error(`missing fingerprint path ${path}`);
@@ -2302,20 +2304,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// deleted: those pre-date the handle and may belong to
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
-		const stopReal = stopDir !== undefined ? realpathOrResolve(stopDir) : tempRootReal;
-		void stopReal;
-		// F-3: cleanup stops at stopDir (tempRoot) instead of walking
-		// to the filesystem root, and never deletes a plant at or
-		// above it: tempRoot is a shared directory, so a plant there
-		// may belong to an unrelated concurrent process. Such plants
-		// are recorded denied (fail closed for later handles) instead
-		// of being recursively deleted. Only plants strictly inside
-		// host-owned per-handle directories under tempRoot (the
-		// mkdtemp workdir parent, already removed wholesale by
-		// removeWorktree, and live trusted homes below) are deleted.
+		void stopDir;
+		// F-2: deletion mirrors detection to the filesystem root with
+		// no tempRoot gate: a plant not in the at-acquire baseline
+		// exclude set appeared during this handle and is deleted
+		// wherever found (at/above tempRoot included), so a survivor
+		// recreating it cannot brick later acquires. Only a failed
+		// deletion is recorded denied (fail closed until it is gone).
 		let anc = realpathOrResolve(startDir);
-		// F-1: never walk above tempRoot — a plant at/above it may
-		// belong to a concurrent job. At tempRoot: deny, never delete.
+		// F-2: walk continues past tempRoot to the filesystem root.
 		for (;;) {
 			/* walk to filesystem root: delete non-excluded plants wherever found */
 			for (const name of ANCESTOR_PLANTS) {
@@ -2323,21 +2320,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (!skip.has(canonPlantPath(candidate))) {
 					try {
 						lstatSync(candidate);
-						// F-9: tempRoot is a shared root (other hosts/jobs
-						// may own plants at its root): never delete at the
-						// root itself — record denied instead. Only plants
-						// strictly inside host-owned per-handle dirs under
-						// tempRoot are deleted.
 						// R2 F-5: a plant not in the at-acquire exclude set
 						// appeared during this handle — delete it wherever
 						// found (incl. at/above tempRoot) so a survivor
 						// recreating it cannot brick later acquires forever.
 						// Only a failed deletion is recorded denied.
-						rmSync(candidate, { recursive: true, force: true }); {
+						rmSync(candidate, { recursive: true, force: true });
 						if (existsSync(candidate)) deniedPlants.add(canonPlantPath(candidate));
-						else deniedPlants.delete(canonPlantPath(candidate)); }
+						else deniedPlants.delete(canonPlantPath(candidate));
 					} catch {
-						/* absent */
+						try {
+							lstatSync(candidate);
+							deniedPlants.add(canonPlantPath(candidate));
+						} catch {
+							/* absent */
+						}
 					}
 				}
 			}
@@ -4244,6 +4241,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.source, entry.path));
 					for (const p of sourceFiles) optSet.add(p);
+					// F-1: absentOk must cover pinned source leaves' parent
+					// dirs too — a deleted tracked file in a deleted subdir
+					// stamps both absent instead of failing capture (null).
+					for (const p of sourceFiles)
+						for (const d of parentDirsDownTo(p, record.source)) optSet.add(d);
 					const parents = new Set<string>([
 						...workdirFiles.flatMap((p) => parentDirsDownTo(p, record.workdir)),
 						...sourceFiles.flatMap((p) => parentDirsDownTo(p, record.source)),
@@ -4254,7 +4256,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						commonDir,
 						join(commonDir, "worktrees"),
 					]);
-					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal]) { let a = startAnc; for (;;) { parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
+					// F-4/F-5: fingerprinted ancestors cover workdir, tempRoot AND the
+					// source root (upward resolution climbs all three), so a
+					// transient plant create+delete moves a dir ctime and is
+					// caught post-run even if it evades the poll interval.
+					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, resolve(record.source)]) { let a = startAnc; for (;;) { parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
 					for (const dir of currentTrustedPath().split(":")) { if (dir.length === 0) continue; parents.add(dir); optSet.add(dir); optSet.add(join(dir, "git")); }
 					// R2 F-4: the index is fingerprinted below like every
 					// other consumed file (see GIT_DIR note); entries are
@@ -4338,19 +4344,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// ctime fingerprint catches it; a legitimate refresh
 					// therefore fails closed rather than passing forged.
 					optSet.add(join(gitDir, "index"));
-					// F-3: gitDir (index parent) and the raw index must
-					// never be raw-fingerprinted: a legitimate
-					// `git status`/`update-index --refresh` index.lock
-					// rename/stat-cache rewrite moves gitDir ctime and
-					// the index stamp. Entry forgery is still caught
-					// by indexDigestAtSpawn + verifyPristine.
-					/* gitDir itself is fingerprinted via parents above. */
+					// F-3: gitDir and the raw index ARE raw-fingerprinted
+					// (parents/optSet above, explicit in `required` below):
+					// a forged index swapped in, read, and restored within
+					// one poll interval still moves index/gitDir ctime, so
+					// the post-run fingerprint check catches it even when
+					// indexDigest bytes are restored. A legitimate refresh
+					// therefore fails closed rather than passing forged.
 					hostGit(["update-index", "--refresh"], record.workdir);
 					indexDigestAtSpawn = indexDigest(join(gitDir, "index"), record.pinnedSha.length);
 					
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
+						join(gitDir, "index"),
+						gitDir,
 						
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
@@ -4386,7 +4394,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				(indexDigestAtSpawn !== null &&
 					pinnedGitFinal !== null &&
 					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-				!fingerprintsUnchanged(tamperFingerprints)
+				!fingerprintsUnchanged(tamperFingerprints) ||
+				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+				sourcePlantsViolated(record.source, trackedPaths)
 			) {
 				disposeTrustedHome(trustedHome);
 				record.expiryRearm.delete(rearmExpiry);
