@@ -214,6 +214,8 @@ interface LiveHandle extends SandboxHandle {
 	source: string;
 	/** Commit SHA pinned at first acquire from `source`; never re-resolved per checkout. */
 	pinnedSha: string;
+	/** Value-sensitive combined dangerous-config fingerprint pinned at acquire (F-2/F-3). */
+	configFingerprint: string;
 	/** Per-acquisition random parent directory of `workdir` (mkdtemp, 0700). */
 	workdirParent: string;
 	/** Abort controllers of runs currently in flight for this handle. */
@@ -272,6 +274,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// this HOME, never the driver HOME, so a planted ~/.gitconfig or
 	// ~/.bunfig.toml cannot govern or execute inside the verdict process.
 	mkdirSync(tempRoot, { recursive: true });
+	chmodSync(tempRoot, 0o755);
 	// F1: trusted homes are per-run (see makeTrustedHome/trustedRunEnv
 	// below): a fresh empty home per verdict spawn, wiped when the run
 	// settles, so a payload plant ($HOME/.bunfig.toml, ~/.gitconfig)
@@ -370,6 +373,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const home = mkdtempSync(join(tempRoot, ".trex-home-"));
 		chmodSync(home, 0o700);
 		mkdirSync(join(home, ".config"), { recursive: true, mode: 0o700 });
+		chmodSync(home, 0o700);
+		chmodSync(join(home, ".config"), 0o700);
 		liveTrustedHomes.add(home);
 		return home;
 	}
@@ -406,6 +411,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			["core.editor", "false"],
 			["credential.helper", ""],
 			["diff.external", "false"],
+			["extensions.worktreeConfig", "false"],
+			["core.alternateObjectDirectories", devNull],
+			["gpg.program", "false"],
+			["gpg.openpgp.program", "false"],
+			["gpg.ssh.program", "false"],
+			["log.showSignature", "false"],
+			["uploadpack.packObjectsHook", "false"],
 		];
 		for (let i = 0; i + 1 < overrides.length; i += 2) {
 			const pair = overrides[i + 1] as string;
@@ -476,6 +488,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		runEnv.GIT_CONFIG_NOSYSTEM = "1";
 		runEnv.GIT_CONFIG_SYSTEM = devNull;
 		runEnv.GIT_CONFIG_GLOBAL = devNull;
+		// F-1: pin attributes to the empty tree for pinned-code git too,
+		// so a planted $GIT_DIR/info/attributes in the shared common dir
+		// cannot bind filter/textconv/eol drivers inside the verdict spawn.
+		runEnv.GIT_ATTR_SOURCE = emptyTree;
 		runEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		runEnv.GIT_TERMINAL_PROMPT = "0";
 		Object.assign(runEnv, pinnedGit);
@@ -502,13 +518,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * the only config) is a successful empty list, not a failure.
 	 * The scratch file is read back through the same still-open fd.
 	 */
-	function streamConfigNames(cwd: string): string[] | null {
+	function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		const scratch = mkdtempSync(join(tempRoot, ".trex-cfg-"));
 		let fd: number | undefined;
 		try {
 			const out = join(scratch, "out");
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
-			const res = spawnSync("git", ["-C", cwd, "config", "-z", "--list", "--name-only"], {
+			const res = spawnSync(
+				"git",
+				withValues
+					? ["-C", cwd, "config", "-z", "--list"]
+					: ["-C", cwd, "config", "-z", "--list", "--name-only"],
+				{
 				env: sanitisedEnv(),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 1024 * 1024,
@@ -560,6 +581,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			key === "diff.external" ||
 			key === "include.path" ||
 			key.endsWith(".path") ||
+			key.startsWith("extensions.") ||
+			key === "core.alternateobjectdirectories" ||
+			key === "log.showsignature" ||
+			key.startsWith("gpg.") ||
+			key.startsWith("uploadpack.") ||
+			key === "merge.tool" ||
+			key === "diff.tool" ||
+			/^credential\..+\.helper$/.test(key) ||
+			/^(mergetool|difftool)\..+\.cmd$/.test(key) ||
 			/^filter\..+\.(clean|smudge|process)$/.test(key) ||
 			/^diff\..+\.(textconv|command)$/.test(key) ||
 			/^merge\..+\.driver$/.test(key)
@@ -577,14 +607,35 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * plant landing mid-verification still fails pristine.
 	 */
 	function dangerousConfigSnapshot(cwd: string): string | null {
-		let names = streamConfigNames(cwd);
-		if (names === null && quarantineConfig(cwd)) names = streamConfigNames(cwd);
+		// F-2: fingerprint keys AND values (`key\nvalue` records), so a
+		// value-only rewrite of an already-baselined dangerous key changes
+		// the fingerprint instead of passing on an unchanged name set.
+		let names = streamConfigNames(cwd, true);
+		if (names === null && quarantineConfig(cwd)) names = streamConfigNames(cwd, true);
 		if (names === null) return null;
 		const dangerous = names
-			.map((entry) => entry.trim().toLowerCase())
-			.filter((key) => key.length > 0 && isDangerousConfigKey(key))
-			.sort();
+			.map((entry) => {
+				const nl = entry.indexOf("\n");
+				const key = (nl < 0 ? entry : entry.slice(0, nl)).trim().toLowerCase();
+				const value = nl < 0 ? "" : entry.slice(nl + 1);
+				return [key, value] as [string, string];
+			})
+			.filter(([key]) => key.length > 0 && isDangerousConfigKey(key))
+			.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
 		return JSON.stringify(dangerous);
+	}
+	/**
+	 * F-3: combined fingerprint over BOTH the source root and the linked
+	 * worktree `dir`, whose per-worktree `config.worktree` (honoured when
+	 * extensions.worktreeConfig=true) `streamConfigNames(sourceRoot)`
+	 * never lists. Either listing failing fails closed (null).
+	 */
+	function configSnapshot(dir: string, sourceRoot: string): string | null {
+		const fromSource = dangerousConfigSnapshot(sourceRoot);
+		if (fromSource === null) return null;
+		const fromDir = dangerousConfigSnapshot(dir);
+		if (fromDir === null) return null;
+		return JSON.stringify([fromSource, fromDir]);
 	}
 
 	/**
@@ -705,7 +756,36 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const common = trustedCommonDirFor(cwd);
 			if (common === null) return false;
 			let quarantined = false;
-			for (const candidate of [join(common, "config"), join(common, "config.worktree")]) {
+			const candidates = [join(common, "config"), join(common, "config.worktree")];
+			// F-3: also quarantine the linked worktree's own config.worktree
+			// (<common>/worktrees/<id>/config.worktree), not only the main one.
+			try {
+				let cur = resolve(cwd);
+				for (;;) {
+					const dot = join(cur, ".git");
+					try {
+						const st = lstatSync(dot);
+						if (st.isFile()) {
+							const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+							if (m) {
+								const gd = resolve(cur, (m[1] as string).trim());
+								if (resolve(dirname(gd)) === resolve(join(common, "worktrees")))
+									candidates.push(join(gd, "config.worktree"));
+							}
+							break;
+						}
+						if (st.isDirectory()) break;
+					} catch {
+						// keep walking up
+					}
+					const parent = dirname(cur);
+					if (parent === cur) break;
+					cur = parent;
+				}
+			} catch {
+				// best effort; common candidates above still apply
+			}
+			for (const candidate of candidates) {
 				if (existsSync(candidate)) {
 					renameSync(candidate, `${candidate}.trex-quarantine-${randomUUID()}`);
 					quarantined = true;
@@ -925,6 +1005,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				"credential.helper=",
 				"-c",
 				"diff.external=false",
+				"-c",
+				"extensions.worktreeConfig=false",
+				"-c",
+				"gpg.program=false",
+				"-c",
+				"gpg.openpgp.program=false",
+				"-c",
+				"gpg.ssh.program=false",
+				"-c",
+				"log.showSignature=false",
+				"-c",
+				"uploadpack.packObjectsHook=false",
 				...overrides,
 				"-C",
 				cwd,
@@ -1229,7 +1321,25 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		type: string,
 		oid: string,
 		scratchDir: string,
+		maxBytes = 256 * 1024 * 1024,
 	): VerifiedObject | null {
+		// F-6: bound-before-stream. `cat-file --batch-check` reports the
+		// declared size before any content is copied to scratch, so a
+		// multi-GB blob/tree is refused without streaming it to disk.
+		try {
+			const check = spawnSync(
+				"git",
+				["--no-replace-objects", "-C", cwd, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+				{ env: sanitisedEnv(), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
+			);
+			if (check.error || check.status !== 0) return null;
+			const fields = String(check.stdout ?? "").trim().split(/\s+/);
+			const declared = Number(fields[2]);
+			if (fields[0] !== oid || fields[1] !== type || !Number.isInteger(declared) || declared < 0 || declared > maxBytes)
+				return null;
+		} catch {
+			return null;
+		}
 		const dest = join(scratchDir, `obj-${randomUUID()}`);
 		const raw = join(scratchDir, `raw-${randomUUID()}`);
 		// F6: ONE still-open fd end to end. rawFd stays open across
@@ -1263,7 +1373,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const fields = head.subarray(0, nl).toString("utf8").split(" ");
 			if (fields.length !== 3 || fields[0] !== oid || fields[1] !== type) return null;
 			const size = Number(fields[2]);
-			if (!Number.isInteger(size) || size < 0 || fstatSync(rawFd).size < nl + 1 + size)
+			if (!Number.isInteger(size) || size < 0 || size > maxBytes || fstatSync(rawFd).size < nl + 1 + size)
 				return null;
 			outFd = openSync(
 				dest,
@@ -1986,12 +2096,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (existsSync(adminDir)) throw new Error(`worktree admin dir already exists for ${token}`);
 		mkdirSync(adminDir, { recursive: true, mode: 0o755 });
 		chmodSync(adminDir, 0o755);
+		// F-5: recursive mkdir may have created the worktrees parent with
+		// a umask-masked mode; pin it explicitly so pristine's mode check
+		// never refuses our own materialised layout under umask 002.
+		try {
+			chmodSync(dirname(adminDir), 0o755);
+		} catch {
+			// parent pre-existed outside our control; adminDir itself is pinned
+		}
 		try {
 			writeFileSync(join(adminDir, "commondir"), `${commonDir}\n`);
 			writeFileSync(join(adminDir, "gitdir"), `${join(resolve(dir), ".git")}\n`);
 			writeFileSync(join(adminDir, "HEAD"), `${sha}\n`);
 			mkdirSync(dir, { recursive: true, mode: 0o755 });
 			chmodSync(dir, 0o755);
+			chmodSync(dirname(dir), 0o700);
 			writeFileSync(join(dir, ".git"), `gitdir: ${adminDir}\n`);
 			for (const entry of entries) {
 				const full = join(dir, entry.path);
@@ -2003,6 +2122,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							const st = lstatSync(cur);
 							if (!st.isDirectory() || st.isSymbolicLink())
 								throw new Error(`unsafe parent directory for ${entry.path}`);
+							// F-5: pin every parent (incl. gitlink parents) to 0755
+							// regardless of umask, so pristine cannot refuse our
+							// own materialised tree under umask 002.
+							chmodSync(cur, 0o755);
 						} catch (e) {
 							if (e instanceof Error && e.message.startsWith("unsafe")) throw e;
 							mkdirSync(cur, { mode: 0o755 });
@@ -2013,7 +2136,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				assertSafeParents(dir, entry.path);
 				if (entry.mode === "160000") {
 					mkdirSync(full, { recursive: true, mode: 0o755 });
+					// F-5: recursive creation may have made intermediates with
+					// a umask-masked mode; pin the leaf and re-pin parents.
 					chmodSync(full, 0o755);
+					if (entry.path.includes("/")) {
+						let cur = dir;
+						for (const seg of entry.path.split("/").slice(0, -1)) {
+							cur = join(cur, seg);
+							chmodSync(cur, 0o755);
+						}
+					}
 					continue;
 				}
 				const blobObj = fetchBlobToFile(sourceRoot, entry.oid, scratchDir);
@@ -2132,7 +2264,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// carry it and tests plant it expecting success). Pin
 			// its fingerprint here; later passes require it
 			// unchanged, so a mid-verification plant still fails.
-			const configBaseline = dangerousConfigSnapshot(sourceRoot);
+			const configBaseline = configSnapshot(dir, sourceRoot);
 			if (configBaseline === null) return false;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
@@ -2292,7 +2424,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// every expected hash/target from a fresh pinned blob fetch
 			// (never the digest recorded from the worktree in pass 1).
 			if (plantedAncestor(dirname(resolve(dir)))) return false;
-			if (dangerousConfigSnapshot(sourceRoot) !== configBaseline) return false;
+			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			// Re-read the whole .git layout, not only HEAD/back-pointer:
 			// a swapped workdir/.git or commondir must fail here too.
 			const dotText2 = readFileSync(dotPath, "utf8").trim();
@@ -2411,7 +2543,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			)
 				return false;
 			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
-			if (dangerousConfigSnapshot(sourceRoot) !== configBaseline) return false;
+			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stageF === null || stageF.length !== entries.length) return false;
 			const stageSetF = new Set(stageRecords);
@@ -2683,6 +2815,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			let parent: string;
 			try {
 				mkdirSync(tempRoot, { recursive: true });
+				chmodSync(tempRoot, 0o755);
 				parent = mkdtempSync(join(tempRoot, `trex-${runId}-`));
 			} catch (error) {
 				throw new SandboxError(
@@ -2753,6 +2886,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					"runner worktree materialisation failed: fresh worktree is not pristine at the pinned commit",
 				);
 			}
+			const configFingerprint = configSnapshot(dir, sourceRoot);
+			if (configFingerprint === null) {
+				discardPartial();
+				throw new SandboxError(
+					"transport",
+					"runner worktree materialisation failed: git configuration is unreadable; refusing acquisition",
+				);
+			}
 			const handle: LiveHandle = {
 				slot: free,
 				token,
@@ -2763,6 +2904,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				leaseMs,
 				source: sourceRoot,
 				pinnedSha: resolvedSha,
+				configFingerprint,
 				workdirParent: parent,
 				inFlight: new Set(),
 				pendingRuns: new Set(),
@@ -2775,6 +2917,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				leaseMs: _leaseMs,
 				source: _source,
 				pinnedSha: _pinnedSha,
+				configFingerprint: _configFingerprint,
 				workdirParent: _workdirParent,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
@@ -2802,6 +2945,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				leaseMs: _leaseMs,
 				source: _source,
 				pinnedSha: _pinnedSha,
+				configFingerprint: _configFingerprint,
 				workdirParent: _workdirParent,
 				inFlight: _inFlight,
 				pendingRuns: _pendingRuns,
@@ -2849,6 +2993,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// plantedAncestor (which now checks live trusted homes)
 			// covers the exact HOME trustedRunEnv will use, and
 			// re-check it immediately before spawn below.
+			// F-2/F-3: compare against the acquire-pinned fingerprint, so a
+			// value-only rewrite or a per-worktree config.worktree plant
+			// landing between acquire and run fails here (verifyPristine's
+			// own baseline would otherwise re-baseline it).
+			if (configSnapshot(record.workdir, record.source) !== record.configFingerprint) {
+				live.delete(record.slot);
+				releaseRecord(record, true);
+				throw new SandboxError(
+					"transport",
+					"runner worktree git configuration changed since acquire; refusing to run in a tampered checkout",
+				);
+			}
 			if (!verifyPristine(record.workdir, record.pinnedSha, record.source)) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -2860,7 +3016,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-6/F-1: build the neutralised pinned-git env BEFORE the
 			// trusted HOME exists; a null driver listing or a .git layout
 			// that no longer validates refuses the run unspawned.
-			const overrides = driverOverrides(record.source);
+			const overrides = driverOverrides(record.workdir);
 			const pinnedGit = overrides === null ? null : pinnedGitEnv(record.workdir, record.source);
 			if (overrides === null || pinnedGit === null) {
 				live.delete(record.slot);
@@ -2974,6 +3130,26 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				record.expiryRearm.delete(rearmExpiry);
 				if (expiryTimer !== undefined) clearTimeout(expiryTimer);
 				disposeTrustedHome(trustedHome);
+			}
+			// F-4: post-spawn recheck. A same-uid survivor tampering during
+			// pinned-code startup/run must not have its forged result
+			// returned as the verdict. Skipped only for aborted/timed-out
+			// runs, whose result is already a kill outcome, not a verdict.
+			if (
+				!controller.signal.aborted &&
+				!result.timedOut &&
+				!(result as unknown as { aborted?: boolean }).aborted &&
+				(!verifyPristine(record.workdir, record.pinnedSha, record.source) ||
+					configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+					plantedAncestor(dirname(resolve(record.workdir))) ||
+					pinnedGitEnv(record.workdir, record.source) === null)
+			) {
+				live.delete(record.slot);
+				releaseRecord(record, true);
+				throw new SandboxError(
+					"transport",
+					"runner worktree was tampered with during the run; refusing to return its result as the verdict",
+				);
 			}
 			return {
 				// A run ended by kill has no exit code of its own, whatever

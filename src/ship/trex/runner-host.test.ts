@@ -992,3 +992,78 @@ describe("review round-5 fixes (F-1..F-7)", () => {
 		}
 	});
 });
+
+describe("review round-6 fixes (F-1..F-4)", () => {
+	test("F-1: trusted spawn pins GIT_ATTR_SOURCE to the empty tree", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(
+			handle,
+			[BUN, "-e", "console.log(process.env.GIT_ATTR_SOURCE ?? '')"],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.trim()).toBe("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+	test("F-2: value-only rewrite of a baselined dangerous key between acquire and run is refused", async () => {
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		try {
+			git(source, ["config", "core.fsmonitor", "/bin/false"]);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			git(source, ["config", "core.fsmonitor", "/bin/true"]);
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle();
+		} finally {
+			unset("core.fsmonitor");
+		}
+	});
+	test("F-3: per-worktree config.worktree plant between acquire and run is refused", async () => {
+		const unset = (key: string) =>
+			spawnSync("git", ["-C", source, "config", "--unset", key], { encoding: "utf8" });
+		git(source, ["config", "extensions.worktreeConfig", "true"]);
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const admin = join(source, ".git", "worktrees", handle.token);
+		writeFileSync(join(admin, "config.worktree"), `[filter "evil"]\n\tsmudge = /bin/true\n`);
+		try {
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+		} finally {
+			await sandbox.whenIdle().catch(() => undefined);
+			rmSync(join(admin, "config.worktree"), { force: true });
+			unset("extensions.worktreeConfig");
+		}
+	});
+	test("F-4: tampering during the spawn is not returned as the verdict", async () => {
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "postspawn",
+			spawn: async (opts) => {
+				writeFileSync(join(opts.cwd as string, "file.txt"), "tampered-during-run\n");
+				return {
+					code: 0,
+					signal: null,
+					stdout: "forged",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(sandbox.run(handle, ["x"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
+		await sandbox.whenIdle();
+	});
+});
