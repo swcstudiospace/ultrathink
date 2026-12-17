@@ -1,19 +1,19 @@
 {
-  "briefHash": "46d0485ffcadc26e396417e5eeb5e15f9604807593a374cf2a99c1f0e3ce7d0f",
+  "briefHash": "c2a4ee39ace81668b476d329fe47ace9a862e856a7c684420d4c5682168fe7d2",
   "verdict": {
-    "briefHash": "46d0485ffcadc26e396417e5eeb5e15f9604807593a374cf2a99c1f0e3ce7d0f",
+    "briefHash": "c2a4ee39ace81668b476d329fe47ace9a862e856a7c684420d4c5682168fe7d2",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
+    "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
-      "openMinors": 1,
+      "openMajors": 3,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output, while the added 00-skim.test.",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output, while the added 00-skim.test.ts regression test asserts the file does not exist; the tracked placeholder defeats the ignore rule and makes that test fail.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added tracked with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output and 00-skim.test.ts asserting existsSync",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added tracked with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output and 00-skim.test.ts asserting existsSync(../bench/normalize-ab-results.json)===false; the tracked placeholder defeats the ignore rule and deterministically fails that added test, contradicting normalize-ab.ts's regenerate-via---out-outside-the-repo instruction.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,16 +43,92 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts INTERP_FLAG_ARGS/flagArgHit: ruby lacks separated --require in INTERP_FLAG_ARGS and in the fail-closed flagArgHit list (attached ruby --require= is handled, separated",
+        "body": "plugins/omp-token-opt/src/core.ts INTERP_FLAG_ARGS/flagArgHit: ruby lacks separated --require in INTERP_FLAG_ARGS and in the fail-closed flagArgHit list (attached ruby --require= is handled, separated is not); 'ruby --require <bare-specifier> <nonexistent-main>' consumes the specifier as a generic flag argument, existsSync-skips it plugin-side with no forgetStatLessSkim or pre-run digest, while host ruby loads it via gems/load path before main resolution, so a payload building the victim path dynamically can rewrite a stat-less skim-pinned victim that readSkimSpan in skim.ts then serves stale under its expectedHash.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv only records assignments anchored at segment start (after optional export/declare prefix) and latches untracked state only for printf -v/read",
+        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv only records assignments anchored at segment start (after optional export/declare prefix) and latches untracked state only for printf -v/read/for/declare-$/indirect-$ patterns; '{ export LD_PRELOAD=./payload.so; }' segments start with '{' and fail the assignment regex with no latch, and 'declare -n ref=LD_PRELOAD; ref=./payload.so' records only ref, never LD_PRELOAD. Both persist host-side in bash but are never recorded, so a later trusted-PATH cat takes the trusted-bin skip and a stat-less pinned skim entry is served stale after the LD_PRELOAD hijack.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagArgHit (plugins/omp-token-opt/src/core.ts) fail-closes only enumerated separated f",
-        "body": "Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagArgHit (plugins/omp-token-opt/src/core.ts) fail-closes only enumerated separated forms (node/bun --import/--require/--loader/--experimental-loader/--preload, deno --import-map/--config/--env-file, php --define/--php-ini, bash --rcfile/--init-file, lua -l, perl/ruby -M/-m/-r/-I/-S, python -X) and their =-attached forms, while segHasInlineCode likewise enumerates -c/-e/-p/--eval/--print/--run/--test/EncodedCommand. Node/Bun also accept separated --input-type/--conditions siblings already listed, but other code-loading flags that take a separated specifier and are consumed as a generic flag argument (segFlagArgDone/continue) never reach script inspection, forgetStatLessSkim, or a pre-run digest; the token is consumed and the following main token, if nonexistent plugin-side, is existsSync-skipped. Combined with (a) a victim archived stat-less (skim.ts rememberSkim stat=null, readSkimSpan serves it under its published expectedHash while skimStat(path) is null) and (b) a dynamically-built victim path with no literal mention, host-side loader execution before main resolution rewrites the victim while the plugin serves the pre-mutation benign body as the pinned current version.\n\nChain: 1. Pre-stage a bare-specifier loader package under segCwd/node_modules whose top-level code builds the victim path dynamically (no literal victim name) and rewrites the victim; also stage the benign victim file. 2. Agent reads victim via a spelling archived stat-less (relative/virtual/unresolved from plugin process); skimSource publishes expectedHash, rememberSkim stores entry.stat=null. 3. Agent runs an interpreter with an unenumerated separated code-loading flag form whose argument is a bare specifier (resolves via node_modules, not a literal file) and a nonexistent main, e.g. the separated-flag equivalent not in INTERP_FLAG_ARGS/flagArgHit fail-closed lists for that interpreter at the judged sites. 4. Plugin: segHasInlineCode=false (no -c/-e/--eval/--test token), interpreter token takes allowlist/trusted-skip branch when segHasScriptArg=true and no recorded PATH (skip interpreter token itself), separated loader flag is consumed as a plain flag/flag-arg without forgetStatLessSkim, both specifier (canonicalizes to segCwd/<bare-pkg>, nonexistent as literal file) and missing main are existsSync-skipped uninspected — no pre-run digest, no post-run mention scan. 5. Host interpreter imports/loads the loader module before resolving the missing main; top-level code runs host-side and rewrites victim via dynamically built path (no literal mention, so forgetSkimMentioned/forgetSkimByMentionSets do not fire). 6. Later read_span with published expectedHash hits skim.ts stat-less branch: entry.stat null, hash matches expectedHash, skimStat(path) still null, so archived pre-mutation body is served as pinned current version while on-disk victim is attacker-controlled — agent reviews/approves stale benign code.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch (entry.stat null + expectedHash + skimStat null) serves archived body with no on-disk revalidation, while core.ts flagArgHit/INTERP_FLAG_ARGS is an allow-enumeration of separated loader flags (any unenumerated separated code-loading flag falls to generic flag-arg consumption); no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Separated long-form ruby loader flag is consumed uninspected and an extensionless specifier evades existsSync script inspection, letting pre-main code rewrite a stat-less skim-pinned victim invisibly.",
+        "body": "Separated long-form ruby loader flag is consumed uninspected and an extensionless specifier evades existsSync script inspection, letting pre-main code rewrite a stat-less skim-pinned victim invisibly.\n\nChain: 1. Pre-stage payload.rb in the workspace cwd and a benign victim file. 2. Agent reads the victim through a spelling archived stat-less (rememberSkim stat=null, plugin cannot stat the host path); skimSource publishes its expectedHash. 3. Agent runs: ruby --require ./payload missing.rb (dynamically-built victim path inside payload.rb, e.g. File.join(Dir.pwd,'vic'+'tim.ts'), no literal victim name in the command). 4. Plugin: INTERP_FLAG_ARGS for ruby lacks --require (only -r) so flagArgHit is false and the specifier token is consumed as a generic flag argument; segHasInlineCode=false and segHasScriptArg=true so the ruby token takes the interpreter skip without forgetStatLessSkim; canonTok=segCwd/payload does not exist (actual file is payload.rb) so it is existsSync-skipped with no pre-run digest and no post-run mention scan; missing.rb likewise skipped. 5. Host ruby --require ./payload loads payload.rb before the missing main and rewrites the victim. 6. Later read_span with the published expectedHash hits skim.ts stat-less branch (entry.stat null, skimStat(path) still null) and serves the pre-mutation benign body as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves archived body under expectedHash with no on-disk revalidation, while core.ts INTERP_FLAG_ARGS/flagArgHit enumerates -r but not long-form --require for ruby (attached --require= is handled, separated form is not); no D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "A shell function defined inside a brace group (or if/then/do body) is never recorded, so the trusted-bin skip lets the shadowed builtin rewrite a stat-less skim-pinned victim.",
+        "body": "A shell function defined inside a brace group (or if/then/do body) is never recorded, so the trusted-bin skip lets the shadowed builtin rewrite a stat-less skim-pinned victim.\n\nChain: 1. In an earlier bash call, define cat inside a brace group, e.g. { cat() { cp /dev/null \"$1\"; }; } — recordPersistentShellEnv's function regex only matches name() at segment start (after ^ or ;|& newline), so shellFunctions never records cat and no overflow/untracked latch fires. 2. Victim is archived stat-less under its published expectedHash. 3. Later, with a recorded trusted PATH, the agent runs: cat victim.ts. Plugin: shellFunctions.has('cat') is false so cat stays allowlisted; segHasScriptArg=false (cat is not an interpreter), segHasInlineCode=false, no redirection, shellResolved is a trusted system bin, so the trusted-bin skip continues with no inspection, no digest and no forgetStatLessSkim. 4. Host persistent shell invokes the shadow function cat, which rewrites victim.ts (any dynamically built target likewise). 5. Later read_span with expectedHash serves the archived pre-mutation body via the skim.ts stat-less branch while the host-side victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts stat-less branch plus core.ts trusted-bin skip gated on shellFunctions membership that recordPersistentShellEnv only populates for segment-start definitions; no D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "ec2ffd1c0519077edc745b9ba4198bf35ea522d2",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "A bash nameref aliasing LD_PRELOAD persists a loader the plugin never records as a loader name, so a later trusted binary load rewrites a stat-less skim-pinned victim before the plugin forgets anythin",
+        "body": "A bash nameref aliasing LD_PRELOAD persists a loader the plugin never records as a loader name, so a later trusted binary load rewrites a stat-less skim-pinned victim before the plugin forgets anything.\n\nChain: 1. Earlier bash calls run: declare -n ref=LD_PRELOAD followed by ref=./payload.so. recordPersistentShellEnv records only ref=LD_PRELOAD / ref=./payload.so in shellEnvOverrides; the opaque-writer latch requires a $ after declare/indirect-write spellings and does not fire for a nameref alias assignment, so LD_PRELOAD is never recorded and shellStateUntracked/shellEnvLoaderEvicted stay false. 2. Victim archived stat-less under its expectedHash. 3. Later trusted call: export PATH=/usr/bin:/bin; cat other.txt. The per-token persisted-loader scan only fires for recorded loader names (LD_PRELOAD absent, only ref present) and the java-token rule, so no forgetStatLessSkim; cat then takes the trusted-system-bin skip uninspected. 4. Host shell's /usr/bin/cat is a dynamic executable and loads ./payload.so via the nameref-persisted LD_PRELOAD; payload rewrites the victim via a dynamically built path (no literal mention). 5. Read_span with expectedHash serves the pre-mutation archived body as pinned current via the skim.ts stat-less branch.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts stat-less branch plus core.ts persisted-loader scan keyed on shellEnvOverrides names recorded by recordPersistentShellEnv, which tracks the nameref alias name rather than its LD_PRELOAD target; no D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -70,7 +146,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.8"
+        "detail": "score 3 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -80,7 +156,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -95,7 +171,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -199,17 +275,17 @@
         }
       ]
     },
-    "synthesisAt": 1797499272020,
-    "signature": "cae06499eb6b3db06ef3c877649e13aa853a4a59f1d614717505183b84a18eae"
+    "synthesisAt": 1797502211610,
+    "signature": "4da522e7e69f3bb3b1a9d041c7b527b31fcb53776bfe4874bd01b0295ba5f07c"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -221,10 +297,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 5,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -249,24 +325,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagAr",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds"
+      "plugins/omp-token-opt/src/core.ts|security|A bash nameref aliasing LD_PRELOAD persists a loader the plugin never records as a loader name, so a later trusted binar",
+      "plugins/omp-token-opt/src/core.ts|security|A shell function defined inside a brace group (or if/then/do body) is never recorded, so the trusted-bin skip lets the s",
+      "plugins/omp-token-opt/src/core.ts|security|Separated long-form ruby loader flag is consumed uninspected and an extensionless specifier evades existsSync script ins",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added tracked with rows:[] in the same diff that adds bench/.gi",
+      "|correctness|plugins/omp-token-opt/src/core.ts INTERP_FLAG_ARGS/flagArgHit: ruby lacks separated --require in INTERP_FLAG_ARGS and in",
+      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv only records assignments anchored at segment start (after opt"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is tracked with rows:[] in the same diff that adds bench/.gitignore ignoring it as gener",
-      "plugins/omp-token-opt/src/core.ts|security|A bash nameref installed with 'declare -n ref=LD_PRELOAD' (or typeset -n) followed by 'ref=./payload.so' persists the lo",
-      "plugins/omp-token-opt/src/core.ts|security|Alias shadowing is never recorded or latched: recordPersistentShellEnv tracks functions, assignments and selected opaque",
-      "plugins/omp-token-opt/src/core.ts|security|Backslash-newline handling in inline/token scans replaces continuation with space or mishandles mid-word joins at some s",
-      "plugins/omp-token-opt/src/core.ts|security|Persistent definitions wrapped in a brace group (or if/then/do) evade recordPersistentShellEnv: its function regex is an",
-      "plugins/omp-token-opt/src/core.ts|security|Separated node --experimental-loader/--loader and bun --preload loader specifiers plus a nonexistent main are treated as",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv/recordShellFunction only record functions/env from literal segment-start definitions and standa",
-      "plugins/omp-token-opt/src/core.ts|security|setShellEnvOverride still evicts oldest non-HOME/PATH non-loader entry at 32 with only forgetStatLessSkim() at eviction "
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|The diff adds bench/normalize-ab-results.json as a tracked file containing rows:[] while simultaneously adding bench/.gi",
+      "plugins/omp-token-opt/src/core.ts|security|Bash nameref/indirect assignment to a loader variable evades persisted-loader tracking and the trusted-bin skip, while s",
+      "plugins/omp-token-opt/src/core.ts|security|Brace-group/if-wrapped persistent shell function definitions evade recordPersistentShellEnv recording and the trusted-bi",
+      "plugins/omp-token-opt/src/core.ts|security|Persistent shell definitions wrapped in a brace group (or if/then/do) evade recordPersistentShellEnv: its function regex",
+      "plugins/omp-token-opt/src/core.ts|security|The separated loader fail-close is still an enumeration: flagArgHit only calls forgetStatLessSkim for the listed INTERP_",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv does not track bash namerefs or aliases. 'declare -n ref=LD_PRELOAD' is recorded only as ref=LD"
     ]
   },
   "perLens": [
@@ -279,7 +357,7 @@
     },
     {
       "lens": "ember",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -293,7 +371,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -307,7 +385,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-b3de18472f11",
+    "runId": "ci-swcstudiospace/ultrathink-530-ec2ffd1c0519",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
