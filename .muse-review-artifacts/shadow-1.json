@@ -1,4 +1,0 @@
-{
-  "superseded": true,
-  "reason": "Stale generated review artifact for a prior head; do not treat as a current verdict. Delete this file from the product diff (git rm .muse-review-artifacts/shadow-1.json) and regenerate per-head in CI instead of committing it."
-}

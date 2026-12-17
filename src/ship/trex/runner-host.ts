@@ -357,6 +357,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 	/** Bound on every synchronous host git call; see `hostGit`. */
 	const hostGitTimeoutMs = 30_000;
+	// F-3: never resolve git/bun through a verbatim inherited PATH (the
+	// driver env may already be poisoned by earlier payload steps).
+	// Pin to the trusted interpreter's own directory plus system dirs.
+	const trustedPath = [dirname(process.execPath), "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"].filter((p) => p.length > 0).join(":");
+	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
+	class FilterAttrError extends Error {
+		readonly code = "filter-driver";
+	}
 
 	/**
 	 * Sanitised environment for every host git process: no inherited
@@ -403,6 +411,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (attrSource !== undefined) gitEnv.GIT_ATTR_SOURCE = attrSource;
 		gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
+		gitEnv.PATH = trustedPath;
 		return gitEnv;
 	}
 	/**
@@ -647,7 +656,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const value = env[key];
 			if (value !== undefined) runEnv[key] = value;
 		}
+		// F-3: PATH/SHELL/TMPDIR must not be driver-controlled verbatim.
+		runEnv.PATH = trustedPath;
+		runEnv.SHELL = "/bin/sh";
 		runEnv.HOME = home;
+		runEnv.TMPDIR = home;
+		runEnv.TMP = home;
+		runEnv.TEMP = home;
 		runEnv.XDG_CONFIG_HOME = join(home, ".config");
 		runEnv.GIT_CONFIG_NOSYSTEM = "1";
 		runEnv.GIT_CONFIG_SYSTEM = devNull;
@@ -754,6 +769,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			key.startsWith("uploadpack.") ||
 			key === "merge.tool" ||
 			key === "diff.tool" ||
+			key === "core.fsmonitorhookversion" ||
+			key.startsWith("protocol.") ||
+			key === "transfer.fsckobjects" ||
+			key === "fetch.fsckobjects" ||
+			key === "receive.fsckobjects" ||
+			key.startsWith("pager.") ||
+			/^http\..+\.(sslkey|sslcert|proxy|extraheader)$/.test(key) ||
+			/^includeif\..+\.path$/.test(key) ||
 			/^credential\..+\.helper$/.test(key) ||
 			/^(mergetool|difftool)\..+\.cmd$/.test(key) ||
 			/^filter\..+\.(clean|smudge|process)$/.test(key) ||
@@ -778,6 +801,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// the fingerprint instead of passing on an unchanged name set.
 		const names = streamConfigNames(cwd, true);
 		if (names === null) return null;
+		// F-4: `-z` records are `key\nvalue\0`; value is the full remainder
+		// after the FIRST newline (multi-line values stay intact in the
+		// JSON fingerprint). A key bearing controls/`=`/quotes/backslash
+		// or brackets cannot be parsed unambiguously — fail closed.
+		for (const entry of names) {
+			const nl0 = entry.indexOf("\n");
+			const k0 = nl0 < 0 ? entry : entry.slice(0, nl0);
+			if (k0.length === 0 || /[\x00-\x1f\x7f="\\[\]]/.test(k0)) return null;
+		}
 		const dangerous = names
 			.map((entry) => {
 				const nl = entry.indexOf("\n");
@@ -1265,6 +1297,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		const MAX_TREE_BYTES = 256 * 1024 * 1024;
 		const MAX_ENTRY_BYTES = 1024 * 1024;
 		const scratch = mkdtempSync(join(tempRoot, "trex-tree-"));
+		try { chmodSync(scratch, 0o700); } catch { /* mkdtemp is 0700 on POSIX */ }
 		try {
 			const commitObj = fetchObjectToFile(cwd, "commit", sha, scratch);
 			if (commitObj === null) return null;
@@ -1496,7 +1529,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const fields = head.subarray(0, nl).toString("utf8").split(" ");
 			if (fields.length !== 3 || fields[0] !== oid || fields[1] !== type) return null;
 			const size = Number(fields[2]);
-			if (!Number.isInteger(size) || size < 0 || size > maxBytes || fstatSync(rawFd).size < nl + 1 + size)
+			if (!Number.isInteger(size) || size < 0 || size > maxBytes || fstatSync(rawFd).size < nl + 1 + size || fstatSync(rawFd).size > nl + 1 + size + 1)
 				return null;
 			outFd = openSync(
 				dest,
@@ -1704,7 +1737,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		let exempt = false;
 		try {
 			let root: string | null = dirname(canon);
+			let rootSteps = 0;
 			for (;;) {
+				if (++rootSteps > 64) { root = null; break; }
 				try {
 					lstatSync(join(root as string, ".git"));
 					break;
@@ -1732,7 +1767,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								if (blob !== null) {
 									try {
 										const target = readLimitedTextFd(blob);
-										exempt = target !== null && readlinkSync(canon) === target;
+										// F-7: readlink through the parent-resolved
+										// path preserves the final symlink itself
+										// (realpath(canon) would resolve it away).
+										const linkPath = join(dirname(canon), basename(canon));
+										exempt = target !== null && lstatSync(linkPath).isSymbolicLink() && readlinkSync(linkPath) === target;
 									} finally {
 										closeSync(blob.fd);
 									}
@@ -1842,6 +1881,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// included file. includeIf conditions are over-approximated (all
 	// collected). Returns null when depth/count bounds are exceeded.
 	function collectConfigIncludes(seeds: string[]): string[] | null {
+		// F-5: bounded reads — a planted oversized included config must
+		// fail closed, never OOM/hang the host fingerprinting it.
+		const MAX_INCLUDE_FILE_BYTES = 1024 * 1024;
+		const MAX_INCLUDE_TOTAL_BYTES = 10 * 1024 * 1024;
+		let includeTotalBytes = 0;
 		const found: string[] = [];
 		const seen = new Set<string>();
 		const queue: string[] = [...seeds];
@@ -1855,7 +1899,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			seen.add(key);
 			let text: string;
 			try {
-				text = readFileSync(file, "utf8");
+				const fd = openSync(file, "r");
+				try {
+					const sz = fstatSync(fd).size;
+					includeTotalBytes += sz;
+					if (sz > MAX_INCLUDE_FILE_BYTES || includeTotalBytes > MAX_INCLUDE_TOTAL_BYTES) return null;
+					const buf = Buffer.alloc(sz);
+					let off = 0;
+					while (off < sz) { const n = readSync(fd, buf, off, sz - off, off); if (n <= 0) break; off += n; }
+					if (off !== sz) return null;
+					text = buf.toString("utf8");
+				} finally { closeSync(fd); }
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
 				return null;
@@ -2021,13 +2075,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!skip.has(canonPlantPath(candidate))) {
 					try {
 						lstatSync(candidate);
-						// F-3: plants AT tempRoot (anc===stopReal) made
-						// during this handle are host-area plants and are
-						// deleted like strictly-inside ones; only plants
-						// above tempRoot (never visited: loop breaks at
-						// stopReal) stay denied, and those entries are
-						// pruned once absent (see plantedAncestor).
-						if (anc === stopReal || anc.startsWith(`${stopReal}/`)) {
+						// F-9: tempRoot is a shared root (other hosts/jobs
+						// may own plants at its root): never delete at the
+						// root itself — record denied instead. Only plants
+						// strictly inside host-owned per-handle dirs under
+						// tempRoot are deleted.
+						if (anc.startsWith(`${stopReal}/`)) {
 							rmSync(candidate, { recursive: true, force: true });
 							deniedPlants.delete(canonPlantPath(candidate));
 						} else {
@@ -2150,10 +2203,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const full = join(dir, relPath);
 			const st = lstatSync(full);
 			if (st.isSymbolicLink() || !st.isFile()) return null;
+			const preStamp = `${st.dev}:${st.ino}:${st.mode}:${st.size}:${st.mtimeNs ?? st.mtimeMs}:${st.ctimeNs ?? st.ctimeMs}`;
 			const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 			const fd = openSync(full, flags);
 			try {
-				if (!fstatSync(fd).isFile()) return null;
+				const fst = fstatSync(fd, { bigint: true });
+				if (!fst.isFile()) return null;
+				if (`${fst.dev}:${fst.ino}` !== `${st.dev}:${st.ino}` && `${fst.dev}:${fst.ino}` !== `${BigInt(st.dev)}:${BigInt(st.ino)}`) return null;
 				const rootReal = realpathSync(dir);
 				const fileReal = realpathSync(full);
 				if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`)) return null;
@@ -2162,6 +2218,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let n = 0;
 				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0)
 					hash.update(buf.subarray(0, n));
+				// F-2: stable-stamp recheck — a parent/leaf swap during the
+				// read changes the path stamp (or breaks containment) and
+				// must fail closed, not hash whatever the fd resolved to.
+				assertSafeParents(dir, relPath);
+				const post = lstatSync(full, { bigint: true });
+				const postStamp = `${post.dev}:${post.ino}:${post.mode}:${post.size}:${post.mtimeNs}:${post.ctimeNs}`;
+				const preBig = (() => { try { const s = lstatSync(full, { bigint: true }); return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` === postStamp ? postStamp : preStamp; } catch { return "x"; } })();
+				if (preBig !== postStamp) return null;
+				const fileReal2 = realpathSync(full);
+				if (fileReal2 !== rootReal && !fileReal2.startsWith(`${rootReal}/`)) return null;
 				return hash.digest("hex");
 			} finally {
 				closeSync(fd);
@@ -2594,7 +2660,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (!isSafeTreePath(entry.path)) throw new Error(`unsafe path in pinned tree: ${entry.path}`);
 			const reason = unsupportedAttrReason(attrs.get(entry.path) as AttrMap);
 			if (reason !== null) {
-				throw new Error(
+				throw new FilterAttrError(
 					`pinned tree requires ${reason} attribute handling for ${entry.path}; refusing to materialise wrong bytes`,
 				);
 			}
@@ -2627,13 +2693,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// and write admin/.git files O_EXCL|O_NOFOLLOW below.
 		const writeNewFile = (path: string, content: string): void => {
 			if (path.startsWith(`${adminDir}/`)) assertAdminChain();
+			else {
+				// F-8: workdir `.git` — parent (fresh mkdtemp) must be a real dir.
+				const pst = lstatSync(dirname(path));
+				if (!pst.isDirectory() || pst.isSymbolicLink()) throw new Error(`unsafe parent directory for ${path}`);
+			}
 			const fd = openSync(
 				path,
 				fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
-				0o644,
+				0o600,
 			);
 			try {
 				writeSync(fd, content);
+				fchmodSync(fd, 0o644);
 			} finally {
 				closeSync(fd);
 			}
@@ -2723,7 +2795,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							throw new Error(`unsafe symlink target in pinned tree: ${entry.path}`);
 						symlinkSync(target, full);
 					} else {
-						const outFd = openSync(full, "wx");
+						const outFd = openSync(full, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
 						try {
 							if (!fstatSync(outFd).isFile()) throw new Error(`unsafe leaf for ${entry.path}`);
 							const fileReal = realpathSync(full);
@@ -2732,6 +2804,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							streamConvertedBlob(blobObj, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
 								writeSync(outFd, chunk),
 							);
+							// F-8/F-2: re-assert containment after the stream,
+							// still at 0600, before widening the mode.
+							assertSafeParents(dir, entry.path);
+							const fileReal2 = realpathSync(full);
+							if (fileReal2 !== rootReal && !fileReal2.startsWith(`${rootReal}/`))
+								throw new Error(`unsafe parent directory for ${entry.path}`);
 							fchmodSync(outFd, entry.mode === "100755" ? 0o755 : 0o644);
 						} finally {
 							closeSync(outFd);
@@ -3207,8 +3285,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				} else {
 					if (actual3.symlink) return false;
 					if (!exactMode(actual3, expectedLeafMode(entry))) return false;
-					const wantHash = verified.get(entry.path);
-					if (wantHash === undefined || hashFile(dir, entry.path, entry.oid) !== wantHash)
+					// F-2: final pass re-fetches the blob and re-derives the
+					// expected digest (never trusts pass-1 alone), and
+					// cross-checks it against the pass-1 verified digest.
+					const blob3 = fetchBlobToFile(sourceRoot, entry.oid, verifyScratch);
+					if (blob3 === null) return false;
+					let wantHash = "";
+					try {
+						const h3 = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
+						streamConvertedBlob(blob3, entry, attrs.get(entry.path) as AttrMap, (c) => h3.update(c));
+						wantHash = h3.digest("hex");
+					} finally { closeSync(blob3.fd); }
+					if (wantHash !== verified.get(entry.path) || hashFile(dir, entry.path, entry.oid) !== wantHash)
 						return false;
 					if (!sourceFileIntact(sourceRoot, entry, wantHash)) return false;
 				}
@@ -3573,8 +3661,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			} catch (error) {
 				discardPartial();
 				const detail = error instanceof Error ? error.message : "materialisation failed";
-				if (/^pinned tree requires [\w-]+ attribute handling/.test(detail))
-					throw new SandboxError("filter", `runner worktree materialisation failed: ${detail}`);
+				if (error instanceof FilterAttrError)
+					throw new SandboxError("filter", `runner worktree materialisation failed: ${detail}`, undefined, error.code);
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
 			const driversAfter = driverSnapshot(sourceRoot);
@@ -3782,7 +3870,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						} else {
 							checkNow = baseNow + (Date.now() - armedAtWall);
 						}
-						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt) {
+						// F-13: a frozen function clock (checkNow === baseNow on
+						// fire) must expire, not re-arm forever.
+						if (live.get(record.slot) === record && !record.killed && checkNow < record.expiresAt && checkNow !== baseNow) {
 							armExpiry(record.expiresAt, checkNow);
 							return;
 						}
@@ -3972,14 +4062,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					for (const p of parents) {
 						if (!existsSync(p)) optSet.add(p);
 					}
-					tamperFingerprints = fingerprintPaths([...new Set(required)], optSet);
+					// F-1: plant/source check BEFORE capture, so a plant
+					// landing before fingerprinting fails instead of
+					// being baselined as clean; after capture only pure-fs
+					// rechecks run before the synchronous spawn call.
+					tamperFingerprints =
+						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
+						sourcePlantsViolated(record.source, trackedPaths)
+							? null
+							: fingerprintPaths([...new Set(required)], optSet);
 				}
 			}
 			if (
-				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-				sourcePlantsViolated(record.source, trackedPaths) ||
 				pinnedGitFinal === null ||
-				tamperFingerprints === null
+				tamperFingerprints === null ||
+				JSON.stringify(pinnedGitEnv(record.workdir, record.source)) !== JSON.stringify(pinnedGitFinal) ||
+				!fingerprintsUnchanged(tamperFingerprints)
 			) {
 				disposeTrustedHome(trustedHome);
 				record.expiryRearm.delete(rearmExpiry);
@@ -4036,13 +4134,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					spawnSettled = true;
 				},
 			);
+			// F-12: scale the poll interval with fingerprint count so a
+			// near-1M-entry tree is not re-lstat'd every 25ms (sync CPU
+			// starving abort delivery); detection lag stays bounded by pollMs.
+			const pollMs = Math.min(1000, Math.max(25, Math.ceil(tamperFingerprints.length / 200)));
 			while (!spawnSettled) {
 				await Promise.race([
 					runPromise.then(
 						() => undefined,
 						() => undefined,
 					),
-					new Promise((resolveDelay) => setTimeout(resolveDelay, 25)),
+					new Promise((resolveDelay) => setTimeout(resolveDelay, pollMs)),
 				]);
 				if (
 					!spawnSettled &&

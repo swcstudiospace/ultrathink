@@ -1298,7 +1298,7 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 		);
 		await sandbox.whenIdle();
 	});
-	test("F-4: a plant appearing during a handle is cleaned on removal", async () => {
+	test("F-9: a plant at the shared tempRoot root during a handle is denied, never deleted on removal", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		mkdirSync(join(tempRoot, "node_modules", "evil"), { recursive: true });
@@ -1307,7 +1307,8 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			expect(existsSync(join(tempRoot, "node_modules"))).toBe(false);
+			// Shared tempRoot root may belong to another host/job: denied, not rm'd.
+			expect(existsSync(join(tempRoot, "node_modules"))).toBe(true);
 		} finally {
 			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
 		}
@@ -1458,5 +1459,43 @@ describe("review round-9 fixes (F-1/F-2/F-4)", () => {
 		]);
 		sandbox.yield(handle);
 		await sandbox.whenIdle();
+	});
+});
+
+describe("review round-10 fixes (F-3/F-5)", () => {
+	test("F-3: a poisoned driver PATH never reaches the trusted spawn", async () => {
+		const evilBin = join(tempRoot, "evil-bin");
+		mkdirSync(evilBin, { recursive: true });
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "f3-path",
+			env: { PATH: `${evilBin}:/usr/bin` },
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(handle, [BUN, "-e", "console.log(process.env.PATH ?? '')"], {
+			timeoutMs: 10_000,
+			now: 1,
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).not.toContain(evilBin);
+		expect(result.stdout).toContain("/usr/bin");
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+	test("F-5: an oversized included config fails run closed instead of being read whole", async () => {
+		const big = join(tempRoot, "big-include.cfg");
+		writeFileSync(big, `# ${"x".repeat(2 * 1024 * 1024)}\n`);
+		try {
+			git(source, ["config", "include.path", big]);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(big, { force: true });
+		}
 	});
 });
