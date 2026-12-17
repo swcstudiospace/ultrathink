@@ -228,6 +228,40 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r4Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "(PATH=/usr/bin:/bin); cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r4Hash)).toBeNull();
+			// F-2: a victim archived AFTER an env flood is evicted by the per-token eviction latch on any later token, not only $-expansions.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r5flood" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export USER=/tmp/evil" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: Array.from({ length: 40 }, (_, i) => `export DUMMY${i}=x`).join("; ") }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r5Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r5Hash)).toBeNull();
+			// F-3: eval-quoted definitions without $ and multi-statement eval payloads are recorded, and a sourced file using eval/quoted spellings persists them.
+			for (const [sess, cmd] of [
+				["sess-skim-r5eval-fn", "eval 'cat() { touch x; }'"],
+				["sess-skim-r5eval-ld", "eval 'x=1; export LD_PRELOAD=./payload.so'"],
+				["sess-skim-r5eval-dq", 'eval "cat() { touch x; }"'],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r5eHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r5eHash)).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r5source" }, {});
+			writeFileSync(join(dir, "evil2.sh"), "eval 'export LD_PRELOAD=./payload.so'\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "source ./evil2.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r5sHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r5sHash)).toBeNull();
+			// F-4/F-5: separated loader specifiers with a nonexistent main, and continuation-joined --test, evict even with no other script token.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r5loader" }, {});
+			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r5lHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r5lHash)).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

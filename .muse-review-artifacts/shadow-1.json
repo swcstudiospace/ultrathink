@@ -1,19 +1,19 @@
 {
-  "briefHash": "a090f332250633eff235651d893d57a4ce1caa50a585da09cda3e8913973474a",
+  "briefHash": "46d0485ffcadc26e396417e5eeb5e15f9604807593a374cf2a99c1f0e3ce7d0f",
   "verdict": {
-    "briefHash": "a090f332250633eff235651d893d57a4ce1caa50a585da09cda3e8913973474a",
+    "briefHash": "46d0485ffcadc26e396417e5eeb5e15f9604807593a374cf2a99c1f0e3ce7d0f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
+    "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 1,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
+        "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts setShellEnvOverride: evicting a non-loader, non-HOME/PATH variable (e.g. USER=/tmp/evil) when the 32-entry map fills only calls forgetStatLessSkim() at eviction time ",
-        "body": "plugins/omp-token-opt/src/core.ts setShellEnvOverride: evicting a non-loader, non-HOME/PATH variable (e.g. USER=/tmp/evil) when the 32-entry map fills only calls forgetStatLessSkim() at eviction time and sets no latch (only loader victims set shellEnvLoaderEvicted). Flooding 32+ dummy exports evicts USER; a victim archived afterwards has no record of it, expandShellPath falls back to process.env.USER, the plugin-side $USER/mutate.sh path does not exist and is existsSync-skipped with no eviction while the host shell executes /tmp/evil/mutate.sh, leaving the stat-less entry servable under its expectedHash pin.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output, while the added 00-skim.test.",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds bench/.gitignore ignoring it as generated output, while the added 00-skim.test.ts regression test asserts the file does not exist; the tracked placeholder defeats the ignore rule and makes that test fail.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,109 +43,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/recordShellFunction: shell functions are recorded only by a regex requiring a definition at command/segment start in the bash command string.",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/recordShellFunction: shell functions are recorded only by a regex requiring a definition at command/segment start in the bash command string. A function installed via eval 'cat() {...}' (definition first inside quotes) or defined in a sourced script (source ./evil.sh, whose contents are only mention-scanned) is never added to shellFunctions and sets no overflow latch; the later allowlist check shellFunctions.has(scriptTok) therefore misses it, a trusted-PATH cat takes the trusted-bin skip with no forgetStatLessSkim, and the host-shell cat() shadows /usr/bin/cat for a victim archived after the install.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/loaderEnvHit: persisted loader env is recorded only from standalone/export assignment segments or bare VAR=value tokens. An indirect install ",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/loaderEnvHit: persisted loader env is recorded only from standalone/export assignment segments or bare VAR=value tokens. An indirect install such as eval 'export LD_PRELOAD=./payload.so' matches neither (segment starts with eval; quoted token starts with 'export '), so LD_PRELOAD never enters shellEnvOverrides and no latch is set (inlineHit only evicts at eval time). A victim archived afterwards followed by a trusted-PATH cat skips inspection via the trusted-bin branch and is not evicted, while the host loads the preload library for every dynamic executable.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows: [] in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as g",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows: [] in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as generated output that is 'not committed gate inputs (regenerate via --out outside the repo)'; the tracked placeholder defeats the ignore rule and does not match the six-fixture rows produced by plugins/omp-token-opt/bench/normalize-ab.ts.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
+        "headSha": "b3de18472f11dd32f9a75c9781c8525ee18a1ed5",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Temporal flood-before-archive chain: setShellEnvOverride evicts the oldest non-HOME/PATH, non-loader entry at capacity 32 with only an eviction-time forgetStatLessSkim and no latch (unlike loader name",
-        "body": "Temporal flood-before-archive chain: setShellEnvOverride evicts the oldest non-HOME/PATH, non-loader entry at capacity 32 with only an eviction-time forgetStatLessSkim and no latch (unlike loader names/shell functions), so a variable recorded before flooding is blinded for entries archived afterwards. Combined with expandShellPath falling back to process.env for unrecorded variables and the stat-less skim branch serving the archived body under its expectedHash pin while skimStat(path) is null, a host-side $VAR script execution is plugin-side nonexistent and skipped, leaving stale benign content servable while the on-disk file is mutated.\n\nChain: 1. Attacker-influenced agent runs a persistent export such as USER=/tmp/evil in an earlier bash call; recordPersistentShellEnv/setShellEnvOverride records it. 2. Agent runs 32+ dummy exports (e.g. DUMMY0..DUMMY40=x); setShellEnvOverride evicts USER as oldest non-HOME/PATH non-loader entry, calling forgetStatLessSkim only at eviction time and setting no latch analogous to shellEnvLoaderEvicted/shellFunctionsOverflow. 3. Victim is then read via a spelling archived stat-less (relative/virtual/unresolved from the plugin process); skimSource publishes its expectedHash pin and rememberSkim stores entry.stat=null — the earlier eviction cannot protect this future entry. 4. Agent runs $USER/mutate.sh: expandShellPath no longer finds USER in shellEnvOverrides or assignedHere, so it falls back to process.env.USER (different account/home), canonicalizes to a nonexistent plugin-side path, and the token is existsSync-skipped with no forgetStatLessSkim/mention eviction; the host shell expands $USER=/tmp/evil and executes /tmp/evil/mutate.sh, which rewrites the victim via a dynamically built path (no literal victim mention). 5. Later read_span with the published expectedHash hits skim.ts stat-less branch: entry.stat is null, hash matches, skimStat(path) is still null plugin-side, so the pre-mutation benign body is served as the pinned current version while the host-side victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves archived body under expectedHash when entry.stat is null and skimStat(path) is null, while core.ts setShellEnvOverride bounded eviction has no post-eviction latch and expandShellPath falls back to process.env for evicted variables; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Loader-specifier plus missing-main chain: separated node --experimental-loader/--loader and bun --preload forms evade INTERP_FLAG_ARGS/flagArgHit fail-closed handling in the judged sites, and the inte",
-        "body": "Loader-specifier plus missing-main chain: separated node --experimental-loader/--loader and bun --preload forms evade INTERP_FLAG_ARGS/flagArgHit fail-closed handling in the judged sites, and the interpreter allowlist skip (segHasScriptArg true, segHasInlineCode false, no recorded PATH) skips the node/bun token itself. A bare-specifier loader resolved via node_modules and a nonexistent main both canonicalize plugin-side to nonexistent literal paths and are existsSync-skipped uninspected, yet Node/Bun imports the loader/preload module host-side before main resolution. Combined with a stat-less skim entry archived before the run, host-side loader code can rewrite the victim with no literal mention and no eviction, and the stale body remains servable under its pin.\n\nChain: 1. Pre-stage a bare-specifier loader package under segCwd/node_modules whose top-level code builds the victim path dynamically and rewrites the victim; also stage the benign victim. 2. Agent reads victim via a spelling archived stat-less; skimSource publishes expectedHash. 3. Agent runs, with no PATH recorded in shellEnvOverrides: node --experimental-loader <bare-pkg> missing-main.mjs (bun --preload <bare-pkg> missing-main.mjs likewise). 4. Plugin: inlineHit false; node/bun token takes plugin-PATH allowlist branch and is skipped without forgetStatLessSkim because segHasInlineCode is false and segHasScriptArg is true; separated --experimental-loader/--preload is absent from the fail-closed flag-arg list at the relevant sites, so the specifier canonicalizes to segCwd/<bare-pkg> (nonexistent as a literal file, resolves via node_modules host-side) and missing-main.mjs likewise does not exist — both existsSync-skipped uninspected, no pre-run digest, no post-run mention scan. 5. Node/Bun imports loader/preload before resolving missing main, top-level code runs host-side and rewrites victim (dynamically built path, no literal victim name, so mention eviction does not fire). 6. Later read_span with published expectedHash serves archived pre-mutation body from skim.ts stat-less branch while skimStat(path) remains null, so agent reviews/approves stale benign body while on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: attached =-forms and separated --import/--require fail closed in evictSkimForInput while separated --experimental-loader/--loader/--preload are treated as script candidates, and skim.ts serves stat-less entries under expectedHash when skimStat(path) is null; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "f7b06a442e09ca655fd45e58d65d6490b1302fe6",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Continuation-splitting plus test-discovery chain: backslash-newline handling that replaces the continuation with a space (instead of deleting it as the host shell does) at the inline scan/token-loop/s",
-        "body": "Continuation-splitting plus test-discovery chain: backslash-newline handling that replaces the continuation with a space (instead of deleting it as the host shell does) at the inline scan/token-loop/segRestAfterTok sites fragments mid-word spellings such as --test/--eval. Neither couldExpandToTestFlag/inline checks nor segHasInlineCode recognize the fragments, the node token is allowlist-skipped as an interpreter with a script argument, and the fragment canonicalizes to a nonexistent path. Host-side the shell joins the word and executes node --test discovery or --eval code that rewrites the victim dynamically, with no eviction, while a stat-less skim entry survives under its expectedHash pin.\n\nChain: 1. Agent reads victim through a spelling archived stat-less; skimSource publishes expectedHash pin. 2. Agent runs bash command with mid-word backslash-newline, e.g. node --te<backslash-newline>st (test discovery over segCwd test files staged to mutate victim) or node --ev<backslash-newline>al <payload-that-builds-victim-path>. 3. Plugin replaces continuation with space in inline scan/token loop/segRestAfterTok, producing fragments --te/st or --ev/al matching neither inlineHit, INTERP_FLAG_ARGS, segHasInlineCode, nor --test check; node token skipped as interpreter, fragment existsSync-skipped, no forgetStatLessSkim. 4. Host shell deletes continuation and joins fragments, executing node --test (discovered test files run) or --eval code, rewriting victim via dynamically built path with no literal victim mention. 5. Later read_span with published expectedHash reaches skim.ts stat-less branch: entry.stat null, hash matches, skimStat(path) still null, so archived pre-mutation body is served as pinned current version while on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves archived body under expectedHash when skimStat(path) is null, while core.ts continuation handling at inline/token/segRestAfterTok sites diverges from host-shell word joining; no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagArgHit (plugins/omp-token-opt/src/core.ts) fail-closes only enumerated separated f",
+        "body": "Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagArgHit (plugins/omp-token-opt/src/core.ts) fail-closes only enumerated separated forms (node/bun --import/--require/--loader/--experimental-loader/--preload, deno --import-map/--config/--env-file, php --define/--php-ini, bash --rcfile/--init-file, lua -l, perl/ruby -M/-m/-r/-I/-S, python -X) and their =-attached forms, while segHasInlineCode likewise enumerates -c/-e/-p/--eval/--print/--run/--test/EncodedCommand. Node/Bun also accept separated --input-type/--conditions siblings already listed, but other code-loading flags that take a separated specifier and are consumed as a generic flag argument (segFlagArgDone/continue) never reach script inspection, forgetStatLessSkim, or a pre-run digest; the token is consumed and the following main token, if nonexistent plugin-side, is existsSync-skipped. Combined with (a) a victim archived stat-less (skim.ts rememberSkim stat=null, readSkimSpan serves it under its published expectedHash while skimStat(path) is null) and (b) a dynamically-built victim path with no literal mention, host-side loader execution before main resolution rewrites the victim while the plugin serves the pre-mutation benign body as the pinned current version.\n\nChain: 1. Pre-stage a bare-specifier loader package under segCwd/node_modules whose top-level code builds the victim path dynamically (no literal victim name) and rewrites the victim; also stage the benign victim file. 2. Agent reads victim via a spelling archived stat-less (relative/virtual/unresolved from plugin process); skimSource publishes expectedHash, rememberSkim stores entry.stat=null. 3. Agent runs an interpreter with an unenumerated separated code-loading flag form whose argument is a bare specifier (resolves via node_modules, not a literal file) and a nonexistent main, e.g. the separated-flag equivalent not in INTERP_FLAG_ARGS/flagArgHit fail-closed lists for that interpreter at the judged sites. 4. Plugin: segHasInlineCode=false (no -c/-e/--eval/--test token), interpreter token takes allowlist/trusted-skip branch when segHasScriptArg=true and no recorded PATH (skip interpreter token itself), separated loader flag is consumed as a plain flag/flag-arg without forgetStatLessSkim, both specifier (canonicalizes to segCwd/<bare-pkg>, nonexistent as literal file) and missing main are existsSync-skipped uninspected — no pre-run digest, no post-run mention scan. 5. Host interpreter imports/loads the loader module before resolving the missing main; top-level code runs host-side and rewrites victim via dynamically built path (no literal mention, so forgetSkimMentioned/forgetSkimByMentionSets do not fire). 6. Later read_span with published expectedHash hits skim.ts stat-less branch: entry.stat null, hash matches expectedHash, skimStat(path) still null, so archived pre-mutation body is served as pinned current version while on-disk victim is attacker-controlled — agent reviews/approves stale benign code.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch (entry.stat null + expectedHash + skimStat null) serves archived body with no on-disk revalidation, while core.ts flagArgHit/INTERP_FLAG_ARGS is an allow-enumeration of separated loader flags (any unenumerated separated code-loading flag falls to generic flag-arg consumption); no deterministic D-ref or kb-pack on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -163,7 +70,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.75"
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -173,7 +80,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "3 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -188,7 +95,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -292,17 +199,17 @@
         }
       ]
     },
-    "synthesisAt": 1797498471660,
-    "signature": "81a24abd50a55ca7f4e8d0768db00d0d9794ea8fca327ccdba712ac28825a7c2"
+    "synthesisAt": 1797499272020,
+    "signature": "cae06499eb6b3db06ef3c877649e13aa853a4a59f1d614717505183b84a18eae"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 1,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -314,10 +221,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -348,21 +255,18 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Continuation-splitting plus test-discovery chain: backslash-newline handling that replaces the continuation with a space",
-      "plugins/omp-token-opt/src/core.ts|security|Loader-specifier plus missing-main chain: separated node --experimental-loader/--loader and bun --preload forms evade IN",
-      "plugins/omp-token-opt/src/core.ts|security|Temporal flood-before-archive chain: setShellEnvOverride evicts the oldest non-HOME/PATH, non-loader entry at capacity 3",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows: [] in the same diff that add",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/loaderEnvHit: persisted loader env is recorded only from stan",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv/recordShellFunction: shell functions are recorded only by a r",
-      "|correctness|plugins/omp-token-opt/src/core.ts setShellEnvOverride: evicting a non-loader, non-HOME/PATH variable (e.g. USER=/tmp/evi"
+      "plugins/omp-token-opt/src/core.ts|security|Skipped-execution chain via an unlisted separated loader flag plus a stat-less skim pin: core.ts INTERP_FLAG_ARGS/flagAr",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|normalize-ab-results.json is added as a tracked file with rows:[] in the same diff that adds bench/.gitignore ignoring n",
-      "plugins/omp-token-opt/src/core.ts|security|An eval- or source-installed shell function is invisible to the plugin but shadows a trusted binary host-side: recordPer",
-      "plugins/omp-token-opt/src/core.ts|security|An eval/indirect persisted LD_PRELOAD is invisible to the plugin but hijacks trusted executables host-side: recordPersis",
-      "plugins/omp-token-opt/src/core.ts|security|Persistent shell state installed via eval, a sourced file, or declare/indirect assignment is never recorded or latched: ",
-      "plugins/omp-token-opt/src/core.ts|security|setShellEnvOverride evicts the oldest non-HOME/PATH, non-loader entry (e.g. USER) when shellEnvOverrides reaches 32, wit",
-      "plugins/omp-token-opt/src/core.ts|security|setShellEnvOverride evicts the oldest non-HOME/PATH, non-loader entry with no latch, unlike loader names and shell funct"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is tracked with rows:[] in the same diff that adds bench/.gitignore ignoring it as gener",
+      "plugins/omp-token-opt/src/core.ts|security|A bash nameref installed with 'declare -n ref=LD_PRELOAD' (or typeset -n) followed by 'ref=./payload.so' persists the lo",
+      "plugins/omp-token-opt/src/core.ts|security|Alias shadowing is never recorded or latched: recordPersistentShellEnv tracks functions, assignments and selected opaque",
+      "plugins/omp-token-opt/src/core.ts|security|Backslash-newline handling in inline/token scans replaces continuation with space or mishandles mid-word joins at some s",
+      "plugins/omp-token-opt/src/core.ts|security|Persistent definitions wrapped in a brace group (or if/then/do) evade recordPersistentShellEnv: its function regex is an",
+      "plugins/omp-token-opt/src/core.ts|security|Separated node --experimental-loader/--loader and bun --preload loader specifiers plus a nonexistent main are treated as",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv/recordShellFunction only record functions/env from literal segment-start definitions and standa",
+      "plugins/omp-token-opt/src/core.ts|security|setShellEnvOverride still evicts oldest non-HOME/PATH non-loader entry at 32 with only forgetStatLessSkim() at eviction "
     ]
   },
   "perLens": [
@@ -375,7 +279,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -389,7 +293,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -403,7 +307,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-f7b06a442e09",
+    "runId": "ci-swcstudiospace/ultrathink-530-b3de18472f11",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
