@@ -255,6 +255,7 @@ const sharedPinnedSourceLeaves = new Map<string, Map<string, string>>();
 const sharedCommandPins = new Map<string, string>();
 const sharedBrickedSources = new Set<string>();
 const sharedPinnedCommonInputs = new Map<string, string>();
+const INFO_ATTRS_UNBASELINABLE = "\0unbaselinable";
 
 export function createRunnerSandboxHost(options: RunnerHostOptions = {}): RunnerSandboxHost {
 	const env = options.env ?? process.env;
@@ -492,7 +493,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// same-uid-writable target (or its directory): a survivor
 				// could otherwise replace the real host git binary that
 				// hostGit() spawns through the leaf.
-				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
+				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
 				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
@@ -679,6 +680,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * final check irrelevant to pinned-code git; the layout is
 	 * revalidated here (pure fs) so a swap before this point fails.
 	 */
+	function readBoundedText(p: string, maxBytes = 1024 * 1024): string {
+		const fd = openSync(p, "r");
+		try {
+			const fst = fstatSync(fd);
+			if (!fst.isFile() || fst.size > maxBytes) throw new Error(`bounded read refused for ${p}`);
+			const buf = Buffer.alloc(fst.size);
+			let off = 0;
+			while (off < fst.size) { const n = readSync(fd, buf, off, fst.size - off, off); if (n <= 0) break; off += n; }
+			if (off !== fst.size) throw new Error(`bounded read refused for ${p}`);
+			return buf.toString("utf8");
+		} finally { closeSync(fd); }
+	}
 	function pinnedGitEnv(dir: string, sourceRoot: string): Record<string, string> | null {
 		try {
 			const canon = (p: string): string => {
@@ -693,19 +706,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const dotPath = join(dir, ".git");
 			const dotStat = lstatSync(dotPath);
 			if (!dotStat.isFile() || dotStat.isSymbolicLink()) return null;
-			const dotText = readFileSync(dotPath, "utf8").trim();
+			const dotText = readBoundedText(dotPath).trim();
 			if (dotText.includes("\n")) return null;
 			const dotMatch = /^gitdir:\s*(.+)$/.exec(dotText);
 			if (dotMatch === null) return null;
 			const gitdir = resolve((dotMatch[1] as string).trim());
 			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees"))) return null;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
 				canon(dotPath)
 			)
 				return null;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
 				canon(expectedCommon)
 			)
 				return null;
@@ -952,6 +965,37 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				try { if (statSync(cand).isFile()) addFile(cand); } catch { /* next */ }
 			}
 		};
+		const decodeLitBody = (body: string): string => body.replace(/\\(.)/gs, (_m: string, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c === "r" ? "\r" : c));
+		const joinLiteralExpr = (expr0: string): string | null => {
+			let expr = expr0.trim();
+			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim();
+			const singleLit = (s: string): string | null => {
+				const t = s.trim();
+				const sm = /^'((?:\\.|[^'\\])*)'$/.exec(t) ?? /^"((?:\\.|[^"\\])*)"$/.exec(t);
+				if (sm) return decodeLitBody(sm[1] as string);
+				if (t.startsWith("`") && t.endsWith("`") && t.length >= 2) {
+					const rest = t.slice(1, -1); let out = ""; let idx = 0;
+					while (idx < rest.length) { const d = rest.indexOf("${", idx); if (d < 0) { out += decodeLitBody(rest.slice(idx)); break; } out += decodeLitBody(rest.slice(idx, d)); let depth = 1; let j = d + 2; while (j < rest.length && depth > 0) { if (rest[j] === "{") depth += 1; else if (rest[j] === "}") depth -= 1; j += 1; } if (depth !== 0) return null; const inner = joinLiteralExpr(rest.slice(d + 2, j - 1)); if (inner === null) return null; out += inner; idx = j; }
+					return out;
+				}
+				return null;
+			};
+			const direct = singleLit(expr);
+			if (direct !== null) return direct;
+			const callm = /^(?:[A-Za-z_$][\w$]*\.)?(?:join|resolve)\s*\(([\s\S]*)$/.exec(expr);
+			if (callm) {
+				const argstr = (callm[1] as string).replace(/\)\s*$/, ""); const parts: string[] = []; let cur = ""; let qq = ""; let esc = false;
+				for (let i = 0; i < argstr.length; i += 1) { const ch = argstr[i] as string; if (esc) { cur += ch; esc = false; continue; } if (ch === "\\" && qq) { cur += ch; esc = true; continue; } if (qq) { cur += ch; if (ch === qq) qq = ""; continue; } if (ch === "'" || ch === '"' || ch === "`") { qq = ch; cur += ch; continue; } if (ch === ",") { parts.push(cur); cur = ""; continue; } cur += ch; }
+				if (qq) return null; parts.push(cur); const vals: string[] = [];
+				for (const part of parts) { const v = joinLiteralExpr(part); if (v === null) return null; vals.push(v); }
+				return vals.join("/");
+			}
+			const parts2: string[] = []; let cur2 = ""; let qq2 = ""; let esc2 = false;
+			for (let i = 0; i < expr.length; i += 1) { const ch = expr[i] as string; if (esc2) { cur2 += ch; esc2 = false; continue; } if (ch === "\\" && qq2) { cur2 += ch; esc2 = true; continue; } if (qq2) { cur2 += ch; if (ch === qq2) qq2 = ""; continue; } if (ch === "'" || ch === '"' || ch === "`") { qq2 = ch; cur2 += ch; continue; } if (ch === "+") { parts2.push(cur2); cur2 = ""; continue; } cur2 += ch; }
+			if (qq2) return null; parts2.push(cur2); if (parts2.length < 2) return null; const vals2: string[] = [];
+			for (const part of parts2) { const v = joinLiteralExpr(part); if (v === null) return null; vals2.push(v); }
+			return vals2.join("");
+		};
 		const raw = cmd[0] as string;
 		let exe: string | null = null;
 		if (raw.includes("/")) exe = resolve(cwd, raw);
@@ -988,6 +1032,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				candidates.add(m[1] as string);
 			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
 				if (tok.length > 0) candidates.add(tok);
+			for (const hm of arg.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
+				const hexpr = ((hm[1] ?? "") as string).trim();
+				if (hexpr.length === 0) continue;
+				if (/^(['"])[^'"]*\1$/.test(hexpr) || /^`[^`$]*`$/.test(hexpr)) continue;
+				const hj = joinLiteralExpr(hexpr);
+				if (hj !== null) addFileExpanded(resolve(cwd, hj));
+				else overflow = true;
+			}
 			for (const cand of candidates) {
 				if (cand.length === 0) continue;
 				// Bare separators from inline code (`-e` path.join(…,'..','/')) name no file; walking cwd ancestors/root false-refuses legitimate runs.
@@ -1538,11 +1590,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const stat = lstatSync(dot);
 				if (stat.isDirectory()) return dot;
 				if (stat.isFile()) {
-					const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+					const match = /^gitdir:\s*(.+)$/m.exec(readBoundedText(dot));
 					if (match) {
 						const gitdir = resolve(cur, (match[1] as string).trim());
 						try {
-							const common = readFileSync(join(gitdir, "commondir"), "utf8").trim();
+							const common = readBoundedText(join(gitdir, "commondir")).trim();
 							if (common.length > 0) return resolve(gitdir, common);
 						} catch {
 							// No commondir file: the gitdir is the common dir.
@@ -1701,7 +1753,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try {
 					const st = lstatSync(dot);
 					if (st.isFile()) {
-						const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+						const m = /^gitdir:\s*(.+)$/m.exec(readBoundedText(dot));
 						if (m) files.push(join(resolve(cur, (m[1] as string).trim()), "config.worktree"));
 						break;
 					}
@@ -1876,7 +1928,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					try { rmSync(p, { recursive: true, force: true }); } catch { /* guard fails on stamp */ }
 					try { lstatSync(p); sentinelSwapped = true; } catch { /* gone */ }
 				};
-				for (const e of hiddenInputs) {
+				for (const e of [...hiddenInputs].reverse()) {
 					try {
 						const st = lstatSync(e.path);
 						if (st.ino === e.sentinelIno) {
@@ -1940,10 +1992,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
 				for (const p of [join(common, "info", "attributes"), ...seeds, ...included]) {
-					const key = resolve(p);
+					const canonHide = (hp: string): string => { try { return realpathSync(hp); } catch { return join(realpathOrResolve(dirname(hp)), basename(hp)); } };
+					const key = canonHide(p);
 					if (seenTargets.has(key)) continue;
 					seenTargets.add(key);
-					targets.push({ path: p, content: p === join(common, "config") && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
+					targets.push({ path: p, content: key === canonHide(join(common, "config")) && isSha256 ? "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n" : "" });
 				}
 				hiddenInputs = [];
 				for (const { path, content } of targets) {
@@ -2155,7 +2208,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (st.isDirectory() && !st.isSymbolicLink()) {
 				gitDir = dot;
 			} else {
-				const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+				const match = /^gitdir:\s*(.+)$/m.exec(readBoundedText(dot));
 				if (match === null) return null;
 				gitDir = resolve(cwd, (match[1] as string).trim());
 			}
@@ -2891,7 +2944,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try {
 					lstatSync(p);
 				} catch {
-					if (anc === dirname(anc)) break;
+					// at the root keep checking the remaining plant names
 					continue;
 				}
 				// F-4: tracked exemptions above the source root are
@@ -2949,7 +3002,18 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				return null;
 			}
 			let inInclude = false;
-			for (const rawLine of text.split("\n")) {
+			const logicalLines: string[] = [];
+			for (const rawPart of text.split("\n")) {
+				const prevLine = logicalLines[logicalLines.length - 1];
+				if (prevLine !== undefined) {
+					const noTrail = prevLine.replace(/[ \t]+$/, "");
+					let trailingBs = 0;
+					while (trailingBs < noTrail.length && noTrail[noTrail.length - 1 - trailingBs] === "\\") trailingBs += 1;
+					if (trailingBs % 2 === 1) { logicalLines[logicalLines.length - 1] = noTrail.slice(0, -1) + rawPart; continue; }
+				}
+				logicalLines.push(rawPart);
+			}
+			for (const rawLine of logicalLines) {
 				let stripped = "";
 				let inQuotes = false;
 				for (let i = 0; i < rawLine.length; i += 1) {
@@ -4184,7 +4248,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const dotPath = join(dir, ".git");
 			const dotStat = lstatSync(dotPath);
 			if (!dotStat.isFile() || dotStat.isSymbolicLink()) return false;
-			const dotText = readFileSync(dotPath, "utf8").trim();
+			const dotText = readBoundedText(dotPath).trim();
 			if (dotText.includes("\n")) return false;
 			const dotMatch = /^gitdir:\s*(.+)$/.exec(dotText);
 			if (dotMatch === null) return false;
@@ -4192,16 +4256,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (canon(dirname(gitdir)) !== canon(join(expectedCommon, "worktrees")))
 				return false;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
 				canon(dotPath)
 			)
 				return false;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
 				canon(expectedCommon)
 			)
 				return false;
-			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
+			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
@@ -4428,17 +4492,17 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (!commonInputsIntact()) return false;
 			// Re-read the whole .git layout, not only HEAD/back-pointer:
 			// a swapped workdir/.git or commondir must fail here too.
-			const dotText2 = readFileSync(dotPath, "utf8").trim();
+			const dotText2 = readBoundedText(dotPath).trim();
 			const dotMatch2 = /^gitdir:\s*(.+)$/.exec(dotText2);
 			if (dotMatch2 === null || dotText2.includes("\n")) return false;
 			if (resolve((dotMatch2[1] as string).trim()) !== gitdir) return false;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
 				canon(expectedCommon)
 			)
 				return false;
-			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
-			if (canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !== canon(dotPath))
+			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
+			if (canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !== canon(dotPath))
 				return false;
 			const headHost2 = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha2 = typeof headHost2.stdout === "string" ? headHost2.stdout.trim() : "";
@@ -4549,21 +4613,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// fingerprint, and full index mode/OID/stage/-v flags
 			// (streamed, never buffered), so a swap/plant landing
 			// during the loop cannot pass into run().
-			const dotTextF = readFileSync(dotPath, "utf8").trim();
+			const dotTextF = readBoundedText(dotPath).trim();
 			const dotMatchF = /^gitdir:\s*(.+)$/.exec(dotTextF);
 			if (dotMatchF === null || dotTextF.includes("\n")) return false;
 			if (resolve((dotMatchF[1] as string).trim()) !== gitdir) return false;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "commondir")).trim())) !==
 				canon(expectedCommon)
 			)
 				return false;
 			if (
-				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(resolve(gitdir, readBoundedText(join(gitdir, "gitdir")).trim())) !==
 				canon(dotPath)
 			)
 				return false;
-			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
+			if (readBoundedText(join(gitdir, "HEAD")).trim() !== sha) return false;
 			if (configSnapshot(dir, sourceRoot) !== configBaseline) return false;
 			if (!commonInputsIntact()) return false;
 			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
@@ -4658,8 +4722,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		let baseline: unknown[] = [];
 		try { const outer = JSON.parse(record.configFingerprint); if (Array.isArray(outer)) baseline = outer; } catch { /* no baseline: strip nothing */ }
 		const curSnap = dangerousConfigSnapshot(record.source);
-		if (curSnap === null) throw new SandboxError("transport", "runner config cleanup failed: dangerous config snapshot unreadable; refusing incomplete cleanup");
-		const excess = excessOf(parseSnap(curSnap), parseSnap(baseline[0] as string | undefined));
+		const snapWasNull = curSnap === null;
+		let excess = snapWasNull ? new Map<string, number>() : excessOf(parseSnap(curSnap), parseSnap(baseline[0] as string | undefined));
 		const common = commonDirFor(record.source);
 		if (common === null) throw new SandboxError("transport", "runner config cleanup failed: common dir unresolvable; refusing incomplete cleanup");
 		// F-2: dangerousConfigSnapshot follows include.path chains, so
@@ -4683,10 +4747,34 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// post-strip strict re-collect below still fails closed when an
 		// oversized/unreadable file remains included.
 		const seedFiles = [join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs];
-		const included = collectConfigIncludes(seedFiles, undefined, true);
-		if (included === null)
-			throw new SandboxError("transport", "runner config cleanup failed: included config is unreadable or oversized; refusing incomplete cleanup");
+		const includedRaw = collectConfigIncludes(seedFiles, undefined, true);
+		const included = includedRaw ?? [];
 		const stripFiles = [...seedFiles, ...included];
+		if (snapWasNull) {
+			const parsedCur: [string, string][] = [];
+			for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
+				let fst: ReturnType<typeof lstatSync>;
+				try { fst = lstatSync(file); } catch { continue; }
+				if (fst.isSymbolicLink() || !fst.isFile() || fst.size > 64 * 1024 * 1024) continue;
+				let ftext: string;
+				try { ftext = readFileSync(file, "utf8"); } catch { continue; }
+				let fsection = "";
+				let fcont = "";
+				for (const raw0 of ftext.split("\n")) {
+					const joined0 = fcont + raw0;
+					const noTrail0 = joined0.replace(/[ \t]+$/, "");
+					let tbs = 0;
+					while (tbs < noTrail0.length && noTrail0[noTrail0.length - 1 - tbs] === "\\") tbs += 1;
+					if (tbs % 2 === 1) { fcont = noTrail0.slice(0, -1); continue; }
+					fcont = "";
+					const hdr0 = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(joined0);
+					if (hdr0) { let sec0 = (hdr0[1] as string).toLowerCase(); let sub0 = hdr0[2] !== undefined ? (hdr0[2] as string).replace(/\\(.)/g, "$1") : ""; if (hdr0[2] === undefined && sec0.includes(".")) { const ix0 = sec0.indexOf("."); sub0 = sec0.slice(ix0 + 1); sec0 = sec0.slice(0, ix0); } fsection = sub0 ? `${sec0}.${sub0.toLowerCase()}` : sec0; continue; }
+					const kv0 = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(joined0);
+					if (kv0) { const k0 = `${fsection}.${(kv0[1] as string).toLowerCase()}`; if (isDangerousConfigKey(k0)) parsedCur.push([k0, parseConfigValue(joined0)]); }
+				}
+			}
+			excess = excessOf(parsedCur, parseSnap(baseline[0] as string | undefined));
+		}
 		const unscanned: string[] = [];
 		const symlinkUnscanned: string[] = [];
 		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
@@ -4749,14 +4837,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const attrBase = record.infoAttrsBaseline ?? null;
 			let attrCur: string | null = null;
 			try { const ast = statSync(attrPath); if (ast.isFile() && ast.size <= 10 * 1024 * 1024) attrCur = readFileSync(attrPath).toString("base64"); } catch { attrCur = null; }
-			if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
+			if (attrBase === INFO_ATTRS_UNBASELINABLE) { /* could not be baselined at acquire (oversized/non-file/unreadable): leave untouched */ } else if (attrBase === null) { try { lstatSync(attrPath); rmSync(attrPath, { recursive: true, force: true }); } catch { /* absent */ } }
 			else if (attrCur !== attrBase) { mkdirSync(dirname(attrPath), { recursive: true }); const atmp = join(dirname(attrPath), `.trex-attrs-${randomUUID()}`); writeFileSync(atmp, Buffer.from(attrBase, "base64"), { mode: 0o644, flag: "wx" }); renameSync(atmp, attrPath); }
 		} catch { unscanned.push(join(common, "info", "attributes")); }
-		if (symlinkUnscanned.length > 0) throw new SandboxError("transport", "runner config cleanup failed: planted config entries remain in symlinked included files; refusing incomplete cleanup");
+		// symlinked files are deferred to the re-snapshot check below (like oversized files): pass only when no excess remains visible to git
 		// F-4/F-6: any excess not stripped from an enumerated file, or
 		// any file that had to be skipped unscanned, fails closed
 		// instead of persisting to be re-baselined next host.
-		if ([...excess.values()].some((n) => n > 0) || unscanned.length > 0) {
+		if (snapWasNull || [...excess.values()].some((n) => n > 0) || unscanned.length > 0) {
 			// F-6: pass only when stripping the seeds removed the planted
 			// include — a strict re-collect now succeeds and no excess
 			// dangerous entries remain visible to git.
@@ -5146,7 +5234,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					"runner worktree materialisation failed: git configuration is unreadable; refusing acquisition",
 				);
 			}
-			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return null; const p0 = join(c0, "info", "attributes"); const s0 = statSync(p0); if (!s0.isFile() || s0.size > 10 * 1024 * 1024) return null; return readFileSync(p0).toString("base64"); } catch { return null; } })();
+			const infoAttrsBaseline: string | null = (() => { try { const c0 = commonDirFor(sourceRoot); if (c0 === null) return INFO_ATTRS_UNBASELINABLE; const p0 = join(c0, "info", "attributes"); const s0 = statSync(p0); if (!s0.isFile() || s0.size > 10 * 1024 * 1024) return INFO_ATTRS_UNBASELINABLE; return readFileSync(p0).toString("base64"); } catch (e) { const code0 = (e as NodeJS.ErrnoException | undefined)?.code; return code0 === "ENOENT" || code0 === "ENOTDIR" ? null : INFO_ATTRS_UNBASELINABLE; } })();
 			const handle: LiveHandle = {
 				slot: free,
 				token,
