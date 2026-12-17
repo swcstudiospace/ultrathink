@@ -1,16 +1,16 @@
 {
-  "briefHash": "d94d37511943321ecadd7dc293e197bf75232079df1298f5ac8a440968d06d63",
+  "briefHash": "e419c3358539e55bfbb73487a023956c9218c1c6d5103c3c32c22d920c741d8b",
   "verdict": {
-    "briefHash": "d94d37511943321ecadd7dc293e197bf75232079df1298f5ac8a440968d06d63",
+    "briefHash": "e419c3358539e55bfbb73487a023956c9218c1c6d5103c3c32c22d920c741d8b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+    "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 5,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts hashFile: the post-read stability check compares the post-read lstat against a second lstat taken immediately after it (preBig is set to postStamp when they match) instead",
-        "body": "src/ship/trex/runner-host.ts hashFile: the post-read stability check compares the post-read lstat against a second lstat taken immediately after it (preBig is set to postStamp when they match) instead of the pre-read stamp, so a leaf rename-swapped during the read and left swapped passes and the digest of the originally opened fd is returned for the current path; compare the post-read bigint stamp against the pre-read stamp.",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor/pinPlantPaths/cleanPlantedAncestors: a node_modules plant above tempRoot created by a detached survivor during one run is never deleted (cleanup stops at t",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor/pinPlantPaths/cleanPlantedAncestors: a node_modules plant above tempRoot created by a detached survivor during one run is never deleted (cleanup stops at tempRoot) and is re-pinned as trusted at the next acquire (pinPlantPaths overwrites plantPins per acquire, known-node_modules stamp then matches by construction), so the next trusted spawn's Node/Bun resolution climbs to and loads attacker code from it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts sanitisedEnv: copies all of process.env except the listed GIT_* variables into every hostGit spawn with only PATH pinned, forwarding LD_PRELOAD/LD_LIBRARY_PATH and other l",
-        "body": "src/ship/trex/runner-host.ts sanitisedEnv: copies all of process.env except the listed GIT_* variables into every hostGit spawn with only PATH pinned, forwarding LD_PRELOAD/LD_LIBRARY_PATH and other loader controls (and secrets) to host git, unlike trustedRunEnv's allowlist; loader code in the driver environment executes in host git before any -c neutralisation can apply.",
+        "title": "src/ship/trex/runner-host.ts run(): the pinned index file is deliberately excluded from tamperFingerprints and the GIT_DIR directory is deleted from fingerprinted parents, so rewriting GIT_INDEX_FILE ",
+        "body": "src/ship/trex/runner-host.ts run(): the pinned index file is deliberately excluded from tamperFingerprints and the GIT_DIR directory is deleted from fingerprinted parents, so rewriting GIT_INDEX_FILE during a run and restoring it before settle is invisible to the during-run poll and post-run checks (verifyPristine re-derives index entries only after restore); pinned-code git in the spawn can record a verdict from the forged index.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.test.ts F2 loose-object test: writeFileSync-overwrites (and restores) a git loose object with mode 0444 without chmod first, which is EACCES for a non-root owner, so the test",
-        "body": "src/ship/trex/runner-host.test.ts F2 loose-object test: writeFileSync-overwrites (and restores) a git loose object with mode 0444 without chmod first, which is EACCES for a non-root owner, so the test fails instead of exercising the refusal; chmod before tampering and restoring.",
+        "title": "src/ship/trex/runner-host.ts cleanPlantedAncestors/plantedAncestor: plants at or above tempRoot are recorded in deniedPlants/excluded instead of deleted and plantedAncestor refuses while they exist, s",
+        "body": "src/ship/trex/runner-host.ts cleanPlantedAncestors/plantedAncestor: plants at or above tempRoot are recorded in deniedPlants/excluded instead of deleted and plantedAncestor refuses while they exist, so one survivor-created plant that persists bricks every later acquire/run on the host for the rest of the job.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts FilterAttrError/materialiseWorktree/acquire: FilterAttrError is thrown for every unsupportedAttrReason (text, eol, working-tree-encoding, not only filter drivers) but alwa",
-        "body": "src/ship/trex/runner-host.ts FilterAttrError/materialiseWorktree/acquire: FilterAttrError is thrown for every unsupportedAttrReason (text, eol, working-tree-encoding, not only filter drivers) but always carries code filter-driver and maps to kind filter, misclassifying non-filter refusals under the new SandboxError.code contract in src/ship/trex/host.ts; carry the actual reason into code/kind.",
+        "title": "src/ship/trex/runner-host.ts sanitisedEnv: denylist forwards all remaining process.env into every hostGit/direct git spawn (only GIT_* listed keys and LD_/DYLD_ are dropped; GIT_EXEC_PATH, GIT_TEMPLAT",
+        "body": "src/ship/trex/runner-host.ts sanitisedEnv: denylist forwards all remaining process.env into every hostGit/direct git spawn (only GIT_* listed keys and LD_/DYLD_ are dropped; GIT_EXEC_PATH, GIT_TEMPLATE_DIR, NODE_OPTIONS/BUN_OPTIONS and driver secrets are retained, with only PATH pinned), unlike trustedRunEnv's allowlist.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts trustedPath/hostGit (precondition: interpreter directory same-uid writable, e.g. ~/.bun/bin): bare git is resolved through a PATH whose first entry is dirname(process.exec",
-        "body": "src/ship/trex/runner-host.ts trustedPath/hostGit (precondition: interpreter directory same-uid writable, e.g. ~/.bun/bin): bare git is resolved through a PATH whose first entry is dirname(process.execPath) with no writability/ownership check and no fingerprint coverage of that directory, so payload code running as the host uid via run() can plant a git binary there that later hostGit calls execute with the full sanitisedEnv.",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor: a pre-existing file plant (package.json/bunfig.toml/tsconfig.json) above tempRoot returns true unconditionally even when present in knownPlants at acquire",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor: a pre-existing file plant (package.json/bunfig.toml/tsconfig.json) above tempRoot returns true unconditionally even when present in knownPlants at acquire, contradicting the documented tolerance for plants above a nested tempRoot and bricking acquire for legitimately nested tempRoots.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts plantedAncestor/isTrackedAncestorPlant (precondition: a tempRoot ancestor is same-uid writable and a prior detached survivor persists): plants above tempRoot present at ac",
-        "body": "src/ship/trex/runner-host.ts plantedAncestor/isTrackedAncestorPlant (precondition: a tempRoot ancestor is same-uid writable and a prior detached survivor persists): plants above tempRoot present at acquire are exempt when tracked-and-intact, which the planter self-satisfies by git-init+commit of bunfig.toml/package.json, contradicting sourcePlantsViolated's removal of the same exemption as self-satisfiable for source ancestors; the next trusted spawn's Node/Bun resolution climbs to and loads the plant.",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "hashFile race + detached survivor + index exclusion chains to forged verdict: leaf swap is invisible if left swapped after final hash, and index forgery is invisible during run if restored before sett",
+        "body": "hashFile race + detached survivor + index exclusion chains to forged verdict: leaf swap is invisible if left swapped after final hash, and index forgery is invisible during run if restored before settle. Combined, survivor can both execute attacker bytes in trusted spawn and rewrite index entries trusted git reads, while all post-run pristine checks pass on restored state.\n\nChain: 1. Payload spawns detached survivor (setsid/detached, escapes process-group kill per header). 2. Survivor loops rename-swapping a worktree/source leaf; when hashFile opens pinned inode mid-read and victim inode is renamed over path, post-read lstat in current code compares to pre-read stamp — if implementation in reviewed head instead compares post-to-second-post (as shadow F-1/F-7 describe) it returns pinned digest for attacker path. 3. Survivor simultaneously rewrites pinned GIT_INDEX_FILE via update-index --cacheinfo to attacker blob OID (index excluded from fingerprints to allow stat refresh, GIT_DIR dir deleted from parents). 4. Trusted spawn (pinned-code) reads/executes attacker leaf bytes and git status/diff uses forged index. 5. Survivor restores original leaf/index before spawn exits or before verifyPristine settle re-derivation. 6. verifyPristine re-derives index from restored bytes and hashes leaves that now match again (or final-pass hash already passed), fingerprints unchanged aside from excluded index/GIT_DIR, config snapshot unchanged. 7. run() returns forged stdout/exit as verdict from supposedly pristine checkout.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Shadow panel findings F-1/F-7 hashFile post-read re-lstat and F-8 index/GIT_DIR fingerprint exclusion in same file, independent panel:ember and panel:security signals converging on verifyPristine relying solely on hashFile + post-settle index re-derivation\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "hashFile computes a pre-read stamp but its post-read stability check re-lstats the path a second time and compares that to the first post-read lstat, so a leaf swapped during the read and left swapped",
-        "body": "hashFile computes a pre-read stamp but its post-read stability check re-lstats the path a second time and compares that to the first post-read lstat, so a leaf swapped during the read and left swapped passes. verifyPristine (all passes) and sourceLeafIntact/sourceFileIntact rely on hashFile as the sole byte-equality check for worktree and source leaves, and the final pass hashes each leaf once before returning true with no further re-hash before spawn.\n\nChain: 1. Payload spawns a detached descendant (documented in the file header as escaping process-group kill and surviving yield/kill/whenIdle) that loops rename-swapping a target worktree/source leaf between the pinned bytes and attacker bytes. 2. During verifyPristine, hashFile opens the pinned inode, reads it, and the survivor rename-swaps the attacker inode over the path mid-read. 3. The post-read lstat sees the attacker inode and the immediate re-lstat sees the same attacker inode, so preBig equals postStamp and hashFile returns the digest of the originally opened (pinned) fd. 4. If the swap lands during the last leaf's final-pass hash, no later pass re-hashes that leaf; .git layout, config snapshot, ls-files and plantedAncestor rechecks do not compare leaf bytes. 5. verifyPristine returns true and run() spawns the trusted argv, which then reads/executes the attacker bytes now at that path from the supposedly pristine worktree or source checkout, forging the verdict or executing attacker code in the trusted spawn.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Header comment documenting the detached-survivor containment hole, plus verifyPristine/sourceLeafIntact depending solely on hashFile for leaf byte equality while fingerprintPaths stamps are never consulted inside hashFile's post-read comparison\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Loader-env forwarding in hostGit + PATH/interpreter-dir trust + detached survivor persistence chains to host-git code execution with driver secrets, even if each alone is bounded: sanitisedEnv is deny",
+        "body": "Loader-env forwarding in hostGit + PATH/interpreter-dir trust + detached survivor persistence chains to host-git code execution with driver secrets, even if each alone is bounded: sanitisedEnv is denylist (in shadow version) copying process.env, trustedPath puts dirname(execPath) first, bare/absolute git resolution in same-uid-writable dir can be planted, and LD_PRELOAD executes in loader before -c neutralisation.\n\nChain: 1. Payload running as host uid (run() spawns untrusted PR code) plants fake git in same-uid-writable interpreter dir e.g. ~/.bun/bin if that dir is first on trustedPath, or sets loader env via shared process env if driver inherited it. 2. Survivor persists detached after yield/kill. 3. Next acquire/run invokes hostGit for rev-parse/worktree/ls-files/config listing. 4. Dynamic loader honours LD_PRELOAD/LD_LIBRARY_PATH/DYLD_* copied by sanitisedEnv (denylist only drops GIT_*) before git main runs, or PATH resolution execs planted git binary. 5. Planted code runs in hostGit context with full sanitisedEnv including driver secrets (tokens) not allowlisted, unlike trustedRunEnv. 6. It can exfiltrate secrets, rewrite shared common-dir config/objects/HEAD, plant filter drivers/hooks for next spawn, converting sandbox escape to driver credential theft and persistent repo poisoning.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Shadow F-2 sanitisedEnv denylist forwarding LD_* and secrets, plus F-5 trustedPath/hostGit interpreter-dir git resolution, both in runner-host.ts; trustedRunEnv allowlist in same file provides contrasting independent signal that hostGit path lacks equivalent restriction\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -148,37 +152,16 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
+        "headSha": "434c099f4b9705c57ebf57a609b1176c4d797a44",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "run() deliberately excludes the pinned index file from tamper fingerprints (to allow legitimate git-status stat-cache refreshes) and deletes the GIT_DIR directory itself from fingerprinted parents (to",
-        "body": "run() deliberately excludes the pinned index file from tamper fingerprints (to allow legitimate git-status stat-cache refreshes) and deletes the GIT_DIR directory itself from fingerprinted parents (to allow index.lock create/rename), so index content changes and GIT_DIR entry churn during a run are invisible to the during-run poll and post-run fingerprint check. verifyPristine only re-derives index entries after settle, so an index tampered during the run and restored before settle passes.\n\nChain: 1. Attacker payload (or its detached survivor) rewrites the pinned GIT_INDEX_FILE via update-index --cacheinfo to point a path at an attacker-chosen existing blob OID, or rename-swaps a prepared index over it using the same lock-rename pattern the GIT_DIR exclusion tolerates; no worktree file bytes change, so no fingerprinted stamp moves. 2. The trusted driver process, whose git env pins GIT_INDEX_FILE to this file, runs git status/diff/diff --cached and records its verdict from the forged index. 3. A survivor timer restores the original index bytes before the trusted argv exits. 4. Post-run checks pass: index is not fingerprinted, GIT_DIR dir stamp is excluded, and verifyPristine re-derives entries from the restored index and finds them equal to the pinned tree. 5. The forged verdict is returned as if produced from a pristine checkout, defeating the swap-and-restore tamper detection that catches every other file.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code comments marking the index exclusion and the parents.delete(gitDir) exclusion as deliberate, plus trustedRunEnv pinning GIT_INDEX_FILE for pinned-code git and verifyPristine re-deriving index entries only after settle\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-9",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 539,
-        "headSha": "fd6862cda47aa9d59170260933fc52dffd1c21f0",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "A plant at or above the shared tempRoot is never deleted by cleanup: cleanPlantedAncestors records it in deniedPlants instead, and plantedAncestor refuses every later check while the denied entry exis",
-        "body": "A plant at or above the shared tempRoot is never deleted by cleanup: cleanPlantedAncestors records it in deniedPlants instead, and plantedAncestor refuses every later check while the denied entry exists (pruned only when the plant disappears). Combined with a detached survivor that outlives the handle, a single detected plant becomes a persistent fail-closed brick for the host rather than a one-run refusal.\n\nChain: 1. Payload creates package.json/bunfig.toml/node_modules at tempRoot (or an ancestor) during run 1. 2. run() correctly rejects with transport, but cleanPlantedAncestors refuses to delete at/above tempRoot (shared-root policy) and records the path in deniedPlants. 3. The payload's detached survivor, which escapes process-group kill and survives yield/kill/whenIdle per the header comment, keeps/recreates the plant after removal settles. 4. Every subsequent acquire/run on this host hits plantedAncestor, sees the deniedPlants entry, and fails closed; discardPartial on acquire failure likewise never deletes it. 5. The host can never produce a verdict again in this job, so a caller treating transport failure as inconclusive/advisory silently loses all remaining TREX scrutiny for the PR this run was evaluating.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cleanPlantedAncestors denied-not-deleted branch for tempRoot/ancestors plus plantedAncestor's deniedPlants-first check, corroborated by the header comment that detached survivors persist as the driver user until job end\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Tracked-ancestor-plant exemption contradiction + plantPin/deniedPlants persistence + detached survivor chains to either planted-code load in next trusted spawn or permanent fail-closed bricking, depen",
+        "body": "Tracked-ancestor-plant exemption contradiction + plantPin/deniedPlants persistence + detached survivor chains to either planted-code load in next trusted spawn or permanent fail-closed bricking, depending on timing: exemption at tempRoot ancestors is self-satisfiable by git-init+commit, while cleanPlantedAncestors never deletes at/above tempRoot so survivor can recreate plant indefinitely.\n\nChain: 1. Survivor (detached, survives kill/yield) creates package.json/bunfig.toml/node_modules at tempRoot ancestor or tempRoot itself. 2a. Load path: if planted before acquire and planter git-inits+commits the plant so isTrackedAncestorPlant returns true (exemption removed for source ancestors in sourcePlantsViolated as self-satisfiable, but retained for tempRoot ancestors per F-6), plantedAncestor tolerates it and next trusted Bun/Node spawn climbs from workdir under tempRoot and loads attacker config/node_modules. 2b. Brick path: if planted during run, cleanPlantedAncestors records deniedPlants instead of deleting at/above shared tempRoot, survivor recreates after any external removal settles, plantedAncestor refuses every later acquire/run while denied entry exists. 3. Either trusted code execution in verdict process (2a) or host can never produce verdict again in job, silently losing TREX scrutiny if caller treats transport as advisory/inconclusive (2b).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Shadow F-6 plantedAncestor tracked exemption vs sourcePlantsViolated removal of same exemption, plus F-9 denied-not-deleted at tempRoot, plus header comment documenting detached survivor persistence as driver user until job end\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -196,7 +179,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "detail": "score 2 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -325,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797519425156,
-    "signature": "3b85df86935cfdc933e112f8db5309ae5ee50fb6f44f4068405943d31de9cd33"
+    "synthesisAt": 1797519707598,
+    "signature": "b09c7b3b9da444b7fcefc4e91865d8653fc09af7dc4acf1e0d01c17fa127c3e4"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -343,11 +326,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 7,
+    "openMajors": 2,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -372,34 +355,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "5 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|A plant at or above the shared tempRoot is never deleted by cleanup: cleanPlantedAncestors records it in deniedPlants in",
-      "src/ship/trex/runner-host.ts|security|hashFile computes a pre-read stamp but its post-read stability check re-lstats the path a second time and compares that ",
-      "src/ship/trex/runner-host.ts|security|run() deliberately excludes the pinned index file from tamper fingerprints (to allow legitimate git-status stat-cache re",
-      "|correctness|src/ship/trex/runner-host.test.ts F2 loose-object test: writeFileSync-overwrites (and restores) a git loose object with ",
-      "|correctness|src/ship/trex/runner-host.ts FilterAttrError/materialiseWorktree/acquire: FilterAttrError is thrown for every unsupporte",
-      "|correctness|src/ship/trex/runner-host.ts hashFile: the post-read stability check compares the post-read lstat against a second lstat",
-      "|correctness|src/ship/trex/runner-host.ts plantedAncestor/isTrackedAncestorPlant (precondition: a tempRoot ancestor is same-uid writa",
-      "|correctness|src/ship/trex/runner-host.ts sanitisedEnv: copies all of process.env except the listed GIT_* variables into every hostGi",
-      "|correctness|src/ship/trex/runner-host.ts trustedPath/hostGit (precondition: interpreter directory same-uid writable, e.g. ~/.bun/bin"
+      "src/ship/trex/runner-host.ts|security|Loader-env forwarding in hostGit + PATH/interpreter-dir trust + detached survivor persistence chains to host-git code ex",
+      "src/ship/trex/runner-host.ts|security|Tracked-ancestor-plant exemption contradiction + plantPin/deniedPlants persistence + detached survivor chains to either ",
+      "src/ship/trex/runner-host.ts|security|hashFile race + detached survivor + index exclusion chains to forged verdict: leaf swap is invisible if left swapped aft",
+      "|correctness|src/ship/trex/runner-host.ts cleanPlantedAncestors/plantedAncestor: plants at or above tempRoot are recorded in deniedPl",
+      "|correctness|src/ship/trex/runner-host.ts plantedAncestor/pinPlantPaths/cleanPlantedAncestors: a node_modules plant above tempRoot cr",
+      "|correctness|src/ship/trex/runner-host.ts plantedAncestor: a pre-existing file plant (package.json/bunfig.toml/tsconfig.json) above t",
+      "|correctness|src/ship/trex/runner-host.ts run(): the pinned index file is deliberately excluded from tamperFingerprints and the GIT_D",
+      "|correctness|src/ship/trex/runner-host.ts sanitisedEnv: denylist forwards all remaining process.env into every hostGit/direct git spa"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.test.ts|test-quality|F2 loose-object test writeFileSync-overwrites a git loose object (mode 0444) and restores it same way, which is EACCES f",
-      "src/ship/trex/runner-host.ts|correctness|hashFile post-read stability check compares post lstat against a fresh immediate re-lstat (preBig derived from a second ",
-      "src/ship/trex/runner-host.ts|correctness|materialiseWorktree throws FilterAttrError (code filter-driver, mapped to SandboxError kind filter) for every unsupporte",
-      "src/ship/trex/runner-host.ts|security|Payload code from run() runs as the host uid and sanitisedEnv pins PATH to trustedPath=dirname(process.execPath) first w",
-      "src/ship/trex/runner-host.ts|security|The documented detached-survivor hole (header comment: setsid/detached descendants escape process-group kill and survive",
-      "src/ship/trex/runner-host.ts|security|driverOverrides enumerates filter/diff/merge drivers with two agreeing git-config listings, then hostGit/trusted spawns ",
-      "src/ship/trex/runner-host.ts|security|hashFile's post-read stability check is vacuous: it lstats again immediately after the first post-read lstat to build pr",
-      "src/ship/trex/runner-host.ts|security|hostGit spawns bare `git` resolved via trustedPath whose first entry is dirname(process.execPath); payload sharing host ",
-      "src/ship/trex/runner-host.ts|security|plantedAncestor retains tracked-plant exemption for ancestors of tempRoot (isTrackedAncestorPlant) while sourcePlantsVio",
-      "src/ship/trex/runner-host.ts|security|sanitisedEnv copies all non-GIT_* process.env including LD_PRELOAD/LD_LIBRARY_PATH/DYLD_* loader controls (only PATH pin",
-      "src/ship/trex/runner-host.ts|security|sanitisedEnv for hostGit copies all process.env except an enumerated GIT_* denylist, retaining LD_PRELOAD/LD_LIBRARY_PAT"
+      "src/ship/trex/runner-host.ts|correctness|plantedAncestor exempts plants above tempRoot that were present at acquire when their content pin is unchanged (node_mod",
+      "src/ship/trex/runner-host.ts|security|Detached survivor plus deliberate fingerprint holes around the pinned index/GIT_DIR lets forged git state drive the trus",
+      "src/ship/trex/runner-host.ts|security|Detached survivor plus the denied-plant policy converts a single detected ancestor plant into a permanent host brick: cl",
+      "src/ship/trex/runner-host.ts|security|hashFile's stability check is still bypassable by a rename-swap that lands after its post-read lstat but before verifyPr",
+      "src/ship/trex/runner-host.ts|security|hostGit resolves bare git through trustedGitPath which searches system dirs, but sanitisedEnv sets PATH=trustedPath whos",
+      "src/ship/trex/runner-host.ts|security|run() excludes the GIT_DIR directory itself and the pinned index file from tamper fingerprints. A survivor can rename-sw",
+      "src/ship/trex/runner-host.ts|security|sanitisedEnv copies all of process.env except an enumerated GIT_* denylist and LD_*/DYLD_* into hostGit spawns, retainin",
+      "src/ship/trex/runner-host.ts|security|sanitisedEnv forwards the full driver process environment (less an enumerated GIT_* denylist and LD_/DYLD_ prefixes, PAT"
     ]
   },
   "perLens": [
@@ -412,7 +391,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -440,7 +419,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-fd6862cda47a",
+    "runId": "ci-swcstudiospace/ultrathink-539-434c099f4b97",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

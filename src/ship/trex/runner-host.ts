@@ -371,15 +371,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return false;
 		}
 	};
-	const trustedPathDirs = [...trustedGitDirs];
-	if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
-		trustedPathDirs.push(interpreterDir);
-	const trustedPath = trustedPathDirs.join(":");
-	// F-5: resolve host git by absolute trusted path (system dirs only,
-	// never a same-uid-writable interpreter dir such as ~/.bun/bin where
-	// a payload shim could be planted and receive sanitisedEnv secrets).
-	const trustedGitPath = ((): string => {
+	// F-3/R2: revalidate on every use — a dir writable-safe at creation
+	// may later become same-uid writable, after which payload code could
+	// plant a git shim there. Never freeze PATH/git at creation.
+	const currentTrustedPath = (): string => {
+		const dirs = [...trustedGitDirs];
+		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
+			dirs.push(interpreterDir);
+		return dirs.join(":");
+	};
+	// F-5/R2: resolve host git per spawn from system dirs only, only
+	// while the containing dir is still not same-uid writable; null
+	// (fail closed) when no candidate passes at spawn time.
+	const resolveTrustedGit = (): string | null => {
 		for (const dir of trustedGitDirs) {
+			if (sameUidWritableDir(dir)) continue;
 			const cand = join(dir, "git");
 			try {
 				const s = lstatSync(cand);
@@ -389,8 +395,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				continue;
 			}
 		}
-		return join(trustedGitDirs[trustedGitDirs.length - 1] as string, "git");
-	})();
+		return null;
+	};
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -405,47 +411,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * GIT_CONFIG_GLOBAL pinned, that file is never read by host git.
 	 */
 	function sanitisedEnv(attrSource?: string): Record<string, string> {
+		// R2 F-2: allowlist only (as trustedRunEnv) — never copy-all-but-
+		// denylist: NODE_OPTIONS/BUN_OPTIONS/LD_*/DYLD_*/PYTHON*/PERL*,
+		// *_TOKEN/*_KEY secrets etc. must not execute in or leak to host git.
 		const gitEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(process.env)) {
-			if (value === undefined) continue;
-			if (
-				key === "GIT_DIR" ||
-				key === "GIT_WORK_TREE" ||
-				key === "GIT_COMMON_DIR" ||
-				key === "GIT_INDEX_FILE" ||
-				key === "GIT_OBJECT_DIRECTORY" ||
-				key === "GIT_ALTERNATE_OBJECT_DIRECTORIES" ||
-				key === "GIT_CONFIG" ||
-				key === "GIT_CONFIG_GLOBAL" ||
-				key === "GIT_CONFIG_SYSTEM" ||
-				key === "GIT_CONFIG_PARAMETERS" ||
-				key === "GIT_CONFIG_COUNT" ||
-				key.startsWith("GIT_CONFIG_KEY_") ||
-				key.startsWith("GIT_CONFIG_VALUE_") ||
-				key === "GIT_ATTR_SOURCE" ||
-				key === "GIT_SSH" ||
-				key === "GIT_SSH_COMMAND" ||
-				key === "GIT_ASKPASS" ||
-				key === "GIT_PAGER" ||
-				key === "GIT_EDITOR" ||
-				key === "GIT_SEQUENCE_EDITOR" ||
-				key === "GIT_EXTERNAL_DIFF" ||
-				// F-2: loader controls execute in the dynamic loader before
-				// any -c neutralisation, as in trustedRunEnv's drop.
-				key.startsWith("LD_") ||
-				key.startsWith("DYLD_")
-			) {
-				continue;
-			}
-			gitEnv[key] = value;
+		for (const key of ["LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "TZ", "USER", "LOGNAME", "SystemRoot", "SYSTEMROOT"]) {
+			const value = process.env[key];
+			if (value !== undefined) gitEnv[key] = value;
 		}
+		gitEnv.HOME = tempRoot;
+		gitEnv.XDG_CONFIG_HOME = join(tempRoot, ".config");
+		gitEnv.TMPDIR = tempRoot;
 		gitEnv.GIT_CONFIG_NOSYSTEM = "1";
 		gitEnv.GIT_CONFIG_SYSTEM = devNull;
 		gitEnv.GIT_CONFIG_GLOBAL = devNull;
 		if (attrSource !== undefined) gitEnv.GIT_ATTR_SOURCE = attrSource;
 		gitEnv.GIT_NO_REPLACE_OBJECTS = "1";
 		gitEnv.GIT_TERMINAL_PROMPT = "0";
-		gitEnv.PATH = trustedPath;
+		gitEnv.PATH = currentTrustedPath();
 		return gitEnv;
 	}
 	/**
@@ -691,7 +674,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (value !== undefined) runEnv[key] = value;
 		}
 		// F-3: PATH/SHELL/TMPDIR must not be driver-controlled verbatim.
-		runEnv.PATH = trustedPath;
+		runEnv.PATH = currentTrustedPath();
 		runEnv.SHELL = "/bin/sh";
 		runEnv.HOME = home;
 		runEnv.TMPDIR = home;
@@ -739,8 +722,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			const out = join(scratch, "out");
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+			const gitPath = resolveTrustedGit();
+			if (gitPath === null) return null;
 			const res = spawnSync(
-				trustedGitPath,
+				gitPath,
 				withValues
 					? ["-C", cwd, "config", "-z", "--list"]
 					: ["-C", cwd, "config", "-z", "--list", "--name-only"],
@@ -1079,8 +1064,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				),
 			};
 		}
+		const resolvedGit = resolveTrustedGit();
+		if (resolvedGit === null) {
+			return {
+				pid: 0,
+				output: [null, null, null],
+				stdout: "",
+				stderr: "",
+				status: null,
+				signal: null,
+				error: new Error("no trusted git executable available; refusing host git operation"),
+			};
+		}
 		const gitArgs = [
-			trustedGitPath,
+			resolvedGit,
 			[
 				"--no-replace-objects",
 				"-c",
@@ -1519,9 +1516,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// F-6: bound-before-stream. `cat-file --batch-check` reports the
 		// declared size before any content is copied to scratch, so a
 		// multi-GB blob/tree is refused without streaming it to disk.
+		const gitPath = resolveTrustedGit();
+		if (gitPath === null) return null;
 		try {
 			const check = spawnSync(
-				trustedGitPath,
+				gitPath,
 				["--no-replace-objects", "-C", cwd, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
 				{ env: sanitisedEnv(emptyTreeForCwd(cwd)), timeout: hostGitTimeoutMs, input: `${oid}\n`, encoding: "utf8", maxBuffer: 1024 * 1024 },
 			);
@@ -1559,7 +1558,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// --batch emits raw contents (pretty-printing via
 			// `cat-file <type>` would reformat trees/commits so their
 			// bytes could not be rehashed against the OID at all).
-			const res = spawnSync(trustedGitPath, ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
+			const res = spawnSync(gitPath, ["--no-replace-objects", "-C", cwd, "cat-file", "--batch"], {
 				env: sanitisedEnv(emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				input: `${oid}\n`,
@@ -2113,6 +2112,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
 		const stopReal = stopDir !== undefined ? realpathOrResolve(stopDir) : tempRootReal;
+		void stopReal;
 		// F-3: cleanup stops at stopDir (tempRoot) instead of walking
 		// to the filesystem root, and never deletes a plant at or
 		// above it: tempRoot is a shared directory, so a plant there
@@ -2134,18 +2134,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						// root itself — record denied instead. Only plants
 						// strictly inside host-owned per-handle dirs under
 						// tempRoot are deleted.
-						if (anc.startsWith(`${stopReal}/`)) {
-							rmSync(candidate, { recursive: true, force: true });
-							deniedPlants.delete(canonPlantPath(candidate));
-						} else {
-							deniedPlants.add(canonPlantPath(candidate));
-						}
+						// R2 F-5: a plant not in the at-acquire exclude set
+						// appeared during this handle — delete it wherever
+						// found (incl. at/above tempRoot) so a survivor
+						// recreating it cannot brick later acquires forever.
+						// Only a failed deletion is recorded denied.
+						rmSync(candidate, { recursive: true, force: true });
+						if (existsSync(candidate)) deniedPlants.add(canonPlantPath(candidate));
+						else deniedPlants.delete(canonPlantPath(candidate));
 					} catch {
 						/* absent */
 					}
 				}
 			}
-			if (anc === stopReal) break;
+			// R2 F-5: walk past tempRoot to the filesystem root, mirroring
+			// detection, so during-handle plants above tempRoot are cleaned.
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
@@ -3336,6 +3339,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d)))
 				return false;
 			if (!dirModesUnchanged()) return false;
+			const finalLeafStamps = new Map<string, string>();
 			for (const entry of expectedLeaves) {
 				const actual3 = leaves.get(entry.path);
 				if (!actual3) return false;
@@ -3361,6 +3365,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					} finally { closeSync(blob3.fd); }
 					if (wantHash !== verified.get(entry.path) || hashFile(dir, entry.path, entry.oid) !== wantHash)
 						return false;
+					// R2 F-1: stamp-pin this leaf at hash time; rechecked
+					// after all final git/index/ancestor rechecks below.
+					{
+						const ls = lstatSync(join(dir, entry.path), { bigint: true });
+						finalLeafStamps.set(entry.path, `${ls.dev}:${ls.ino}:${ls.mode}:${ls.size}:${ls.mtimeNs}:${ls.ctimeNs}`);
+					}
 					if (!sourceFileIntact(sourceRoot, entry, wantHash)) return false;
 				}
 			}
@@ -3398,6 +3408,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			}
 			if (!sameMultiset(flagPathsF, [...entryPaths])) return false;
 			if (plantedAncestor(dirname(resolve(dir)), knownPlants)) return false;
+			// R2 F-1: last step — every leaf hashed in the final pass must
+			// still carry its hash-time stamp (rename-swap or in-place
+			// write-and-restore moves inode/ctime), and links their
+			// verified target. A swap landing after an earlier leaf's
+			// hash (incl. the last leaf, before spawn) fails here.
+			for (const entry of expectedLeaves) {
+				if (entry.mode === "120000") {
+					if (readlinkSync(join(dir, entry.path)) !== verifiedLinks.get(entry.path)) return false;
+					continue;
+				}
+				const wantStamp = finalLeafStamps.get(entry.path);
+				if (wantStamp === undefined) return false;
+				const ls2 = lstatSync(join(dir, entry.path), { bigint: true });
+				if (wantStamp !== `${ls2.dev}:${ls2.ino}:${ls2.mode}:${ls2.size}:${ls2.mtimeNs}:${ls2.ctimeNs}`)
+					return false;
+			}
 			return true;
 		} catch {
 			return false;
@@ -4031,10 +4057,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						commonDir,
 						join(commonDir, "worktrees"),
 					]);
-					// F-6: the index is deliberately NOT fingerprinted
-					// here — a legitimate git-status stat-cache refresh
-					// during the spawn rewrites it; verifyPristine
-					// re-derives its entries after settle instead.
+					// R2 F-4: the index is fingerprinted below like every
+					// other consumed file (see GIT_DIR note); entries are
+					// additionally re-derived by verifyPristine.
 					const gitMeta: string[] = [
 						join(commonDir, "refs"),
 						join(commonDir, "objects"),
@@ -4106,16 +4131,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						optSet.add(dirname(p));
 						parents.add(dirname(p));
 					}
-					// F-2: never fingerprint the GIT_DIR directory itself:
-					// a legitimate git-status index refresh creates
-					// index.lock in it and renames it over the (deliberately
-					// unfingerprinted) index, moving the directory stamp.
-					// Files inside GIT_DIR stay fingerprinted individually.
-					parents.delete(gitDir);
-					optSet.delete(gitDir);
+					// R2 F-4: GIT_DIR itself and the pinned index ARE
+					// fingerprinted (below) — excluding them let a forged
+					// index be swapped in during the spawn and restored
+					// before settle, invisible to post-run re-derivation.
+					// Rename/swap-and-restore moves inode/ctime, so the
+					// ctime fingerprint catches it; a legitimate refresh
+					// therefore fails closed rather than passing forged.
+					parents.add(gitDir);
+					optSet.add(join(gitDir, "index.lock"));
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
+						join(gitDir, "index"),
+						join(gitDir, "index.lock"),
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
 						...optional,
