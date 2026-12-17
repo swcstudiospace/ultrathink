@@ -461,7 +461,7 @@ describe("review round-2 fixes (F-1..F-5)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-3/F-4: a plant at tempRoot during the handle rejects the run but cleanup never deletes it", async () => {
+	test("F-3/F-4: a plant at tempRoot during the handle rejects the run and is deleted on removal", async () => {
 		const plant = join(tempRoot, "package.json");
 		rmSync(plant, { force: true });
 		const sandbox = host();
@@ -1039,7 +1039,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and deleted on removal", async () => {
+	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and NOT deleted on removal", async () => {
 		// F-9: isolated parent/tempRoot so dirname(tempRoot) is fresh
 		// and guaranteed plant-free (no silent early-return pass).
 		const parent = mkdtempSync(join(tmpdir(), "trex-above-"));
@@ -1056,10 +1056,9 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// F-4: a non-baseline plant above tempRoot made during
-			// the handle is deleted root-wide on removal so a
-			// survivor recreating it cannot brick later acquires.
-			expect(existsSync(planted)).toBe(false);
+			// F-3: a plant above host-owned tempRoot is never deleted
+			// on removal (may belong to unrelated processes); denied only.
+			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
 		}
@@ -1091,9 +1090,12 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pre" });
-			// F-5: a pre-existing untracked plant above tempRoot refuses
-			// (upward resolution would load it) and is not deleted.
-			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
+			// F-4: a pre-existing plant above tempRoot pinned at first
+			// acquire is tolerated while its pin is unchanged, not deleted.
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(existsSync(planted)).toBe(true);
+			sandbox.yield(handle);
+			await sandbox.whenIdle().catch(() => undefined);
 			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
@@ -1376,7 +1378,7 @@ describe("review round-7 fixes (F-1..F-8)", () => {
 		);
 		await sandbox.whenIdle();
 	});
-	test("F-9: a plant at the shared tempRoot root during a handle is denied, never deleted on removal", async () => {
+	test("F-9: a plant at the shared tempRoot root during a handle is denied and deleted on removal", async () => {
 		const sandbox = host();
 		const handle = sandbox.acquire(source, { now: 0 });
 		mkdirSync(join(tempRoot, "node_modules", "evil"), { recursive: true });

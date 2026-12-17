@@ -618,7 +618,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let name: string;
 				if (version === 4) {
 					if (p >= buf.length) return bad();
-					let strip = buf[p] as number;
+					let strip = (buf[p] as number) & 0x7f;
 					let b = strip;
 					while ((b & 0x80) !== 0) {
 						p += 1;
@@ -1154,7 +1154,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				}
 			}
 			const inc = collectConfigIncludes([join(common, "config")]);
-			if (inc !== null) files.push(...inc);
+			if (inc === null) return null;
+			files.push(...inc);
 			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
 		} catch { return null; }
 	}
@@ -1223,7 +1224,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// and these snapshots is then caught by the post-enumeration
 		// recheck below instead of passing both snapshots.
 		const guardDriversBefore = driverSnapshot(cwd);
-		const guardStampsBefore = configGuardStamp(cwd);
+		let guardStampsBefore = configGuardStamp(cwd);
 		if (guardDriversBefore === null || guardStampsBefore === null)
 			return refused("git driver/configuration unreadable before host git operation; refusing");
 		const overrides = driverOverrides(cwd);
@@ -1242,6 +1243,36 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const driversOk = guardDriversBefore !== null && driverSnapshot(cwd) === guardDriversBefore;
 			if (stampsOk && driversOk) return res;
 			return { ...res, status: null, error: new Error("git driver/configuration changed during host git operation; refusing result") } as T;
+		};
+		// F-5: hide $GIT_DIR/info/attributes (same-dir rename to a random
+		// name git never reads) immediately before exec and restore it
+		// after, so a binding planted in the check-to-exec gap cannot be
+		// read by this child at all; a file recreated in the gap is moved
+		// aside, never restored over the original. Restamp after restore
+		// (rename moves ctime) — the hidden file was never executed.
+		let infoHide: { path: string; quarantine: string | null } | null = null;
+		const hideInfoAttributes = (): boolean => {
+			try {
+				const common = commonDirFor(cwd);
+				if (common === null) return false;
+				const path = join(common, "info", "attributes");
+				try { lstatSync(path); } catch { infoHide = { path, quarantine: null }; return true; }
+				const quarantine = join(common, "info", `.trex-infoattrs-${randomUUID()}`);
+				renameSync(path, quarantine);
+				infoHide = { path, quarantine };
+				return true;
+			} catch { return false; }
+		};
+		const restoreInfoAttributes = (): void => {
+			if (infoHide?.quarantine) {
+				try {
+					if (existsSync(infoHide.path)) renameSync(infoHide.path, join(dirname(infoHide.path), `.trex-infoattrs-planted-${randomUUID()}`));
+					renameSync(infoHide.quarantine, infoHide.path);
+				} catch { /* post-exec guard fails closed on stamp mismatch */ }
+				const restamped = configGuardStamp(cwd);
+				if (restamped !== null) guardStampsBefore = restamped;
+			}
+			infoHide = null;
 		};
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
@@ -1336,14 +1367,18 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// pure-fs info/attributes binding check as the final step:
 			// a driver planted after enumeration must not execute
 			// inside this child, so refuse instead of running.
+			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
-			return guardResult(spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+			if (!hideInfoAttributes()) return refused("git driver/configuration unreadable before host git operation; refusing");
+			const spawned = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
-				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
+				env: preEnv,
 				timeout: hostGitTimeoutMs,
 				maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
-			}));
+			});
+			restoreInfoAttributes();
+			return guardResult(spawned);
 		}
 		let outFd: number | undefined;
 		let ownedOutFd = false;
@@ -1373,13 +1408,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			try {
 				// F-3: last-moment recheck immediately before exec, plus
 				// the pure-fs info/attributes binding check (see above).
+				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 				if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
+				if (!hideInfoAttributes()) return refused("git driver/configuration unreadable before host git operation; refusing");
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
-					env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
+					env: preEnv,
 					timeout: hostGitTimeoutMs,
 					maxBuffer: 10 * 1024 * 1024,
 					stdio: [inFd ?? devNullInFd, outFd ?? devNullOutFd, "pipe"],
 				});
+				restoreInfoAttributes();
 			} finally {
 				if (devNullInFd !== undefined) closeSync(devNullInFd);
 				if (devNullOutFd !== undefined) closeSync(devNullOutFd);
@@ -1523,14 +1561,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		try {
 			const commitObj = fetchObjectToFile(cwd, "commit", sha, scratch);
 			if (commitObj === null) return null;
-			let commitText: string | null;
+			let treeOid: string | null = null;
 			try {
-				commitText = readLimitedTextFd(commitObj, 1024 * 1024);
+				const headLen = Math.min(commitObj.size, 8192);
+				const head = Buffer.alloc(headLen);
+				let off = 0;
+				while (off < headLen) { const n = readSync(commitObj.fd, head, off, headLen - off, off); if (n <= 0) break; off += n; }
+				const nl = head.indexOf(0x0a);
+				const firstLine = head.subarray(0, nl < 0 ? off : nl).toString("ascii");
+				const m = /^tree ([0-9a-f]{40,64})$/.exec(firstLine);
+				treeOid = m ? (m[1] as string) : null;
 			} finally {
 				closeSync(commitObj.fd);
 			}
-			if (commitText === null) return null;
-			const treeMatch = /^tree ([0-9a-f]{40,64})$/m.exec(commitText);
+			if (treeOid === null) return null;
+			const treeMatch = [null, treeOid];
 			if (treeMatch === null) return null;
 			const oidBytes = sha.length === 64 ? 32 : 20;
 			const entries: TreeEntry[] = [];
@@ -2209,7 +2254,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (value === "~") target = gitHome || resolve(file, "..");
 				else if (value.startsWith("~/"))
 					target = join(gitHome || resolve(file, ".."), value.slice(2));
-				else if (/^~[^/]/.test(value)) return null;
+				else if (/^~[^/]/.test(value)) {
+					const slashIdx = value.indexOf("/");
+					const user = slashIdx < 0 ? value.slice(1) : value.slice(1, slashIdx);
+					const rest = slashIdx < 0 ? "" : value.slice(slashIdx + 1);
+					let pwHome: string | null = null;
+					try { for (const l of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = l.split(":"); if (f[0] === user && f[5]) { pwHome = f[5] as string; break; } } } catch { /* no passwd db */ }
+					if (pwHome === null) continue;
+					target = rest ? join(pwHome, rest) : pwHome;
+				}
 				else target = resolve(dirname(key), value);
 				found.push(target);
 				queue.push(target);
@@ -2339,7 +2392,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const pin = fast ? plantFastPins.get(canon) : plantPins.get(canon);
 				if (pin === undefined) return true;
 				if (pin !== (fast ? plantStampFast(path) : plantStamp(path))) return true;
-				return !isTrackedAncestorPlant(path);
+				return false;
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -2407,8 +2460,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// found (incl. at/above tempRoot) so a survivor
 						// recreating it cannot brick later acquires forever.
 						// Only a failed deletion is recorded denied.
-						rmSync(candidate, { recursive: true, force: true });
-						if (existsSync(candidate)) deniedPlants.add(canonPlantPath(candidate));
+						const hostOwned = anc === tempRootReal || anc.startsWith(`${tempRootReal}/`);
+						if (!hostOwned) { deniedPlants.add(candCanon); }
+						else rmSync(candidate, { recursive: true, force: true });
+						if (hostOwned && existsSync(candidate)) deniedPlants.add(canonPlantPath(candidate));
 						else deniedPlants.delete(canonPlantPath(candidate));
 					} catch {
 						try {
@@ -4295,6 +4350,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			const trackedPaths = new Set((tamperEntries ?? []).map((e) => e.path));
 			let tamperFingerprints: FileFingerprint[] | null = null;
 			let indexDigestAtSpawn: string | null = null;
+			let indexStampAtSpawn: string | null = null;
 			if (pinnedGitFinal !== null && tamperEntries !== null) {
 				// F-1/F-6: recursively collect included configs, and
 				// fingerprint parent dirs of every tracked file so a
@@ -4319,6 +4375,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const workdirFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.workdir, entry.path));
+					const gitlinkDirs = tamperEntries
+						.filter((entry) => entry.mode === "160000")
+						.map((entry) => join(record.workdir, entry.path));
 					const sourceFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.source, entry.path));
@@ -4337,6 +4396,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						gitDir,
 						commonDir,
 						join(commonDir, "worktrees"),
+						...gitlinkDirs,
 					]);
 					// F-4/F-5: fingerprinted ancestors cover workdir, tempRoot AND the
 					// source root (upward resolution climbs all three), so a
@@ -4463,6 +4523,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							fNow.every((r) => r[0] === "H" && (r[1] === " " || r[1] === "\t")) &&
 							[...fNow.map((r) => r.slice(2))].sort().join("\0") === [...tamperEntries.map((e) => e.path)].sort().join("\0");
 					}
+					indexStampAtSpawn = indexBaselineOk ? indexStampFor(record.workdir) : null;
+					if (indexBaselineOk && indexStampAtSpawn === null) indexBaselineOk = false;
 					indexDigestAtSpawn = indexBaselineOk ? indexDigest(join(gitDir, "index"), record.pinnedSha.length) : null;
 					
 					// F-2: gitDir and the raw index stay fingerprinted —
@@ -4480,6 +4542,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						...optional,
 						...[...optSet].filter((p) => !optional.includes(p)),
 						...workdirFiles,
+						...gitlinkDirs,
 						...sourceFiles,
 						...gitMeta,
 						...homePlants,
@@ -4593,6 +4656,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					let pollTampered = false;
 					try {
 						pollTampered =
+							(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
 								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
@@ -4639,6 +4703,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 					sourcePlantsViolated(record.source, trackedPaths) ||
 					pinnedGitEnv(record.workdir, record.source) === null ||
+					(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
 					(indexDigestAtSpawn !== null &&
 						pinnedGitFinal !== null &&
 						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn);
