@@ -64,6 +64,31 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				if (name) derived.add(name);
 			}
 		}
+		// F-2: array destructuring derives each bound element like object
+		// destructuring: `const [r] = [await backend(x)]` (call anywhere in
+		// the RHS array) or `const [r] = derivedArray` derives r, so a
+		// later `return r` is delegation even though r's own RHS has no call.
+		const arrayBoundNames = (pattern: string): string[] =>
+			pattern.split(",").map((part) => {
+				const head = part.trim().replace(/^\.\.\./, "").split("=")[0]?.trim() ?? "";
+				const m = head.match(/[A-Za-z_$][\w$]*\s*$/);
+				return m ? m[0].trim() : "";
+			}).filter(Boolean);
+		for (const decl of body.matchAll(/(?:const|let|var)\s*\[([^\]]*)\]\s*=\s*([^\n;]+)/g)) {
+			const rhs = (decl[2] as string).trim();
+			const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
+			if (!rhsDerived && !callRe.test(rhs)) continue;
+			for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
+		}
+		// F-2: bare array assignment `[r] = [await backend(x)]` derives r
+		// the same way (the plain-assignment shape below cannot see the
+		// bracketed target).
+		for (const decl of body.matchAll(/(?<![\w$])\[([^\]]+)\]\s*=(?![=>])\s*([^\n;]+)/g)) {
+			const rhs = (decl[2] as string).trim();
+			const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
+			if (!rhsDerived && !callRe.test(rhs)) continue;
+			for (const name of arrayBoundNames(decl[1] as string)) derived.add(name);
+		}
 		// Plain assignments (F-1): `let r; r = await backend(x); return r`
 		// derives r exactly like a declaration init does. Computed/member
 		// stores (`a[0] = await backend(x); return a[0]`) derive the base.

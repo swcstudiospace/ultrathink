@@ -374,6 +374,17 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(hasAuditedWonderTrace(first)).toBe(true);
 	});
 
+	test("round-11 F-1/F-6: no shipped trace key; repeated restore is stable", async () => {
+		const { restoreIssuedWonderTraces } = await import("./router.ts");
+		expect(cfg.wonderTraceKey).toBeUndefined();
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "round11-default-mac");
+		const persisted = JSON.parse(JSON.stringify(wonder));
+		for (let i = 0; i < 3; i++) {
+			expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
+		}
+		expect(hasIssuedWonderTrace(persisted)).toBe(true);
+	});
+
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {
 		let prev = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "hop-creator");
 		let sawDowngrade = false;

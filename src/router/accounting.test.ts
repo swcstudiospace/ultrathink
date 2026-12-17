@@ -122,6 +122,18 @@ describe("guardrail", () => {
 		expect(accounting.guardrail().newEscalations).toBe(1);
 	});
 
+	test("round-11 F-5: guardrail trusts the recorded MAC under the effective config only, not the in-process ledger", () => {
+		const keyed = { ...cfg, wonderTraceKey: "issuer-secret" };
+		const wonder = routeTurn({ prompt: "hard", classifier: ok("high", 0.2) }, keyed, { id: "mac-only-w1" });
+		const persisted = JSON.parse(JSON.stringify(wonder));
+		const wrong = new RouterAccounting({ config: { ...cfg, wonderTraceKey: "other-secret" } });
+		wrong.record(persisted);
+		expect(wrong.guardrail().violations.length).toBeGreaterThan(0);
+		const right = new RouterAccounting({ config: keyed });
+		right.record(JSON.parse(JSON.stringify(wonder)));
+		expect(right.guardrail().violations).toEqual([]);
+	});
+
 	test("an escalation with a non-adverse or non-finite confidence score is a violation", () => {
 		for (const [id, score] of [
 			["bad-high", 0.99],

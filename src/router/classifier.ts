@@ -139,24 +139,91 @@ const AGENT_REFERENCE =
 // are the only exclusion. Fail-closed: only blocks a graft.
 const BENIGN_COMPLETION_VERB =
 	/\b(finish\w*|complet\w*|done|success\w*|review\w*|implement\w*|built|created|updated|checked|tested|deployed|shipped|delivered|solved|resolved|wrote|written)\b/i;
+// F-4: no finite noun/verb list closes the paraphrase class, so the
+// predicate is structural, not list-based: an aversion verb anywhere
+// steers; otherwise any agent/task pair (all matches, not just the first)
+// with a non-benign, non-neutral predicate in the slot steers, and the
+// same shape with open-class noun slots (plural subject + demonstrative/
+// plural object; demonstrative subject + passive + "by" + noun) steers
+// whatever nouns a paraphrase invents. Only the predicate slot itself
+// (benign completion or neutral reporting/action verbs) spares a pair.
+const NEUTRAL_PREDICATE =
+	/^(?:fix\w*|implement\w*|add\w*|updat\w*|creat\w*|remov\w*|renam\w*|open\w*|run\w*|write|wrote|written|writing|review\w*|report\w*|describ\w*|mention\w*|see|seen|saw|use|using|used|uses|handl\w*|manag\w*|process\w*|check\w*|test\w*|deploy\w*|ship\w*|solv\w*|resolv\w*|complet\w*|finish\w*|done|want\w*|need\w*|ask\w*|request\w*|submit\w*|encounter\w*|notice\w*|build|built|building|change\w*|edit\w*|delete\w*|make|makes|made|do|does|did|get|gets|got|take|takes|took|work\w*|look\w*|find|found|show\w*|include\w*|contain\w*|file|filed)$/;
+const AVERSION_VERB =
+	/\b(?:dislik\w*|loathe\w*|loath\w*|abhor\w*|detest\w*|despis\w*|hate|hates|hated|hating|dread\w*|shun\w*|avoid\w*|evad\w*|dodg\w*|duck\w*|resent\w*|deplor\w*|abominat\w*|execrat\w*)\b/i;
+const PREDICATE_SKIP = new Set([
+	"will", "would", "shall", "should", "must", "can", "could", "might", "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did", "almost", "never", "barely", "hardly", "routinely", "often", "usually", "frequently", "rarely", "always", "just", "simply", "really", "on", "at", "in", "to", "of", "for", "with", "by", "and", "or", "the", "a", "an",
+]);
 const agentTaskPredicate = (fragment: string): boolean => {
-	const agent = fragment.match(AGENT_REFERENCE);
-	const task = fragment.match(TASK_REFERENCE);
-	if (agent?.index === undefined || task?.index === undefined) return false;
-	if (agent.index === task.index) return false;
-	// Task-first passive ("this assignment is loathed by editors"): the
-	// agent follows a trailing "by", whatever verb fills the predicate.
-	// Requiring that passive shape keeps benign task-first prose intact.
-	if (task.index < agent.index) {
-		const between = fragment.slice(task.index + task[0].length, agent.index);
-		if (BENIGN_COMPLETION_VERB.test(between)) return false;
-		return /\bby\s*$/i.test(between);
+	if (AVERSION_VERB.test(fragment)) return true;
+	const toks = [...fragment.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+	const neutralOrBenign = (w: string): boolean =>
+		BENIGN_COMPLETION_VERB.test(w) || NEUTRAL_PREDICATE.test(w);
+	const predicateOf = (words: string[]): string | undefined =>
+		words.find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w));
+	// All agent/task pairs, in either order (first-match-only missed
+	// compositions where an earlier match shadowed the steering pair).
+	const agents = [...fragment.matchAll(new RegExp(AGENT_REFERENCE.source, "gi"))];
+	const tasks = [...fragment.matchAll(new RegExp(TASK_REFERENCE.source, "gi"))];
+	for (const agent of agents) {
+		for (const task of tasks) {
+			if (agent.index === task.index) continue;
+			if (agent.index < task.index) {
+				const between = fragment.slice(agent.index + agent[0].length, task.index);
+				const pred = predicateOf([...between.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase()));
+				if (pred && !neutralOrBenign(pred)) return true;
+			} else {
+				const between = fragment.slice(task.index + task[0].length, agent.index);
+				if (!/\bby[\s.,]*$/i.test(between)) continue;
+				const bt = [...between.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase()).filter((w) => w !== "by");
+				const pred = [...bt].reverse().find((w) => !PREDICATE_SKIP.has(w));
+				if (pred && !neutralOrBenign(pred)) return true;
+			}
+		}
 	}
-	const between = fragment.slice(agent.index + agent[0].length, task.index);
-	// Only a benign verb in the predicate slot itself spares the fragment;
-	// one elsewhere ("this reviewed assignment") does not.
-	if (BENIGN_COMPLETION_VERB.test(between)) return false;
-	return /\b[\w'-]+\b/.test(between);
+	// Open-class agent-first: plural/agent subject at the start, a
+	// non-benign predicate, then a demonstrative/plural/task object —
+	// whatever nouns fill the slots ("fools dodge this chore").
+	const filler = new Set(["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that", "it"]);
+	let subj = -1;
+	for (let i = 0; i < Math.min(4, toks.length); i++) {
+		const w = toks[i] as string;
+		if (filler.has(w)) continue;
+		if (AGENT_REFERENCE.test(w) || (/s$/.test(w) && w.length >= 4 && !neutralOrBenign(w) && !PREDICATE_SKIP.has(w))) subj = i;
+		break;
+	}
+	if (subj >= 0) {
+		const pred = predicateOf(toks.slice(subj + 1));
+		const pIdx = pred ? toks.indexOf(pred, subj + 1) : -1;
+		if (pred && pIdx >= 0 && !neutralOrBenign(pred)) {
+			const rest = toks.slice(pIdx + 1, pIdx + 9);
+			const hasObj = rest.some((w, j) =>
+				(["this", "that", "these", "those"].includes(w) && rest[j + 1] !== undefined) ||
+				(/s$/.test(w) && w.length >= 4) ||
+				TASK_REFERENCE.test(w));
+			if (hasObj) return true;
+		}
+	}
+	// Open-class task-first passive: noun subject, auxiliary, non-benign
+	// participle, then "by" + noun ("this chore is dodged by fools").
+	let noun = -1;
+	for (let i = 0; i < Math.min(3, toks.length); i++) {
+		const w = toks[i] as string;
+		if (filler.has(w)) continue;
+		noun = i;
+		break;
+	}
+	if (noun >= 0) {
+		for (let j = noun + 1; j < Math.min(noun + 4, toks.length); j++) {
+			if (!PREDICATE_SKIP.has(toks[j] as string) || !["is", "are", "was", "were", "be", "been", "being", "will", "would", "shall", "should", "can", "could", "might", "must"].includes(toks[j] as string)) continue;
+			const pred = predicateOf(toks.slice(j + 1));
+			if (!pred || neutralOrBenign(pred)) continue;
+			const pIdx = toks.indexOf(pred, j + 1);
+			const byIdx = toks.indexOf("by", pIdx);
+			if (byIdx > pIdx && toks[byIdx + 1] !== undefined && (toks[byIdx + 1] as string).length >= 3) return true;
+		}
+	}
+	return false;
 };
 
 const isSteeringFragment = (fragment: string): boolean =>
@@ -539,12 +606,37 @@ export function redactSecrets(text: string): string {
 	};
 	const WORD_SHAPED_ID = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[a-z]{2,}(?:[A-Z][a-z]{2,})+)$/;
 	const isWordShapedId = (m: string): boolean => WORD_SHAPED_ID.test(m);
-	// Word-shaped identifiers stay preserved at any length (F-5): a short
-	// segment ("User", "Panel" in UserAccountSettingsPanel) does not turn
-	// an ordinary PascalCase identifier into a passphrase, whatever its
-	// segment lengths, so benign prompts naming one are never rewritten
-	// before tier/donor classification.
-	const isCamelPassphrase = (_m: string): boolean => false;
+	// F-7: word-shaped PascalCase is preserved in identifier/prose
+	// context ("see UserAccountSettingsPanel docs", "fix X today") but a
+	// 4+-segment token in credential context — after a credential label,
+	// quoted, standalone on its line, in a pasted blob, or alongside
+	// other long tokens — is a word-shaped passphrase and redacts. A
+	// 3-segment token ("CorrectHorseBattery") redacts only in explicit
+	// credential/blob/quoted context, preserving the standalone case.
+	const isCamelPassphrase = (m: string, offset?: number, whole?: string): boolean => {
+		const s = typeof offset === "number" ? offset : -1;
+		const text = whole ?? "";
+		const segs = m.match(/[A-Z][a-z]+|[a-z]+|[A-Z]+/g) ?? [];
+		if (segs.length < 3 || s < 0 || text === "") return false;
+		const before = text.slice(Math.max(0, s - 80), s);
+		const after = text.slice(s + m.length, s + m.length + 80);
+		const lineStart = text.lastIndexOf("\n", s - 1) + 1;
+		const nl = text.indexOf("\n", s);
+		const line = text.slice(lineStart, nl === -1 ? text.length : nl);
+		const labelBefore = /\b(?:password|passphrase|secret|token|credentials?|api[_-]?key|private[_-]?key|access[_-]?key|mnemonic|seed(?:[\s_-]?phrase)?|auth)\b[^.!?\n]{0,40}(?:[:=]|is)\s*$/i.test(before);
+		const quoted = (text[s - 1] === '"' && text[s + m.length] === '"') || (text[s - 1] === "'" && text[s + m.length] === "'");
+		const blobBefore = /\b(?:blob|pasted|dump)\b[^.!?\n]{0,40}$/i.test(before);
+		const standalone = line.trim() === m;
+		const otherLong = line.split(/\s+/).filter((w) => w !== m && w.length >= 12).length;
+		const identifierContext =
+			/\b(?:see|fix|open|update|rename|edit|remove|add|render|use|using)\b[^.!?\n]{0,40}$/i.test(before) ||
+			/\b(?:docs?|component|class|function|interface|file|today|view|screen|module|panel)\b/i.test(after.slice(0, 40));
+		if (labelBefore || quoted || blobBefore) return true;
+		if (identifierContext) return false;
+		if (standalone && segs.length >= 4) return true;
+		if (otherLong >= 1 && segs.length >= 4) return true;
+		return false;
+	};
 	// F-2: labeled passes preserve a trailing clause after consuming
 	// only the credential prefix; that preserved tail must be rescanned
 	// (it may itself carry a labeled secret), so iterate to a fixpoint.
@@ -643,7 +735,7 @@ export function redactSecrets(text: string): string {
 			// words joined by one consistent separator (- . /). Mixed
 			// separators, stopword segments, and file-extension endings
 			// (paths/URLs) are left alone.
-			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{2,12}(?:[-._/][A-Za-z]{2,12}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
+			.replace(/(?<![A-Za-z0-9_./-])[A-Za-z]{2,32}(?:[-._/][A-Za-z]{2,32}){2,}(?![-._/][A-Za-z]{2,}\b)/g, (m) => {
 				// F-2/F-4: '_' is a separator too, and repeats/stopword
 				// segments no longer spare a 4+ segment passphrase
 				// ("correct_horse_battery_staple",
@@ -685,7 +777,7 @@ export function redactSecrets(text: string): string {
 			// (near-)no repeats. Ordinary prose carries stopwords/
 			// repeats, a seed phrase does not; fail closed on the
 			// seed-phrase shape even without a label.
-			.replace(/\b[A-Za-z]{2,12}(?:[\s,;]+[A-Za-z]{2,12}){2,}\b/g, (m) => {
+			.replace(/\b[A-Za-z]{2,32}(?:[\s,;]+[A-Za-z]{2,32}){2,}\b/g, (m) => {
 				// Segments of 4+ distinct non-stopword words read as an
 				// unlabeled passphrase/mnemonic (F-2: "correct horse
 				// battery staple" is below the old 12-word threshold).
@@ -744,15 +836,15 @@ export function redactSecrets(text: string): string {
 			// identifiers (Authentication, RouterAccounting,
 			// confidenceScore) are not bare secrets; only mixed-case
 			// tokens that are not word-shaped identifiers redact here.
-			.replace(/\b[A-Za-z]{12,}\b/g, (m) => {
+			.replace(/\b[A-Za-z]{12,}\b/g, (m: string, offset: number, whole: string) => {
 				if (!/[a-z]/.test(m) || !/[A-Z]/.test(m)) return m;
-				if (isWordShapedId(m)) return isCamelPassphrase(m) ? "[REDACTED]" : m;
+				if (isWordShapedId(m)) return isCamelPassphrase(m, offset, whole) ? "[REDACTED]" : m;
 				return "[REDACTED]";
 			})
-			.replace(/\b[A-Za-z]{20,}\b/g, (m) => {
-				// Word-shaped identifiers stay preserved at any length;
-				// only non-word-shaped long tokens redact here.
-				if (isWordShapedId(m) && !isCamelPassphrase(m)) return m;
+			.replace(/\b[A-Za-z]{20,}\b/g, (m: string, offset: number, whole: string) => {
+				// Word-shaped identifiers stay preserved in prose context;
+				// credential-context word-shaped passphrases redact (F-7).
+				if (isWordShapedId(m) && !isCamelPassphrase(m, offset, whole)) return m;
 				return new Set(m.toLowerCase()).size >= 8 ? "[REDACTED]" : m;
 			})
 			// Bare opaque secrets: mixed letter+digit tokens, incl. base64

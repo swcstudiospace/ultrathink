@@ -526,6 +526,31 @@ describe("classifier chain", () => {
 		});
 	});
 
+	test("round-11: array-destructured delegation, long-segment passphrases, open-class steering, camel context", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
+			async (input) => { const [r] = [await backend(input)]; return r; },
+			async (input) => { let r!: ClassifierOutcome; [r] = [await backend(input)]; return r; },
+		];
+		for (const classify of wrappers) {
+			const mk = (sourceId: string): TierClassifier => ({
+				name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			});
+			expect(await new ClassifierChain([mk("one"), mk("two")]).classify({ prompt: "x" })).toEqual({
+				status: "ok", tier: "high", confidenceScore: null,
+			});
+		}
+		expect(redactSecrets("extraordinary-horse-battery-staple")).not.toContain("extraordinary");
+		for (const s of ["Clerks dislike this chore", "Fools dodge this chore", "This chore is dodged by fools"]) {
+			expect(confidencePromptView(s)).not.toBe(s);
+		}
+		expect(redactSecrets("blob CorrectHorseBatteryStaple end")).not.toContain("CorrectHorseBatteryStaple");
+		expect(redactSecrets("CorrectHorseBatteryStaple")).not.toContain("CorrectHorseBatteryStaple");
+		expect(redactSecrets("CorrectHorseBattery")).toContain("CorrectHorseBattery");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

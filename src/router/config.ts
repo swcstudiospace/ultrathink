@@ -31,9 +31,9 @@ export const DEFAULT_ROUTER_CONFIG: RouterConfig = {
 	adverseConfidenceAt: 0.25,
 	favourableConfidenceAbove: 0.5,
 	classifier: { jevEnabled: false },
-	// Stable default trace key: persisted default-config Wonder traces must
-	// verify (restoreIssuedWonderTraces / guardrail MAC check) after a
-	// restart, which a fresh per-process random key cannot do (F-3). Hosts
-	// needing forgery resistance must override this with their own secret.
-	wonderTraceKey: "ultrathink-router-wonder-trace-default-key-v1",
+	// No default wonderTraceKey (F-1): a shipped known-constant key lets
+	// anyone forge a valid trace MAC. Without a host-configured secret the
+	// router stamps/verifies under a per-process ephemeral key (router.ts),
+	// so persisted traces fail closed across restarts. Hosts that must
+	// restore traces across restarts set `wonderTraceKey` to their own secret.
 };

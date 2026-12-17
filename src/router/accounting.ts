@@ -11,12 +11,7 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import {
-	hasAuditedWonderTrace,
-	hasIssuedWonderTrace,
-	MAX_WONDER_INHERITANCE_HOPS,
-	verifyWonderTraceMac,
-} from "./router.ts";
+import { MAX_WONDER_INHERITANCE_HOPS, verifyWonderTraceMac } from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -244,8 +239,13 @@ export class RouterAccounting {
 				return false;
 			}
 		};
-		const traceOk = (d: RoutingDecision): boolean =>
-			hasIssuedWonderTrace(d) || hasAuditedWonderTrace(d) || macOk(d);
+		// F-5: computed from the recorded decisions alone — the MAC check
+		// above is the only trust root. Module-global issued/audited
+		// ledgers are NOT consulted: they mask restart/process divergence
+		// (a persisted genuine record under a config without the issuing
+		// key must fail closed here, and an in-process ledger hit must not
+		// paper over a MAC that no longer verifies).
+		const traceOk = (d: RoutingDecision): boolean => macOk(d);
 		const escalations = new Map<
 			string,
 			{ classifierTier: string; confidenceScore: number; decisionId: string }

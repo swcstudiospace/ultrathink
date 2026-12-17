@@ -115,17 +115,17 @@ const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
 // / restoreIssuedWonderTraces), never from an unbounded side ledger.
 const auditedWonderTraces = new Map<string, string>();
 
-// F-3/F-4: with no host key, stamp/verify under a process-local random key
-// instead of the public empty key: issuance and restore agree within
-// this process (FIFO-eviction recovery works), while a persisted record
-// from another process still cannot be forged or restored without a key
-// that survives restarts. DEFAULT_ROUTER_CONFIG now carries such a stable
-// key, so default-config traces restore after a restart; custom configs
-// without a key keep the process-local fallback.
+// F-1/F-3/F-4: with no host key, stamp/verify under a process-local random
+// key: issuance and restore agree within this process (FIFO-eviction
+// recovery works), while a persisted record from another process cannot be
+// forged or restored without a host secret that survives restarts. The
+// formerly shipped public default literal is refused outright: trusting it
+// would let anyone reading the source mint a valid MAC for a forged trace.
+const PUBLIC_TRACE_KEY = "ultrathink-router-wonder-trace-default-key-v1";
 let processTraceMacKey: string | undefined;
 const traceMacKey = (config: RouterConfig): string => {
 	const configured = config.wonderTraceKey;
-	if (typeof configured === "string" && configured.trim() !== "") return configured;
+	if (typeof configured === "string" && configured.trim() !== "" && configured !== PUBLIC_TRACE_KEY) return configured;
 	processTraceMacKey ??= randomBytes(32).toString("hex");
 	return processTraceMacKey;
 };
@@ -211,6 +211,10 @@ const registerIssuedWonderTrace = (
 	d.wonderTraceMac = computeTraceMac(d, depth, escalationAt, config);
 	issuedWonderTraces.delete(d.id);
 	issuedWonderTraces.set(d.id, { fingerprint, depth, escalationAt });
+	// F-6: delete-before-set on the audited ledger too, so re-registering
+	// the same id refreshes its FIFO position instead of keeping a stale
+	// entry that eviction accounting cannot churn symmetrically.
+	auditedWonderTraces.delete(d.id);
 	auditedWonderTraces.set(d.id, fingerprint);
 	// F-8: the ledger is actually bounded: past MAX_ISSUED_WONDER_TRACES
 	// the oldest traces are FIFO-evicted, so a long-lived host grows
@@ -328,6 +332,10 @@ export function restoreIssuedWonderTraces(
 			if (d.wonderTraceMac !== computeTraceMac(d, depth, escalationAt, config)) continue;
 			issuedWonderTraces.delete(d.id);
 			issuedWonderTraces.set(d.id, { fingerprint: traceFingerprint(d), depth, escalationAt });
+			// F-6: symmetric delete-before-set on the audited ledger, so a
+			// restore-heavy long-lived process stays O(MAX) and repeated
+			// restores of the same id cannot retain a stale FIFO entry.
+			auditedWonderTraces.delete(d.id);
 			auditedWonderTraces.set(d.id, traceFingerprint(d));
 			evictIssuedWonderTraces();
 			resolved.set(d.id, { depth, escalationAt, rootId });
