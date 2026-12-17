@@ -591,11 +591,23 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 	test("normalisation: ./ and backslash paths present in tree are not superseded; hostile paths are sanitised in evidence", () => {
-		for (const p of ["./src/a.ts", "src\\a.ts", "src/./a.ts", "src//a.ts", "/src/a.ts", "SRC/A.TS", "src/x/../a.ts"]) {
+		for (const p of [
+			"./src/a.ts",
+			"src\\a.ts",
+			"src/./a.ts",
+			"src//a.ts",
+			"/src/a.ts",
+			"SRC/A.TS",
+			"src/x/../a.ts",
+		]) {
 			const ledger = seeded({ location: { path: p, lineStart: 12, side: "RIGHT" } });
 			const { closed } = readjudicateLedger(
 				ledger,
-				{ changedFiles: [p], treeFiles: new Set(["src/a.ts"]), fileContent: () => "x\n".repeat(100) },
+				{
+					changedFiles: [p],
+					treeFiles: new Set(["src/a.ts"]),
+					fileContent: () => "x\n".repeat(100),
+				},
 				{ round: 2, headSha: HEAD_B },
 			);
 			expect(closed).toEqual([]);
@@ -607,10 +619,10 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		readjudicateLedger(
 			ledgerSafe(hostile),
 			{
-			changedFiles: ["src/a`ts\n# injected"],
-			deletedFiles: ["src/a`ts\n# injected"],
-			treeFiles: new Set(["src/a.ts"]),
-		},
+				changedFiles: ["src/a`ts\n# injected"],
+				deletedFiles: ["src/a`ts\n# injected"],
+				treeFiles: new Set(["src/a.ts"]),
+			},
 			{ round: 2, headSha: HEAD_B },
 		);
 		const ev = hostile.findings[0]?.disposition.evidence ?? "";
@@ -707,43 +719,134 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(renamed.findings[0]?.disposition.status).toBe("open");
 		expect(renamed.findings[0]?.location?.path).toBe("src/b.ts");
 	});
-	test("F-3: PR-author self-waive, single-word reason, bot verdict/buried markers ignored; resolved is terminal", () => {
+	test("F-1 relocation: confirmed deletion + exactly one same-basename added file retargets and stays open; ambiguous match stays open; no match supersedes", () => {
+		const relocated = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		const rel = readjudicateLedger(
+			relocated,
+			{
+				changedFiles: ["src/old/util.ts", "src/new/util.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				addedFiles: ["src/new/util.ts"],
+				treeFiles: new Set(["src/new/util.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(rel.closed).toEqual([]);
+		expect(relocated.findings[0]?.disposition.status).toBe("open");
+		expect(relocated.findings[0]?.location?.path).toBe("src/new/util.ts");
+		const ambiguous = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		const amb = readjudicateLedger(
+			ambiguous,
+			{
+				changedFiles: ["src/old/util.ts", "src/x/util.ts", "src/y/util.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				addedFiles: ["src/x/util.ts", "src/y/util.ts"],
+				treeFiles: new Set(["src/x/util.ts", "src/y/util.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(amb.closed).toEqual([]);
+		expect(ambiguous.findings[0]?.disposition.status).toBe("open");
+		expect(ambiguous.findings[0]?.location?.path).toBe("src/old/util.ts");
+		const gone = seeded({ location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" } });
+		const del = readjudicateLedger(
+			gone,
+			{
+				changedFiles: ["src/old/util.ts", "src/new/other.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				addedFiles: ["src/new/other.ts"],
+				treeFiles: new Set(["src/new/other.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(del.closed).toHaveLength(1);
+		expect(gone.findings[0]?.disposition.status).toBe("superseded");
+	});
+	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
+		// No PR-author self-waiver ban: on this single-operator estate the
+		// repo owner is DESIGN §4's designated disposition author and
+		// authors these PRs, so an allowlisted owner marker applies even
+		// on the owner's own PR.
 		const selfLedger = seeded();
 		const self = applyDispositionMarkers(
 			selfLedger,
-			[{ id: 901, author: "acme", body: "muse-disposition: F-1 waived accepted risk after review" }],
-			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"], prAuthor: "acme" },
+			[
+				{
+					id: 901,
+					author: "acme",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
-		expect(self.applied).toEqual([]);
-		expect(selfLedger.findings[0]?.disposition.status).toBe("open");
+		expect(self.applied).toHaveLength(1);
+		expect(selfLedger.findings[0]?.disposition.status).toBe("waived");
 		const weakLedger = seeded();
 		const weak = applyDispositionMarkers(
 			weakLedger,
 			[{ id: 902, author: "acme", body: "muse-disposition: F-1 waived later" }],
-			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"], prAuthor: "someone-else" },
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
 		expect(weak.applied).toEqual([]);
 		expect(weak.ignored[0]?.reason).toBe("reason too short");
+		// F-2: bot logins are never allowlisted by the caller (muse-ci
+		// builds the allowlist owner-only), so no bot comment surface —
+		// verdict, standalone or buried — can mint a disposition.
 		const botLedger = seeded();
 		const bot = applyDispositionMarkers(
 			botLedger,
 			[
-				{ id: 903, author: "muse-code-review[bot]", body: "<!-- muse-code-review-verdict -->\nmuse-disposition: F-1 waived accepted risk after review" },
-				{ id: 904, author: "muse-code-review[bot]", body: "note:\nmuse-disposition: F-1 waived accepted risk after review" },
+				{
+					id: 903,
+					author: "muse-code-review[bot]",
+					body: "<!-- muse-code-review-verdict -->\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+				{
+					id: 904,
+					author: "muse-code-review[bot]",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+				{
+					id: 907,
+					author: "github-actions[bot]",
+					body: "note:\nmuse-disposition: F-1 waived accepted risk after review",
+				},
 			],
-			{ round: 2, headSha: HEAD_B, allowedAuthors: ["muse-code-review[bot]"] },
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
 		expect(bot.applied).toEqual([]);
+		expect(
+			bot.ignored.some((i) => i.commentId === 904 && i.reason === "author not allowlisted"),
+		).toBe(true);
+		expect(
+			bot.ignored.some((i) => i.commentId === 907 && i.reason === "author not allowlisted"),
+		).toBe(true);
 		expect(botLedger.findings[0]?.disposition.status).toBe("open");
 		const termLedger = seeded();
 		applyDispositionMarkers(
 			termLedger,
-			[{ id: 905, author: "acme", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			[
+				{
+					id: 905,
+					author: "acme",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
 			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
 		const reopen = applyDispositionMarkers(
 			termLedger,
-			[{ id: 906, author: "acme", body: "muse-disposition: F-1 disputed I disagree because reasons" }],
+			[
+				{
+					id: 906,
+					author: "acme",
+					body: "muse-disposition: F-1 disputed I disagree because reasons",
+				},
+			],
 			{ round: 3, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
 		expect(reopen.applied).toEqual([]);
@@ -778,13 +881,25 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		const gated = seeded();
 		applyDispositionMarkers(
 			gated,
-			[{ id: 911, author: "stranger", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			[
+				{
+					id: 911,
+					author: "stranger",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
 			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
 		expect(gated.appliedDispositionCommentIds).toContain(911);
 		const gatedReplay = applyDispositionMarkers(
 			gated,
-			[{ id: 911, author: "stranger", body: "muse-disposition: F-1 waived accepted risk after review" }],
+			[
+				{
+					id: 911,
+					author: "stranger",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+			],
 			{ round: 3, headSha: HEAD_B, allowedAuthors: ["stranger"] },
 		);
 		expect(gatedReplay.applied).toEqual([]);

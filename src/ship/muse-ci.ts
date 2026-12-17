@@ -579,32 +579,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
 	const startRound = (ledger.lastRound ?? 0) + 1;
-	// Human disposition markers (DESIGN §4): honoured only from the repo owner
-	// (derived from the repo slug, verified live: owner of swcstudiospace/ultrathink
-	// is "swcstudiospace") or the muse-code-review[bot] App identity.
+	// Human disposition markers (DESIGN §4): honoured ONLY from the repo
+	// owner (derived from the repo slug, verified live: owner of
+	// swcstudiospace/ultrathink is "swcstudiospace"). Bot logins are NOT
+	// allowlisted (F-2): panel dispositions are written in-code by
+	// synthesis, never via comments, so no bot comment surface can mint a
+	// disposition from quoted text. There is no PR-author exclusion: on
+	// this single-operator estate the repo owner is DESIGN §4's designated
+	// disposition author and authors these PRs, so a self-waiver ban would
+	// disable the human disposition path entirely. The remaining controls
+	// are the author allowlist, the mandatory substantive reason, the
+	// verdict-comment exclusion, one-shot semantics and the audit trail.
 	const repoOwner = input.repo.split("/")[0] ?? "";
-	const allowedMarkerAuthors = [repoOwner, "muse-code-review[bot]"].filter((a) => a.length > 0);
-	// The PR author may never dispose of findings on their own PR, even via the owner login.
-	let prAuthor: string | undefined;
-	try {
-		const view = run(
-			["gh", "pr", "view", String(input.prNumber), "-R", input.repo, "--json", "author", "--jq", ".author.login"],
-			{ cwd: input.cwd, timeoutMs },
-		);
-		if (view.exitCode === 0) {
-			const login = view.stdout.trim().split("\n")[0]?.trim();
-			prAuthor = login ? login : undefined;
-		}
-	} catch {
-		prAuthor = undefined;
-	}
-	// Fail closed on an unreadable PR author: gh failure must not let an
-	// owner-authored PR self-waive. Conservatively treat the repo owner
-	// (the allowlisted login) as the PR author until the view succeeds.
-	if (!prAuthor) {
-		prAuthor = repoOwner || "__unknown_pr_author__";
-		console.error("muse-ci: could not read PR author; blocking owner disposition markers (fail-closed)");
-	}
+	const allowedMarkerAuthors = [repoOwner].filter((a) => a.length > 0);
 	let ignoredMarkers: IgnoredMarker[] = [];
 	try {
 		const comments = (
@@ -622,7 +609,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			round: startRound,
 			headSha: head,
 			allowedAuthors: allowedMarkerAuthors,
-			...(prAuthor ? { prAuthor } : {}),
 			verdictMarker: MUSE_VERDICT_MARKER,
 		});
 		ignoredMarkers = applied.ignored;
@@ -692,10 +678,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Confirmed deletions/renames from the PR file list (status +
 	// previous_filename), so §3.1 closes only on a confirmed deletion and
 	// renames retarget. Any failure yields empty sets: no §3.1 closures.
-	let prDiffCache: { deletedFiles: string[]; renames: Map<string, string> } | undefined;
-	const getPrDiffDetails = (): { deletedFiles: string[]; renames: Map<string, string> } => {
+	let prDiffCache:
+		| { deletedFiles: string[]; renames: Map<string, string>; addedFiles: string[] }
+		| undefined;
+	const getPrDiffDetails = (): {
+		deletedFiles: string[];
+		renames: Map<string, string>;
+		addedFiles: string[];
+	} => {
 		if (prDiffCache) return prDiffCache;
-		const empty = { deletedFiles: [] as string[], renames: new Map<string, string>() };
+		const empty = {
+			deletedFiles: [] as string[],
+			renames: new Map<string, string>(),
+			addedFiles: [] as string[],
+		};
 		try {
 			const listed = run(
 				[
@@ -714,6 +710,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			const deletedFiles: string[] = [];
 			const renames = new Map<string, string>();
+			const addedFiles: string[] = [];
 			for (const line of listed.stdout.split("\n")) {
 				if (!line.trim()) continue;
 				const row = JSON.parse(line) as {
@@ -723,6 +720,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				};
 				if (typeof row.filename !== "string") continue;
 				if (row.status === "removed") deletedFiles.push(row.filename);
+				else if (row.status === "added") addedFiles.push(row.filename);
 				else if (
 					row.status === "renamed" &&
 					typeof row.previous_filename === "string" &&
@@ -730,7 +728,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				)
 					renames.set(row.previous_filename, row.filename);
 			}
-			prDiffCache = { deletedFiles, renames };
+			prDiffCache = { deletedFiles, renames, addedFiles };
 		} catch {
 			prDiffCache = empty;
 		}
@@ -783,6 +781,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			changedFiles: getPrFiles(),
 			deletedFiles: diffDetails.deletedFiles,
 			renames: diffDetails.renames,
+			addedFiles: diffDetails.addedFiles,
 			...(treeFiles ? { treeFiles } : {}),
 			fileContent: (path: string) => {
 				const normalised = normaliseFindingPath(path);

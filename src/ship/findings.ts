@@ -476,6 +476,13 @@ export interface ReAdjudicationSnapshot {
 	deletedFiles?: readonly string[];
 	/** Confirmed renames in the PR diff, old path -> new path. A renamed finding is retargeted, never superseded. */
 	renames?: ReadonlyMap<string, string>;
+	/**
+	 * Files added in the PR diff (status `added`). A confirmed-deleted path
+	 * with exactly one same-basename added file is a delete+add relocation
+	 * (the PR files API reports it as removed+added, never renamed): the
+	 * finding retargets to the added path and stays open (F-1).
+	 */
+	addedFiles?: readonly string[];
 	/** Lazy content read from the local checkout. Retained for callers; length alone never closes a finding (see §3.2 note). */
 	fileContent?: (path: string) => string | undefined;
 }
@@ -516,6 +523,15 @@ export function readjudicateLedger(
 				]),
 			)
 		: undefined;
+	const addedByBasename = new Map<string, string[]>();
+	for (const added of snapshot.addedFiles ?? []) {
+		const normalised = normaliseFindingPath(added);
+		const base = normalised.split("/").pop()?.toLowerCase() ?? "";
+		if (!base) continue;
+		const list = addedByBasename.get(base) ?? [];
+		list.push(normalised);
+		addedByBasename.set(base, list);
+	}
 	for (const finding of ledger.findings) {
 		if (finding.disposition.status !== "open") continue;
 		const rawPath = finding.location?.path;
@@ -535,6 +551,18 @@ export function readjudicateLedger(
 			}
 			const confirmedDeleted = deletedByLower?.has(path.toLowerCase()) ?? false;
 			if (!confirmedDeleted) continue;
+			// F-1: a delete+add relocation surfaces as removed+added, not as
+			// a rename. Exactly one same-basename added file means the code
+			// moved: retarget and stay open. An ambiguous basename match
+			// also stays open (never close on a guess).
+			const baseName = path.split("/").pop()?.toLowerCase() ?? "";
+			const addedMatches = baseName ? (addedByBasename.get(baseName) ?? []) : [];
+			if (addedMatches.length === 1) {
+				const target = addedMatches[0] as string;
+				if (finding.location) finding.location = { ...finding.location, path: target };
+				continue;
+			}
+			if (addedMatches.length > 1) continue;
 			finding.disposition = {
 				status: "superseded",
 				round: input.round,
@@ -543,7 +571,6 @@ export function readjudicateLedger(
 			};
 			finding.roundResolved = input.round;
 			closed.push(finding);
-			continue;
 		}
 		// §3.2: no length-only closure. lineEnd > lineCount also happens when
 		// blank/comment/padding lines are removed and the defect shifts up
@@ -591,8 +618,6 @@ export function applyDispositionMarkers(
 		round: number;
 		headSha: string;
 		allowedAuthors: readonly string[];
-		/** PR author login; their markers are never honoured (no self-waiver), even if allowlisted as repo owner. */
-		prAuthor?: string;
 		/** Body substring marking the bot's own verdict comments, which are skipped entirely. */
 		verdictMarker?: string;
 	},
@@ -600,7 +625,6 @@ export function applyDispositionMarkers(
 	const applied: Finding[] = [];
 	const ignored: IgnoredMarker[] = [];
 	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
-	const prAuthor = input.prAuthor?.trim().toLowerCase() || undefined;
 	const verdictMarker = input.verdictMarker ?? VERDICT_COMMENT_MARKER;
 	ledger.appliedDispositionCommentIds ??= [];
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
@@ -625,21 +649,14 @@ export function applyDispositionMarkers(
 		const verdictMarkers = [VERDICT_COMMENT_MARKER, verdictMarker].filter(Boolean);
 		const isVerdictComment = comment.body
 			.split("\n")
-			.some((l) => verdictMarkers.some((marker) => l.trim() === marker || l.trim().startsWith(marker)));
+			.some((l) =>
+				verdictMarkers.some((marker) => l.trim() === marker || l.trim().startsWith(marker)),
+			);
 		if (isVerdictComment) {
 			if (hasMarkerLine) recordSeen();
 			continue;
 		}
-		// Bot dispositions, when used at all, must be standalone: a marker
-		// buried in bot prose/quotes is not honoured.
 		const authorLower = comment.author.trim().toLowerCase();
-		if (authorLower === "muse-code-review[bot]" || authorLower === "github-actions[bot]") {
-			const nonEmpty = comment.body.split("\n").filter((l) => l.trim().length > 0);
-			if (nonEmpty.length !== 1) {
-				if (hasMarkerLine) recordSeen();
-				continue;
-			}
-		}
 		for (const line of comment.body.split("\n")) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
@@ -647,15 +664,6 @@ export function applyDispositionMarkers(
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();
-			if (prAuthor && authorLower === prAuthor) {
-				ignored.push({
-					findingId,
-					reason: "author is the PR author",
-					commentId: comment.id,
-					author: comment.author,
-				});
-				continue;
-			}
 			if (!allowed.has(authorLower)) {
 				ignored.push({
 					findingId,

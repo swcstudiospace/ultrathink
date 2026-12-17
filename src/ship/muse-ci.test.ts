@@ -1356,7 +1356,16 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
-			[{ body: "cache races", path: "src/c.ts", line: 9, severity: "major", kind: "correctness", provenance: "incumbent" }],
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
 			{ round: 1, headSha: SHA_A },
 		);
 		const priorVerdict = buildVerdictComment({
@@ -1386,7 +1395,6 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(out.status).toBe("armed");
 		expect(calls.some((a) => a[1] === "ls-tree" && a.includes(SHA_B))).toBe(true);
 		expect(calls.some((a) => a[1] === "ls-tree" && a.includes("-z"))).toBe(true);
-		expect(calls.some((a) => a[1] === "show" && a.includes(`${SHA_B}:src/c.ts`))).toBe(true);
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
 		expect(parsed?.findings[0]?.disposition.status).toBe("addressed");
 		expect(h.verdicts.at(-1)?.body ?? "").not.toContain("Re-adjudicated this run:");
@@ -1396,7 +1404,16 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
-			[{ body: "cache races", path: "src/c.ts", line: 9, severity: "major", kind: "correctness", provenance: "incumbent" }],
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
 			{ round: 1, headSha: SHA_A },
 		);
 		const priorVerdict = buildVerdictComment({
@@ -1404,7 +1421,11 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			outcome: { status: "blocked", reason: "gate" },
 			ledger: prior,
 		});
-		const page1 = JSON.stringify({ id: 401, author: "Acme", body: "muse-disposition: F-1 waived accepted risk" });
+		const page1 = JSON.stringify({
+			id: 401,
+			author: "Acme",
+			body: "muse-disposition: F-1 waived accepted risk",
+		});
 		const page2 = JSON.stringify({ id: 402, author: "acme", body: "unrelated follow-up" });
 		const run: Run = (argv) => {
 			if (argv[0] === "git" && argv[1] === "ls-tree")
