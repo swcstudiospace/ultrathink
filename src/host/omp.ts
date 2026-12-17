@@ -1470,7 +1470,6 @@ export function recordEditAttribution(
 						repoMismatch: _mismatch,
 						clarifications: _clarifications,
 						plan: _plan,
-						result: _result,
 						decisions: _decisions,
 						...kept
 					} = record;
@@ -1503,7 +1502,7 @@ export function recordEditAttribution(
 					next = { ...record, workRepos };
 				} else {
 					const before = record.repoMismatch;
-					if (!before || before.edited.join("\n") !== workRepos.join("\n")) {
+					if ((verified || !sealable) && (!before || before.edited.join("\n") !== workRepos.join("\n"))) {
 						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
 					}
 					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };
@@ -1527,7 +1526,6 @@ export function recordEditAttribution(
 					repoMismatch: _mismatch,
 					clarifications: _clarifications,
 					plan: _plan,
-					result: _result,
 					decisions: _decisions,
 					originSeal: _staleSeal,
 					...rest

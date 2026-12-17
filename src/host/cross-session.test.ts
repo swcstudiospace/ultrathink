@@ -27,6 +27,7 @@ import { graphJson, UPLIFT } from "../test.helpers.ts";
 import { realmHint, type RealmProbe } from "../stack/realm.ts";
 import type { TrackPlan } from "../track/types.ts";
 import { runControl, takeSessionFlag } from "../uplift/commands.ts";
+import { anchorKeyPath } from "../claude/origin-seal.ts";
 import { editTargets, recordEditAttribution } from "./omp.ts";
 import { main as grokbotMain } from "./grokbot-cli.ts";
 import { makeTempDir } from "../../services/ultrathink/test.helpers.ts";
@@ -138,6 +139,24 @@ describe("edit attribution", () => {
 		const record = readSession(dir, "s1");
 		expect(record?.workRepos).toEqual(["acme/other"]);
 		expect(record?.repoMismatch).toEqual({ labelled: "acme/widgets", edited: ["acme/other"] });
+	});
+
+	test("F-4/F-5: an unverified sealable legacy record keeps its result and warns nothing about its discarded label", () => {
+		const root = tempRoot();
+		const dir = join(root, "ultrathink");
+		repoAt(root, "acme/widgets");
+		const other = repoAt(root, "acme/other");
+		mkdirSync(join(dir, "sessions"), { recursive: true });
+		writeFileSync(anchorKeyPath(join(dir, "sessions")), `${"ab".repeat(32)}\n`, { mode: 0o600 });
+		writeSession(dir, plannedRecord("s1", "acme/widgets"));
+
+		const warning = recordEditAttribution(dir, "s1", join(other, "src", "widget.ts"));
+
+		expect(warning).toBeUndefined();
+		const record = readSession(dir, "s1");
+		expect(record?.result).toEqual({ xml: "<SPEC/>", original: "add a widget", root: "SPEC", source: "llm" });
+		expect(record?.plan).toBeUndefined();
+		expect(record?.workRepos).toEqual(["acme/other"]);
 	});
 
 	test("a held session lock falls back to the unlocked write without a line on stderr (Omp TUI)", () => {

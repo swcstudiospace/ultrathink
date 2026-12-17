@@ -2199,7 +2199,7 @@ const lastPinAtBoundary = new Set<string>();
 let sessionsPinFailure: string | undefined;
 const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by re-running with ULTRA" +
-	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; if the sessions directory itself was deleted and recreated or replaced, remove the .sessions-anchor-<hash>.key and .sessions-anchor-<hash>.dir.json files in the state directory's parent as well so a fresh key is created, and expect existing records to need re-stamping under it; first anchoring with no anchor key additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag)";
+	"THINK_SESSIONS_ANCHOR_RESET=1 after verifying the sessions directory is the legitimate one and removing .sessions-anchor.json if it is corrupt or mismatched, and if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is corrupt, partially written, or wrong-mode, repairing it to mode 0600 or removing it as well (removing only .sessions-anchor.json leaves a corrupt key failing closed; do not delete the .sessions-anchor-<hash>.key or .sessions-anchor-<hash>.dir.json files in the state directory's parent for a sessions directory that was deleted and recreated or replaced - that trust root is the proof against a replacement directory, and deleting it so a fresh key anchors the replacement would invalidate genuine sealed records; first anchoring with no anchor key additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag)";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
 	if (sessionsAnchorReset()) anchorResetConsumed = true;
@@ -2418,11 +2418,11 @@ function sessionsDirResetProven(lexical: string, candidate?: SessionsAnchor): bo
 		return sessionsAnchorBootstrap();
 	}
 	if (key === undefined) {
-		// F-4: a corrupt/unreadable key present is not a trust root either,
-		// but only an empty dir may bootstrap over it (the reset rotates
-		// it); a non-empty dir fails closed until the operator removes the
-		// corrupt key (the null case above).
-		return records.length === 0;
+		// A corrupt/unreadable key fails closed: sessionsDirIdentityProven
+		// is false for a corrupt key and ensureAnchorKey refuses it
+		// (replaceCorrupt=false), so no bootstrap/rotation over it is
+		// reachable. Recovery is the manual key removal in ANCHOR_RECOVERY.
+		return false;
 	}
 	// F-5: with an existing key an empty (or seal-less) replacement mirror
 	// proves nothing and must not re-anchor/rotate the key: require at

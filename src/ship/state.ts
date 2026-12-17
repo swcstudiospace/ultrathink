@@ -22,12 +22,12 @@ import { basename, dirname, join } from "node:path";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { HOOK_LOCK } from "../claude/state.ts";
 import {
+	anchorKeyForStateDir,
 	canonicalOrigins,
 	effectiveOrigins,
-	sealForRecord,
+	sealForRecordWithKey,
 	stemOfPath,
 	verifyOriginSeal,
-	withOriginSeal,
 } from "../claude/origin-seal.ts";
 
 /** F-4: ship writers re-stamp after writing ship, since the seal now MAC-covers ship; derived stateDir is the sessions dir's parent. No key -> honestly unsealed (writers never create/rotate the key). */
@@ -38,22 +38,33 @@ function stampRecord(
 ): Record<string, unknown> {
 	const stem = stemOfPath(statePath);
 	const dir = dirname(dirname(statePath));
+	// Capture the anchor key once: the sealable check and the stamp below
+	// must use the same read, so a key created between them cannot seal a
+	// record the check classified as legacy/unsealed.
+	const anchorKey = anchorKeyForStateDir(dir);
+	const sealable = sealForRecordWithKey(
+		anchorKey,
+		record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
+		stem,
+	);
 	// F-8: never re-stamp over an unverified prior (present-but-invalid seal, or a
 	// stripped seal in a key-present dir): write honestly unsealed instead of
 	// sealing forged ship provenance.
-	if (
-		priorVerified !== true &&
-		(record.originSeal !== undefined ||
-			sealForRecord(record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } }, stem, dir) !== undefined)
-	) {
+	if (priorVerified !== true && (record.originSeal !== undefined || sealable !== undefined)) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
-	return withOriginSeal(
-		record as unknown as Record<string, unknown> & { originSeal?: string },
+	const seal = sealForRecordWithKey(
+		anchorKey,
+		record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } },
 		stem,
-		dir,
-	) as Record<string, unknown>;
+	);
+	if (seal === undefined) {
+		if (record.originSeal === undefined) return record;
+		const { originSeal: _dropped, ...rest } = record;
+		return rest;
+	}
+	return { ...record, originSeal: seal };
 }
 import { MAX_ATTEMPTS, MAX_SHIP_HISTORY } from "./types.ts";
 import type { PrRef, ShipAttempt, ShipHistoryEntry, ShipState } from "./types.ts";
