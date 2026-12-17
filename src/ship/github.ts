@@ -532,6 +532,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						// F-7: baseRefName is the LAST probe (optional in the result):
 						// a gh rejecting only it must recover by dropping it alone.
 						"baseRefName",
+						// author is LAST: only an author-rejecting gh reaches it,
+						// and dropping it alone keeps every innocent field.
+						"author",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
 					for (const cand of candidates) {
@@ -588,7 +591,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// exhausted fallback retains checks/mergeable/author.
 					let drop: string | undefined;
 					{
-						const optional = ["author", "headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable"].filter((f) => fields.includes(f) && !dropped.has(f));
+						const optional = ["headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable", "author"].filter((f) => fields.includes(f) && !dropped.has(f));
 						const kept = fields.filter((f) => !optional.includes(f));
 						let trialR = view(kept.join(","));
 						if (trialR.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)) return undefined;
@@ -599,7 +602,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						}
 						fields = fields.filter((f) => kept.includes(f));
 						r = trialR;
-						drop = "__rebuilt__";
+						// Only a successful rebuilt probe ends the sweep; a
+						// failed kept-only probe falls through to legacy sets.
+						drop = trialR.exitCode === 0 ? "__rebuilt__" : undefined;
 					}
 					if (!drop) {
 						// F-6: every droppable field is exhausted: degrade first
@@ -610,6 +615,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						// callers to checks=none/mergeable=UNKNOWN.
 						for (const legacyFields of [
 							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,mergedAt",
+							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,mergedAt",
 							"state,headRefOid,url",
 						]) {
 							const legacy = view(legacyFields);

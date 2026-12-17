@@ -703,7 +703,7 @@ export function savePlanRecord(
 			const priorUnverified =
 				prior !== undefined &&
 				!verifyOriginSealWithKey(anchorKey, prior, stem) &&
-				(prior.originSeal !== undefined || anchorKey === undefined);
+				(prior.originSeal !== undefined || anchorKey !== null);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
 				// F-5: merged is the FRESH record, not the prior - keep its own

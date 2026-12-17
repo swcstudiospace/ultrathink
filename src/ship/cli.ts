@@ -2229,12 +2229,11 @@ const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by verifying the sessions directory is the legitimate one, removing .sessions-anchor.json if it is corrupt or mismatched, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is wrong-mode or unreadable, repair it to mode 0600 or restore it from backup - do NOT delete the key file while sealed records or the .dir.json sidecar exist (deleting it destroys the trust root, bootstrap is then refused, and genuine seals under the old key are lost); for a deleted-and-recreated sessions directory keep the key, and after operator verification remove the stale .sessions-anchor-<hash>.dir.json sidecar in the state parent (keeping a sidecar that exactly names the current directory also works) so the reset re-anchors under the existing key instead of requiring a fresh key; first anchoring with no key, no sidecar and no sealed records additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
-	// F-9: a surfaced/missing/symlink failure does not consume the one-shot
-	// reset. Consumption happens only on a successful re-anchor (and on a
-	// successful cached pin), so setting BOOTSTRAP/RESET later in the same
-	// process can still anchor; the env-unset re-arm at runShip start and
-	// the successful-re-anchor consumption keep an inherited env from
-	// re-anchoring repeatedly.
+	// Burn the one-shot reset for this process: a surfaced/missing/symlink
+	// failure consumes it, so a later mirror swap in the same long-lived
+	// process cannot re-anchor. Recovery needs a fresh operator action
+	// (env unset at runShip start re-arms, then set again).
+	anchorResetConsumed = true;
 }
 function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
@@ -2535,22 +2534,14 @@ function sessionsDirResetProven(
 		}
 		const external = externalBefore;
 		if (external === undefined) return false;
-		// F-6: authentic sidecar naming a DIFFERENT (deleted/recreated)
-		// inode passes only with boundary deletion proof plus seal proof;
-		// a replacement dir holding a copied record (sidecar present,
-		// mismatched, no deletion proof) still fails.
-		if (external !== null) {
-			// Sidecar-proven (missing-anchor path only): still require a
-			// verifying sealed record. Mismatched-anchor replaces pass
-			// allowSidecarShortcut=false, so they keep requiring boundary
-			// deletion proof plus proven>0 with no unsealed records.
-			if (sidecarShortcut) return true;
-			return recreatedDeletionProven && proven > 0;
-		}
-		// No sidecar: operator removed it after verification (or legacy
-		// pre-sidecar anchoring). Seal proof required, or an empty dir.
-		// F-18: an empty replacement dir proves nothing when a key exists.
-		return proven > 0;
+		// Unified rule (unsealed legacy records ignored in every branch):
+		// a verifying seal is always required; a present sidecar must either
+		// name this candidate (shortcut) or be backed by boundary deletion
+		// proof; no sidecar (operator removed the stale one, or legacy)
+		// passes on seal proof alone. An empty dir proves nothing.
+		if (proven === 0) return false;
+		if (external === null) return true;
+		return sidecarShortcut || recreatedDeletionProven;
 	} catch {
 		return false;
 	}
@@ -2588,11 +2579,10 @@ function establishedMarkerPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established");
 }
 function hasEstablishedMarker(lexical: string): boolean {
-	try {
-		return lstatSync(establishedMarkerPath(lexical)).isFile();
-	} catch {
-		return false;
-	}
+	// Authenticated marker: production links the MACed anchor file as the
+	// marker, so it must parse and MAC-verify under the current key. A bare
+	// planted (e.g. empty) file at the predictable path never counts.
+	return readAnchorAt(establishedMarkerPath(lexical), lexical) !== null;
 }
 /** Bootstrap key creation is rolled back when the anchor write fails, so a later attempt still sees the vacuous no-key case instead of an orphan key that rejects pre-existing unsealed records. */
 function writeAnchorWithBootstrapKey(
@@ -2604,7 +2594,6 @@ function writeAnchorWithBootstrapKey(
 	// F-9: a corrupt/unreadable key fails closed here too — never rotate or
 	// adopt over it on this path (operator recovery removes it manually).
 	if (existing === undefined) return false;
-	const createdFresh = existing === null;
 	// F-5: rotation is opt-in per caller. The reset paths pass false: their
 	// proof (sessionsDirResetProven) verified genuine seals under the
 	// existing key, so that key is the trust root and is REUSED — rotating
@@ -2660,6 +2649,29 @@ function writeAnchorWithBootstrapKey(
 		return false;
 	}
 	if (writeAnchor(lexical, candidate, true)) {
+		// Establish the authenticated marker BEFORE dropping the backups:
+		// if it cannot be established (link failure, or a planted invalid
+		// marker that cannot be replaced), roll back rather than silently
+		// leaving an unmarked key that the next invocation re-rotates.
+		if (!hasEstablishedMarker(lexical)) {
+			let markerOk = true;
+			try {
+				unlinkSync(establishedMarkerPath(lexical));
+			} catch (error) {
+				if ((error as { code?: string })?.code !== "ENOENT") markerOk = false;
+			}
+			if (markerOk) {
+				try {
+					linkSync(anchorPath(lexical), establishedMarkerPath(lexical));
+				} catch {
+					markerOk = false;
+				}
+			}
+			if (!markerOk || !hasEstablishedMarker(lexical)) {
+				restoreBackups();
+				return false;
+			}
+		}
 		for (const backup of backups.values()) {
 			try {
 				unlinkSync(backup);
@@ -2667,35 +2679,13 @@ function writeAnchorWithBootstrapKey(
 				/* best effort */
 			}
 		}
-		// F-4: record production establishment of this key (best effort; a
-		// missing marker only costs one later rotation, never a wrong pin).
-		try {
-			linkSync(anchorPath(lexical), establishedMarkerPath(lexical));
-		} catch {
-			/* marker already present or unlinkable - establishment is advisory */
-		}
 		return true;
 	}
-	// Roll back a fresh or rotated key with its anchor files: a rotated-away
-	// planted key is never restored, and no orphan key is left for a retry.
+	// Roll back via the hardlink backups: fresh creations unlink the new
+	// key/anchor/sidecar/marker (no backup existed), rotations restore the
+	// previous files from their backup inodes. No orphan key is left for a
+	// retry, and no genuine key is unlinked over its restoring backup.
 	restoreBackups();
-	if (createdFresh && rotated) {
-		// F-9: writeAnchor lands .sessions-anchor.json before the sidecar, so
-		// also unlink both anchor files written under the fresh key; leaving
-		// the anchor would dead-end a retry as a corrupt anchor (key gone).
-		for (const path of [
-			anchorKeyPath(lexical),
-			anchorPath(lexical),
-			externalAnchorPath(lexical),
-			establishedMarkerPath(lexical),
-		]) {
-			try {
-				unlinkSync(path);
-			} catch {
-				/* best effort: operator recovery removes orphaned files */
-			}
-		}
-	}
 	return false;
 }
 function sessionsPin(): SessionsPin | undefined {
@@ -2872,7 +2862,7 @@ function sessionsPin(): SessionsPin | undefined {
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasEstablishedMarker(lexical),
+						!hasEstablishedMarker(lexical) && !hasVerifyingSealedRecord(lexical),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
