@@ -1,9 +1,310 @@
 {
-  "incomplete": true,
-  "doNotUseAsBaseline": true,
-  "reason": "shadow panel incomplete: ember/claude/adversary stages failed (transport/missing binary); no scored verdict recorded",
-  "failedStages": ["ember", "claude", "adversary"],
-  "stagesComplete": false,
-  "panelComplete": false,
-  "gateEligible": false
+  "briefHash": "aa543242ad22fee0d54244ed425244e3ecd79e4d9ece8ee76324e810f48b9611",
+  "verdict": {
+    "briefHash": "aa543242ad22fee0d54244ed425244e3ecd79e4d9ece8ee76324e810f48b9611",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 539,
+    "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source workin",
+        "body": "Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash-verifies objects from the shared store, but never re-verifies the source working-tree files the trusted driver itself is launched from, so a survivor that overwrites pinned driver files in the source checkout is executed by the next trusted spawn.\n\nChain: 1. Untrusted payload in run #1 spawns a detached descendant (setsid/detached:true); per the file header it escapes the process-group kill and survives yield/kill/whenIdle, still running as the driver user. 2. The survivor waits, then writes via absolute path into the source checkout (explicitly stated reachable via absolute paths/shared workspace), overwriting a pinned driver/verdict script the caller spawns fresh for later runs; it does not move HEAD or poison objects, so pinnedHeads and verifyPristine (which rehashes only the materialised worktree against the object store) still pass. 3. The next trusted spawn executes the attacker-modified pinned code with trustedRunEnv (full non-GIT_ job environment, pinned git config), letting attacker code forge the verdict stdout/exit code and read job env/secrets — reach no single finding shows, since the survivor alone is documented as bounded by VM destruction and the source writes are never checked.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the header comment documenting the accepted detached-survivor hole reaching the source checkout via absolute paths, with no corresponding source-tree verification anywhere in acquire/run; severity kept at minor because no deterministic D-ref or kb-pack corroborates it.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "05a09085a5e8af6efe894b353aaf94664098ece2",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. /home/runner/work/node_module",
+        "body": "Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs past tempRoot; a plant at dirname(tempRoot) (e.g. /home/runner/work/node_modules or bunfig.toml on Actions) is neither detected by verifyPristine nor deleted on removal, and is consulted by the next trusted spawn.\n\nChain: 1. Payload run #1 (or its detached survivor) writes an ancestor plant above tempRoot — node_modules/<pkg>, bunfig.toml with a preload, package.json, or tsconfig.json — at dirname(tempRoot), a path the runner user can write. 2. Post-spawn checks pass: tamper fingerprints cover only worktree paths, and plantedAncestor/listPlantedAncestorPaths stop at tempRoot (plus live trusted homes), so the above-bound plant is invisible; cleanPlantedAncestors is likewise bounded to tempRoot and plantsAtAcquire excludes it, so yield/remove never deletes it (the round-4 F-4 test explicitly asserts this plant persists and the run succeeds). 3. Next acquire passes pristine, and the trusted spawn (cwd under tempRoot) resolves bare imports / bunfig preload / tsconfig paths by climbing through dirname(tempRoot), executing attacker code inside the trusted verdict process with the job environment — forging the verdict and exposing env, beyond what the detached survivor or the plant alone achieves.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the F-4 round-4 test asserting a plant above tempRoot survives and does not fail the run, together with the bounded listPlantedAncestorPaths/cleanPlantedAncestors implementations; severity kept at minor because no deterministic D-ref or kb-pack corroborates it.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 4 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797513863522,
+    "signature": "878f9fd3c9e950b7dd8e54a93ace2a940e06a6164544fe8a931236c2994ed6bb"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|Ancestor-plant detection and cleanup are bounded to the tempRoot subtree, but Node/Bun resolution from a worktree climbs",
+      "src/ship/trex/runner-host.ts|security|Detached-survivor escape combines with the absence of any source-checkout integrity check: the host pins HEAD and rehash"
+    ],
+    "incumbentOnly": [
+      "src/ship/trex/runner-host.ts|correctness|listTree decodes tree entry names with toString('utf8') and symlink targets are read as UTF-8 text, so a valid pinned tr",
+      "src/ship/trex/runner-host.ts|security|Accepted detached-survivor escape chains into verdict forgery despite the pristine checks: run() spawns the step in a pr",
+      "src/ship/trex/runner-host.ts|security|verifyPristine checks group/world-writable bits for the workdir root and directories, but for regular files only the exe",
+      "src/ship/trex/runner-host.ts|simplification|quarantineConfig returns false unconditionally, leaving the entire try block after the return unreachable, and trustedCo"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-539-05a09085a5e8",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
 }

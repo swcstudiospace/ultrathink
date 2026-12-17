@@ -457,6 +457,16 @@ describe("isolation regressions", () => {
 		}
 	});
 
+	test("a group/world-writable tracked file fails pristine on run (F-1)", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		chmodSync(join(handle.workdir, "file.txt"), 0o666);
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow();
+		chmodSync(join(handle.workdir, "file.txt"), 0o644);
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
 	test("a hook in the predictable hooks dir or via repo config does not run on host git", async () => {
 		const markerPredictable = join(tempRoot, "predictable-hook-ran.txt");
 		const markerConfig = join(tempRoot, "config-hook-ran.txt");

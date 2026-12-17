@@ -659,7 +659,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	}
 	/**
 	 * Fingerprint of the dangerous config keys visible for `cwd`, or
-	 * null when the listing still fails after quarantine+retry.
+	 * null when the listing fails (fail closed; the caller's source config is never mutated).
 	 * Safe-named keys (parseable, neutralisable via hostGit `-c`
 	 * overrides) are NOT refused outright: legitimate repos carry
 	 * them and materialise/hostGit already neutralise them, so
@@ -672,8 +672,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// F-2: fingerprint keys AND values (`key\nvalue` records), so a
 		// value-only rewrite of an already-baselined dangerous key changes
 		// the fingerprint instead of passing on an unchanged name set.
-		let names = streamConfigNames(cwd, true);
-		if (names === null && quarantineConfig(cwd)) names = streamConfigNames(cwd, true);
+		const names = streamConfigNames(cwd, true);
 		if (names === null) return null;
 		const dangerous = names
 			.map((entry) => {
@@ -750,134 +749,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			cur = parent;
 		}
 	}
-	/**
-	 * Quarantine repair for a poisoned common-dir config: when the
-	 * driver listing overflows its buffer (ENOBUFS), fails, or yields
-	 * a name that cannot be neutralised safely (equals/control-bearing
-	 * driver name), rename the config aside (preserved for inspection,
-	 * never deleted) so later host git calls work again instead of
-	 * every acquire/remove being refused for the job lifetime - a
-	 * small planted entry bricks the host exactly as an oversized one
-	 * does. Host git pins every security-relevant config key via `-c`
-	 * overrides and /dev/null global/system config, so proceeding
-	 * without the local config is safe. A missing common dir (not a
-	 * repo) cannot be quarantined and still fails closed.
-	 */
-	/**
-	 * Common dir for quarantine only: a `.git` directory is the repo's
-	 * own; a `.git` file is trusted only for a canonical linked
-	 * worktree registration (`<common>/worktrees/<id>` whose `gitdir`
-	 * back-pointer names this `.git` file). A `.git` file pointing at
-	 * an arbitrary gitdir/`commondir` must never let a listing failure
-	 * rename config in an attacker-chosen directory.
-	 */
-	function trustedCommonDirFor(cwd: string): string | null {
-		const canon = (p: string): string => {
-			try {
-				return realpathSync(p);
-			} catch {
-				return resolve(p);
-			}
-		};
-		let cur = resolve(cwd);
-		for (;;) {
-			const dot = join(cur, ".git");
-			let stat: ReturnType<typeof lstatSync>;
-			try {
-				stat = lstatSync(dot);
-			} catch {
-				const parent = dirname(cur);
-				if (parent === cur) return null;
-				cur = parent;
-				continue;
-			}
-			if (stat.isDirectory()) return dot;
-			if (!stat.isFile()) return null;
-			const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
-			if (match === null) return null;
-			const gitdir = resolve(cur, (match[1] as string).trim());
-			let common = gitdir;
-			try {
-				const declared = readFileSync(join(gitdir, "commondir"), "utf8").trim();
-				if (declared.length > 0) common = resolve(gitdir, declared);
-			} catch {
-				// No commondir file: the gitdir itself is the common dir.
-			}
-			if (canon(dirname(gitdir)) !== canon(join(common, "worktrees"))) return null;
-			try {
-				const back = readFileSync(join(gitdir, "gitdir"), "utf8").trim();
-				if (canon(resolve(gitdir, back)) !== canon(dot)) return null;
-			} catch {
-				return null;
-			}
-			return common;
-		}
-	}
-	function quarantineConfig(cwd: string): boolean {
-		// F-2: never mutate the caller's source config. Listing
-		// failures fail closed instead of renaming shared config aside.
-		void cwd;
-		return false;
-		try {
-			const common = trustedCommonDirFor(cwd);
-			if (common === null) return false;
-			let quarantined = false;
-			const candidates = [join(common, "config"), join(common, "config.worktree")];
-			// F-3: also quarantine the linked worktree's own config.worktree
-			// (<common>/worktrees/<id>/config.worktree), not only the main one.
-			try {
-				let cur = resolve(cwd);
-				for (;;) {
-					const dot = join(cur, ".git");
-					try {
-						const st = lstatSync(dot);
-						if (st.isFile()) {
-							const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
-							if (m) {
-								const gd = resolve(cur, (m[1] as string).trim());
-								if (resolve(dirname(gd)) === resolve(join(common, "worktrees")))
-									candidates.push(join(gd, "config.worktree"));
-							}
-							break;
-						}
-						if (st.isDirectory()) break;
-					} catch {
-						// keep walking up
-					}
-					const parent = dirname(cur);
-					if (parent === cur) break;
-					cur = parent;
-				}
-			} catch {
-				// best effort; common candidates above still apply
-			}
-			for (const candidate of candidates) {
-				if (existsSync(candidate)) {
-					renameSync(candidate, `${candidate}.trex-quarantine-${randomUUID()}`);
-					quarantined = true;
-				}
-			}
-			return quarantined;
-		} catch {
-			return false;
-		}
-	}
 	function listDriverNames(cwd: string): DriverNames | null {
-		return listDriverNamesAttempt(cwd, true);
+		return listDriverNamesAttempt(cwd);
 	}
-	function listDriverNamesAttempt(cwd: string, allowQuarantine: boolean): DriverNames | null {
-		// Streamed listing (F2): no buffered-pipe ENOBUFS. Any failure
-		// (spawn error, oversized listing) is repairable the same way:
-		// quarantine the planted config and retry once, so an
-		// equals-bearing driver name or oversized config recovers on
-		// the same acquire instead of bricking every host git
-		// operation for the rest of the job (F3). The retry's empty
-		// listing (config gone) is a successful empty driver set.
+	function listDriverNamesAttempt(cwd: string): DriverNames | null {
+		// F-3: streamed listing (no buffered-pipe ENOBUFS); any failure
+		// fails closed. The caller's source config is never mutated
+		// (no quarantine rename), so there is no retry-after-repair path.
 		const names = streamConfigNames(cwd);
-		if (names === null) {
-			if (allowQuarantine && quarantineConfig(cwd)) return listDriverNamesAttempt(cwd, false);
-			return null;
-		}
+		if (names === null) return null;
 		const filters = new Set<string>();
 		const diffs = new Set<string>();
 		const merges = new Set<string>();
@@ -890,10 +770,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// strings (git splits at the first `=`, so `filter.a=b`
 			// would set `filter.a`), so refuse the whole listing
 			// (fail closed) instead of truncating or mis-overriding.
-			if (/[\x00-\x1f\x7f="\\:[\]]/.test(entry)) {
-				if (allowQuarantine && quarantineConfig(cwd)) return listDriverNamesAttempt(cwd, false);
-				return null;
-			}
+			if (/[\x00-\x1f\x7f="\\:[\]]/.test(entry)) return null;
 			const key = entry.trim();
 			const filter = /^filter\.(.+)\.(process|smudge|clean|required)$/i.exec(key);
 			if (filter) filters.add(filter[1] as string);
@@ -1305,7 +1182,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						parsedEntries += 1;
 						if (parsedEntries > MAX_TREE_ENTRIES) return null;
 						const modeRaw = data.subarray(cursor, sp).toString("ascii");
-						const name = data.subarray(sp + 1, nul).toString("utf8");
+						const nameBytes = data.subarray(sp + 1, nul);
+						const name = nameBytes.toString("utf8");
+						// F-2: refuse names that are not valid UTF-8 instead of materialising them under replacement characters; the string-path pipeline cannot represent arbitrary filename bytes byte-exactly.
+						if (!Buffer.from(name, "utf8").equals(nameBytes)) return null;
 						const oid = data.subarray(nul + 1, nul + 1 + oidBytes).toString("hex");
 						cursor = nul + 1 + oidBytes;
 						if (name.length === 0 || name.includes("/") || name === "." || name === "..")
@@ -1385,7 +1265,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (n <= 0) return null;
 				offset += n;
 			}
-			return buf.toString("utf8");
+			// F-2: strict UTF-8 (fatal) so a symlink target (or attrs) with non-UTF-8 bytes fails closed instead of being materialised/compared under replacement characters.
+			try {
+				return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+			} catch {
+				return null;
+			}
 		} catch {
 			return null;
 		}
@@ -2528,7 +2413,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (gitlinks.has(rel)) {
 							if (readdirSync(full).length !== 0) return false;
 						} else if (!walk(full, rel)) return false;
-					} else if (stat.isFile()) leaves.set(rel, { symlink: false, mode: stat.mode });
+					} else if (stat.isFile()) {
+						if ((stat.mode & 0o022) !== 0) return false;
+						leaves.set(rel, { symlink: false, mode: stat.mode });
+					}
 					else return false;
 				}
 				return true;
