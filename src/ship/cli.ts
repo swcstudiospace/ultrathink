@@ -33,6 +33,8 @@ import {
 	anchorKeyPath,
 	effectiveOrigins,
 	ensureAnchorKey,
+	readAnchorKeyFileBound,
+	pinTrustedAnchorKey,
 	readTrustedAnchorKey,
 	sealForRecord,
 	sealForRecordWithKey,
@@ -478,17 +480,9 @@ function authorOk(
 	// Bot/installation tokens have no user endpoint (authUser undefined):
 	// fail closed exactly as first bind; recorded-author continuity alone
 	// is not proof. A present-but-invalid login (null) also fails.
-	// F-8: bot/installation tokens (authUser undefined, not the invalid-login
-	// null) have no user endpoint; recorded-author continuity is then the only
-	// available proof, so a recorded author matching GitHub's author verifies.
-	// An author-less legacy ref still fails here (nothing to continue), and an
-	// invalid login (null) fails closed as before.
-	if (!authUser)
-		return (
-			authUser === undefined &&
-			recordedAuthor !== undefined &&
-			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase()
-		);
+	// F-10: bot/installation tokens (authUser undefined) fail closed here too:
+	// recorded-author continuity alone self-certifies a third party's PR.
+	if (!authUser) return false;
 	if (recordedAuthor !== undefined)
 		return (
 			statusAuthor.toLowerCase() === recordedAuthor.toLowerCase() &&
@@ -2235,7 +2229,12 @@ const ANCHOR_RECOVERY =
 	"sessions anchor (.sessions-anchor.json) is missing, corrupt, or mismatched; recover by verifying the sessions directory is the legitimate one, removing .sessions-anchor.json if it is corrupt or mismatched, and re-running with ULTRATHINK_SESSIONS_ANCHOR_RESET=1; if the anchor key file (.sessions-anchor-<hash>.key in the state directory's parent) is wrong-mode or unreadable, repair it to mode 0600 or restore it from backup - do NOT delete the key file while sealed records or the .dir.json sidecar exist (deleting it destroys the trust root, bootstrap is then refused, and genuine seals under the old key are lost); for a deleted-and-recreated sessions directory keep the key, and after operator verification remove the stale .sessions-anchor-<hash>.dir.json sidecar in the state parent (keeping a sidecar that exactly names the current directory also works) so the reset re-anchors under the existing key instead of requiring a fresh key; first anchoring with no key, no sidecar and no sealed records additionally requires the operator to set ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1 alongside the reset flag";
 /** Burns the one-shot anchor reset for this process (F-6): any surfaced/missing/symlink failure consumes it, so a long-lived importer's inherited env cannot later re-anchor an attacker-swapped mirror. */
 function burnAnchorReset(): void {
-	if (sessionsAnchorReset()) anchorResetConsumed = true;
+	// F-9: a surfaced/missing/symlink failure does not consume the one-shot
+	// reset. Consumption happens only on a successful re-anchor (and on a
+	// successful cached pin), so setting BOOTSTRAP/RESET later in the same
+	// process can still anchor; the env-unset re-arm at runShip start and
+	// the successful-re-anchor consumption keep an inherited env from
+	// re-anchoring repeatedly.
 }
 function sessionsFailureOutput(reason: string): Output {
 	// Consume the failure so a later unrelated refusal in the same invocation cannot surface it (F-6).
@@ -2545,13 +2544,13 @@ function sessionsDirResetProven(
 			// verifying sealed record. Mismatched-anchor replaces pass
 			// allowSidecarShortcut=false, so they keep requiring boundary
 			// deletion proof plus proven>0 with no unsealed records.
-			if (sidecarShortcut) return proven > 0;
-			return recreatedDeletionProven && proven > 0 && unsealed === 0;
+			if (sidecarShortcut) return true;
+			return recreatedDeletionProven && proven > 0;
 		}
 		// No sidecar: operator removed it after verification (or legacy
 		// pre-sidecar anchoring). Seal proof required, or an empty dir.
 		// F-18: an empty replacement dir proves nothing when a key exists.
-		return proven > 0 && unsealed === 0;
+		return proven > 0;
 	} catch {
 		return false;
 	}
@@ -2617,8 +2616,57 @@ function writeAnchorWithBootstrapKey(
 	// before first genuine anchoring is rotated away instead of becoming
 	// the permanent trust root (F-4).
 	const rotated = rotatePreexisting && existing !== null;
-	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) return false;
+	const keyTarget = anchorKeyPath(lexical);
+	const backupTargets = [keyTarget, anchorPath(lexical), externalAnchorPath(lexical), establishedMarkerPath(lexical)];
+	const backupSuffix = `.bak-${process.pid}-${randomBytes(4).toString("hex")}`;
+	const backups = new Map<string, string>();
+	const boundKey = existing !== null ? readAnchorKeyFileBound(lexical) : null;
+	for (const target of backupTargets) {
+		try {
+			lstatSync(target);
+		} catch {
+			continue;
+		}
+		const backup = `${target}${backupSuffix}`;
+		try {
+			linkSync(target, backup);
+			backups.set(target, backup);
+		} catch {
+			for (const b of backups.values()) {
+				try {
+					unlinkSync(b);
+				} catch {
+					/* best effort */
+				}
+			}
+			return false;
+		}
+	}
+	const restoreBackups = (): void => {
+		for (const target of backupTargets) {
+			const backup = backups.get(target);
+			try {
+				if (backup) renameSync(backup, target);
+				else unlinkSync(target);
+			} catch {
+				/* best effort: operator recovery removes orphaned files */
+			}
+		}
+		if (existing !== null && boundKey && boundKey.key.equals(existing))
+			pinTrustedAnchorKey(lexical, existing, boundKey.dev, boundKey.ino);
+	};
+	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) {
+		restoreBackups();
+		return false;
+	}
 	if (writeAnchor(lexical, candidate, true)) {
+		for (const backup of backups.values()) {
+			try {
+				unlinkSync(backup);
+			} catch {
+				/* best effort */
+			}
+		}
 		// F-4: record production establishment of this key (best effort; a
 		// missing marker only costs one later rotation, never a wrong pin).
 		try {
@@ -2630,7 +2678,8 @@ function writeAnchorWithBootstrapKey(
 	}
 	// Roll back a fresh or rotated key with its anchor files: a rotated-away
 	// planted key is never restored, and no orphan key is left for a retry.
-	if (createdFresh || rotated) {
+	restoreBackups();
+	if (createdFresh && rotated) {
 		// F-9: writeAnchor lands .sessions-anchor.json before the sidecar, so
 		// also unlink both anchor files written under the fresh key; leaving
 		// the anchor would dead-end a retry as a corrupt anchor (key gone).
@@ -2823,7 +2872,7 @@ function sessionsPin(): SessionsPin | undefined {
 					!writeAnchorWithBootstrapKey(
 						lexical,
 						candidate,
-						!hasVerifyingSealedRecord(lexical),
+						!hasEstablishedMarker(lexical),
 					)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
@@ -2836,7 +2885,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical)) {
+			} else if (!hasEstablishedMarker(lexical) && !hasVerifyingSealedRecord(lexical)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3003,20 +3052,7 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
-	if (headsCompatible(status.headSha, boundHead)) return true;
-	// Legacy migration path: a non-hex (branch-style) bound head kept visible
-	// by validatedPrRef cannot be SHA-compared, so it verifies only on
-	// GitHub's authoritative full head (plus the callers' author/url/repo/
-	// origin checks, and in find the attemptHeadOk corroboration naming
-	// that same head) - otherwise stepBound/stepMarkMerged/stepFind could
-	// never migrate such a ref. Empty/whitespace/non-string heads and a
-	// missing/non-hex status head still fail closed.
-	return (
-		typeof boundHead === "string" &&
-		boundHead !== "" &&
-		!/^\s|\s$/.test(boundHead) &&
-		/^[0-9a-f]{7,64}$/i.test(status.headSha)
-	);
+	return headsCompatible(status.headSha, boundHead);
 }
 
 /**
@@ -3047,13 +3083,6 @@ function attemptHeadOk(
 		typeof entryHead === "string" &&
 		attemptHead.toLowerCase() === entryHead.toLowerCase() &&
 		headsCompatible(attemptHead, entryHead)
-	)
-		return true;
-	if (
-		typeof entryHead === "string" &&
-		!/^[0-9a-f]{7,64}$/i.test(entryHead) &&
-		status !== undefined &&
-		headsCompatible(attemptHead, status.headSha)
 	)
 		return true;
 	return false;
@@ -3274,7 +3303,7 @@ function validatedPrRef(value: unknown): PrRef | null {
 	const pr = value as Record<string, unknown>;
 	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0)
 		return null;
-	if (typeof pr.head !== "string" || pr.head === "" || /\s/.test(pr.head)) return null;
+	if (typeof pr.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(pr.head)) return null;
 	if (typeof pr.base !== "string" || !pr.base) return null;
 	if (
 		pr.author !== undefined &&

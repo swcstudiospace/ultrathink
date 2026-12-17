@@ -62,10 +62,9 @@ async function main(): Promise<void> {
 			// record is a legitimate legacy pre-seal record (in a key-less
 			// or key-present dir): its clarifications/result carry and it
 			// migrates to a fresh seal below instead of being destroyed.
-			const keyPresent0 = anchorKey0 !== null && anchorKey0 !== undefined;
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				(record.originSeal !== undefined || keyPresent0);
+				(record.originSeal !== undefined || anchorKey0 === undefined);
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
@@ -94,9 +93,14 @@ async function main(): Promise<void> {
 				// F-8: key-present stripped = tampered (prunePrior above), not legacy.
 				const tampered = prunePrior;
 				if (!tampered) {
-					// F-8: never stamp an unverified (even seal-absent) prior; match omp/state.
-					const { originSeal: _seal, ...rest } = next;
-					return rest;
+					// Seal-absent legacy record: migrate to a fresh seal under
+					// the captured key (honestly unsealed only when no key).
+					const migratedSeal = sealForRecordWithKey(anchorKey, next, stem);
+					if (migratedSeal === undefined) {
+						const { originSeal: _seal, ...rest } = next;
+						return rest;
+					}
+					return { ...next, originSeal: migratedSeal };
 				}
 				// F-8: rebuild from a trusted template, never spread the
 				// tampered record: attacker-planted top-level fields

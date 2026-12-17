@@ -586,7 +586,21 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// never author/baseRefName, and pipeline fields
 					// (statusCheckRollup/mergeable) only after them, so an
 					// exhausted fallback retains checks/mergeable/author.
-					const drop = ["mergeCommit", "headRepository", "isCrossRepository", "mergedAt", "mergeable", "statusCheckRollup", "baseRefName"].find((f) => candidates.includes(f));
+					let drop: string | undefined;
+					{
+						const optional = ["author", "headRepository", "isCrossRepository", "mergedAt", "mergeCommit", "baseRefName", "statusCheckRollup", "mergeable"].filter((f) => fields.includes(f) && !dropped.has(f));
+						const kept = fields.filter((f) => !optional.includes(f));
+						let trialR = view(kept.join(","));
+						if (trialR.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${trialR.stderr}\n${trialR.stdout}`)) return undefined;
+						for (const f of optional) {
+							const probe = view(fields.filter((x) => x === f || kept.includes(x)).join(","));
+							if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`)) return undefined;
+							if (probe.exitCode === 0) { kept.push(f); trialR = probe; } else dropped.add(f);
+						}
+						fields = fields.filter((f) => kept.includes(f));
+						r = trialR;
+						drop = "__rebuilt__";
+					}
 					if (!drop) {
 						// F-6: every droppable field is exhausted: degrade first
 						// to an expanded legacy set preserving checks/mergeable/
