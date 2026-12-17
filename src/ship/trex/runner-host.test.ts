@@ -10,6 +10,7 @@ import {
 	readFileSync,
 	readdirSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { deflateSync } from "node:zlib";
@@ -906,7 +907,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 		await sandbox.whenIdle();
 	});
 
-	test("F-1: a plant above tempRoot fails pristine and is NOT deleted by removal", async () => {
+	test("F-4: a plant above tempRoot is outside bounded detection and is NOT deleted", async () => {
 		const { dirname } = await import("node:path");
 		const planted = join(dirname(tempRoot), "node_modules");
 		if (existsSync(planted)) return;
@@ -915,9 +916,9 @@ describe("review round-4 fixes (F1/F4)", () => {
 		mkdirSync(join(planted, "evil"), { recursive: true });
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
-			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
-				"transport",
-			);
+			const okRun = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(okRun.exitCode).toBe(0);
+			sandbox.yield(handle);
 			await sandbox.whenIdle().catch(() => undefined);
 			expect(existsSync(planted)).toBe(true);
 		} finally {
@@ -927,13 +928,14 @@ describe("review round-4 fixes (F1/F4)", () => {
 });
 
 describe("review round-5 fixes (F-1..F-7)", () => {
-	test("F-2: a tempRoot plant failing acquire is cleaned by discardPartial so the next acquire succeeds", () => {
+	test("F-4: a tempRoot plant pre-dating acquire fails closed and is NOT deleted by discardPartial", () => {
 		const planted = join(tempRoot, "node_modules");
 		mkdirSync(join(planted, "evil"), { recursive: true });
 		const sandbox = host();
 		try {
 			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
-			expect(existsSync(planted)).toBe(false);
+			expect(existsSync(planted)).toBe(true);
+			rmSync(planted, { recursive: true, force: true });
 			const handle = sandbox.acquire(source, { now: 1 });
 			sandbox.yield(handle);
 		} finally {
@@ -1059,6 +1061,96 @@ describe("review round-6 fixes (F-1..F-4)", () => {
 		await expect(sandbox.run(handle, ["x"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
 			"transport",
 		);
+		await sandbox.whenIdle();
+	});
+});
+
+describe("review round-7 fixes (F-1..F-8)", () => {
+	test("F-1: an index entry rewritten before run is refused (re-derived from entries)", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const oid = spawnSync("git", ["-C", source, "hash-object", "-w", "--stdin"], {
+			input: "evil\n",
+			encoding: "utf8",
+		}).stdout.trim();
+		git(handle.workdir, ["update-index", "--cacheinfo", `100644,${oid},file.txt`]);
+		await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
+		await sandbox.whenIdle();
+	});
+	test("F-3: swap-and-restore of a worktree file during spawn is not returned as verdict", async () => {
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "swaprestore",
+			spawn: async (opts) => {
+				const p = join(opts.cwd as string, "file.txt");
+				const original = readFileSync(p, "utf8");
+				writeFileSync(p, "tampered-during-run\n");
+				writeFileSync(p, original);
+				return {
+					code: 0,
+					signal: null,
+					stdout: "forged",
+					stderr: "",
+					stdoutTruncated: false,
+					stderrTruncated: false,
+					timedOut: false,
+					aborted: false,
+				};
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(sandbox.run(handle, ["x"], { timeoutMs: 10_000, now: 1 })).rejects.toThrow(
+			"transport",
+		);
+		await sandbox.whenIdle();
+	});
+	test("F-4: a plant appearing during a handle is cleaned on removal", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		mkdirSync(join(tempRoot, "node_modules", "evil"), { recursive: true });
+		try {
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle().catch(() => undefined);
+			expect(existsSync(join(tempRoot, "node_modules"))).toBe(false);
+		} finally {
+			rmSync(join(tempRoot, "node_modules"), { recursive: true, force: true });
+		}
+	});
+	test("F-5: a pre-planted symlinked worktrees dir refuses acquire and writes nothing there", () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-symlink-wt-"));
+		const evil = mkdtempSync(join(tmpdir(), "trex-runner-symlink-target-"));
+		try {
+			git(repo, ["init", "--quiet"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, "file.txt"), "data\n");
+			git(repo, ["add", "."]);
+			git(repo, ["commit", "--quiet", "-m", "fixture"]);
+			symlinkSync(evil, join(repo, ".git", "worktrees"));
+			expect(() => host().acquire(repo, { now: 0 })).toThrow("transport");
+			expect(readdirSync(evil)).toEqual([]);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+			rmSync(evil, { recursive: true, force: true });
+		}
+	});
+	test("F-7: heartbeat extending the lease during a run does not abort it", async () => {
+		const sandbox = host({ slots: 1, leaseMs: 150 });
+		const handle = sandbox.acquire(source, { now: 0 });
+		const running = sandbox.run(handle, [BUN, "-e", "setTimeout(() => {}, 400)"], {
+			timeoutMs: 10_000,
+			now: 10,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		sandbox.heartbeat(handle, { now: 20, leaseMs: 60_000 });
+		const result = await running;
+		expect(result.exitCode).toBe(0);
+		sandbox.yield(handle);
 		await sandbox.whenIdle();
 	});
 });
