@@ -243,6 +243,10 @@ describe("tokenOpt", () => {
 			for (const [sess, cmd] of [
 				["sess-skim-f2bare-export", "LD_PRELOAD=./payload.so export LD_PRELOAD"],
 				["sess-skim-f2redir", "export LD_PRELOAD=./payload.so 2>/dev/null"],
+				["sess-skim-f2while-cond", "while export LD_PRELOAD=./payload.so; do break; done"],
+				["sess-skim-f2if-cond", "if export LD_PRELOAD=./payload.so; then true; fi"],
+				["sess-skim-f2until-cond", "until export LD_PRELOAD=./payload.so; do break; done"],
+				["sess-skim-f2elif-cond", "if true; then true; elif export LD_PRELOAD=./payload.so; then true; fi"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
@@ -275,6 +279,12 @@ describe("tokenOpt", () => {
 				["sess-taint-bun-test", "bun test"],
 				["sess-taint-deno-test", "deno test"],
 				["sess-taint-loader", "node --loader payload-loader missing.mjs"],
+				["sess-taint-glob", "./mu*.sh"],
+				["sess-taint-brace", "./{mutate,other}.sh"],
+				["sess-taint-dollar", "./$SCRIPT.sh"],
+				["sess-taint-tilde", "~/mutate.sh"],
+				["sess-taint-module", "python3 -m nonexistent_module_xyz"],
+				["sess-taint-cdunknown", "cd /nonexistent_xyz_dir; ./mutate.sh"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });

@@ -1,10 +1,10 @@
 {
-  "briefHash": "b7ccfb19d03e59673efd6bc3ae37d6ad94df6ea6170dc8d2d5b78b246bd4ae77",
+  "briefHash": "c4d7050bcf52b6f18b6b8402c9ac7e198aaad0e6ec69e92bde77b21a64482d26",
   "verdict": {
-    "briefHash": "b7ccfb19d03e59673efd6bc3ae37d6ad94df6ea6170dc8d2d5b78b246bd4ae77",
+    "briefHash": "c4d7050bcf52b6f18b6b8402c9ac7e198aaad0e6ec69e92bde77b21a64482d26",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "4c1925a4113fd039fff3904051bf6d6d3ac781ab",
+    "headSha": "557d415728dbed35ab95fa6c68349f55ac79bb21",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "4c1925a4113fd039fff3904051bf6d6d3ac781ab",
+        "headSha": "557d415728dbed35ab95fa6c68349f55ac79bb21",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Inline-code (python/node -c/-e, heredoc, eval, --test discovery) and lifecycle/loader executions (bun install/test, deno test/bench/run specifiers, separated/attached --import/--loader/--preload/--req",
-        "body": "Inline-code (python/node -c/-e, heredoc, eval, --test discovery) and lifecycle/loader executions (bun install/test, deno test/bench/run specifiers, separated/attached --import/--loader/--preload/--require and flag arguments, module-unresolved and glob/$VAR script tokens) evict already-archived stat-less skim entries via forgetStatLessSkim() but never latch either detached-child taint: they call neither noteSkimScriptRan() (skim.ts skimStatLessTainted, the sole source of the scriptTainted stamp in rememberSkim) nor set core.ts scriptRanTaint, both of which only the readable-script post-phase branch (and unreadable/oversize/self-deleted/overflow branches) sets. A victim archived stat-less after such an execution is therefore stamped scriptTainted=false and passes both readSkimSpan's stat-less pin check and core read_span's scriptRanTaint check.\n\nChain: 1. Attacker runs inline/lifecycle code (e.g. python3 -c, bun install, node --import=./payload.mjs dummy, deno test) that spawns a detached child which will mutate a victim via a runtime-built path, so no readable script file or mention token names the victim. 2. evictSkimForInput's inlineHit branch (or the bun-install/deno-test/loader token branches) calls forgetStatLessSkim() and continues/breaks without noteSkimScriptRan() or scriptRanTaint=true; the following token loop existsSync-skips the quoted code/nonexistent main token. 3. Host executes the code anyway and the detached child survives the bash call. 4. Victim is read host-side with a benign body and archived stat-less afterwards via rememberSkim, stamped scriptTainted=false because skimStatLessTainted is still false. 5. Detached child mutates the victim on disk/host-side. 6. read_span with expectedHash passes readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null, scriptTainted false) and core's scriptRanTaint check (false), serving the pre-mutation archived body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim stamps scriptTainted solely from skimStatLessTainted and readSkimSpan refuses tainted stat-less entries, while core.ts sets noteSkimScriptRan/scriptRanTaint only inside the readable-script post-phase branch (if phase!==pre), not in the inlineHit branch which calls forgetStatLessSkim() and breaks; shadow-1.json incumbentOnly independently lists the same inline/loader/lifecycle gap\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A persistent LD_PRELOAD installed in while/until condition position is never recorded or latched, so a later trusted-PATH cat skips inspection while the preloaded library runs.",
+        "body": "A persistent LD_PRELOAD installed in while/until condition position is never recorded or latched, so a later trusted-PATH cat skips inspection while the preloaded library runs.\n\nChain: 1. Attacker runs a bash command whose first segment is a while/until condition carrying the assignment, e.g. `while export LD_PRELOAD=./payload.so; do true; done` (or the `until` form); recordPersistentShellEnv's segment handling strips `{`/then/do/else and builtin/command prefixes but not while/until, so the whole-segment assignment test rejects the segment and neither a shellEnvOverrides entry nor shellStateUntracked/shellEnvEvicted is latched. 2. Victim is read and archived stat-less afterwards via rememberSkim, stamped scriptTainted=false (no script ran, no taint latch exists). 3. PATH=/usr/bin:/bin is recorded and a later `/usr/bin/cat other.txt` (or bare `cat` under the recorded trusted PATH) reaches the token loop; the persisted-loader scan iterates shellEnvOverrides, which lacks LD_PRELOAD, and the allowlisted && trustedSystemBin branch continues with no inspection or eviction. 4. The host dynamic loader preloads payload.so into the trusted cat process, whose constructor mutates the victim on disk by a runtime-built path. 5. read_span with expectedHash passes readSkimSpan's stat-less branch (still unresolved from the plugin view, scriptTainted false) and core's scriptRanTaint check (false), serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json incumbentOnly lists 'An opaque LD_PRELOAD writer in while/until condition position evades the anchored untracked-state latch and is never rec[orded]', independent of the trustedSystemBin continue branch in core.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "4c1925a4113fd039fff3904051bf6d6d3ac781ab",
+        "headSha": "557d415728dbed35ab95fa6c68349f55ac79bb21",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "A trap installed through an array-element or otherwise indirectly stored/spliced variable value (e.g. a[0]=trap; ${a[0]} './hook.sh' EXIT, or a spliced stored value invoked via $var) is never latched ",
-        "body": "A trap installed through an array-element or otherwise indirectly stored/spliced variable value (e.g. a[0]=trap; ${a[0]} './hook.sh' EXIT, or a spliced stored value invoked via $var) is never latched as persistent host state at assignment time in all paths, and the invocation token is not recognised as a trap token. shellStateUntracked therefore stays false, so a later trusted-PATH/trusted-system-bin cat takes the allowlisted trusted-bin skip in the token loop instead of failing closed, even though the trap hook runs host-side during that call.\n\nChain: 1. Attacker installs the hook indirectly (array-element/spliced stored trap value invoked as ${a[0]}/$t), which recordPersistentShellEnv's whole-segment assignment and trap-token checks miss, so no shellStateUntracked latch and no forgetStatLessSkim taint. 2. Victim is archived stat-less (virtual/resolver-blind path served only under its expectedHash pin). 3. Later attacker/victim flow runs a trusted-PATH cat (e.g. /usr/bin/cat other.txt with recorded PATH=/usr/bin:/bin); allowlisted && trustedSystemBin causes continue with no eviction. 4. Host shell fires the EXIT/DEBUG trap during/after that trusted call and the hook mutates the victim host-side by a runtime-built path. 5. read_span with expectedHash passes the stat-less branch (not script-tainted, still unresolved on disk from plugin view) and serves the pre-mutation archived body as current.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts trustedSystemBin continue branch skips inspection for allowlisted commands when shellStateUntracked is false and shellFunctionsOverflow is false, while shadow-1.json incumbentOnly lists both 'trap installed through an array-built or spliced variable is never latched' and 'trap installation via a spliced/array-built variable stored value is not latched at assignment time in all paths'\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A quote-spliced CDPATH installation (CD''PATH=/evil) is missed by the assignment and CDPATH latches, so the following relative cd is resolved at the wrong directory and the script that actually ran un",
+        "body": "A quote-spliced CDPATH installation (CD''PATH=/evil) is missed by the assignment and CDPATH latches, so the following relative cd is resolved at the wrong directory and the script that actually ran under the CDPATH target is existsSync-skipped uninspected.\n\nChain: 1. Attacker installs CDPATH via a spliced-name assignment the plugin does not decode for this purpose, e.g. `export CD''PATH=/evil`; the segment assignment regex requires a contiguous name before `=`, and the opaque-writer CDPATH latch keys on $-built names or printf/read/for/declare-$ spellings, so cdpathRecorded/cdpathInline stay false and shellCwdUnknown is not latched. 2. Victim is archived stat-less before or after. 3. Attacker runs `cd sub; ./only.sh` where only.sh exists only under /evil/sub: the isCdTarget branch only latches unknown when CDPATH was recorded/inline, otherwise it persists resolve(segCwd,'sub'); host-side cd resolves through the real CDPATH to /evil/sub, but plugin-side resolve(segCwd,'sub') does not contain only.sh. 4. The script-token path existsSync-skips the nonexistent canonTok with no inspection, digest, forgetStatLessSkim, or noteSkimScriptRan/scriptRanTaint, while the host executes /evil/sub/only.sh, which (or its detached child) mutates the victim. 5. read_span with expectedHash passes the stat-less pin branch (scriptTainted false) and serves the pre-mutation body as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json panel finding F-3 independently describes the spliced-CD''PATH installation, and core.ts isCdTarget gating on cdpathRecorded||cdpathInline plus the existsSync-skip for nonexistent script tokens are separate branches in the same diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -68,16 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "4c1925a4113fd039fff3904051bf6d6d3ac781ab",
+        "headSha": "557d415728dbed35ab95fa6c68349f55ac79bb21",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "An opaque/spliced CDPATH installation (e.g. export/declare with a quote-spliced name CD''PATH=/evil, or a $-built name via an indirect writer the decCmd check does not match) latches at most generic u",
-        "body": "An opaque/spliced CDPATH installation (e.g. export/declare with a quote-spliced name CD''PATH=/evil, or a $-built name via an indirect writer the decCmd check does not match) latches at most generic untracked state but does not latch shellCwdUnknown/recorded CDPATH in all paths. A later relative cd is then resolved by the plugin against the seeded segCwd instead of the host's CDPATH target, and the following script token existing only under the CDPATH directory is existsSync-skipped at the wrong directory with no inspection, eviction or taint.\n\nChain: 1. Attacker installs CDPATH=/evil via a spliced-name declare/export (host decodes to CDPATH; plugin assignment regex and $-writer latches miss the spliced name, so cdpathRecorded/cdpathInline are false and shellCwdUnknown is not latched). 2. Victim archived stat-less before or after is the target. 3. Attacker runs 'cd sub; ./only.sh' where only.sh exists only under /evil/sub: host cd resolves through CDPATH to /evil/sub and runs it, but plugin resolves segCwd/sub under the call root, existsSync fails, and the ran script is skipped uninspected (no forgetStatLessSkim, no noteSkimScriptRan). 4. only.sh (or its detached child) mutates the victim host-side. 5. read_span with expectedHash passes the stat-less pin branch and serves the pre-mutation archived body.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts isCdTarget branch only latches unknown when cdpathRecorded||cdpathInline (recorded/inline CDPATH) and otherwise persists resolve(segCwd,target), and the script-token path existsSync-skips nonexistent canonTok; shadow-1.json incumbentOnly lists opaque CDPATH writers (printf -v/read/for/declare-$) latching shellStateUntracked without the cwd-unknown latch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Attached env -S/--split-string payloads and unknown separated interpreter flag arguments evict already-archived stat-less entries but never latch detached-child taint, so a victim archived afterwards ",
+        "body": "Attached env -S/--split-string payloads and unknown separated interpreter flag arguments evict already-archived stat-less entries but never latch detached-child taint, so a victim archived afterwards is stamped untainted.\n\nChain: 1. Attacker runs inline code through a spelling the pre-loop inlineHit scan does not taint: an attached short cluster such as `env -iS<cmd>` (inlineHit's env pattern requires whitespace or `=` after the S) or an interpreter unknown-flag form whose separated argument the token loop consumes generically; the wrap/flag-arg branches call forgetStatLessSkim() only, with no noteSkimScriptRan() and no scriptRanTaint=true (unlike the enumerated --import/--loader/-c/-e branches). 2. The host executes the payload anyway, which spawns a detached child that will mutate a victim via a runtime-built path naming no token. 3. Victim is read host-side with a benign body and archived stat-less afterwards via rememberSkim, stamped scriptTainted=false because skimStatLessTainted was never latched. 4. The detached child mutates the victim on disk. 5. read_span with expectedHash passes both readSkimSpan's stat-less pin check (entry.scriptTainted false) and core read_span's scriptRanTaint check (false), serving the pre-mutation archived body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: shadow-1.json panel finding F-1 and incumbentOnly entries independently list inline/loader/lifecycle executions that evict without latching taint, while core.ts wrap-arg and generic flag-arg branches show forgetStatLessSkim() without noteSkimScriptRan()\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 585743 bytes, over 524288"
+        "detail": "ember review: diff is 594775 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -224,8 +224,8 @@
         }
       ]
     },
-    "synthesisAt": 1797514527984,
-    "signature": "9bc41b9f99f269069ddf68168ec033d3d52f004705ff50ff4148018b265eb180"
+    "synthesisAt": 1797514932068,
+    "signature": "17dab9d598a82e35274bc86eea9183fa5fd1dfd4d0b4e3d3310e21e30a232660"
   },
   "panelScore": {
     "score": 3.5,
@@ -246,10 +246,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 6,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -274,23 +274,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|A trap installed through an array-element or otherwise indirectly stored/spliced variable value (e.g. a[0]=trap; ${a[0]}",
-      "plugins/omp-token-opt/src/core.ts|security|An opaque/spliced CDPATH installation (e.g. export/declare with a quote-spliced name CD''PATH=/evil, or a $-built name v",
-      "plugins/omp-token-opt/src/core.ts|security|Inline-code (python/node -c/-e, heredoc, eval, --test discovery) and lifecycle/loader executions (bun install/test, deno"
+      "plugins/omp-token-opt/src/core.ts|security|A persistent LD_PRELOAD installed in while/until condition position is never recorded or latched, so a later trusted-PAT",
+      "plugins/omp-token-opt/src/core.ts|security|A quote-spliced CDPATH installation (CD''PATH=/evil) is missed by the assignment and CDPATH latches, so the following re",
+      "plugins/omp-token-opt/src/core.ts|security|Attached env -S/--split-string payloads and unknown separated interpreter flag arguments evict already-archived stat-les"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json is added in this PR while bench/.gitignore lists it as ignored and 00-skim",
-      "plugins/omp-token-opt/src/core.ts|correctness|rewrite() flag-off dirty branch calls sanitizeFlagOff(text, capNow(), priorOmittted ?? -1, ...) with misspelled priorOmi",
-      "plugins/omp-token-opt/src/core.ts|runtime|neutralizeMixedDelimiterMarkers builds D* droppable groups between every literal in the marker-shape pattern; on marker-",
-      "plugins/omp-token-opt/src/core.ts|security|An opaque LD_PRELOAD writer in while/until condition position evades the anchored untracked-state latch and is never rec",
-      "plugins/omp-token-opt/src/core.ts|security|Inline-code, lifecycle and loader-specifier executions evict only already-archived stat-less skim entries and never latc",
-      "plugins/omp-token-opt/src/core.ts|security|InlineHit branch (python/node -c/-e, heredoc, eval) only calls forgetStatLessSkim() and breaks, never noteSkimScriptRan("
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is added as a tracked empty file at the exact path bench/.gitignore lists as generated/i",
+      "plugins/omp-token-opt/src/core.ts|security|An opaque/spliced CDPATH installation such as export CD''PATH=/evil is decoded by the host shell to CDPATH=/evil, but th",
+      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the token loop has fail-closed branches that evict only already-archived stat-less entries but neve",
+      "plugins/omp-token-opt/src/core.ts|security|Several post-phase fail-closed ran-script branches in evictSkimForInput's token loop (glob/brace script tokens, $VAR/~ s",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv records whole-segment assignments matching NAME=value and array literals NAME=(...), but an ind",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv strips only {, then, do, else and ! leading wrappers and anchors its untracked-state latches to"
     ]
   },
   "perLens": [
@@ -331,7 +331,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-4c1925a4113f",
+    "runId": "ci-swcstudiospace/ultrathink-530-557d415728db",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
