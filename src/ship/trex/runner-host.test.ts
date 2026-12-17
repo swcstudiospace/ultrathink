@@ -398,6 +398,95 @@ describe("deferred removal races and failures", () => {
 	});
 });
 
+describe("review round-2 fixes (F-1..F-5)", () => {
+	test("F-1: trusted spawn env is allowlisted — secrets and loader controls never reach payload code", async () => {
+		const sandbox = createRunnerSandboxHost({
+			limits: { slots: 1, leaseMs: 60_000 },
+			tempRoot,
+			runId: "f1-env",
+			env: {
+				PATH: process.env.PATH ?? "",
+				GITHUB_TOKEN: "canary-token",
+				NODE_OPTIONS: "--require /tmp/evil.js",
+				LD_PRELOAD: "/tmp/evil.so",
+				BUN_OPTIONS: "--preload /tmp/evil.ts",
+				CUSTOM_SECRET: "canary-secret",
+			},
+		});
+		const handle = sandbox.acquire(source, { now: 0 });
+		const result = await sandbox.run(
+			handle,
+			[
+				BUN,
+				"-e",
+				"console.log(JSON.stringify({token:process.env.GITHUB_TOKEN??null,node:process.env.NODE_OPTIONS??null,ld:process.env.LD_PRELOAD??null,bun:process.env.BUN_OPTIONS??null,custom:process.env.CUSTOM_SECRET??null,path:!!process.env.PATH}))",
+			],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(result.exitCode).toBe(0);
+		const seen = JSON.parse(result.stdout.trim()) as Record<string, unknown>;
+		expect(seen).toEqual({ token: null, node: null, ld: null, bun: null, custom: null, path: true });
+		sandbox.yield(handle);
+		await sandbox.whenIdle();
+	});
+
+	test("F-2: a transient HOME plant created and deleted during the run fails the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(
+				handle,
+				[
+					BUN,
+					"-e",
+					"const fs=require('fs'); const p=require('path'); const f=p.join(process.env.HOME,'.bunfig.toml'); fs.writeFileSync(f,'x'); fs.unlinkSync(f);",
+				],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+
+	test("F-3/F-4: a plant at tempRoot during the handle rejects the run but cleanup never deletes it", async () => {
+		const plant = join(tempRoot, "package.json");
+		rmSync(plant, { force: true });
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		try {
+			await expect(
+				sandbox.run(
+					handle,
+					[
+						BUN,
+						"-e",
+						`require('fs').writeFileSync(${JSON.stringify(plant)}, '{}');`,
+					],
+					{ timeoutMs: 10_000, now: 1 },
+				),
+			).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+			// Concurrent-process data at the shared tempRoot root is
+			// recorded denied, never recursively deleted by cleanup.
+			expect(existsSync(plant)).toBe(true);
+		} finally {
+			rmSync(plant, { force: true });
+		}
+	});
+
+	test("F-5: tampering with the pinned index during the run fails the run", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		await expect(
+			sandbox.run(
+				handle,
+				[BUN, "-e", "require('fs').appendFileSync(process.env.GIT_INDEX_FILE, 'x');"],
+				{ timeoutMs: 10_000, now: 1 },
+			),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+	});
+});
+
 describe("isolation regressions", () => {
 	test("tokens are unguessable random values, not a counter", async () => {
 		const sandbox = host({ slots: 2, leaseMs: 60_000 });

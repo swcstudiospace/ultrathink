@@ -623,9 +623,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		attrSource: string,
 	): Record<string, string> {
 		const runEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(env)) {
-			if (value === undefined || key.startsWith("GIT_")) continue;
-			runEnv[key] = value;
+		// F-1: allowlist only. Driver secrets (*_TOKEN/*_KEY/...) and
+		// loader controls (NODE_OPTIONS, LD_*/DYLD_*, BUN_OPTIONS, ...)
+		// must never reach caller payload code running in the worktree.
+		const allowedRunEnv = new Set([
+			"PATH",
+			"LANG",
+			"LC_ALL",
+			"LC_CTYPE",
+			"LC_MESSAGES",
+			"TERM",
+			"USER",
+			"LOGNAME",
+			"SHELL",
+			"TMPDIR",
+			"TEMP",
+			"TMP",
+			"TZ",
+			"SystemRoot",
+			"SYSTEMROOT",
+		]);
+		for (const key of allowedRunEnv) {
+			const value = env[key];
+			if (value !== undefined) runEnv[key] = value;
 		}
 		runEnv.HOME = home;
 		runEnv.XDG_CONFIG_HOME = join(home, ".config");
@@ -1122,8 +1142,31 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (inFd !== undefined) closeSync(inFd);
 		}
 	}
+	// F-5: index stamp guard. Records are read back after hostGit
+	// returns, so a swap-and-restore of the index during that spawn
+	// (restored bytes pass end-state checks) must fail closed: any
+	// in-place rewrite or rename swap changes inode/mtime/ctime.
+	function indexStampFor(cwd: string): string | null {
+		try {
+			const dot = join(cwd, ".git");
+			const st = lstatSync(dot);
+			let gitDir: string;
+			if (st.isDirectory() && !st.isSymbolicLink()) {
+				gitDir = dot;
+			} else {
+				const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+				if (match === null) return null;
+				gitDir = resolve(cwd, (match[1] as string).trim());
+			}
+			const s = lstatSync(join(gitDir, "index"), { bigint: true });
+			return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+		} catch {
+			return null;
+		}
+	}
 	/** Streams a host-git NUL-delimited listing to a temp file; records or null. */
 	function hostGitRecords(cwd: string, args: string[]): string[] | null {
+		const indexBefore = indexStampFor(cwd);
 		const scratch = mkdtempSync(join(tempRoot, "trex-hostgit-"));
 		let fd: number | undefined;
 		try {
@@ -1131,6 +1174,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
 			const res = hostGit(args, cwd, { outputFd: fd });
 			if (res.error || res.status !== 0) return null;
+			if (indexBefore !== null && indexBefore !== indexStampFor(cwd)) return null;
 			const records: string[] = [];
 			try {
 				const dec = new StringDecoder("utf8");
@@ -1777,7 +1821,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (anc === dirname(anc)) break;
 					continue;
 				}
-				if (!isTrackedAncestorPlant(p)) return true;
+				// F-4: tracked exemptions above the source root are
+				// self-satisfiable (git-init + commit by the planter);
+				// any plant above the pinned source root fails closed.
+				return true;
 			}
 			const parent = dirname(anc);
 			if (parent === anc) break;
@@ -1886,7 +1933,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// during the handle refuses regardless of tracked status (a planter
 			// can init+commit a repo to self-satisfy isTrackedAncestorPlant).
 			if (known !== undefined) return !known.has(canon);
-			return !isTrackedAncestorPlant(path);
+			// F-4: no tracked exemption without an acquire baseline.
+			// A same-uid planter can git-init an ancestor and commit
+			// the plant to self-satisfy isTrackedAncestorPlant, so the
+			// exemption is removed; only plants known at acquire pass.
+			return true;
 		});
 	}
 	/**
@@ -1917,10 +1968,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// unrelated processes. `stopDir` is retained for call-site
 		// compatibility and ignored.
 		const stopReal = stopDir !== undefined ? realpathOrResolve(stopDir) : tempRootReal;
-		// F-4: deletion mirrors detection's full walk to the
-		// filesystem root. Plants above tempRoot made during this
-		// handle (absent from the plantsAtAcquire exclude set) are
-		// deleted on removal; pre-existing plants stay excluded.
+		// F-3: cleanup stops at stopDir (tempRoot) instead of walking
+		// to the filesystem root, and never deletes a plant at or
+		// above it: tempRoot is a shared directory, so a plant there
+		// may belong to an unrelated concurrent process. Such plants
+		// are recorded denied (fail closed for later handles) instead
+		// of being recursively deleted. Only plants strictly inside
+		// host-owned per-handle directories under tempRoot (the
+		// mkdtemp workdir parent, already removed wholesale by
+		// removeWorktree, and live trusted homes below) are deleted.
 		let anc = realpathOrResolve(startDir);
 		for (;;) {
 			for (const name of ANCESTOR_PLANTS) {
@@ -1928,10 +1984,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!skip.has(canonPlantPath(candidate))) {
 					try {
 						lstatSync(candidate);
-						// Only host-owned area (at/under stopDir=tempRoot) is deleted.
-						// Above that boundary a concurrent process may own the file:
-						// record it denied (fail closed later) instead of deleting.
-						if (anc === stopReal || anc.startsWith(`${stopReal}/`)) {
+						if (anc.startsWith(`${stopReal}/`)) {
 							rmSync(candidate, { recursive: true, force: true });
 						} else {
 							deniedPlants.add(canonPlantPath(candidate));
@@ -1941,6 +1994,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 				}
 			}
+			if (anc === stopReal) break;
 			const parent = dirname(anc);
 			if (parent === anc) break;
 			anc = parent;
@@ -3705,6 +3759,24 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// and handed straight to spawn, so no verify-time window
 			// exists for a survivor to plant into it or swap .git.
 			const pinnedGitFinal = pinnedGitEnv(record.workdir, record.source);
+			// F-2: create the trusted HOME BEFORE tamper fingerprints
+			// are captured below. mkdtemp under tempRoot changes
+			// tempRoot's mtime/ctime, so capturing first made every
+			// successful run fail fingerprintsUnchanged; capturing
+			// after also lets the fingerprints cover the HOME and its
+			// .config (including transient create+delete plants).
+			let trustedHome = "";
+			try {
+				trustedHome = makeTrustedHome();
+			} catch (error) {
+				record.expiryRearm.delete(rearmExpiry);
+				clearExpiry();
+				record.inFlight.delete(controller);
+				throw new SandboxError(
+					"transport",
+					`runner trusted home creation failed: ${error instanceof Error ? error.message : "unknown error"}`,
+				);
+			}
 			// F-3: fingerprint every file the spawn may consume,
 			// before spawn; checked during and after the run.
 			let tamperEntries: TreeEntry[] | null = null;
@@ -3774,6 +3846,36 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							parents.add(d);
 						}
 					}
+					// F-2: fingerprint the trusted HOME, its .config, and
+					// every plant name under them (absentOk unless present),
+					// so a transient plant created+deleted in HOME during
+					// the spawn moves a parent-dir ctime and is caught.
+					const homePlants = [
+						trustedHome,
+						join(trustedHome, ".config"),
+						...ANCESTOR_PLANTS.map((name) => join(trustedHome, name)),
+						...ANCESTOR_PLANTS.map((name) => join(trustedHome, ".config", name)),
+					];
+					for (const p of homePlants) {
+						optSet.add(p);
+						parents.add(p);
+					}
+					// F-5: fingerprint loose-object files for the pinned
+					// commit and every pinned blob/tree leaf OID (absentOk
+					// when packed) plus their fanout dirs, so a loose
+					// object shadowing a pinned OID during the spawn —
+					// even restored before the post-run check — changes a
+					// stamp (file ctime/presence or fanout-dir ctime).
+					// The index is already in gitMeta above and likewise
+					// fingerprinted (never excluded here).
+					const looseObjects = [record.pinnedSha, ...tamperEntries.map((entry) => entry.oid)].map(
+						(oid) => join(commonDir, "objects", oid.slice(0, 2), oid.slice(2)),
+					);
+					for (const p of looseObjects) {
+						optSet.add(p);
+						optSet.add(dirname(p));
+						parents.add(dirname(p));
+					}
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
@@ -3784,6 +3886,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						...workdirFiles,
 						...sourceFiles,
 						...gitMeta,
+						...homePlants,
+						...looseObjects,
 						...parents,
 					];
 					// Parents of absent-optional included files may not
@@ -3800,6 +3904,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				pinnedGitFinal === null ||
 				tamperFingerprints === null
 			) {
+				disposeTrustedHome(trustedHome);
 				record.expiryRearm.delete(rearmExpiry);
 				clearExpiry();
 				live.delete(record.slot);
@@ -3810,18 +3915,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				);
 			}
 			pinnedGit = pinnedGitFinal;
-			let trustedHome = "";
-			try {
-				trustedHome = makeTrustedHome();
-			} catch (error) {
-				record.expiryRearm.delete(rearmExpiry);
-				clearExpiry();
-				record.inFlight.delete(controller);
-				throw new SandboxError(
-					"transport",
-					`runner trusted home creation failed: ${error instanceof Error ? error.message : "unknown error"}`,
-				);
-			}
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({
