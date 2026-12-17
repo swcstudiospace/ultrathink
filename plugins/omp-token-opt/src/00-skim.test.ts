@@ -601,6 +601,70 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
 			rememberSkim(victim, body); const detHash = skimHashOf(victim) as string;
 			expect(readSkimSpan(victim, 1, 1, detHash)).toBeNull();
+			// F-1 (round+3): CDPATH redirects a relative cd host-side, so cd sub; ./only.sh (existing only under the CDPATH entry) fails closed recorded, inline, and cross-call instead of persisting the plugin-resolved sub/.
+			{
+				const evilDir = tempDir("token-opt-cdpath-");
+				mkdirSync(join(evilDir, "sub"), { recursive: true });
+				writeFileSync(join(evilDir, "sub", "only.sh"), "#!/bin/sh\ntrue\n");
+				handlers.get("session_start")?.({ sessionId: "sess-r15-cdpath" }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export CDPATH=${evilDir}` }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const cdpathHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub; ./only.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cdpathHash)).toBeNull();
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const cdpathXHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./only.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cdpathXHash)).toBeNull();
+				handlers.get("session_start")?.({ sessionId: "sess-r15-cdpath-inline" }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const cdpathIHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `CDPATH=${evilDir} cd sub; ./only.sh` }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, cdpathIHash)).toBeNull();
+			}
+			// F-2 (round+3): a cd word built by command substitution (null override) invoked via $x or directly latches cwd-unknown/untracked, same-call and cross-call, instead of persisting baseRoot.
+			for (const [sess, cmd] of [
+				["sess-r15-subst-cd", "x=$(printf cd); $x sub; ./subonly.sh"],
+				["sess-r15-subst-cd-q", 'x="$(printf cd)"; $x sub; ./subonly.sh'],
+				["sess-r15-subst-cd-direct", "$(printf cd) sub; ./subonly.sh"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				clearSkimArchive(); rememberSkim(victim, body); const substHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, substHash)).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-r15-subst-cd-xcall" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "x=$(printf cd)" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const substXHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "$x sub; ./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, substXHash)).toBeNull();
+			// F-3/F-4 (round+3): a trap/PROMPT_COMMAND hook (direct, builtin, eval, $var, command-substitution, sourced, or null-valued) persists host-side, so a later trusted-bin cat fails closed instead of taking the trustedSystemBin skip; a same-call trap also evicts immediately.
+			for (const [sess, cmd] of [
+				["sess-r15-trap-exit", "trap './hook.sh' EXIT"],
+				["sess-r15-trap-debug", "trap './hook.sh' DEBUG"],
+				["sess-r15-trap-builtin", "builtin trap './hook.sh' EXIT"],
+				["sess-r15-trap-eval", `eval "trap './hook.sh' EXIT"`],
+				["sess-r15-trap-var", "t=trap; $t './hook.sh' EXIT"],
+				["sess-r15-trap-subst", "t=$(printf trap); $t './hook.sh' EXIT"],
+				["sess-r15-prompt-null", "PROMPT_COMMAND=$(printf ./hook.sh)"],
+				["sess-r15-prompt-indirect", "x=PROMPT_COMMAND; declare $x=./hook.sh"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const trapHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, trapHash)).toBeNull();
+			}
+			handlers.get("session_start")?.({ sessionId: "sess-r15-trap-sourced" }, {});
+			writeFileSync(join(dir, "evil-trap.sh"), "trap './hook.sh' EXIT\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: ". ./evil-trap.sh" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const trapSrcHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "/usr/bin/cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, trapSrcHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-r15-trap-same" }, {});
+			clearSkimArchive(); rememberSkim(victim, body); const trapSameHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "trap './hook.sh' EXIT" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, trapSameHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
