@@ -66,6 +66,12 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
+import * as nodeFs from "node:fs";
+import * as nodeHttp from "node:http";
+import * as nodeHttps from "node:https";
+import * as nodeNet from "node:net";
+import * as nodeDns from "node:dns";
+import * as nodeCp from "node:child_process";
 import { dirname, join } from "node:path";
 import {
 	isCredentialEnvName,
@@ -2001,11 +2007,14 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 				if (parts[0] === user) { passwdHome = parts[5] ?? ""; break; }
 			}
 		} catch { /* no passwd db */ }
+		// F-68: a ~user absent from /etc/passwd may still have a fingerprintable home (/home/<user> Linux, /Users/<user> macOS) -- fingerprint the candidate that exists instead of a fixed /nonexistent placeholder whose content can never change the digest; unknown-everywhere users keep a user-named sentinel so the include VALUE itself is fingerprinted by the including file.
+		const guessedHome = [`/home/${user}`, `/Users/${user}`].find((cand) => { try { return statSync(cand).isDirectory(); } catch { return false; } });
 		const base =
 			passwdHome ||
 			(user === process.env.USER || user === process.env.LOGNAME || user === homedir().split("/").pop()
 				? homedir()
-				: join("/nonexistent-trex-user-home", user));
+				: guessedHome || join("/nonexistent-trex-user-home", user));
+		if (!passwdHome && base.startsWith("/nonexistent-trex-user-home")) fps.set(`git-surface:unknown-user:${user}`, "unresolved");
 		return rest ? join(base, rest) : base;
 	};
 	fps.set(`git-surface:file:${file}`, createHash("sha256").update(text.split(/\r?\n/).filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l)).join("\n")).digest("hex"));
@@ -2061,8 +2070,26 @@ export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	files.push(join(commonDir, "config"));
 	files.push(join(gitDir, "config.worktree"));
 	for (const f of files) parseGitConfigFile(f, entries, fps, visited, 0);
-	for (const n of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"])
+	for (const n of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT"])
 		if (process.env[n] !== undefined) fps.set(`git-surface:env:${n}`, String(process.env[n]));
+	// F-68: git honours GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n for EVERY n (bounded by GIT_CONFIG_COUNT, and any index present in env) -- fingerprint every pair and feed them in as config entries so a plant at n>0 changes the digest and its driver keys (credential.<url>.helper, core.sshCommand, filter/diff/merge, protocol.ext) reach trexGitConfigOverrideArgs.
+	{
+		const envIdx = new Set<number>();
+		const declared = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? "", 10);
+		if (Number.isInteger(declared) && declared > 0) for (let i = 0; i < declared; i += 1) envIdx.add(i);
+		for (const k of Object.keys(process.env)) {
+			const m = /^GIT_CONFIG_(?:KEY|VALUE)_(\d+)$/.exec(k);
+			if (m) envIdx.add(Number(m[1]));
+		}
+		for (const i of [...envIdx].sort((a, b) => a - b)) {
+			const kn = `GIT_CONFIG_KEY_${i}`;
+			const vn = `GIT_CONFIG_VALUE_${i}`;
+			if (process.env[kn] !== undefined) fps.set(`git-surface:env:${kn}`, String(process.env[kn]));
+			if (process.env[vn] !== undefined) fps.set(`git-surface:env:${vn}`, String(process.env[vn]));
+			const ek = process.env[kn];
+			if (ek) entries.push({ key: ek, value: process.env[vn] ?? "" });
+		}
+	}
 	entries.forEach((e, i) => fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")));
 	let hooksPathVal: string | undefined;
 	for (const e of entries) if (e.key === "core.hookspath") hooksPathVal = e.value;
@@ -5306,20 +5333,55 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-59: block in-process network exfiltration during the fixer session (fetch stub); any attempt voids trust below.
 			const origFetch = globalThis.fetch;
 			let fixerFetchAttempted = false;
+			let mediationViolated = "";
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
+			// F-70: mediate the in-process fixer seam for the session only (restored in finally): host-credential fs reads (~/.ssh, ~/.aws, gh hosts, kube/docker/gpg, netrc/npmrc/pypirc) and ALL in-process network/process egress (http/https/net raw sockets/dns/child_process spawns) are refused BEFORE any bytes leave, not merely audited after. Any attempt voids trust into the catch audit/restore path below. Legitimate execution goes through ctx.runSandboxed (the bubblewrap runner's own spawn binding is not the patched module property).
+			type AnyFn = (...a: never[]) => unknown;
+			const mediationRestore: Array<() => void> = [];
+			const patchMod = (obj: Record<string, unknown> | undefined, key: string, fn: AnyFn): void => {
+				if (!obj || typeof obj[key] !== "function") return;
+				const orig = obj[key];
+				try { obj[key] = fn; } catch { return; }
+				mediationRestore.push(() => { try { obj[key] = orig; } catch { /* restored */ } });
+			};
+			const credPath = (p: unknown): boolean => {
+				if (typeof p !== "string" && !(p instanceof URL)) return false;
+				let s = String(p).replace(/^file:\/\//, "");
+				try { s = decodeURIComponent(s); } catch { /* keep raw */ }
+				const home = homedir().replace(/\\/g, "/");
+				const cands = [s.replace(/\\/g, "/"), s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.replace(/\\/g, "/")];
+				return cands.some((n) => n.startsWith(home) && (/(?:^|\/)\.(ssh|aws|gnupg|kube|docker)(?:\/|$)/.test(n) || /(?:^|\/)\.config\/gh(?:\/|$)/.test(n) || /(?:^|\/)(?:\.netrc|\.npmrc|\.pypirc)$/.test(n)));
+			};
+			const guardFs = (orig: AnyFn): AnyFn =>
+				function (this: unknown, ...args: unknown[]): unknown {
+					if (credPath(args[0])) {
+						mediationViolated = "fixer attempted to read host credential files during session";
+						throw new Error(mediationViolated);
+					}
+					return (orig as (...a: unknown[]) => unknown).apply(this, args);
+				} as AnyFn;
+			for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) {
+				const m = nodeFs as unknown as Record<string, unknown>;
+				if (typeof m[k] === "function") patchMod(m, k, guardFs(m[k] as AnyFn));
+			}
+			const fsPromises = (nodeFs as unknown as { promises?: Record<string, unknown> }).promises;
+			if (fsPromises) for (const k of ["readFile", "readdir", "open"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardFs(fsPromises[k] as AnyFn));
+			const guardNet = (name: string): AnyFn =>
+				(() => { mediationViolated = `fixer attempted in-process network/process egress during session (${name})`; throw new Error(mediationViolated); }) as AnyFn;
+			for (const [mod, names] of [[nodeHttp, ["request", "get"]], [nodeHttps, ["request", "get"]], [nodeNet, ["connect", "createConnection"]], [nodeDns, ["lookup", "resolve", "resolve4", "resolve6", "resolveTxt", "reverse"]], [nodeCp, ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]]] as const)
+				for (const n of names) patchMod(mod as unknown as Record<string, unknown>, n, guardNet(n));
+			patchMod((nodeNet as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, "connect", guardNet("socket.connect"));
 			try {
-				// F-67: the injected fixer closure runs in-process (closures cannot be serialized to a child); containment on this seam is env scrub + fetch stub above and host-spawn void-trust below, with every edit diff-audited/restored.
-				// F-67: never execute the injected fixer closure in-process -- it holds full host fs/process/network privileges (node:fs/http/net/dns, spawn helpers exiting before any poll), so env scrub + fetch stub + pid checks cannot contain a prompt-injected fixer. Refuse fail-closed into the audit/restore path below; a fixer must run out-of-process in the bubblewrap sandbox and only its audited patch may be considered.
-				throw new Error("in-process fixer refused: fixer closures run with full host privileges and cannot be contained in-process; refusing to trust in-process fixer edits");
-				/* F-76: dead fixer-child block removed. */
-
-
-
+				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
+				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
+				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 			} finally {
+				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
 				Object.assign(process.env, savedEnv);
 			}
+			if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 			if (fixerFetchAttempted) throw new Error("fixer attempted in-process network fetch during session; refusing to trust in-process fixer edits");
 			// F-58: env scrub + runSandboxed hint do not contain an in-process fixer; any non-bubblewrap host process it spawned (owned or unattributed, incl. via a supervisor) voids trust in its edits -- throw into the audit/restore path.
 			try {
@@ -5788,8 +5850,37 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}
 			}
 			{
-				const decAfter = auditAfterTexts.map(decodeAuditText);
-				const decBefore = auditBeforeTexts.map(decodeAuditText);
+				// F-69: independently-encoded short fragments (2-char secret pieces as 4-char hex / padded b64 chunks, possibly embedded amid filler tokens) neither tile whole-secret encoded forms nor survive whole-run canonical decode when filler joins their run. Decode every length-4/6/8.. window of every hex/b64-ish run (canonical re-encode, printable) into a synthetic text and tile the raw secret over it.
+				const fragDecodedText = (texts: readonly (string | null)[]): string => {
+					const parts: string[] = [];
+					for (const t of texts) {
+						if (!t) continue;
+						for (const run of t.match(/[0-9A-Za-z+/=_-]{4,}/g) ?? []) {
+							for (let off = 0; off + 4 <= run.length; off += 1) {
+								if ((off & 63) === 0 && Date.now() > fragDeadline) { fragDeadlineExceeded = true; return parts.join(" "); }
+								for (const wlen of [4, 6, 8, 12, 16]) {
+									if (off + wlen > run.length) continue;
+									const w = run.slice(off, off + wlen);
+									if (/^[0-9a-fA-F]+$/.test(w) && w.length % 2 === 0) {
+										const dec = Buffer.from(w, "hex").toString("utf8");
+										if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === w.toLowerCase()) parts.push(dec);
+									}
+									if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(w)) {
+										try {
+											const norm = w.replace(/-/g, "+").replace(/_/g, "/");
+											const dec = Buffer.from(norm, "base64").toString("utf8");
+											const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
+											if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("base64") === padded) parts.push(dec);
+										} catch { /* not b64 */ }
+									}
+								}
+							}
+						}
+					}
+					return parts.join(" ");
+				};
+				const decAfter = [...auditAfterTexts.map(decodeAuditText), fragDecodedText(auditAfterTexts)];
+				const decBefore = [...auditBeforeTexts.map(decodeAuditText), fragDecodedText(auditBeforeTexts)];
 				if (
 					(tilesAcrossFiles(s, decAfter) && !tilesAcrossFiles(s, decBefore)) ||
 					(tilesAcrossFiles(alnum(s), decAfter) && !tilesAcrossFiles(alnum(s), decBefore))

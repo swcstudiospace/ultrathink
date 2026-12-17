@@ -645,15 +645,43 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			return cur;
 		};
 		const decodedParts = allStrings.map(decodeOnce);
+		// F-69: independently-encoded 2-char fragments (4-char hex / padded b64 chunks amid filler) do not tile whole-secret transformed forms and can be swallowed into a longer filler run by whole-run decode. Decode every 4/6/8/12/16-char window of every hex/b64-ish run (canonical, printable) into one synthetic part the fragment tiling below reconstructs the secret from.
+		const fragWindowDecoded = (parts: readonly string[]): string => {
+			const out: string[] = [];
+			for (const t of parts) {
+				for (const run of t.match(/[0-9A-Za-z+/=_-]{4,}/g) ?? []) {
+					for (let off = 0; off + 4 <= run.length; off += 1) {
+						for (const wlen of [4, 6, 8, 12, 16]) {
+							if (off + wlen > run.length) continue;
+							const w = run.slice(off, off + wlen);
+							if (/^[0-9a-fA-F]+$/.test(w) && w.length % 2 === 0) {
+								const dec = Buffer.from(w, "hex").toString("utf8");
+								if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === w.toLowerCase()) out.push(dec);
+							}
+							if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(w)) {
+								try {
+									const norm = w.replace(/-/g, "+").replace(/_/g, "/");
+									const dec = Buffer.from(norm, "base64").toString("utf8");
+									const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
+									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("base64") === padded) out.push(dec);
+								} catch { /* not b64 */ }
+							}
+						}
+					}
+				}
+			}
+			return out.join(" ");
+		};
+		const windowParts = [...decodedParts, fragWindowDecoded(allStrings), fragWindowDecoded(decodedParts)];
 		const encodedLeak = async (s: string): Promise<boolean> => {
 			if (s.length < 4) return false;
 			const low = s.toLowerCase();
-			const cands = [...decodedParts, decodeOnce(concatenated), decodeOnce(joined)];
+			const cands = [...windowParts, decodeOnce(concatenated), decodeOnce(joined)];
 			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
 			return (
-				(await fragmentCoverLeak(decodedParts, s)) ||
+				(await fragmentCoverLeak(windowParts, s)) ||
 				(await fragmentCoverLeak(
-					decodedParts.map((p) => p.toLowerCase()),
+					windowParts.map((p) => p.toLowerCase()),
 					low,
 				))
 			);
