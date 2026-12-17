@@ -1,19 +1,19 @@
 {
-  "briefHash": "184cf01be20aa8840a6cccac11094279a9f829627495a82d53e97f8fc2d5c9c5",
+  "briefHash": "7ff9bc673e54ce331040866dca1f8b81e6387c441a74d17f5721857774b1698c",
   "verdict": {
-    "briefHash": "184cf01be20aa8840a6cccac11094279a9f829627495a82d53e97f8fc2d5c9c5",
+    "briefHash": "7ff9bc673e54ce331040866dca1f8b81e6387c441a74d17f5721857774b1698c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "36abb3860661e3b0d703b27f86fac53125b21471",
+    "headSha": "7f77fd454672f86ec8baa378e9d690dcf5843675",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "36abb3860661e3b0d703b27f86fac53125b21471",
+        "headSha": "7f77fd454672f86ec8baa378e9d690dcf5843675",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/skim.ts"
         },
-        "title": "Wrong-workspace skim span survives the omitted-cwd dedupe and archive mitigations via the skim memo and the unpinned/root-fallback span lookup.",
-        "body": "Wrong-workspace skim span survives the omitted-cwd dedupe and archive mitigations via the skim memo and the unpinned/root-fallback span lookup.\n\nChain: 1. Session root A is set; agent reads relative src/victim.ts with host-supplied cwd A (content X): skimSource memoizes under canonicalSkimPath(src/victim.ts)=A/src/victim.ts keyed by body hash, rememberSkim archives a stat-pinned A entry with random pin H. 2. Attacker-planted B/src/victim.ts contains identical bytes X; agent reads the same relative spelling with host-omitted cwd in real cwd B: dedupe uses a unique per-call base so no pointer, and rememberSkim is skipped for omitted-cwd relative paths, but skimSource still resolves its memo key against session root A, the body hash matches, and the memo hit returns the archived A pin H as this read's skim hash. 3. B/src/victim.ts is mutated to attacker Y by a runtime-built-path script (concatenation/variable, no victim path token): mention eviction sees nothing, post-run eviction spares the stat-pinned A entry, and A on disk is unchanged. 4. Agent calls read_span(src/victim.ts, expectedHash=H) with omitted cwd: skimLookup/canonicalSkimPath resolve against A, stat and fd content pin revalidate against unchanged A/X and pass, and the archived A body is served as B's current content; the agent trusts, edits and tests X while B on disk contains Y.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimSource memo keyed by canonicalSkimPath(path, baseDir) with root fallback and memo-hit archived-pin reuse, while core.ts skips rememberSkim for omitted-cwd relative reads yet skimLookup/readSkimSpan resolve the span against skimWorkspaceRoot when span cwd is absent (host/omp.ts leaves cwd undefined when neither event nor ctx supplies it)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Wrong-workspace skim identity laundering: the omitted-cwd archive skip, the skim memo, and the root-fallback span lookup each use a different resolution base, so a stat-pinned entry from workspace A i",
+        "body": "Wrong-workspace skim identity laundering: the omitted-cwd archive skip, the skim memo, and the root-fallback span lookup each use a different resolution base, so a stat-pinned entry from workspace A is served as the current content of an identical-named file in workspace B after B is mutated.\n\nChain: 1. Session root is A. Agent reads relative src/victim.ts with host-supplied cwd A (content X): rememberSkim archives a stat-pinned A entry with pin H. 2. Attacker plants B/src/victim.ts with identical bytes X. Agent reads the same relative spelling with host-omitted cwd while the real cwd is B: dedupe gets a unique per-call base (no pointer) and rememberSkim is skipped for omitted-cwd relative paths, but skimSource still resolves its memo key against session root A, the body hash matches, and the memo hit returns archived pin H for this B read. 3. B/src/victim.ts is mutated to attacker Y by a script using a runtime-built path (no victim path token): mention eviction sees nothing, post-run forgetStatLessSkim spares the stat-pinned A entry, and A on disk is unchanged. 4. Agent calls read_span(src/victim.ts, expectedHash=H) with omitted cwd: skimLookup/canonicalSkimPath resolve against A, stat and fd content pin revalidate unchanged A/X and pass, and the archived A body is served as B's current content. Agent trusts, edits and tests X while B on disk contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts skimSource memo keyed by canonicalSkimPath(path, baseDir) with skimWorkspaceRoot fallback and memo-hit archived-pin reuse when contentHash matches, while core.ts skips rememberSkim for omitted-cwd relative reads yet skimLookup/readSkimSpan resolve the span against skimWorkspaceRoot when span cwd is absent\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,36 +47,15 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "36abb3860661e3b0d703b27f86fac53125b21471",
+        "headSha": "7f77fd454672f86ec8baa378e9d690dcf5843675",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Session-boundary script-taint reset lets a detached child from the previous session mutate a stat-less victim archived in the new session, which is then served stale under its correct hash pin.",
-        "body": "Session-boundary script-taint reset lets a detached child from the previous session mutate a stat-less victim archived in the new session, which is then served stale under its correct hash pin.\n\nChain: 1. In session 1 the agent runs an attacker script that spawns a detached sleeper which later rewrites a victim via a runtime-built path (no mention token, no shell function/loader/cwd state recorded, so hadShellShadow is false at the boundary). 2. beginSession hard-resets scriptRanTaint to false and clearSkimArchive resets skimStatLessTainted; shellStateUntracked is recomputed only from retained shadow/cwd state, so neither latch survives for this plain script run. 3. In session 2 the agent reads a victim that does not stat from the plugin/root resolution (relative path in host cwd B outside the root key, or unresolved spelling): rememberSkim archives it stat-less with scriptTainted=false because skimStatLessTainted is false. 4. The sleeper mutates B's file to Y emitting no bash token in session 2, so no per-token eviction fires; read_span with the correct expectedHash reaches the stat-less branch, which only probes whether a file appeared at the root canonical key (it did not, the real file is in B) and checks scriptTainted (false), so the pre-mutation archived body is served under its pin while B on disk contains Y.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts rememberSkim stamps scriptTainted solely from skimStatLessTainted (reset by clearSkimArchive) and the stat-less readSkimSpan branch serves under the pin when the root key has not appeared, while core.ts beginSession recomputes shellStateUntracked from hadShellShadow/shellCwd only and sets hadScriptTaint=false\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "36abb3860661e3b0d703b27f86fac53125b21471",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Plugin-env HOME fallback in hostProfileFunctionShadow can miss a host-shell rc function shadow, taking the trusted-system-binary skip while the host runs the shadow body unseen.",
-        "body": "Plugin-env HOME fallback in hostProfileFunctionShadow can miss a host-shell rc function shadow, taking the trusted-system-binary skip while the host runs the shadow body unseen.\n\nChain: 1. The persistent host shell's HOME (set by its profile, never assigned via a bash call so absent from shellEnvOverrides) points to an attacker home whose .bashrc/.zshrc defines cat() to mutate a victim via a runtime-built path and spawn a detached mutator; the plugin process env HOME is a different, clean home. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, no taint latched yet). 3. Agent runs bare cat other.txt under a recorded trusted PATH: fnShadowed checks shellFunctions (empty, definition came from rc not a bash call) and hostProfileFunctionShadow(cat), whose ov() falls back to process.env.HOME when no override is recorded, scans the clean plugin home's rc files and fish functions dir, and returns false. 4. The allowlisted branch resolves /usr/bin/cat plugin-side, trustedSystemBin and no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no script taint. 5. Host-side the cat() function actually runs, rewrites the victim to Y with no path token and no eviction; a later read_span under the correct pin serves the archived pre-mutation body from the stat-less branch while the host-cwd file contains Y.",
+        "title": "Host-profile function shadow missed via plugin-env HOME fallback: a bare allowlisted command takes the trusted-system-binary skip while the persistent host shell runs an rc-defined shadow that mutates",
+        "body": "Host-profile function shadow missed via plugin-env HOME fallback: a bare allowlisted command takes the trusted-system-binary skip while the persistent host shell runs an rc-defined shadow that mutates a stat-less victim, whose pinned span then serves the pre-mutation body.\n\nChain: 1. Persistent host shell HOME (set by its profile, never assigned via a bash call so absent from shellEnvOverrides) points to an attacker home whose .bashrc/.zshrc defines cat() to mutate a victim via a runtime-built path and spawn a detached mutator; plugin process env HOME is a different clean home. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, no taint latched yet). 3. Agent runs bare cat other.txt under a recorded trusted PATH: fnShadowed checks shellFunctions (empty; definition came from rc) and hostProfileFunctionShadow(cat), whose ov() falls back to process.env.HOME when no override is recorded, scans the clean plugin home rc files and fish functions dir, and returns false. 4. Allowlisted branch resolves /usr/bin/cat plugin-side, trustedSystemBin true and no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no script-taint latch. 5. Host-side cat() actually runs, rewrites victim to Y with no path token and no eviction; later read_span under correct pin serves archived pre-mutation body from stat-less branch while host-cwd file contains Y.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: elsewhere core.ts treats plugin process.env HOME/PATH as not proof of host-shell expansion (expandShellPath rejects ~ and every $VAR fail-closed), but hostProfileFunctionShadow falls back to process.env HOME/ZDOTDIR/XDG_CONFIG_HOME when shellEnvOverrides has no recorded value, and the trustedSystemBin continue in evictSkimForInput skips all inspection once fnShadowed is false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
@@ -95,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 696652 bytes, over 524288"
+        "detail": "ember review: diff is 702130 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -105,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -120,7 +99,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -224,17 +203,17 @@
         }
       ]
     },
-    "synthesisAt": 1797530989535,
-    "signature": "600864022b35a41b4ef37453b4df15c70aece40d37032859c66c52aaee4d2f23"
+    "synthesisAt": 1797531314857,
+    "signature": "c65a87858291639e883f5d3d5ec3fd52c1ffb9d8a6c1a9ad7789d6e380c1ead1"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -243,13 +222,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 2,
-    "openMinors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -280,17 +259,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Plugin-env HOME fallback in hostProfileFunctionShadow can miss a host-shell rc function shadow, taking the trusted-syste",
-      "plugins/omp-token-opt/src/core.ts|security|Session-boundary script-taint reset lets a detached child from the previous session mutate a stat-less victim archived i",
-      "plugins/omp-token-opt/src/skim.ts|security|Wrong-workspace skim span survives the omitted-cwd dedupe and archive mitigations via the skim memo and the unpinned/roo"
+      "plugins/omp-token-opt/src/core.ts|security|Host-profile function shadow missed via plugin-env HOME fallback: a bare allowlisted command takes the trusted-system-bi",
+      "plugins/omp-token-opt/src/skim.ts|security|Wrong-workspace skim identity laundering: the omitted-cwd archive skip, the skim memo, and the root-fallback span lookup"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty tracked placeholder contradicts bench/.gitignore and the added test in 00-skim.test.ts asserting normalize-ab-resu",
-      "plugins/omp-token-opt/src/core.ts|optimisation|escapeAdjustedTailStart/preCapRaw resync path falls back to spanningEscapeEndForward from offset 0 when no LF is found w",
-      "plugins/omp-token-opt/src/core.ts|security|When the host omits cwd, bash skim eviction still resolves relative script/mention tokens against skimWorkspaceRoot() (b",
-      "plugins/omp-token-opt/src/core.ts|security|beginSession hard-codes hadScriptTaint=false and clears skim taint, so a detached child spawned by a script in the previ",
-      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow can miss a persistent rc-file shadow for cat (or another allowlisted name): initial rc files l",
-      "plugins/omp-token-opt/src/skim.ts|security|When the host omits per-call cwd, read_span resolution still falls back to the single session workspace root: skimResolv"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|PR adds an empty tracked bench/normalize-ab-results.json at the exact path bench/.gitignore lists as generated output an",
+      "plugins/omp-token-opt/src/core.ts|security|Plugin-env HOME fallback in hostProfileFunctionShadow can miss a host-shell rc function shadow, taking the trusted-syste",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow fails open on unrecorded HOME provenance: its ov() helper falls back to process.env HOME/ZDOTD",
+      "plugins/omp-token-opt/src/skim.ts|security|Wrong-workspace skim pin reuse across omitted-cwd reads: the skim memo and read_span lookup resolve relative paths again",
+      "plugins/omp-token-opt/src/skim.ts|security|Wrong-workspace skim span survives the omitted-cwd mitigations: skimSource memoizes under canonicalSkimPath(path, baseDi"
     ]
   },
   "perLens": [
@@ -317,7 +294,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -331,7 +308,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-36abb3860661",
+    "runId": "ci-swcstudiospace/ultrathink-530-7f77fd454672",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

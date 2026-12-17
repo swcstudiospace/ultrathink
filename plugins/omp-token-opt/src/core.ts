@@ -643,8 +643,9 @@ let shellFunctionsOverflow = false;
 function recordShellFunction(nm: string): void { if (!shellFunctions.has(nm) && shellFunctions.size >= 32) { shellFunctionsOverflow = true; forgetStatLessSkim(); return; } shellFunctions.add(nm); }
 /** F-5 (review): a function/alias defined by the host shell's startup files (never by a bash call, so never in shellFunctions) shadows the PATH binary host-side; scan the bounded known rc files for a definition of this name (recorded HOME/ZDOTDIR/XDG_CONFIG_HOME overrides win over plugin env). */
 function hostProfileFunctionShadow(nm: string): boolean {
-	const ov = (k: string): string | undefined => { const r = shellEnvOverrides.get(k); return typeof r === "string" && r.length > 0 ? r : r === null ? undefined : process.env[k] !== undefined && process.env[k]!.length > 0 ? process.env[k] : undefined; };
-	const home = ov("HOME"); if (home === undefined) return false;
+	const ov = (k: string): string | undefined => { const r = shellEnvOverrides.get(k); return typeof r === "string" && r.length > 0 ? r : undefined; }; // F-3 (review): only a HOME/ZDOTDIR/XDG_CONFIG_HOME recorded from a bash call is proven host-shell provenance; the plugin process env may name a different rc tree than the persistent host shell (set by its profile, never assigned via a bash call), so falling back to process.env scanned the wrong files and missed a host-rc shadow. Recorded-null/empty and simply-unrecorded names alike fail closed below, mirroring expandShellPath's $HOME/~ treatment.
+	const home = ov("HOME"); if (home === undefined) return true; // F-3: unproven HOME provenance is treated as a shadow (fnShadowed) so the trusted-system-bin skip cannot continue uninspected
+	if (shellEnvOverrides.get("ZDOTDIR") === null || shellEnvOverrides.get("XDG_CONFIG_HOME") === null) return true; // F-3: a recorded-but-unresolvable ZDOTDIR/XDG_CONFIG_HOME must not silently default to HOME-derived paths that may not be the host's rc locations
 	const zd = ov("ZDOTDIR") ?? home; const xdg = ov("XDG_CONFIG_HOME") ?? join(home, ".config");
 	const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const defRe = new RegExp(`(?:^|[\n;&|{(]\\s*)(?:function\\s+)?${esc}\\s*\\(\\s*\\)|(?:^|[\n;&|{(]\\s*)function\\s+${esc}(?![A-Za-z0-9_-])|(?:^|[\n;&|{(]\\s*)alias\\s+(?:-[A-Za-z]+\\s+)*${esc}=`);
@@ -3500,7 +3501,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						: undefined;
 				const spanCwdRaw = call?.cwd ?? (params as { cwd?: unknown }).cwd;
 				const spanCwd = typeof spanCwdRaw === "string" && spanCwdRaw.length > 0 ? spanCwdRaw : undefined; // F-3/F-8: resolve relative span paths against the calling cwd, not only the session root
-				const text = scriptRanTaint && skimEntryIsStatLess(path, spanCwd) ? null : readSkimSpan(path, start, end, expectedHash, spanCwd); // F-4: stat-less entries archived after a script ran in this session may carry a detached child's mutation with no on-disk revalidation, so fail closed at the handler too
+				const spanOmittedRel = spanCwd === undefined && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path); // F-2 (review): omitted cwd + relative path has no proven resolution base, so resolving against the skimWorkspaceRoot() fallback could serve another workspace's archived body (revalidated against that workspace's unchanged file) as this call's current content; fail closed like the omitted-cwd rememberSkim skip on the read path
+				const text = spanOmittedRel ? null : scriptRanTaint && skimEntryIsStatLess(path, spanCwd) ? null : readSkimSpan(path, start, end, expectedHash, spanCwd); // F-4: stat-less entries archived after a script ran in this session may carry a detached child's mutation with no on-disk revalidation, so fail closed at the handler too
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -4186,9 +4188,12 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const skimSubject = bounded
 					? joinedSlice(texts as string[], 0, Math.min(joinedLength, SKIM_SCAN_MAX))
 					: joined.slice(0, SKIM_SCAN_MAX);
-				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined); // F-3/F-8: memo key resolves against this call's cwd
+				const readCwd = typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined;
+				const omittedRelRead = readCwd === undefined && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(event.input.path);
+				const skimBase = readCwd ?? (omittedRelRead ? `\0omitted-cwd:${Date.now()}:${Math.random()}` : undefined); // F-2 (review): omitted cwd + relative path cannot prove the true cwd, so a unique per-call base (like dedupe) keeps skimSource's memo/archive lookup from hitting another workspace-root entry with identical bytes and returning its archived pin; the skimmed output is still emitted and rememberSkim below stays skipped, so span recovery fails closed
+				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength, skimBase); // F-3/F-8: memo key resolves against this call's cwd
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
-				if (skimmedRaw.length >= skimSubject.length) forgetSkimArchiveEntry(event.input.path, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
+				if (skimmedRaw.length >= skimSubject.length) forgetSkimArchiveEntry(event.input.path, skimBase);
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);

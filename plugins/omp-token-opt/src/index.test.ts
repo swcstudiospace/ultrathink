@@ -323,6 +323,29 @@ describe("tokenOpt", () => {
 			?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
 		expect(miss?.content[0]?.text).not.toContain(secret);
 	});
+
+	// F-2 (review): an omitted-cwd relative read_span must not serve another workspace-root entry, and an omitted-cwd relative skim must not reuse that workspace's memo/archived pin for identical bytes.
+	test("omitted-cwd relative read_span and skim do not cross workspaces (F-2)", async () => {
+		useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-ws-a-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		const aPath = join(a, "src", "kept.ts");
+		writeFileSync(aPath, body);
+		handlers.get("session_start")?.({ sessionId: "sess-span-ws", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		const skimB = handlers.get("tool_result")?.({ toolName: "read", input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashB = skimB?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashB).toBeTruthy();
+		expect(hashB).not.toBe(hashA); // identical bytes in an unproven cwd must not reuse A's archived pin
+		const omitted = await tools.get("read_span")?.execute("3", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashB });
+		expect(omitted?.content[0]?.text).toContain("path not in skim archive"); // omitted cwd + relative path fails closed instead of revalidating against A's unchanged file
+		const proven = await tools.get("read_span")?.execute("4", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
+		expect(proven?.content[0]?.text).toContain("export function kept()");
+	});
 });
 
 describe("tokenOpt compact command", () => {
