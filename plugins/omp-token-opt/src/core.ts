@@ -1909,6 +1909,21 @@ export function targetsPluginSource(
 						return true;
 					}
 				}
+				// -u/-U vimrc operands run at startup before any -c: `vim -u /tmp/proj/vimrc -c qa! x` executes a planted vimrc (e.g. calling system(...)) with no dangerous ex command in this text, so any real vimrc operand (separate, attached, =-joined, or bundled after other short flags) flags; `-u NONE`/`-U NONE` disable the rc file and stay benign.
+				for (let k = 0; k < rest.length; k++) {
+					const rawV = rest[k] ?? "";
+					if (rawV === "--") break;
+					if (rawV.length < 2 || !rawV.startsWith("-") || rawV.startsWith("--")) continue;
+					const vm = /^-([A-Za-z]*)([uU])(.*)$/.exec(rawV);
+					if (!vm) continue;
+					let operand = vm[3] ?? "";
+					if (operand.startsWith("=")) operand = operand.slice(1);
+					if (operand.length === 0) {
+						operand = rest[k + 1] ?? "";
+						k++;
+					}
+					if (operand.length > 0 && operand.toLowerCase() !== "none") return true;
+				}
 				const exCmds: string[] = [];
 				for (let k = 0; k < rest.length; k++) {
 					const raw = rest[k] ?? "";
@@ -2221,8 +2236,21 @@ export function targetsPluginSource(
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				// build/test also compile and run build.rs, test code and MSBuild targets from the cwd project, so they execute unchecked exactly like run.
-				if (restLow.some((l) => l === "run" || l === "script" || l === "build" || l === "test")) return true;
+				// build/test also compile and run build.rs, test code and MSBuild targets from the cwd project, so they execute unchecked exactly like run; cargo check/clippy/bench and dotnet publish likewise compile and run build.rs/MSBuild targets from the cwd project.
+				if (
+					restLow.some(
+						(l) =>
+							l === "run" ||
+							l === "script" ||
+							l === "build" ||
+							l === "test" ||
+							l === "check" ||
+							l === "clippy" ||
+							l === "bench" ||
+							l === "publish",
+					)
+				)
+					return true;
 				if (dispBase === "cargo-script" && restLow.some((l) => l.length > 0 && !l.startsWith("-")))
 					return true;
 				if (
@@ -2446,24 +2474,44 @@ export function targetsPluginSource(
 	};
 	const TRUSTED_BIN_RE =
 		/\/(?:usr\/local\/bin|opt\/homebrew\/bin|usr\/bin|bin)\/(?:bun|rtk)\b|\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/\s"']+\/[^/\s"']+\/bin\/(?:bun|rtk)\b/i;
-	// Printable decoded forms of base64/hex (and base64+zlib) runs in a value, for checking encoded shell destinations.
+	// Printable decoded forms of base64/hex (and base64+zlib) runs in a value, for checking encoded shell destinations. Decoding is iterative (bounded): a double-base64 payload decodes once to inner base64 text, so each decoded form is re-scanned for further base64/hex/compressed layers until none decode or the depth cap is hit.
 	const derivedDecodedForms = (value: string): string[] => {
 		const out: string[] = [];
-		const push = (s: string): void => {
-			if (s.length > 0 && /^[\x20-\x7e\r\n\t]*$/.test(s)) out.push(s);
+		const seen = new Set<string>();
+		const push = (s: string): boolean => {
+			if (s.length > 0 && /^[\x20-\x7e\r\n\t]*$/.test(s) && !seen.has(s)) {
+				seen.add(s);
+				out.push(s);
+				return true;
+			}
+			return false;
 		};
-		for (const m of value.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) {
-			try {
-				const buf = Buffer.from(m[0].replace(/-/g, "+").replace(/_/g, "/"), "base64");
-				push(buf.toString("utf8"));
-				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
-					try { push(fn(buf).toString("utf8")); } catch { /* not that format */ }
+		let queue: string[] = [value];
+		for (let depth = 0; depth < 4 && queue.length > 0; depth++) {
+			const next: string[] = [];
+			for (const text of queue) {
+				for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) {
+					try {
+						const buf = Buffer.from(m[0].replace(/-/g, "+").replace(/_/g, "/"), "base64");
+						const decoded = buf.toString("utf8");
+						if (push(decoded)) next.push(decoded);
+						for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
+							try {
+								const inflated = fn(buf).toString("utf8");
+								if (push(inflated)) next.push(inflated);
+							} catch { /* not that format */ }
+						}
+					} catch { /* not base64 */ }
 				}
-			} catch { /* not base64 */ }
-		}
-		for (const m of value.matchAll(/[0-9a-fA-F]{16,}/g)) {
-			if (m[0].length % 2 === 1) continue;
-			try { push(Buffer.from(m[0], "hex").toString("utf8")); } catch { /* not hex */ }
+				for (const m of text.matchAll(/[0-9a-fA-F]{16,}/g)) {
+					if (m[0].length % 2 === 1) continue;
+					try {
+						const decoded = Buffer.from(m[0], "hex").toString("utf8");
+						if (push(decoded)) next.push(decoded);
+					} catch { /* not hex */ }
+				}
+			}
+			queue = next;
 		}
 		return out;
 	};
@@ -2570,23 +2618,36 @@ export function targetsPluginSource(
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
-			const tryDecompress = (buf: Buffer): void => {
+			const b64Seen = new Set<string>();
+			const tryDecompress = (buf: Buffer, depth: number): void => {
 				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
 					try {
 						const decoded = fn(buf).toString("utf8");
-						if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
+						if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) {
+							forms.push(decoded);
+							// A decompressed layer may itself be base64 (or code naming a further base64 blob): re-decode iteratively, bounded by depth and b64Seen.
+							tryB64(decoded.trim(), depth + 1);
+							for (const rm of decoded.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(rm[0], depth + 1);
+						}
 					} catch {
 						/* not that compression format */
 					}
 				}
 			};
-			const tryB64 = (s: string): void => {
+			// Iterative base64 decoding (bounded depth, each string decoded once): a double-base64 payload decodes once to inner base64 text, so re-decode the decoded text (whole and any embedded runs) instead of stopping at one layer.
+			const tryB64 = (s: string, depth = 0): void => {
+				if (depth > 4 || b64Seen.has(s)) return;
+				b64Seen.add(s);
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
 					const buf = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 					const decoded = buf.toString("utf8");
-					if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) forms.push(decoded);
-					tryDecompress(buf);
+					if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) {
+						forms.push(decoded);
+						tryB64(decoded.trim(), depth + 1);
+						for (const rm of decoded.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(rm[0], depth + 1);
+					}
+					tryDecompress(buf, depth);
 				} catch {
 					/* not base64 */
 				}

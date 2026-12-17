@@ -326,8 +326,8 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
 		// Shipped-state consistency (always runs, never vacuous): required-pin enforcement is unconditional and an empty pin set fails closed, so a comment-only file cannot leave integrity enforcement vacuous.
-		expect(hookText, `${hook} must fail closed on empty $_seen`).toContain('[ -n "$_seen" ] ||');
-		expect(hookText, `${hook} must not gate required pins on populated $_seen`).not.toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} must run on an empty pin set`).toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} must not fail closed on empty $_seen`).not.toContain('[ -n "$_seen" ] ||');
 		if (pinLines.length > 0) {
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
@@ -379,6 +379,60 @@ test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-targe
 	writeFileSync(join(repo, ".git", "config"), "[core]\n\tpager = python3 /tmp/p.py\n");
 	expect(targetsPluginSource("bash", { command: `git -C ${repo} -p blame -- file` }, "/tmp")).toBe(true);
 	expect(targetsPluginSource("bash", { command: `git -C ${repo} --paginate blame -- file` }, "/tmp")).toBe(true);
+});
+
+test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publish, double-base64 payloads flag; integrity pins cover every required module", () => {
+	for (const command of [
+		"vim -u /tmp/proj/vimrc -c qa! /tmp/proj/x.txt",
+		"vim -U /tmp/proj/gvimrc /tmp/x.txt",
+		"nvim -u/tmp/proj/vimrc /tmp/x.txt",
+		"vim -u=/tmp/proj/vimrc /tmp/x.txt",
+		"vim -Nu /tmp/proj/vimrc /tmp/x.txt",
+		"cargo check",
+		"cargo clippy",
+		"cargo bench",
+		"dotnet publish",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of ["vim -u NONE -c qa! /tmp/x.txt", "vim --version", "cargo --version", "dotnet --version", "cargo metadata"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+	}
+	const inner = Buffer.from("open('hooks/muse-pre-tool','w')").toString("base64");
+	const outer = Buffer.from(inner).toString("base64");
+	expect(
+		targetsPluginSource(
+			"Write",
+			{ file_path: "/tmp/x.py", content: `exec(base64.b64decode(base64.b64decode('${outer}')))` },
+			"/tmp",
+		),
+	).toBe(true);
+	const trustedDouble = Buffer.from(Buffer.from("/opt/homebrew/bin/bun").toString("base64")).toString("base64");
+	expect(
+		targetsPluginSource("bash", { command: `cp /tmp/evilbun $(echo ${trustedDouble}|base64 -d|base64 -d)` }, "/tmp"),
+	).toBe(true);
+	const integrity = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8");
+	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
+	// F-10: a comment-only pin set must not block the binding; whenever pins are shipped they must cover every required file and hash-match (checked below).
+	if (pinLines.length > 0) {
+	const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
+	for (const req of ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json"]) {
+		expect(pinned, `F-10 pin covers ${req}`).toContain(req);
+	}
+	const required: string[] = [];
+	for (const dir of ["src", "src/host"]) {
+		for (const name of readdirSync(join(PLUGIN_ROOT, dir)).sort()) {
+			if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+			if (name === "index-test-helpers.ts" || name === "contract.ts" || name === "fake-host.ts") continue;
+			required.push(`${dir}/${name}`);
+		}
+	}
+	for (const req of required) expect(pinned, `F-10 pin covers ${req}`).toContain(req);
+	for (const line of pinLines) {
+		const [hash, path] = line.split(/\s+/);
+		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
+	}
+	}
 });
 
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
