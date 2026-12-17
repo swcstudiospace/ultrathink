@@ -452,7 +452,7 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
-const CF = "[\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
+const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
 	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
 	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
 	const D = `(?:${CF}|${BR}|\\t)*`;
@@ -689,8 +689,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			let segInterpBase = ""; let segPrevWasFlagArg = false; let segFlagArgDone = false;
 			const expandShellPath = (tok: string): string | null => {
 				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
-				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${out0(tok)}` : tok;
-				function out0(t: string): string { return t.slice(1); }
+				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${tok.slice(1)}` : tok;
 				let missing = false;
 				out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m: string, a: string | undefined, b: string | undefined) => {
 					const v = process.env[(a ?? b) as string];
@@ -739,6 +738,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");
 				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
+				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.startsWith("$")) { const rawRedirMatch = /^[^\s;|&<>]+/.exec(s.slice(tokMatch.index)); const rawRedir = rawRedirMatch !== null ? rawRedirMatch[0].replace(/\\(.)/g, "$1") : scriptTok; const expandedRedirRaw = expandShellPath(rawRedir); if (expandedRedirRaw === null || expandedRedirRaw.includes("$") || expandedRedirRaw.includes("{") || expandedRedirRaw.includes("}")) forgetStatLessSkim(); else { forgetSkimMentioned(expandedRedirRaw, segCwd); if (isSkimArchived(expandedRedirRaw, segCwd)) forgetSkim(expandedRedirRaw); } }
 				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$"))) { if (scriptTok.includes("$")) { const expandedRedir = expandShellPath(scriptTok); if (expandedRedir !== null) { forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } else forgetStatLessSkim(); } else { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && bareTok.startsWith("-m") && bareTok.length > 2 && !bareTok.startsWith("--") ? bareTok.slice(2) : null;
