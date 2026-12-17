@@ -5613,20 +5613,37 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			const selfFdBefore = new Set<string>();
 			try { for (const n of origReaddirForAudit("/proc/self/fd")) selfFdBefore.add(String(n)); } catch { /* no /proc */ }
-			const savedEnv = { ...process.env };
+			// F-67: mediation state is declared before setup and restored by an outer finally, so a setup failure cannot poison the driver process.
+			let mediationViolated = "";
+			const mediationRestore: Array<() => void> = [];
+			let savedEnv: Record<string, string | undefined> | undefined;
+			let origFetch: typeof fetch | undefined;
+			let mediationRestored = false;
+			const restoreMediation = (): void => {
+				if (mediationRestored) return;
+				mediationRestored = true;
+				for (const restore of mediationRestore) restore();
+				if (origFetch !== undefined) globalThis.fetch = origFetch;
+				if (savedEnv) {
+					for (const k of Object.keys(process.env)) delete process.env[k];
+					Object.assign(process.env, savedEnv);
+				}
+			};
+			try {
+			savedEnv = { ...process.env };
 			const scrubbedEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
 			for (const k of Object.keys(process.env)) delete process.env[k];
 			Object.assign(process.env, scrubbedEnv);
 			// F-59: block in-process network exfiltration during the fixer session (fetch stub); any attempt voids trust below.
-			const origFetch = globalThis.fetch;
+			origFetch = globalThis.fetch;
 			let fixerFetchAttempted = false;
-			let mediationViolated = "";
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			// F-70: mediate the in-process fixer seam for the session only (restored in finally): host-credential fs reads (~/.ssh, ~/.aws, gh hosts, kube/docker/gpg, netrc/npmrc/pypirc) and ALL in-process network/process egress (http/https/net raw sockets/dns/child_process spawns) are refused BEFORE any bytes leave, not merely audited after. Any attempt voids trust into the catch audit/restore path below. Legitimate execution goes through ctx.runSandboxed (the bubblewrap runner's own spawn binding is not the patched module property).
 			type AnyFn = (...a: never[]) => unknown;
-			const mediationRestore: Array<() => void> = [];
 			const patchMod = (obj: Record<string, unknown> | undefined, key: string, fn: AnyFn): void => {
 				if (!obj || typeof obj[key] !== "function") return;
+				if ((obj[key] as { __trexMediation?: boolean }).__trexMediation) return; // already mediated (e.g. shared fs/promises via createRequire): never double-wrap, which would corrupt restore order
+				try { (fn as unknown as { __trexMediation?: boolean }).__trexMediation = true; } catch { /* best-effort marker */ }
 				const orig = obj[key];
 				try { obj[key] = fn; } catch { mediationViolated = `mediation patch failed for ${key}`; return; }
 				if (obj[key] !== fn) { mediationViolated = `mediation patch not installed for ${key}`; return; } // F-70: verify installation, never swallow silently
@@ -5693,10 +5710,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			const fsPromises = (nodeFs as unknown as { promises?: Record<string, unknown> }).promises;
 			if (fsPromises) for (const k of ["readFile", "readdir", "open"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardFs(fsPromises[k] as AnyFn));
-			// F-67: watchers persist past mediation restore and can write post-audit -- refuse outright (no legitimate fixer need; execution via ctx.runSandboxed).
-			{ const m = nodeFs as unknown as Record<string, unknown>; for (const k of ["watch", "watchFile"]) if (typeof m[k] === "function") patchMod(m, k, guardNet(`fs.${k}`)); }
+			// F-67: guardNet must be initialized before the watch block below evaluates it (TDZ ReferenceError poisoned the driver).
 			const guardNet = (name: string): AnyFn =>
 				(() => { mediationViolated = `fixer attempted in-process network/process egress during session (${name})`; throw new Error(mediationViolated); }) as AnyFn;
+			// F-67: watchers persist past mediation restore and can write post-audit -- refuse outright (no legitimate fixer need; execution via ctx.runSandboxed).
+			{ const m = nodeFs as unknown as Record<string, unknown>; for (const k of ["watch", "watchFile"]) if (typeof m[k] === "function") patchMod(m, k, guardNet(`fs.${k}`)); }
 			for (const [mod, names] of [[nodeHttp, ["request", "get"]], [nodeHttps, ["request", "get"]], [nodeNet, ["connect", "createConnection"]], [nodeDns, ["lookup", "resolve", "resolve4", "resolve6", "resolveTxt", "reverse"]], [nodeCp, ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]]] as const)
 				for (const n of names) patchMod(mod as unknown as Record<string, unknown>, n, guardNet(n));
 			patchMod((nodeNet as unknown as { Socket?: { prototype: Record<string, unknown> } }).Socket?.prototype, "connect", guardNet("socket.connect"));
@@ -5712,12 +5730,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						const guardedReq = ((id: unknown): unknown => {
 							const mod = req(String(id)) as Record<string, unknown> | undefined;
 							const spec = String(id);
-							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process|timers)$/.test(spec) || spec === "fs/promises")) { // F-70: node:timers freshly required is a deferred-work surface too
+							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process|timers)(\/promises)?$/.test(spec) || spec === "fs/promises" || spec === "node:fs/promises" || spec === "node:timers/promises")) { // F-68: node:fs/promises and node:timers/promises are distinct spellings of the promises surfaces and must be re-guarded too
 								const target = spec.endsWith("/promises") ? ((mod as { default?: Record<string, unknown> }).default ?? mod) : mod;
 								for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) if (typeof target[k] === "function") patchMod(target, k, guardFs(target[k] as AnyFn));
+								if (spec.endsWith("/promises")) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink", "rmdir", "symlink", "mkdtemp", "truncate", "chmod", "chown", "utimes", "lutimes"]) if (typeof target[k] === "function") patchMod(target, k, guardWrite(target[k] as AnyFn)); // F-68: promises writers through a freshly-required module pass guardWrite, not only guardFs
 								for (const k of ["watch", "watchFile"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(`fs.${k}`)); // F-67: freshly-required fs watchers refused too
 								for (const k of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "request", "get", "connect", "createConnection", "lookup", "resolve"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(k));
-								if (/(^|:)timers$/.test(spec)) for (const k of ["setTimeout", "setInterval", "setImmediate"]) if (typeof target[k] === "function") patchMod(target, k, wrapTimer(target[k] as AnyFn)); // F-70: freshly-required timers tracked/cleared like globals
+								if (/(^|:)timers(\/promises)?$/.test(spec) || spec === "timers/promises" || spec === "node:timers/promises") for (const k of ["setTimeout", "setInterval", "setImmediate"]) if (typeof target[k] === "function") patchMod(target, k, wrapTimer(target[k] as AnyFn)); // F-70/F-68: freshly-required timers (incl. timers/promises) tracked/cleared like globals
 							}
 							return mod;
 						}) as unknown as Record<string, unknown>;
@@ -5755,11 +5774,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					return (orig as (...a: unknown[]) => unknown).apply(this, args);
 				} as AnyFn;
-			for (const k of ["writeFileSync", "writeFile", "appendFileSync", "appendFile", "createWriteStream", "mkdirSync", "mkdir", "renameSync", "rename", "copyFileSync", "copyFile", "cpSync", "cp", "linkSync", "link", "rmSync", "rm", "unlinkSync", "unlink"]) { // F-75: cp/cpSync/link/linkSync guarded too -- copying/hardlinking a host credential into (or onto) the checkout must raise mediationViolated like every other write path
+			for (const k of ["writeFileSync", "writeFile", "appendFileSync", "appendFile", "createWriteStream", "mkdirSync", "mkdir", "renameSync", "rename", "copyFileSync", "copyFile", "cpSync", "cp", "linkSync", "link", "rmSync", "rm", "unlinkSync", "unlink", "rmdirSync", "rmdir", "symlinkSync", "symlink", "mkdtempSync", "mkdtemp", "truncateSync", "truncate", "ftruncateSync", "ftruncate", "chmodSync", "chmod", "fchmodSync", "fchmod", "chownSync", "chown", "fchownSync", "fchown", "lchmodSync", "lchmod", "lchownSync", "lchown", "utimesSync", "utimes", "futimesSync", "futimes", "lutimesSync", "lutimes"]) { // F-69: truncate/ftruncate/chmod/chown/utimes-family and every other mutating fs export pass guardWrite -- a destructive write through an in-tree symlink must raise mediationViolated and be refused before it lands
 				const m = nodeFs as unknown as Record<string, unknown>;
 				if (typeof m[k] === "function") patchMod(m, k, guardWrite(m[k] as AnyFn));
 			}
-			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn)); // F-75: promises cp/link guarded too
+			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink", "rmdir", "symlink", "mkdtemp", "truncate", "ftruncate", "chmod", "fchmod", "chown", "fchown", "lchmod", "lchown", "utimes", "futimes", "lutimes"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn)); // F-69: promises truncate/ftruncate/chmod/chown/utimes-family guarded too
 			if (fsPromises) for (const k of ["watch"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardNet("fs.promises.watch")); // F-67
 			// F-68: fd-based reads/writes bypass path guards when the fd was opened before patching -- check the fd's /proc/self/fd target at call time.
 			{
@@ -5844,11 +5863,74 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-70: patch node:timers module exports too -- a fixer using timers.setTimeout (captured module binding, not the global) must be tracked and cleared before restore, or its callback survives mediationRestore and fires during later driver awaits against the shared checkout.
 			for (const k of ["setTimeout", "setInterval", "setImmediate"]) { const tm = nodeTimers as unknown as Record<string, unknown>; if (typeof tm[k] === "function") patchMod(tm, k, wrapTimer(tm[k])); }
 			patchMod(nodeTimers as unknown as Record<string, unknown>, "queueMicrotask", ((cb: () => void) => { if (!isExemptSandboxTimer()) deferredScheduled = true; origQueueMicrotask(cb); }) as AnyFn);
+			// F-70: process listeners survive mediation restore and can fire at driver exit with captured fs -- patch registration and audit/remove any listener added in the window (including via a captured original binding).
+			const procAny = process as unknown as { eventNames(): string[]; listeners(n: string): unknown[]; removeListener(n: string, l: unknown): unknown };
+			const processListenersBefore = new Map<string, Set<unknown>>();
+			try { for (const ev of procAny.eventNames()) processListenersBefore.set(String(ev), new Set<unknown>(procAny.listeners(String(ev)))); } catch { /* best-effort */ }
+			let processListenerAdded = false;
+			const sweepUntrackedProcessListeners = (): void => {
+				try {
+					for (const ev of procAny.eventNames()) {
+						const before = processListenersBefore.get(String(ev));
+						for (const l of procAny.listeners(String(ev))) {
+							if (before?.has(l)) continue;
+							processListenerAdded = true;
+							mediationViolated = mediationViolated || "fixer registered a process listener during session (captured-binding audit)";
+							try { procAny.removeListener(String(ev), l); } catch { /* removed */ }
+						}
+					}
+				} catch { /* best-effort */ }
+			};
+			for (const k of ["on", "once", "addListener", "prependListener", "prependOnceListener"]) {
+				const cur = (process as unknown as Record<string, unknown>)[k];
+				if (typeof cur !== "function") continue;
+				const origL = cur as AnyFn;
+				patchMod(process as unknown as Record<string, unknown>, k, (function (this: unknown, ...a: unknown[]): unknown { processListenerAdded = true; mediationViolated = mediationViolated || "fixer registered a process listener during session"; return (origL as (...x: unknown[]) => unknown).apply(this, a); }) as AnyFn);
+			}
+			// F-71: completion audit for captured (destructured-then-closed) fs writers -- fingerprint credential files and outside-cwd symlink targets before the session; any size/mtime/ctime change after voids trust.
+			type AuditEnt = { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean };
+			const auditFingerprint = (p: string): string | null => { try { const st = origStatSyncForAudit(p); return `${st.size}:${st.mtimeMs}:${st.ctimeMs}`; } catch { return null; } };
+			const collectOutsideAuditPaths = (): Set<string> => {
+				const out = new Set<string>();
+				const addTarget = (targetAbs: string, depth: number): void => {
+					if (out.size > 4000) return;
+					const r = resolveGuardPath(targetAbs);
+					if (inFixerCwd(r) || r === "/dev/null" || r.startsWith("/dev/std") || r.startsWith("/usr/")) return;
+					out.add(r);
+					if (depth <= 0) return;
+					let ents: AuditEnt[] = [];
+					try { ents = (origReaddirForAudit(r, { withFileTypes: true }) as unknown) as AuditEnt[]; } catch { return; }
+					for (const e of ents) { if (e.isFile()) out.add(join(r, e.name)); else if (e.isDirectory()) addTarget(join(r, e.name), depth - 1); }
+				};
+				const scanCred = (dir: string, depth: number): void => {
+					if (depth < 0 || out.size > 4000) return;
+					let ents: AuditEnt[] = [];
+					try { ents = (origReaddirForAudit(dir, { withFileTypes: true }) as unknown) as AuditEnt[]; } catch { return; }
+					for (const e of ents) { const p = join(dir, e.name); if (e.isDirectory()) scanCred(p, depth - 1); else if (e.isFile() && !e.name.endsWith(".pub")) out.add(p); }
+				};
+				for (const d of [join(homedir(), ".ssh"), join(homedir(), ".gnupg"), join(homedir(), ".aws"), join(homedir(), ".config", "git")]) scanCred(d, 3);
+				for (const cf of credTimesBefore.keys()) out.add(cf);
+				const scanCwd = (dir: string, depth: number): void => {
+					if (depth < 0 || out.size > 4000) return;
+					let ents: AuditEnt[] = [];
+					try { ents = (origReaddirForAudit(dir, { withFileTypes: true }) as unknown) as AuditEnt[]; } catch { return; }
+					for (const e of ents) {
+						if (e.isSymbolicLink()) { try { const t = origReadlinkForAudit(join(dir, e.name)); addTarget(t.startsWith("/") ? t : join(dir, t), 2); } catch { /* broken link */ } }
+						else if (e.isDirectory() && e.name !== ".git" && e.name !== "node_modules") scanCwd(join(dir, e.name), depth - 1);
+					}
+				};
+				scanCwd(fixerCwdEarly, 12);
+				return out;
+			};
+			const outsideAuditBefore = new Map<string, string | null>();
+			try { for (const p of collectOutsideAuditPaths()) outsideAuditBefore.set(p, auditFingerprint(p)); } catch { /* completion audit best-effort: empty baseline flags any discovered target below */ }
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { sandboxDepth += 1; try { return await runner(command, options); } finally { sandboxDepth -= 1; } } }); // F-67: mark the sanctioned runner's own timers/microtasks exempt (see isExemptSandboxTimer)
 				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
-				await new Promise<void>((r) => { trackedTimers.add(origImmediateForDrain(() => r(undefined)) as unknown); }); sweepUntrackedTimers();
+				await new Promise<void>((r) => { trackedTimers.add(origImmediateForDrain(() => r(undefined)) as unknown); }); sweepUntrackedTimers(); sweepUntrackedProcessListeners();
+				// F-71: captured-writer completion audit -- a destructured writeFileSync/truncateSync completed and closed before this point leaves no fd/handle, but its outside-cwd target fingerprint changed.
+				try { const nowPaths = collectOutsideAuditPaths(); for (const p of new Set([...outsideAuditBefore.keys(), ...nowPaths])) { if (!outsideAuditBefore.has(p) || outsideAuditBefore.get(p) !== auditFingerprint(p)) { mediationViolated = mediationViolated || "fixer wrote outside cwd via a captured fs binding during session (completion audit)"; break; } } } catch { /* audit best-effort */ }
 				// F-71: captured-reference/pre-opened-fd audit -- credential atime changes or new own fds pointing at credential/outside-cwd files void trust.
 				for (const [cf, at] of credTimesBefore) { try { if (origStatSyncForAudit(cf).atimeMs !== at) mediationViolated = mediationViolated || "fixer read host credential files via a captured reference during session"; } catch { /* absent */ } }
 				try { for (const n of origReaddirForAudit("/proc/self/fd")) { const name = String(n); if (selfFdBefore.has(name)) continue; try { const t = origReadlinkForAudit(`/proc/self/fd/${name}`); if (credPath(t) || outsideCwdPath(t)) mediationViolated = mediationViolated || "fixer opened a host credential fd via a captured reference during session"; } catch { /* raced close */ } } } catch { /* no /proc */ }
@@ -5860,11 +5942,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
 				sweepUntrackedTimers();
 				for (const h of trackedTimers) { try { (h as { close?: () => void }).close?.(); } catch { /* F-67: close FSWatcher/captured sockets */ } try { (h as { unref?: () => void }).unref?.(); } catch { /* StatWatcher */ } try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
-				if (deferredScheduled) mediationViolated = mediationViolated || "fixer scheduled deferred timer/microtask work during session";
-				for (const restore of mediationRestore) restore();
-				globalThis.fetch = origFetch;
-				for (const k of Object.keys(process.env)) delete process.env[k];
-				Object.assign(process.env, savedEnv);
+				if (deferredScheduled || processListenerAdded) mediationViolated = mediationViolated || "fixer scheduled deferred timer/microtask work during session";
+				sweepUntrackedProcessListeners();
+				restoreMediation();
+			} finally {
+				restoreMediation();
 			}
 			if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 			if (fixerFetchAttempted) throw new Error("fixer attempted in-process network fetch during session; refusing to trust in-process fixer edits");

@@ -1479,6 +1479,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
 				// F-71 (round 3): bounded audit -- deadline fail-closed (return true = treat as leak) instead of unbounded synchronous tiling over attacker-controlled patch/haystack/secret sizes.
 				const auditDeadline = auditSharedDeadline; // F-74
+				let tilingDeadlineHit = false; // F-72: deadline expiry during tiling fails closed below, never reads as not-a-leak
 				const tilesMin4 = async (hayNorm: string, sn: string): Promise<boolean> => {
 					if (sn.length === 0) return true;
 					if (sn.length > 8192 || hayNorm.length > 4_000_000) return true;
@@ -1486,7 +1487,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					let changed = true;
 					while (changed) {
 						await new Promise<void>((r) => setImmediate(r)); // F-74: yield between tiling passes
-						if (Date.now() > auditDeadline) return false; // F-72: tiling deadline is inconclusive, not a leak (exact/decode-completeness gates remain fail-closed) -- attacker-sized patches must not DoS every legitimate push
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: tiling deadline fails closed (treated as a leak), as the incomplete-decode path already does
 						changed = false;
 						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
 							if (i >= sn.length) continue;
@@ -1494,7 +1495,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							const minLen = remaining >= 4 ? 4 : 1;
 							// F-71 (round 2): no 16-char piece cap and no stranding skip -- fragments >16 chars or a <4 final tail after a long piece must still tile (earliest-end dominance is sound: any continuation after a later occurrence also follows the earliest).
 							for (let len = minLen; len <= remaining; len += 1) {
-								if (Date.now() > auditDeadline) return false; // F-72: deadline inconclusive, not a leak
+								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
 								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
 								if (at < 0) continue;
 								const end = at + len;
@@ -1513,7 +1514,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					let lineIdx = 0;
 					for (const line of text.split("\n")) {
 						if ((lineIdx++ & 63) === 0) await new Promise<void>((r) => setImmediate(r)); // F-74: yield periodically
-						if (Date.now() > auditDeadline) return false; // F-72: deadline inconclusive, not a leak
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
 						const ln = normAlnum(line);
 						// F-67: <4-char fragments count only from a labelled/pure-fragment line, so incidental
 						// 1-char characters spread across ordinary base lines cannot tile (and thus suppress).
@@ -1523,7 +1524,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						for (const [i2, used] of dp) {
 							for (let len = 1; len <= sn.length - i2; len += 1) {
 								if (len < 4 && !labelledLine) continue;
-								if (Date.now() > auditDeadline) return false; // F-72
+								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
 								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
@@ -1574,9 +1575,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (sn.length < 8) continue; // F-72: short/common (<8) secrets are exact-match only above; distinct-line tiling of 4-7 char values across ordinary lines is a fail-closed DoS on legitimate fixes
 						let tilesAdded = false;
 						for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesAdded = true; break; }
+						if (tilingDeadlineHit) { fragLeak75 = true; break; } // F-72: an inconclusive tiling never suppresses a leak via the before-text check
 						let tilesBefore = false;
 						if (tilesAdded && decodedBeforeObj.complete) for (const f of decodedFormsBefore) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesBefore = true; break; }
-						if (tilesAdded && !(decodedBeforeObj.complete && tilesBefore)) { fragLeak75 = true; break; }
+						if (tilesAdded && !(decodedBeforeObj.complete && tilesBefore && !tilingDeadlineHit)) { fragLeak75 = true; break; }
 					}
 				}
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75 || pathFragLeak) { // F-72
