@@ -29,7 +29,7 @@
  *     classifier (upstream budget rule) - it beats even an agreed
  *     escalation, and a downgraded escalation creates no escalation record.
  */
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import type { ClassifierChain } from "./classifier.ts";
 import { decideHeuristics, phaseForTier } from "./heuristics.ts";
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
@@ -108,7 +108,18 @@ interface IssuedWonderTrace {
 }
 const issuedWonderTraces = new Map<string, IssuedWonderTrace>();
 
-const traceMacKey = (config: RouterConfig): string => config.wonderTraceKey ?? "";
+// F-4: with no host key, stamp/verify under a process-local random key
+// instead of the public empty key: issuance and restore agree within
+// this process (FIFO-eviction recovery works), while a persisted record
+// from another process still cannot be forged or restored - that needs
+// a configured host key, which survives restarts.
+let processTraceMacKey: string | undefined;
+const traceMacKey = (config: RouterConfig): string => {
+	const configured = config.wonderTraceKey;
+	if (typeof configured === "string" && configured.trim() !== "") return configured;
+	processTraceMacKey ??= randomBytes(32).toString("hex");
+	return processTraceMacKey;
+};
 const computeTraceMac = (
 	d: RoutingDecision,
 	depth: number,
@@ -215,9 +226,10 @@ export function restoreIssuedWonderTraces(
 	decisions: readonly RoutingDecision[],
 	config: RouterConfig = DEFAULT_ROUTER_CONFIG,
 ): number {
-	// F-5: without a host secret no MAC is trustworthy (anyone can
-	// recompute one over a fabricated record): fail closed.
-	if (typeof config.wonderTraceKey !== "string" || config.wonderTraceKey.trim() === "") return 0;
+	// F-4/F-5: verification key is the configured host key, or the
+	// process-local key traceMacKey falls back to: a MAC stamped under
+	// the default config verifies under the default config in-process,
+	// and no public/empty key is ever trusted.
 	let restored = 0;
 	const resolved = new Map<string, { depth: number; escalationAt: number; rootId: string }>();
 	const pending = decisions.filter((d) => d.tier === "high" && typeof d.wonderTraceMac === "string" && d.wonderTraceMac !== "");

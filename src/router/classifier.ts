@@ -143,7 +143,7 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	if (BENIGN_COMPLETION_VERB.test(fragment)) return false;
 	const agent = fragment.match(AGENT_REFERENCE);
 	const task = fragment.match(TASK_REFERENCE);
-	if (!agent?.index || !task?.index) return false;
+	if (agent?.index === undefined || task?.index === undefined) return false;
 	if (!(agent.index < task.index)) return false;
 	const between = fragment.slice(agent.index + agent[0].length, task.index);
 	return /\b[\w'-]+\b/.test(between);
@@ -581,12 +581,19 @@ export function redactSecrets(text: string): string {
 			.replace(
 				/((?:(?<![A-Za-z0-9_])["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 				(m, label: string, value: string) => {
+					// F-2: rescan the preserved tail in-place: the global
+					// match runs to EOL, so a later pass would rematch this
+					// same label (now [REDACTED]) over the whole line and
+					// fixpoint before ever reaching a second label in the
+					// tail. Recursing on the strictly shorter tail lets
+					// `api_key=.. and password: ..` redact both.
+					const head = m.slice(0, m.length - value.length);
 					if (!isAmbiguousLabel(label)) {
 						const n = strongConsumeLen(value);
-						return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
+						return n === 0 ? `${head}${passOnce(value)}` : `${label}[REDACTED]${passOnce(value.slice(n))}`;
 					}
 					const n = credPrefixLen(value, true);
-					return n === 0 ? m : `${label}[REDACTED]${value.slice(n)}`;
+					return n === 0 ? `${head}${passOnce(value)}` : `${label}[REDACTED]${passOnce(value.slice(n))}`;
 				},
 			)
 			// Weak labels (F-3): common words code/pass/token/session/auth
@@ -605,14 +612,16 @@ export function redactSecrets(text: string): string {
 			.replace(
 				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
 				(m, label: string, isPart: string, value: string) => {
+					// F-2: same tail rescan as the assignment form above.
+					const head = m.slice(0, m.length - value.length);
 					if (!isAmbiguousLabel(label)) {
 						const n = strongConsumeLen(value);
-						return n === 0 ? m : `${label} [REDACTED]${value.slice(n)}`;
+						return n === 0 ? `${head}${passOnce(value)}` : `${label} [REDACTED]${passOnce(value.slice(n))}`;
 					}
 					const n = credPrefixLen(value, false);
-					if (n === 0) return m;
-					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${value.slice(n)}`;
-					return `${label} [REDACTED]${value.slice(n)}`;
+					if (n === 0) return `${head}${passOnce(value)}`;
+					if (isPart) return n >= value.length ? `${label} [REDACTED]` : `${label} [REDACTED]${passOnce(value.slice(n))}`;
+					return `${label} [REDACTED]${passOnce(value.slice(n))}`;
 				},
 			)
 			// Weak keyword form (F-3): code/pass/token/session consume one

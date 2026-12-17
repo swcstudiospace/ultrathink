@@ -352,6 +352,13 @@ describe("F-1/F-2: fail-closed Wonder inheritance and sticky re-derivation", () 
 		expect(cont.escalationId).toBe(first.escalationId);
 	});
 
+	test("F-4: default-config trace restores in-process by MAC", async () => {
+		const { restoreIssuedWonderTraces } = await import("./router.ts");
+		const wonder = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "default-mac-wonder");
+		const persisted = JSON.parse(JSON.stringify(wonder)) as typeof wonder;
+		expect(restoreIssuedWonderTraces([persisted], cfg)).toBe(1);
+	});
+
 	test("F-4: one escalation cannot be perpetuated past the hop cap or TTL", () => {
 		let prev = turn({ prompt: "hard", classifier: ok("high", 0.2) }, "hop-creator");
 		let sawDowngrade = false;

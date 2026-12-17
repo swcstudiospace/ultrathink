@@ -80,8 +80,10 @@ export interface RouterConfig {
 	 * Optional host-held key for the Wonder trace MAC (router.ts). When set,
 	 * it binds issued trace MACs to this host's secret so a persisted record
 	 * restored after a restart can be re-registered without trusting
-	 * self-consistency alone. Absent/blank: restoreIssuedWonderTraces
-	 * fails closed (returns 0) — no public fallback key is trusted.
+	 * self-consistency alone. Absent/blank: a process-local random key is
+	 * used instead (never a public fallback), so default-config traces
+	 * restore in-process but not across restarts; set a host key for
+	 * restart-proof restore.
 	 */
 	wonderTraceKey?: string;
 }

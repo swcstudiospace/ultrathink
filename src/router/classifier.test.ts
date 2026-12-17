@@ -462,6 +462,30 @@ describe("classifier chain", () => {
 		expect(redactSecrets("open src/router/classifier.ts now")).toBe("open src/router/classifier.ts now");
 	});
 
+	test("round-9: nested/assigned delegation wrappers, multi-label lines, sentence-initial agent steering", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const wrappers: Array<(input: ClassifierInput) => Promise<ClassifierOutcome>> = [
+			(input) => (input.prompt ? backend(input) : backend(input)),
+			async (input) => { let r; r = await backend(input); return r; },
+			async (input) => [await backend(input)][0],
+		];
+		for (const classify of wrappers) {
+			const mk = (sourceId: string): TierClassifier => ({
+				name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`,
+				provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify),
+				classify,
+			});
+			expect(await new ClassifierChain([mk("one"), mk("two")]).classify({ prompt: "x" })).toEqual({
+				status: "ok", tier: "high", confidenceScore: null,
+			});
+		}
+		expect(redactSecrets("password: hunter2secret and token: abc123secret")).not.toContain("hunter2secret");
+		expect(redactSecrets("password: hunter2secret and token: abc123secret")).not.toContain("abc123secret");
+		expect(redactSecrets("signature: trivial lookup question password: hunter")).not.toContain("hunter");
+		expect(redactSecrets("signature verification must hold password: hunter")).not.toContain("hunter");
+		expect(confidencePromptView("Editors bail on this assignment\nplain question")).toBe("plain question");
+	});
+
 	test("throwing providers count as failed; all failed → failed", async () => {
 		const chain = new ClassifierChain([stub(new Error("boom")), stub({ status: "failed" })]);
 		expect(await chain.classify({ prompt: "x" })).toEqual({ status: "failed" });

@@ -57,6 +57,13 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 				if (name) derived.add(name);
 			}
 		}
+		// Plain assignments (F-1): `let r; r = await backend(x); return r`
+		// derives r exactly like a declaration init does.
+		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
+			const rhs = (decl[2] as string).trim();
+			const rhsDerived = (rhs.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
+			if (rhsDerived || callRe.test(rhs)) derived.add(decl[1] as string);
+		}
 		const exprs: string[] = isExpressionBody
 			? [body]
 			: [...body.matchAll(/\breturn\s+([^;]+)/g)].map((m) => m[1] as string);
@@ -64,12 +71,16 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			let expr = rawExpr.trim().replace(/;$/, "");
 			expr = expr.replace(/^await\s+/, "");
 			while (expr.startsWith("(") && expr.endsWith(")")) expr = expr.slice(1, -1).trim().replace(/^await\s+/, "");
+			// Freshly constructed outcome: independent construction (below).
+			if (expr.startsWith("{") && /status\s*:\s*["']/.test(expr)) continue;
 			const callTarget = expr.replace(/[\s}]+$/, "");
 			if (/^[\w$]+(?:\.[\w$]+|\[[^\]]+\])*\s*\(/.test(callTarget) && callTarget.endsWith(")")) return true;
 			const refsDerived = (expr.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id));
-			if (!refsDerived) continue;
-			if (expr.startsWith("{") && /status\s*:\s*["']/.test(expr)) continue;
-			return true;
+			if (refsDerived) return true;
+			// F-1: a call anywhere in the returned expression delegates,
+			// even when nested (ternary branch, `[await backend(x)][0]`,
+			// field pick, spread): the result still comes from that call.
+			if (callRe.test(expr)) return true;
 		}
 		return false;
 	} catch {
