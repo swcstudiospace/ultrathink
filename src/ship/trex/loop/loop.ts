@@ -1890,9 +1890,15 @@ async function trexDigestWithCurrentArtefactRestoredToHead(cwd: string): Promise
 		if (saved !== undefined) { try { writeFileNoFollow(p, saved); } catch { /* best-effort restore */ } }
 	}
 }
+/** F-69/F-71 (round 3): driver-pid native-task baseline captured ONCE at the first loop entry in this process (never re-taken per round, so a dormant same-pid pthread/POSIX-timer thread created by captured FFI in an earlier round is never adopted as trusted). A thread cannot survive its pid, so a fresh process captures its own baseline at entry. */
+let trexNativeTaskBaseline: Set<string> | undefined;
+function trexNativeTaskIds(): Set<string> { const s = new Set<string>(); try { for (const n of readdirSync("/proc/self/task")) s.add(String(n)); } catch { /* no /proc */ } return s; }
+function trexEnsureNativeTaskBaseline(): void { if (trexNativeTaskBaseline === undefined) { const ids = trexNativeTaskIds(); if (ids.size > 0) trexNativeTaskBaseline = ids; } }
+function trexDriverThreadsClean(): boolean { trexEnsureNativeTaskBaseline(); if (trexNativeTaskBaseline === undefined) return true; const ids = trexNativeTaskIds(); if (ids.size === 0) return true; for (const id of ids) if (!trexNativeTaskBaseline.has(id)) return false; return true; }
 /** F-70: re-check a durable quarantine against the tree -- a clean finish digest recorded in another process (or after late settlement) revalidates and clears the marker instead of wedging every later session until TTL. */
 export async function trexRevalidateQuarantine(cwd: string): Promise<boolean> {
 	if (!trexQuarantineMarkerExists(cwd) && !unrestoredTrexCwds.has(cwd)) return true;
+	if (!trexDriverThreadsClean()) return false; // F-71 (round 3): a digest match alone never resurrects a cwd carrying a dormant same-pid native thread/timer from the quarantined round -- inventory /proc/self/task against the first-entry baseline before clearing
 	const digest = trexFinishTreeDigestFor(cwd);
 	if (!digest || trexFinishDigestUnavailableFor(cwd)) return false;
 	const current = await trexDigestWithCurrentArtefactRestoredToHead(cwd);
@@ -5114,7 +5120,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					unrestoredTrexCwds.add(input.cwd);
 					writeTrexQuarantineMarker(input.cwd);
 				}
-			} else if ((finishAuditFingerprints || (!firstFixerPidsBefore && !unrestoredTrexCwds.has(input.cwd) && !trexQuarantineMarkerExists(input.cwd))) && planted.length === 0) { // F-69: a no-fixer quarantine-refusal finish must never mint a trusted digest for the unrestored tree (trexRevalidateQuarantine would clear the quarantine against it and re-baseline the pollution); fall through to digest-unavailable instead
+			} else if ((finishAuditFingerprints || (!firstFixerPidsBefore && !unrestoredTrexCwds.has(input.cwd) && !trexQuarantineMarkerExists(input.cwd))) && planted.length === 0 && trexDriverThreadsClean()) { // F-69: a no-fixer quarantine-refusal finish must never mint a trusted digest for the unrestored tree (trexRevalidateQuarantine would clear the quarantine against it and re-baseline the pollution); fall through to digest-unavailable instead. F-69/F-71 (round 3): gating also on trexDriverThreadsClean() (/proc/self/task vs the first-entry baseline) -- a dormant FFI pthread/timer thread from an earlier round blocks minting, so no later revalidation/baseline can adopt it as pristine
 				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
 					const h = createHash("sha256");
@@ -5192,6 +5198,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	try {
+		trexEnsureNativeTaskBaseline(); // F-69 (round 3): first-entry native-task baseline (once per process), before any fixer session can create a dormant same-pid thread
 		trexSnapshotHostSecretValues(input.cwd);
 	} catch {
 		/* audit harvest still runs */
@@ -5683,7 +5690,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let mediationViolated = "";
 			// F-67: bytes the mediated guards legitimately returned to the fixer (fs reads) or the sanctioned runner handed back (sandbox stdout/stderr) -- subtracted from the /proc/self/io rchar ledger at settle so only unmediated (captured-FFI) reads remain.
 			let sanctionedReadBytes = 0;
-			const countSanctionedRead = (v: unknown): void => { try { if (typeof v === "string") sanctionedReadBytes += Buffer.byteLength(v); else if (v instanceof Uint8Array) sanctionedReadBytes += v.byteLength; else if (v && typeof v === "object" && typeof (v as { bytesRead?: unknown }).bytesRead === "number") sanctionedReadBytes += (v as { bytesRead: number }).bytesRead; else if (typeof v === "number") sanctionedReadBytes += v; } catch { /* best-effort */ } };
+			let sanctionedReadCalls = 0; // F-70 (round 3): mediated-read call count for the syscr ledger below
+			const countSanctionedRead = (v: unknown): void => { sanctionedReadCalls += 1; try { if (typeof v === "string") sanctionedReadBytes += Buffer.byteLength(v); else if (v instanceof Uint8Array) sanctionedReadBytes += v.byteLength; else if (v && typeof v === "object" && typeof (v as { bytesRead?: unknown }).bytesRead === "number") sanctionedReadBytes += (v as { bytesRead: number }).bytesRead; else if (typeof v === "number") sanctionedReadBytes += v; } catch { /* best-effort */ } };
 			// F-69 (overlap): globalThis intrinsic bindings (Date/Buffer/...) snapshotted after mediation patches install (below, like the process object) -- a fixer assignment to globalThis.Date persisted past restore because only prototypes/constructors were snapshot/locked, poisoning later driver clock reads (quarantine marker stamping/TTL). Populated at the process-snapshot point; checked/restored like prototypes.
 			const GLOBAL_BINDING_NAMES = ["Date", "Buffer", "process", "Object", "Function", "Array", "String", "Number", "Boolean", "BigInt", "Symbol", "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Promise", "Proxy", "Reflect", "JSON", "Math", "Intl", "Atomics", "ArrayBuffer", "SharedArrayBuffer", "DataView", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "fetch", "URL", "URLSearchParams", "TextEncoder", "TextDecoder", "crypto"] as const;
 			let globalBindingSnapshot = new Map<string, PropertyDescriptor>();
@@ -6113,9 +6121,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { const ffiMod = await import("bun:ffi") as unknown as Record<string, unknown>; for (const fn of ["dlopen", "define", "FFIType"]) if (typeof ffiMod[fn] === "function") patchMod(ffiMod, fn, guardNet(`bun:ffi.${fn}`)); } catch { /* no bun:ffi in this runtime */ }
 			// F-67: settle ledgers for a synchronous captured-FFI block (no pid/fd/handle, libc already mapped so maps/thread ledgers see nothing): /proc/self/io rchar (bytes read via syscalls incl. FFI open/read of /proc/self/environ) and /proc/net/snmp Tcp ActiveOpens (sync connect/send/close). Baselines taken after all mediation setup reads; sanctioned mediated reads are subtracted at settle.
 			const ioRcharNow = (): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === "rchar") return Number(v); } } catch { /* no /proc */ } return null; };
+			const ioFieldNow = (field: string): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === field) return Number(v); } } catch { /* no /proc */ } return null; }; // F-70 (round 3): durable per-task kernel counters (syscr/read_bytes) -- a synchronous captured-FFI open/read/sendto block increments these even though no sampler/ledger can interleave mid-block
 			const tcpActiveOpensNow = (): number | null => { try { const lines = readFileSync("/proc/net/snmp", "utf8").split("\n"); for (let i = 0; i + 1 < lines.length; i += 1) { if (lines[i]?.startsWith("Tcp:")) { const names = (lines[i] as string).slice(4).trim().split(/\s+/); const idx = names.indexOf("ActiveOpens"); if (idx < 0) return null; return Number(((lines[i + 1] as string).slice(4).trim().split(/\s+/))[idx]); } } } catch { /* no /proc */ } return null; };
-			sanctionedReadBytes = 0;
-			const rcharBefore = ioRcharNow(); const tcpOpensBefore = tcpActiveOpensNow();
+			sanctionedReadBytes = 0; sanctionedReadCalls = 0; // F-70 (round 3)
+			const rcharBefore = ioRcharNow(); const tcpOpensBefore = tcpActiveOpensNow(); const syscrBefore = ioFieldNow("syscr"); const readBytesBefore = ioFieldNow("read_bytes"); // F-70 (round 3): settle ledgers for sync captured-FFI reads
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => { const outermost = sandboxDepth === 0; const childBefore = outermost ? childUsageNow() : null; const rootsBefore = sanctionedRootCount; sandboxDepth += 1; sanctionedSandboxDepth += 1; try { const sbRes = await runner(command, { ...options, onSpawn: (pid) => { sanctionedRootCount += 1; const st = pidStartTime(pid); sanctionedPids.add(st ? `${pid}:${st}` : `${pid}:`); } }); countSanctionedRead(sbRes.stdout); countSanctionedRead(sbRes.stderr); return sbRes; } finally { // F-67: sanctioned sandbox output bytes are driver pipe reads -- counted so the rchar ledger only sees unmediated reads sandboxDepth -= 1; sanctionedSandboxDepth -= 1; if (outermost && childBefore !== null && asyncHookEnabled && sanctionedRootCount > rootsBefore) { // F-67 (overlap): subtract the RUSAGE_CHILDREN delta only for a run that registered an exact sanctioned root AND ran under the live provenance hook (which independently flags any captured-binding spawn overlapping the run) -- never the whole outermost delta by depth alone
@@ -6140,6 +6149,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (prototypePolluted()) mediationViolated = mediationViolated || "fixer reassigned builtin module exports or shared prototypes during session (module-exports audit)";
 				// F-67: captured-FFI settle ledger -- an unmediated FFI read (rchar beyond every mediated/sanctioned byte) or sync TCP connect in one native block left no handle for the sampler; either delta voids trust even though maps/thread ledgers are unchanged (already-mapped libc).
 				try { const rc = ioRcharNow(); if (rc !== null && rcharBefore !== null && rc - rcharBefore > sanctionedReadBytes) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (rchar ledger)"; } catch { /* no /proc */ }
+				try { const sc = ioFieldNow("syscr"); if (sc !== null && syscrBefore !== null && sc - syscrBefore > sanctionedReadCalls * 32 + 512) mediationViolated = mediationViolated || "fixer made unmediated syscalls via a captured FFI binding during session (syscr ledger)"; } catch { /* no /proc */ } // F-70 (round 3): an FFI open/read of /proc/self/environ + sendto in one sync block is invisible to the 10ms sampler, but its syscalls land in the monotonic syscr counter; mediated reads are counted per call (generous per-call allowance, padding reads cannot mask a block that adds syscalls without adding sanctioned calls)
+				try { const rb = ioFieldNow("read_bytes"); if (rb !== null && readBytesBefore !== null && rb - readBytesBefore > sanctionedReadBytes) mediationViolated = mediationViolated || "fixer read via an unmediated (captured FFI) binding during session (read_bytes ledger)"; } catch { /* no /proc */ } // F-70 (round 3)
 				try { const to = tcpActiveOpensNow(); if (to !== null && tcpOpensBefore !== null && to > tcpOpensBefore) mediationViolated = mediationViolated || "fixer opened a TCP connection via an unmediated (captured FFI) binding during session (ActiveOpens ledger)"; } catch { /* no /proc */ }
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
@@ -6417,10 +6428,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							const key = (nums[0] as number) ^ (secretBytes[0] as number);
 							if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ key) === secretBytes[i])) return true;
 							// F-68: repeating multi-byte XOR key -- derive each key byte from the secret prefix and verify the whole sequence (single-byte derivation above garbles it).
-							for (let kl = 2; kl <= Math.min(16, secretBytes.length); kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; }
+							for (let kl = 2; kl <= secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } // F-68 (round 3): uncapped key length 2..secret.length (was Math.min(16,...) -- keys 17+ verified under no tried length)
 						}
 						// F-68: multi-byte repeating XOR over the DECIMAL sequences above too.
-						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl <= Math.min(16, secretBytes.length); kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } }
+						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl <= secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } } // F-68 (round 3): uncapped key length
 					}
 				}
 			}
@@ -6769,7 +6780,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							}
 						if (ok) return true;
 						// F-68: repeating multi-byte XOR key fragmented across files -- derive kl key bytes from the secret at this offset and verify.
-						for (let kl = 2; kl <= Math.min(16, sb.length); kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; }
+						for (let kl = 2; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68 (round 3): uncapped key length 2..sb.length
 					}
 				}
 				return false;

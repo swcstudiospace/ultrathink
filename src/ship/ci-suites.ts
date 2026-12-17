@@ -567,6 +567,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					)
 					.join("");
 			const rot13Of = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
+			let b32Form = ""; try { b32Form = Buffer.from(s, "utf8").toString("base32" as BufferEncoding); } catch { b32Form = ""; } // F-72 (round 3): guard base32 like loop.ts -- an unsupported-encoding throw must omit only this form, never fail-close the whole redaction (blockedThisRound)
 			const rot13S = rot13Of(s);
 			const revRot13 = rot13Of(rev);
 			return [
@@ -600,7 +601,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					htmlHexUpperBoth,
 					pctOf(true),
 					pctOf(false),
-					Buffer.from(s, "utf8").toString("base32" as BufferEncoding), // F-73: whole-secret base32 form
+					b32Form, // F-73/F-72 (round 3): whole-secret base32 form (guarded; "" filtered by length below)
 				]),
 			].filter((f) => f.length >= 2 && f !== s); // F-71: keep short forms (reversed/encoded 2-3 char fragments)
 		};

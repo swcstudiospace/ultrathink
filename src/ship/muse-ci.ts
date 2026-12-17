@@ -436,6 +436,8 @@ async function waitForCiGreen(input: {
  * and nothing is armed (REQ-MR-05).
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
+	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
+	const driverThreadBaselineEarly = ((): number | undefined => { try { const n = readdirSync("/proc/self/task").length; return n > 0 ? n : undefined; } catch { return undefined; } })();
 	const baseRun = input.run ?? defaultRun;
 	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
 	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
@@ -456,12 +458,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			for (let i = 1; i < argv.length; i += 1) {
 				const a = argv[i] as string;
 				if (a === "--") { rest.push(a); for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; }
-				if (preSubcommand && (a === "-c" || a === "--config" || a === "--config-env")) { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
-				if (preSubcommand && a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
-				if (preSubcommand && a.startsWith("--config-env=")) continue;
-				if (preSubcommand && a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
+				// F-74 (round 3): strip dangerous/override -c/--config/--config-env in EVERY position before `--`, not only pre-subcommand -- a subcommand-position -c carrying a dangerous git-config kv (or a bare token misread as the subcommand) must never survive beside the safe overrides; a non-dangerous kv (e.g. `git log -c`, `git commit -c <sha>`) passes through verbatim.
+				if (a === "-c" || a === "--config" || a === "--config-env") { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
+				if (a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
+				if (a.startsWith("--config-env=")) continue;
+				if (a.startsWith("-c") && a.length > 2 && !a.startsWith("--")) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
 				rest.push(a);
 				if (preSubcommand && valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix" || a === "--html-path" || a === "--man-path" || a === "--info-path") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-70: --html-path/--man-path/--info-path also take a separate-operand value; consuming it keeps preSubcommand true so a following attacker -c is still stripped
+				if (preSubcommand && /^-[A-Za-z]*C$/.test(a) && a !== "-C" && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-74 (round 3): combined short globals ending in -C (e.g. -pC) take the next token as the -C value -- consuming it keeps preSubcommand true (attached -C<path>/-pC<path> need no consumption and already keep it true)
 				if (preSubcommand && !a.startsWith("-")) preSubcommand = false; // first bare token is the subcommand
 			}
 			return botOrBase(["git", ...overrides, ...rest], opts);
@@ -1116,7 +1120,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
 	// F-69: driver-pid thread count at the verified pre-fix point. A native thread created via captured FFI during the fix window runs under this pid with no JS handle and survives every pid sweep -- its presence at post time (count above the pre-fix baseline) means committed content can still be rewritten after the fix commit, so pinning its tree digest as trusted is refused.
-	let driverThreadBaseline: number | undefined;
+	let driverThreadBaseline: number | undefined = driverThreadBaselineEarly; // F-69 (round 3): entry-captured baseline, never first taken at a post-round-1 pre-check
 	const selfThreadCount = (): number => { try { return readdirSync("/proc/self/task").length; } catch { return -1; } };
 	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
 	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
@@ -1426,14 +1430,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = [patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n"), ...commitObjectTexts, ...changedPathsAll].join("\n");
-				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 4); // F-72: <4-char host values are not secret-auditable fragments (every downstream tiling/exact check already skipped them); including them only fed the incomplete-decode fail-closed gate.
+				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-73 (round 3): audit host values down to length 1 like loop.ts -- a 1-3 char credential (exact/encoded/fragmented/XOR) must not be excluded from this last-gate audit
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
 				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
-				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } // F-68: repeating multi-byte XOR -- derive kl key bytes from each host secret at this sequence and emit the secret itself when the whole sequence verifies (every single-byte decode garbles it)
- for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 4 || nums.length < sb.length) continue; for (let kl = 2; kl <= Math.min(16, sb.length); kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){3,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) // F-68: 0XNN too.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 4 || nums.length < sb.length) continue; for (let kl = 2; kl <= Math.min(16, sb.length); kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-68: hex-literal xor sequences decode exactly like decimal ones -- previously only decimal byte sequences were decoded, so 0xNN xor literals passed hasSecretShape and the host-secret tiling checks
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; // F-73 (round 3): 1-3 byte XOR sequences for short host secrets decode too const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } // F-68: repeating multi-byte XOR -- derive kl key bytes from each host secret at this sequence and emit the secret itself when the whole sequence verifies (every single-byte decode garbles it)
+ for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){3,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) // F-68: 0XNN too.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-68/F-73 (round 3): hex-literal xor sequences decode like decimal ones, at ANY repeating-key length 1..secret.length (the old Math.min(16,...) cap let key lengths 17+ pass reconstructably) and down to 1-char host secrets
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
 				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
 						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
@@ -1447,6 +1451,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
+				const revLineOrder = (x: string): string => x.split("\n").reverse().join("\n"); // F-67 (round 3): reversed LINE order (suffix fragment first) -- distinct from revLines (chars within lines)
 				// F-74: async chunked decode on ONE shared deadline (passed in), yielding every chunk so heartbeat timers run; never three sequential sync deadlines.
 				const decodeForms = async (x: string, decodeDeadline: number): Promise<{ forms: string[]; complete: boolean }> => {
 					const CHUNK = 100_000;
@@ -1481,6 +1486,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 									hexDec(revLines(cur)),
 									b64Dec(revLines(cur)),
 									rot13(revLines(cur)),
+									revLineOrder(cur), // F-67 (round 3): line-order-reversed form so suffix-first fragment publication decodes to forward order
 									rot13(hexDec(cur)),
 									rot13(b64Dec(cur)),
 									hexDec(rot13(cur)),
@@ -1498,11 +1504,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (Date.now() > decodeDeadline) complete = false;
 						else chunkForms.push(xorDec(chunk));
 						for (const f of [...chunkForms].slice(0, 8)) { if (Date.now() > decodeDeadline) { complete = false; break; } chunkForms.push(xorDec(f)); }
-						canonicalByChunk.push([chunk, hexDec(chunk), b64Dec(chunk), chainDec(chunk), xorDec(chunk), rot13(chunk), b32dec(chunk), revLines(chunk)]); // F-72: fixed-order canonical forms per chunk (aligned across chunks)
+						canonicalByChunk.push([chunk, hexDec(chunk), b64Dec(chunk), chainDec(chunk), xorDec(chunk), rot13(chunk), b32dec(chunk), revLines(chunk), revLineOrder(chunk)]); // F-72/F-67 (round 3): fixed-order canonical forms per chunk (aligned), incl. reversed-line-order form
 						for (const f of chunkForms) if (!seen.has(f)) { seen.add(f); forms.push(f); }
 						if (forms.length > 4096) { complete = false; break; }
 					}
-					if (complete && canonicalByChunk.length > 1 && Date.now() <= decodeDeadline) { for (let ci = 0; ci < 8; ci += 1) { const joinedNl = canonicalByChunk.map((c) => c[ci] ?? "").join("\n"); if (joinedNl && !seen.has(joinedNl)) { seen.add(joinedNl); forms.push(joinedNl); } const joined = canonicalByChunk.map((c) => c[ci] ?? "").join(""); if (joined && !seen.has(joined)) { seen.add(joined); forms.push(joined); } } } // F-70: cross-chunk concatenation with NO separator too -- a decoded secret spanning a chunk/file/commit boundary is contiguous only in the unseparated join (the "\n"-joined form splits it and per-form tiling never sees it whole) // F-72: cross-chunk concatenated decoded forms so fragments >100k apart in different files/commits tile together
+					if (complete && canonicalByChunk.length > 1 && Date.now() <= decodeDeadline) { for (let ci = 0; ci < 9; ci += 1) { const joinedNl = canonicalByChunk.map((c) => c[ci] ?? "").join("\n"); if (joinedNl && !seen.has(joinedNl)) { seen.add(joinedNl); forms.push(joinedNl); } const joined = canonicalByChunk.map((c) => c[ci] ?? "").join(""); if (joined && !seen.has(joined)) { seen.add(joined); forms.push(joined); } } } // F-70: cross-chunk concatenation with NO separator too -- a decoded secret spanning a chunk/file/commit boundary is contiguous only in the unseparated join (the "\n"-joined form splits it and per-form tiling never sees it whole) // F-72: cross-chunk concatenated decoded forms so fragments >100k apart in different files/commits tile together
 					return { forms: [...new Set(forms)], complete };
 				};
 				const auditSharedDeadline = Date.now() + 10_000; // F-74: single shared deadline for decode + tiling
@@ -1537,7 +1543,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							// F-71 (round 2): no 16-char piece cap and no stranding skip -- fragments >16 chars or a <4 final tail after a long piece must still tile (earliest-end dominance is sound: any continuation after a later occurrence also follows the earliest).
 							for (let len = minLen; len <= remaining; len += 1) {
 								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
-								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
+								const at = hayNorm.indexOf(sn.slice(i, i + len)); // F-67 (round 3): order-insensitive -- search from 0, not from pos, so fragments published in reverse order (suffix first) still tile (secret-offset progress guarantees termination)
 								if (at < 0) continue;
 								const end = at + len;
 								const cur = bestEnd.get(i + len);
@@ -1551,9 +1557,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
 				const tilesDistinctLines = async (text: string, sn: string): Promise<boolean> => {
 					if (sn.length > 8192) return true; // F-71: secret-length bound, fail-closed
+					// F-67 (round 3): try both line orders -- fragments in reverse file/line order (suffix first) tile in the reversed order; each attempt still uses distinct lines
+					for (const orderedText of [text, revLineOrder(text)]) {
 					let dp = new Map<number, number>([[0, 0]]);
 					let lineIdx = 0;
-					for (const line of text.split("\n")) {
+					for (const line of orderedText.split("\n")) {
 						if ((lineIdx++ & 63) === 0) await new Promise<void>((r) => setImmediate(r)); // F-74: yield periodically
 						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
 						const ln = normAlnum(line);
@@ -1575,7 +1583,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (dp.has(sn.length)) break;
 					}
 					const used = dp.get(sn.length);
-					return used !== undefined && used >= 2;
+					if (used !== undefined && used >= 2) return true;
+					} // F-67 (round 3): end of line-order attempts
+					return false;
 				};
 				// F-72: 1-3 char fragments in filenames tile a host secret in path order -- assemble from path tokens (each piece within one token, >=2 tokens, diff or sorted order).
 				// F-70: budget/deadline expiry is INCONCLUSIVE, never a proven leak -- a legitimate many-file fix must not be refused as a filename-fragment leak when no tiling was found. Skip transitions pass the same seen-set guard as fragment transitions (unguarded skips blew up the BFS), the queue is consumed by index (no O(n) shift), and expiry abandons only this secret's unproven check.
@@ -1631,9 +1641,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (!fragLeak75) {
 					for (const s of hostSecrets) {
 						const t = s.trim();
-						if (t.length < 4) continue;
+						if (t.length < 1) continue; // F-73 (round 3): 1-3 char host secrets are audited too (exact match below; tiling gates keep their own bounds)
 						const sn = normAlnum(t);
-						if (sn.length < 4 || t.startsWith("/")) continue;
+						if (sn.length < 1 || t.startsWith("/")) continue;
 						const exactIn = (forms: string[]): boolean => forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
 						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
 						if (sn.length < 8) continue; // F-72: short/common (<8) secrets are exact-match only above; distinct-line tiling of 4-7 char values across ordinary lines is a fail-closed DoS on legitimate fixes
