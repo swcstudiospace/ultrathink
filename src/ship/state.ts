@@ -643,11 +643,22 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
  */
 function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	const kept = cleanPriorShip(entry);
+	// F-5/F-8: review provenance stays stripped, but merge provenance
+	// (mergedAt + passed merge attempts) is preserved so stepFind's
+	// verifyHistory can corroborate a merged history entry against GitHub
+	// instead of accepting ref fields alone.
+	const mergeAttempts = Array.isArray(entry.attempts)
+		? entry.attempts.filter((a) => a?.step === "merge" && a?.outcome === "passed")
+		: [];
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
 		rounds: [],
+		...(typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt)
+			? { mergedAt: entry.mergedAt }
+			: {}),
+		...(mergeAttempts.length > 0 ? { attempts: mergeAttempts } : {}),
 	};
 }
 

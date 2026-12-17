@@ -4843,6 +4843,10 @@ describe("session↔PR binding commands", () => {
 	});
 
 	test("F-6: find verifies a legacy abbreviated history head against GitHub's full head", async () => {
+		// F-4: abbreviated-head history verifies only with bind-time author
+		// plus merged corroboration (mergedAt matching GitHub); an
+		// author-less short-head merged entry with neither must not verify.
+		const mergedIso = new Date(1000).toISOString();
 		seedSession({
 			phase: "pr-open",
 			rounds: [],
@@ -4856,7 +4860,9 @@ describe("session↔PR binding commands", () => {
 						head: "abc1234",
 						base: "main",
 						repo: "o/r",
+						author: "dev",
 					},
+					mergedAt: 1000,
 					updatedAt: 1,
 				},
 			],
@@ -4866,10 +4872,39 @@ describe("session↔PR binding commands", () => {
 			(
 				await runShip(
 					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
-					deps({ status: { headSha: `abc1234${"0".repeat(33)}` } }),
+					deps({
+						status: {
+							state: "MERGED",
+							headSha: `abc1234${"0".repeat(33)}`,
+							mergedAt: mergedIso,
+						},
+					}),
 				)
 			).output,
 		).toMatchObject({ ok: true, matches: [{ session: "s", where: "history" }] });
+		// Author-less downgrade of the same entry must not verify (F-4).
+		const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
+			ship: { history: { pr: Record<string, unknown>; mergedAt?: unknown }[] };
+		};
+		delete rec.ship.history[0].pr.author;
+		delete rec.ship.history[0].mergedAt;
+		writeFileSync(bindPath(), JSON.stringify(rec));
+		// Re-stamp origin seal surgery above invalidated it; find must still
+		// refuse the author-less merged history entry.
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+					deps({
+						status: {
+							state: "MERGED",
+							headSha: `abc1234${"0".repeat(33)}`,
+							mergedAt: mergedIso,
+						},
+					}),
+				)
+			).output,
+		).not.toMatchObject({ matches: [{ session: "s", where: "history" }] });
 	});
 
 	test("F-7: a mid-GitHub-call sessions swap does not re-anchor onto a mirror even with the reset armed", async () => {

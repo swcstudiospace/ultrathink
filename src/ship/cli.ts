@@ -2463,7 +2463,12 @@ function sessionsPin(): SessionsPin | undefined {
 			// deleting the anchor + installing an empty mirror cannot self-anchor.
 		} else if (
 			!sessionsAnchorReset() ||
-			!(ensureAnchorKey(lexical, true) && writeAnchor(lexical, candidate, false))
+			// F-6: never ROTATE an existing anchor key on the missing-anchor
+			// reset path - rotation would pin whatever sits at the pathname
+			// (including a swapped mirror with cloned proofs) under a fresh
+			// key. Creating a key only when none exists (fresh install)
+			// preserves the operator-reset recovery for legit dirs.
+			!(ensureAnchorKey(lexical, false) && writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -3056,8 +3061,18 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// when present - a forged mergedAt/merge attempt copying a genuine PR ref
 			// must not verify on ref fields (incl. public author) alone.
 			const verifyHistory = (h: { entry: Record<string, unknown>; pr: PrRef }): boolean => {
+				// F-4/F-8: history must carry bind-time author continuity and,
+				// for a merged entry, GitHub MERGED corroboration. An
+				// author-less (even short-head) entry verifies on public
+				// fields alone, so removing author must not downgrade a
+				// planted copy to an accepted legacy form; a phase-edited
+				// merged/blocked entry must not verify without it either.
+				if (!h.pr.author || !status?.author) return false;
+				if (status.author.toLowerCase() !== h.pr.author.toLowerCase()) return false;
 				if (!verifyEntry(h.pr)) return false;
 				const e = h.entry;
+				if (e.phase === "merged" && status?.state !== "MERGED") return false;
+				if (e.phase === "merged" && e.mergedAt === undefined) return false;
 				if (e.mergedAt !== undefined) {
 					const ghMs = status?.mergedAt ? Date.parse(status.mergedAt) : NaN;
 					if (
