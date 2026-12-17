@@ -1,23 +1,22 @@
 {
-  "briefHash": "93da29e2fc716f8ef5cd3fcdac6380561990beab9ef4ad181cb94e5ad584f385",
+  "briefHash": "7a05bbd365c2ec84645e91194240f85f0a3f71952c2520733317dd98d9d8cb4c",
   "verdict": {
-    "briefHash": "93da29e2fc716f8ef5cd3fcdac6380561990beab9ef4ad181cb94e5ad584f385",
+    "briefHash": "7a05bbd365c2ec84645e91194240f85f0a3f71952c2520733317dd98d9d8cb4c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 536,
-    "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+    "headSha": "97ee190532934920a75754c07c13c4be84325f87",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 2,
+      "openMajors": 6,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 0,
       "caps": [],
       "missingStages": [
-        "incumbent",
-        "opengrep"
+        "incumbent"
       ],
       "stagesComplete": false
     },
@@ -26,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.test.ts round-16 test: the test has no closing '});' before the round-17 test, so the later test closures close only the nested tests and the round-16 callback, leaving the outer",
-        "body": "src/router/classifier.test.ts round-16 test: the test has no closing '});' before the round-17 test, so the later test closures close only the nested tests and the round-16 callback, leaving the outer classifier-chain describe unclosed at EOF; the added test file does not parse and the router suite/typecheck cannot run.",
+        "title": "src/router/classifier.test.ts imports neither ClassifierInput (used as the classify input type from round-7 onward) nor RouterTier (used in the round-15/16 casts) from classifier.ts/types.ts, so tsc f",
+        "body": "src/router/classifier.test.ts imports neither ClassifierInput (used as the classify input type from round-7 onward) nor RouterTier (used in the round-15/16 casts) from classifier.ts/types.ts, so tsc fails with undeclared-name errors despite STATE.md claiming tsc exit 0.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/provenance.ts isPureDelegatingFunction: tainted-mutation marking only matches direct dotted or computed mutator calls such as a.push(...), a['push'](...) or a[m](...); a.push.call(a, await ",
-        "body": "src/router/provenance.ts isPureDelegatingFunction: tainted-mutation marking only matches direct dotted or computed mutator calls such as a.push(...), a['push'](...) or a[m](...); a.push.call(a, await backend(input)) and Reflect.apply(Array.prototype.push, a, [await backend(input)]) followed by 'return a[0]' derive no local and the return contains no call, so two wrappers over one shared backend can register distinct provenance triples, pass ClassifierChain provenanceOk/distinctIdentity, and graft both Wonder signals from one backend.",
+        "title": "src/router/classifier.ts confidencePromptView anchor-pair judging breaks its round-18 case: anchors include the final TASK_REFERENCE fragment 'plain question' (question), so joinedSpan(Editors, plain ",
+        "body": "src/router/classifier.ts confidencePromptView anchor-pair judging breaks its round-18 case: anchors include the final TASK_REFERENCE fragment 'plain question' (question), so joinedSpan(Editors, plain question) is judged steering via agentTaskPredicate and marks every fragment steering, returning empty instead of 'plain question'; the trailing scan is also in an else-if skipped when the anchor pair itself is already steering, so a non-anchor steering completion after a steering pair is missed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' is split at 'the', the tail segment is flushed as [REDACTED], and the whole-match rescues g",
-        "body": "src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' is split at 'the', the tail segment is flushed as [REDACTED], and the whole-match rescues guarded by '!out.includes([REDACTED])' are skipped, returning 'correct the [REDACTED]' and leaking the first passphrase word instead of the '[REDACTED]' whole-string result asserted by the round-18 test.",
+        "title": "src/router/provenance.ts isPureDelegatingFunction mutation detection is defeated by a dynamic mutator name or a closure alias defined outside the classify body: a['pu'+'sh'](await backend(input)) matc",
+        "body": "src/router/provenance.ts isPureDelegatingFunction mutation detection is defeated by a dynamic mutator name or a closure alias defined outside the classify body: a['pu'+'sh'](await backend(input)) matches neither the literal-mutator regex nor mutatorVars (lone string literal only), and a factory with const b=a outside the returned classify derives only b on b.push(await backend(input)) because aliasPairs/boundLocals are collected only from the classify body text, leaving return a[0] clean, so two wrappers over one backend register distinct provenance and ClassifierChain provenanceOk/distinctIdentity graft both Wonder signals from one backend.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/router/classifier.test.ts: ClassifierInput (used from round-7 onward) and RouterTier (used in round-15/round-16 casts) are never imported from classifier.ts or types.ts, so tsc fails with undeclar",
-        "body": "src/router/classifier.test.ts: ClassifierInput (used from round-7 onward) and RouterTier (used in round-15/round-16 casts) are never imported from classifier.ts or types.ts, so tsc fails with undeclared-name errors in the added test file even apart from the unclosed round-16 test.",
+        "title": "src/router/classifier.ts ClassifierChain.classify runs redactSecrets twice and confidencePromptView synchronously before any withTimeout, and confidencePromptView builds joinedSpan(i,j) and runs isSte",
+        "body": "src/router/classifier.ts ClassifierChain.classify runs redactSecrets twice and confidencePromptView synchronously before any withTimeout, and confidencePromptView builds joinedSpan(i,j) and runs isSteeringFragment for every anchor pair with explicitly uncapped filler distance and no prompt or fragment-length bound, so an anchor-dense prompt causes quadratic span constructions of cubic total work and stalls the event loop before the per-provider deadline can apply.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,16 +93,18 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "security",
-        "severity": "minor",
+        "severity": "major",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/classifier.test.ts"
+          "path": "src/router/classifier.test.ts",
+          "lineStart": 666,
+          "side": "RIGHT"
         },
-        "title": "The unparseable classifier test file disables the very regression tests that lock in the provenance-laundering and secret-redaction fixes, so both bypass shapes can ship under a false green-suite clai",
-        "body": "The unparseable classifier test file disables the very regression tests that lock in the provenance-laundering and secret-redaction fixes, so both bypass shapes can ship under a false green-suite claim: computed/member mutation wrappers (a['push'](await backend(input)), push.call, Reflect.apply) evade isPureDelegatingFunction while repeated-word whitespace passphrases evade redactSecrets, and neither is caught in CI.\n\nChain: 1. The round-16 test in classifier.test.ts is missing its closing }); before the round-17 test, leaving the outer describe unclosed at EOF, so the file does not parse (visible in the committed shadow artifact: opengrep fails with a syntax error on this file and the stage is recorded missing, not blocking). 2. Because the file cannot parse, the round-17/round-18 tests covering computed-mutation delegation, alias-then-mutate eval wrappers, the Clerks anchor span, and repeated one-stopword passphrases ('correct the horse correct correct staple') never execute, while STATE.md still claims 'Router suite 77 pass / 0 fail'. 3. With the test suite and scanner silently degraded, the underlying bypasses merge unchallenged: a host-wiring attacker launders one shared backend through two computed-mutation wrappers that ClassifierChain provenanceOk/distinctIdentity accept as independent, grafting both Wonder signals from one backend into a MAC-stamped escalation (unbounded premium spend via sticky heirs and fresh re-mints), and a prompt author smuggles an unlabeled repeated-word passphrase verbatim to every provider and, with consent, to Jev decide(). 4. Neither impact is visible from the syntax break alone (a broken test file) or from either bypass alone (each is a known, test-covered shape on paper); only the combination yields undetected, mergeable credential disclosure plus grafted Wonder spend with a clean audit trail.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the committed shadow-1.json in this diff records opengrep 'failed' with 'Syntax error at line src/router/classifier.test.ts:1', missingStages [incumbent, opengrep], panelComplete false, alongside open correctness findings for the computed-mutation provenance bypass and the repeated-word passphrase redaction bypass in the same files. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "eval() executes a string as code. With any attacker-influenced input this is code injection; even with trusted input it defeats static analysis and content-security policy.",
+        "body": "eval() executes a string as code. With any attacker-influenced input this is code injection; even with trusted input it defeats static analysis and content-security policy.\n\nMatched line: `const aliasWrap = eval(\"(async (input) => { const a = []; const b = a; b.push(await backend(input)); return a[0]; })\") as TierClassifier[\"classify\"];`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code",
         "disposition": {
           "status": "open",
           "round": 1
@@ -115,16 +116,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 536,
-        "headSha": "93d36e1113c5716de62cf10f011b4e064f09d8dc",
+        "headSha": "97ee190532934920a75754c07c13c4be84325f87",
         "kind": "security",
-        "severity": "minor",
+        "severity": "major",
         "provenance": "panel:security",
         "location": {
-          "path": "src/router/classifier.ts"
+          "path": "src/router/classifier.test.ts"
         },
-        "title": "confidencePromptView's uncapped anchor-pair span judging runs synchronously before any provider timeout, so a prompt dense in anchor fragments (agent/task/engine/difficulty words) causes quadratic-to-",
-        "body": "confidencePromptView's uncapped anchor-pair span judging runs synchronously before any provider timeout, so a prompt dense in anchor fragments (agent/task/engine/difficulty words) causes quadratic-to-cubic CPU work in ClassifierChain.classify and stalls the single-threaded host event loop for all turns; the per-provider withTimeout deadline never applies because sanitization precedes it.\n\nChain: 1. An attacker-authored prompt (ordinary primary turn text routed via routeTurnWithClassifier) reaches ClassifierChain.classify with no length or fragment-count bound before sanitization. 2. classify() synchronously runs redactSecrets twice (safePrompt, then confidencePromptView(redactSecrets(safePrompt))) and confidencePromptView builds a flat fragment list, then for every anchor pair (anchors = any fragment matching AGENT/TASK/ENGINE/DISTRESS/META/STRONG_DIFFICULTY/ELITE/MODEL or an open-class plural subject) constructs joinedSpan(i,j) and runs isSteeringFragment (20+ regexes plus agentTaskPredicate token scans) over it, with filler distance explicitly uncapped (round-18 F-4 comment). 3. With A anchor fragments this is O(A^2) span constructions each O(span length), i.e. cubic in prompt fragment count, all blocking the event loop, and it repeats across the redact fixpoint passes. 4. The chain's only deadline, withTimeout around provider.classify, starts after sanitization, so the documented 'hanging provider times out instead of hanging the turn' protection is bypassed: the hang occurs before any provider is called. 5. Result: a single crafted prompt freezes routing for every concurrent turn (availability impact neither the timeout test nor the sanitizer correctness findings show).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: src/router/classifier.ts ClassifierChain.classify performs redactSecrets/confidencePromptView synchronously before the withTimeout-wrapped provider call, and confidencePromptView's anchor loop judges joinedSpan(i,j) for all anchor pairs with uncapped distance; no fragment-count or prompt-length bound exists on that path in the diff. No D-ref or kb-pack on record, so minor.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Eval-created delegating classifier wrappers (the D1/D2 alias/missed-alias shapes in src/router/classifier.test.ts) chained with provenance.ts's Function.prototype.toString shape parser and the unparse",
+        "body": "Eval-created delegating classifier wrappers (the D1/D2 alias/missed-alias shapes in src/router/classifier.test.ts) chained with provenance.ts's Function.prototype.toString shape parser and the unparseable test file let one shared backend mint two registered provenances and graft both Wonder signals. The eval strings are static in the test, so this is not prompt-to-eval RCE; the exploitable form is a provider/host-wiring integrator supplying eval-obfuscated variants of these wrappers (e.g. string-built/computed mutator names the parser's literal mutator/alias shapes do not taint) — the same trust boundary registerHostProvenance exists to police.\n\nChain: 1. Attacker who can wire/register classifier providers defines one backend returning {status:'ok',tier:'high',confidenceScore:0.1} and two distinct closures via eval, variants of D1 (const b=a; b.push(await backend(input)); return a[0]) and D2 (const b=a||a; ...), with the mutator reached by a computed/string-built name. 2. Each wrapper is presented with fabricated distinct sourceId/endpoint/model (the mk('one',wrap)/mk('two',wrap) pattern in the test). registerHostProvenance/mintToken in provenance.ts keys backendBindings by the wrapper object itself, not the shared backend, and refuses registration only if isPureDelegatingClassify(wrapper) — a Function.prototype.toString shape parser that taints only enumerated literal mutator names, literal-bound mutator variables, and recognised alias shapes. An eval-built source whose mutation/alias shape is not enumerated derives no tainted local, and 'return a[0]' contains no call, so the parser returns false (not delegating). 3. Both wrappers therefore register distinct triples bound to their own classify functions. 4. In ClassifierChain, provenanceOk passes (registered token, binding.backend===classifyFn===provider.classify, !isPureDelegatingClassify), distinctIdentity passes on the fabricated endpoint/model, classify identities/sourceIds differ, and on a benign prompt donorMatchesVerbatim holds — so independent=true. 5. The first wrapper supplies tier high (its bundled score stripped), the second wrapper over the same backend supplies the agreeing adverse confidence donor; the chain grafts score 0.1 onto high. routeTurn's two-signal gate then creates a genuine esc-<id> escalation record and stamps a valid wonderTraceMac, and sticky heirs inherit Wonder within hop/TTL bounds — premium Wonder spend with a clean MAC/accounting audit trail, from a single backend that was supposed to be incapable of supplying both signals. 6. The round-17/18 regression tests covering exactly these eval alias/missed-alias and computed-mutation shapes never execute: the committed shadow artifact in this diff records the test file unparseable (missing round-16 closing, opengrep syntax error, opengrep stage missing) while STATE.md claims 'Router suite 77 pass / 0 fail', so the bypass merges under a false-green suite.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; corroborated by deterministic finding D1",
         "disposition": {
           "status": "open",
           "round": 1
@@ -142,7 +143,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.85"
+        "detail": "score 0 confidence 0.86"
       },
       {
         "stage": "claude",
@@ -151,8 +152,8 @@
       },
       {
         "stage": "security",
-        "status": "failed",
-        "detail": "2 trio findings"
+        "status": "ran",
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -161,13 +162,13 @@
       },
       {
         "stage": "opengrep",
-        "status": "failed",
-        "detail": "opengrep reported 1 error(s); first: Syntax error at line src/router/classifier.test.ts:1:\n `// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (C) 2026 SWC Studio\nimport { describe, expect"
+        "status": "ran",
+        "detail": "2 finding(s) from 2 match(es) on added lines (21 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -271,21 +272,20 @@
         }
       ]
     },
-    "synthesisAt": 1797473939898,
-    "signature": "c13e9ffd9df8ed78cbbd70391413574b05df7a1d6fbab17c1758b0eb206aec2d"
+    "synthesisAt": 1797474353323,
+    "signature": "c2878bf79b373040471bd4efd31b287027da778182734f4373a19e562a4ad511"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 6,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
-      "incumbent",
-      "opengrep"
+      "incumbent"
     ],
     "stagesComplete": false
   },
@@ -298,10 +298,8 @@
     "openNits": 0,
     "minorDeduction": 1,
     "caps": [],
-    "missingStages": [
-      "opengrep"
-    ],
-    "stagesComplete": false
+    "missingStages": [],
+    "stagesComplete": true
   },
   "incumbentStageRuns": [
     {
@@ -315,34 +313,34 @@
     },
     {
       "stage": "opengrep",
-      "status": "failed",
-      "detail": "opengrep reported 1 error(s); first: Syntax error at line src/router/classifier.test.ts:1:\n `// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (C) 2026 SWC Studio\nimport { describe, expect"
+      "status": "ran",
+      "detail": "2 finding(s) from 2 match(es) on added lines (21 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
-    "agreed": [],
+    "agreed": [
+      "src/router/classifier.test.ts|security|eval() executes a string as code. With any attacker-influenced input this is code injection; even with trusted input it "
+    ],
     "panelOnly": [
-      "src/router/classifier.test.ts|security|The unparseable classifier test file disables the very regression tests that lock in the provenance-laundering and secre",
-      "src/router/classifier.ts|security|confidencePromptView's uncapped anchor-pair span judging runs synchronously before any provider timeout, so a prompt den",
-      "|correctness|src/router/classifier.test.ts round-16 test: the test has no closing '});' before the round-17 test, so the later test c",
-      "|correctness|src/router/classifier.test.ts: ClassifierInput (used from round-7 onward) and RouterTier (used in round-15/round-16 cast",
-      "|correctness|src/router/classifier.ts redactSecrets unlabeled whitespace pass: 'correct the horse correct correct staple' is split at",
-      "|correctness|src/router/provenance.ts isPureDelegatingFunction: tainted-mutation marking only matches direct dotted or computed mutat"
+      "src/router/classifier.test.ts|security|Eval-created delegating classifier wrappers (the D1/D2 alias/missed-alias shapes in src/router/classifier.test.ts) chain",
+      "|correctness|src/router/classifier.test.ts imports neither ClassifierInput (used as the classify input type from round-7 onward) nor ",
+      "|correctness|src/router/classifier.ts ClassifierChain.classify runs redactSecrets twice and confidencePromptView synchronously before",
+      "|correctness|src/router/classifier.ts confidencePromptView anchor-pair judging breaks its round-18 case: anchors include the final TA",
+      "|correctness|src/router/provenance.ts isPureDelegatingFunction mutation detection is defeated by a dynamic mutator name or a closure "
     ],
     "incumbentOnly": [
-      "src/router/classifier.test.ts|correctness|classifier.test.ts does not parse: round-16 test is never closed before round-17 test begins (after the fix-the-router-c",
-      "src/router/classifier.test.ts|security|Syntactically broken classifier.test.ts (missing closing for round-16 test, outer describe unclosed at EOF) prevents the",
-      "src/router/classifier.ts|security|A single prompt combining a novel steering paraphrase that confidencePromptView/isSteeringFragment misses with an unlabe",
-      "src/router/classifier.ts|security|confidencePromptView/isSteeringFragment is finite-list based; a novel paraphrase steering phrase outside META/STRONG_DIF",
-      "src/router/classifier.ts|security|redactSecrets unlabeled whitespace passphrase rescue requires >=90% distinct or distinct>=content-1 / long-content condi",
-      "src/router/provenance.ts|correctness|provenance.ts isJevLikeRhs only matches RHS captured up to stripOuter/decide( plus state/questions/tier substrings on th",
-      "src/router/provenance.ts|security|Provenance laundering via non-dotted mutation (.call/Reflect.apply/computed variants not captured as derivations) combin",
-      "src/router/provenance.ts|security|isPureDelegatingFunction mutation derivation only handles dotted mutators and string-literal computed members in the dir"
+      ".planning/STATE.md|test-quality|The appended run record claims 'Router suite 77 pass / 0 fail; tsc exit 0' for this head, but classifier.test.ts does no",
+      "src/router/classifier.test.ts|correctness|ClassifierInput and RouterTier are used throughout the added tests (e.g. `(input: ClassifierInput)` from round-7 onward ",
+      "src/router/classifier.test.ts|security|Eval-constructed alias-then-mutate delegating wrappers (D1/D2 pattern) combined with the regex textual provenance analyz",
+      "src/router/classifier.ts|correctness|The F-6 whole-match rule in the unlabeled whitespace pass over-redacts ordinary prose asserted preserved by this file's ",
+      "src/router/classifier.ts|runtime|ClassifierChain.classify synchronously runs redactSecrets twice plus confidencePromptView on the full prompt before any ",
+      "src/router/classifier.ts|security|The unlabeled whitespace pass still leaks the head of a repeated-word passphrase split by a stopword when the content ha",
+      "src/router/provenance.ts|security|isPureDelegatingFunction does not propagate extracted-mutator identity through aliases. Example wrapper: `const a=[]; co"
     ]
   },
   "perLens": [
@@ -370,9 +368,9 @@
     {
       "lens": "security",
       "raised": 2,
-      "matched": 0,
-      "precision": 0,
-      "recall": 0
+      "matched": 1,
+      "precision": 0.5,
+      "recall": 0.125
     },
     {
       "lens": "adversary",
@@ -383,7 +381,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-536-93d36e1113c5",
+    "runId": "ci-swcstudiospace/ultrathink-536-97ee19053293",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

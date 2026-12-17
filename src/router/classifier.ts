@@ -345,6 +345,9 @@ export const confidencePromptView = (prompt: string): string => {
 	lines.forEach((fragments, line) => {
 		for (const text of fragments) flat.push({ line, text });
 	});
+	// Bounded sanitization (F-5): oversized fragment counts fail closed
+	// (empty donor view blocks any graft) instead of quadratic anchor work.
+	if (flat.length > 384) return "";
 	const steering = flat.map((f) => isSteeringFragment(f.text));
 	for (let size = 2; size <= 16; size++) {
 		for (let i = 0; i + size <= flat.length; i++) {
@@ -387,17 +390,22 @@ export const confidencePromptView = (prompt: string): string => {
 		};
 		flat.forEach((f, i) => { if (anchor.test(f.text) || openClassAnchor(f.text)) anchors.push(i); });
 		const joinedSpan = (a: number, b: number): string => flat.slice(a, b + 1).map((f) => f.text).join(" ");
-		for (let ai = 0; ai < anchors.length; ai++) {
+		const spanPref: number[] = [0];
+		for (const f of flat) spanPref.push((spanPref[spanPref.length - 1] as number) + f.text.length + 1);
+		const spanChars = (a: number, b: number): number => (spanPref[b + 1] as number) - (spanPref[a] as number);
+		if (anchors.length > 96) steering.fill(true);
+		for (let ai = 0; ai < anchors.length && anchors.length <= 96; ai++) {
 			const i = anchors[ai] as number;
 			for (let aj = ai + 1; aj < anchors.length; aj++) {
 				const j = anchors[aj] as number;
+				if (j - i > 64 || spanChars(i, j) > 8192) continue;
 				// F-4 (round-18): filler distance is uncapped — a steering
 				// completion more than 16 (or 128) neutral fragments after
 				// the last anchor must still complete the span.
 				if (isSteeringFragment(joinedSpan(i, j))) {
 					for (let k = i; k <= j; k++) steering[k] = true;
 				} else if (aj === anchors.length - 1) {
-					for (let k = j + 1; k < flat.length; k++) {
+					for (let k = j + 1; k < flat.length && k - i <= 64 && spanChars(i, k) <= 8192; k++) {
 						if (isSteeringFragment(joinedSpan(i, k))) { for (let t = i; t <= k; t++) steering[t] = true; break; }
 					}
 				}
@@ -470,10 +478,14 @@ export class ClassifierChain {
 		// Jev adapter must never receive the verbatim prompt either — least
 		// of all after a consent-denied or failed Jev turn left tierOutcome
 		// unset and the next provider would otherwise see raw secrets.
-		const safePrompt = redactSecrets(input.prompt);
-		// Donor view is re-redacted after sanitizing (F-2): the confidence
-		// donor never receives text that only the tier redaction covered.
-		const sanitizedPrompt = confidencePromptView(redactSecrets(safePrompt));
+		// Bounded, single redaction pass (F-5): redactSecrets already
+		// iterates to a fixpoint, so a second call on its output is a
+		// no-op; cap sanitization input at the classifier context limit
+		// (16k, as the Jev adapter) so synchronous work before the
+		// per-provider timeout stays bounded. Overlong prompts then
+		// cannot match the donor view verbatim, blocking any graft.
+		const safePrompt = redactSecrets(input.prompt.slice(0, 16_000));
+		const sanitizedPrompt = confidencePromptView(safePrompt);
 		// F-5: compare against the ORIGINAL prompt, not the already-redacted
 		// safePrompt: if redaction itself deleted steering/countervailing
 		// words, both views shared that deletion and equality held invisibly.
@@ -975,6 +987,19 @@ export function redactSecrets(text: string): string {
 				const contentWords = tokens.filter((w) => !stop.has(w.toLowerCase()));
 				const allStopTokens = tokens.filter((w) => stop.has(w.toLowerCase()));
 				const COMMON_VERBS = new Set(["fix", "run", "deploy", "use", "make", "add", "remove", "update", "read", "write", "check", "test", "build", "create", "delete", "handle", "implement", "send", "open", "close", "work", "look", "find", "show", "include", "contain", "please", "today"]);
+				const MODALS = new Set(["must", "shall", "will", "would", "can", "could", "should", "may", "might"]);
+				const IRREGULAR_VERBS = new Set(["sent", "wrote", "written", "built", "made", "found", "ran", "taken", "shown", "drew"]);
+				const isCommonVerbForm = (w: string): boolean => {
+					const lw = w.toLowerCase();
+					if (COMMON_VERBS.has(lw) || IRREGULAR_VERBS.has(lw)) return true;
+					for (const suf of ["ing", "ed", "es", "s"]) {
+						if (lw.length <= suf.length + 2 || !lw.endsWith(suf)) continue;
+						const stem = lw.slice(0, -suf.length);
+						const undoubled = stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2] ? stem.slice(0, -1) : stem;
+						if (COMMON_VERBS.has(stem) || COMMON_VERBS.has(`${stem}e`) || COMMON_VERBS.has(undoubled) || COMMON_VERBS.has(`${undoubled}e`)) return true;
+					}
+					return false;
+				};
 				if (
 					!out.includes("[REDACTED]") &&
 					contentWords.length >= 4 &&
@@ -983,7 +1008,8 @@ export function redactSecrets(text: string): string {
 					!stop.has((tokens[0] ?? "").toLowerCase()) &&
 					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
 					contentWords.every((w) => w.length >= 4) &&
-					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
+					!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
+					!contentWords.some((w) => isCommonVerbForm(w)) &&
 					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
 				) {
 					return "[REDACTED]";
@@ -997,14 +1023,14 @@ export function redactSecrets(text: string): string {
 				// passphrase shape the hyphenated rule redacts, so the
 				// distinct floor is 3, not content-1.
 				if (
-					!out.includes("[REDACTED]") &&
 					contentWords.length >= 4 &&
 					allStopTokens.length === 1 &&
+					!allStopTokens.some((w) => MODALS.has(w.toLowerCase())) &&
 					contentWords.every((w) => w.length >= 4) &&
-					!contentWords.some((w) => COMMON_VERBS.has(w.toLowerCase())) &&
+					!contentWords.some((w) => isCommonVerbForm(w)) &&
 					!stop.has((tokens[0] ?? "").toLowerCase()) &&
 					!stop.has((tokens[tokens.length - 1] ?? "").toLowerCase()) &&
-					new Set(contentWords.map((w) => w.toLowerCase())).size >= 3
+					new Set(contentWords.map((w) => w.toLowerCase())).size >= 2
 				) {
 					return "[REDACTED]";
 				}
@@ -1019,16 +1045,16 @@ export function redactSecrets(text: string): string {
 					const out2: string[] = [];
 					for (let s = 0; s < toks2.length; s++) {
 						const w0 = (toks2[s] as string).toLowerCase();
-						if (stop.has(w0) || COMMON_VERBS.has(w0) || (toks2[s] as string).length < 4) { out2.push(toks2[s] as string); continue; }
+						if (stop.has(w0) || isCommonVerbForm(toks2[s] as string) || (toks2[s] as string).length < 4) { out2.push(toks2[s] as string); continue; }
 						const content: string[] = [];
 						let stops = 0;
 						let end = -1;
 						for (let j = s; j < toks2.length; j++) {
 							const w = (toks2[j] as string).toLowerCase();
-							if (stop.has(w)) { stops++; if (stops > 2) break; continue; }
-							if (COMMON_VERBS.has(w) || (toks2[j] as string).length < 4) break;
+							if (stop.has(w)) { if (MODALS.has(w)) break; stops++; if (stops > 2) break; continue; }
+							if (isCommonVerbForm(toks2[j] as string) || (toks2[j] as string).length < 4) break;
 							content.push(w);
-							if (content.length >= 4 && new Set(content).size >= 3 && new Set(content).size < content.length && stops <= 2) end = j;
+							if (content.length >= 4 && new Set(content).size >= 2 && new Set(content).size < content.length && stops <= 2) end = j;
 						}
 						if (end >= 0) { out2.push("[REDACTED]"); s = end; }
 						else out2.push(toks2[s] as string);

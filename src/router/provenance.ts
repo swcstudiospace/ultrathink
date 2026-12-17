@@ -410,6 +410,18 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const isMut = mm !== null || new RegExp(`\\.${MUT}\\s*(?:\\?\\.\\s*)?\\.bind\\s*\\(`).test(rhs) || new RegExp(`\\[\\s*['"\`]${MUT}['"\`]\\s*\\]\\s*(?:\\?\\.\\s*)?\\.bind\\s*\\(`).test(rhs) || new RegExp(`prototype\\.${MUT}\\b`).test(rhs);
 			if (isMut) extractedMutators.set(decl[1] as string, mm && mm[1] !== "Array" ? (mm[1] as string) : undefined);
 		}
+		// F-2: propagate extracted-mutator identity through aliases
+		// (`const p=a.push; const q=p; q(await backend(x))`): q is the
+		// same mutator as p (same receiver), so a direct q(...) call
+		// mutates the receiver exactly like p(...).
+		for (let iter = 0; iter < aliasPairs.length + 1; iter++) {
+			let changed = false;
+			for (const [lhs, rhsId] of aliasPairs) {
+				if (extractedMutators.has(lhs) && !extractedMutators.has(rhsId)) { extractedMutators.set(rhsId, extractedMutators.get(lhs)); changed = true; }
+				if (extractedMutators.has(rhsId) && !extractedMutators.has(lhs)) { extractedMutators.set(lhs, extractedMutators.get(rhsId)); changed = true; }
+			}
+			if (!changed) break;
+		}
 		const mutTainted = (args: string): boolean =>
 			(args.match(/[A-Za-z_$][\w$]*/g) ?? []).some((id) => derived.has(id)) || callRe.test(args);
 		for (const stmt of body.split(";")) {

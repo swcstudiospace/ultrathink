@@ -6,10 +6,11 @@ import {
 	confidencePromptView,
 	createJevTierClassifier,
 	redactSecrets,
+	type ClassifierInput,
 	type JevDecide,
 	type TierClassifier,
 } from "./classifier.ts";
-import type { ClassifierOutcome, RouterClassifierConfig } from "./types.ts";
+import type { ClassifierOutcome, RouterClassifierConfig, RouterTier } from "./types.ts";
 import type { JevDecideRequest, JevDecideResult } from "./classifier.ts";
 import { classifierProvenance, registerHostProvenance } from "./provenance.ts";
 
@@ -699,6 +700,20 @@ describe("classifier chain", () => {
 		}
 		expect(redactSecrets("deploy with correct the horse correct correct staple tonight")).not.toContain("correct");
 		expect(confidencePromptView("a clerk recoils from this chore\nplain question")).toBe("plain question");
+	});
+
+	test("round-20: aliased extracted mutator, distinct-2 one-stopword passphrase, modal/verb prose preservation, bounded donor view", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const aliasMutator = async (input: ClassifierInput) => { const a: ClassifierOutcome[] = []; const p = a.push; const q = p; q(await backend(input)); return a[0] as ClassifierOutcome; };
+		expect(await new ClassifierChain([mk("one", aliasMutator), mk("two", aliasMutator)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		expect(redactSecrets("correct the horse correct correct horse")).toBe("[REDACTED]");
+		expect(redactSecrets("deploy with correct the horse correct correct horse tonight")).not.toContain("correct");
+		expect(redactSecrets("cookie handling must respect consent")).toBe("cookie handling must respect consent");
+		expect(redactSecrets("authorization header should be sent on every request")).toBe("authorization header should be sent on every request");
+		expect(confidencePromptView("Editors. ".repeat(500))).toBe("");
+		const longPrompt = "fix the bug today ".repeat(2000);
+		expect(await new ClassifierChain([stub({ status: "ok", tier: "high", confidenceScore: null }, "src-a"), stub({ status: "ok", tier: "high", confidenceScore: 0.1 }, "src-b")]).classify({ prompt: longPrompt })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {
