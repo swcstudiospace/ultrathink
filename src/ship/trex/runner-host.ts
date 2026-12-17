@@ -252,6 +252,7 @@ const sharedPinnedHeads = new Map<string, string>();
 const sharedPinnedSourceLeaves = new Map<string, Map<string, string>>();
 const sharedCommandPins = new Map<string, string>();
 const sharedBrickedSources = new Set<string>();
+const sharedPinnedCommonInputs = new Map<string, string>();
 
 export function createRunnerSandboxHost(options: RunnerHostOptions = {}): RunnerSandboxHost {
 	const env = options.env ?? process.env;
@@ -526,6 +527,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// read-only must never be first-pinned as trusted on fingerprint
 	// success alone, anchored or not.
 	const interpreterWritable = expectedHeadSha !== undefined ? (sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath))) : (writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath)));
+	// Anchored mode: owner-inclusive (same-uid) writability governs every pin/first-use decision (below). Unanchored keeps non-owner legacy for user-installed interpreters/scripts.
+	const anchoredWritableFile = (p: string): boolean => expectedHeadSha !== undefined ? sameUidWritableFile(p) : writableByNonOwner(p);
+	const anchoredWritableDir = (p: string): boolean => expectedHeadSha !== undefined ? sameUidWritableDir(p) : nonOwnerWritableDir(p);
 	if (interpreterWritable)
 		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
 	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
@@ -912,7 +916,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				let dirTruncated = false;
 				while (stack.length > 0 && !overflow && !dirTruncated) {
 					const [d, depth] = stack.pop() as [string, number];
-					if (depth > 8) continue;
+					if (depth > 8) { overflow = true; break; }
 					let names: string[];
 					try { names = readdirSync(d); } catch { continue; }
 					for (const n of names) {
@@ -974,6 +978,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (tok.length > 0) candidates.add(tok);
 			for (const cand of candidates) {
 				if (cand.length === 0) continue;
+				// Bare separators from inline code (`-e` path.join(…,'..','/')) name no file; walking cwd ancestors/root false-refuses legitimate runs.
+				const bare = cand.replace(/\/+$/, "");
+				if (bare === "" || bare === "." || bare === "..") continue;
 				addFile(resolve(cwd, cand));
 			}
 		}
@@ -1097,11 +1104,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// F-5: ANY queued oversized file fails closed —
 					// Bun/Node can load oversized JSON/helpers, so an
 					// unscanned >10MiB file must never be skipped.
-					if (statSync(scriptReal).size > 10 * 1024 * 1024) {
-						const lim = 10 * 1024 * 1024;
-						const fd = openSync(scriptReal, "r");
-						try { const buf = Buffer.alloc(lim); let off = 0; while (off < lim) { const n = readSync(fd, buf, off, lim - off, off); if (n <= 0) break; off += n; } text = buf.subarray(0, off).toString("utf8"); } finally { closeSync(fd); }
-					} else text = readFileSync(scriptReal, "utf8");
+					if (statSync(scriptReal).size > 10 * 1024 * 1024) { overflow = true; break; }
+					text = readFileSync(scriptReal, "utf8");
 				} catch { continue; }
 				// Binary payloads (non-interpreter executables queued
 				// for scanning) are not scripts: never scan them.
@@ -1187,7 +1191,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 					// F-10: an unfingerprinted load path fails closed (except
 					// runtime builtins, which load no file).
-					if (!specFound && !dynamicSpecs.has(spec) && !spec.endsWith("/") && !spec.startsWith("node:") && !/^(fs|path|os|util|events|stream|crypto|http|https|url|buffer|process|child_process|cluster|net|tls|zlib|readline|tty|timers|perf_hooks|worker_threads|module|assert|test)(\/|$)/.test(spec)) overflow = true;
+					if (!specFound && !spec.startsWith("node:") && !/^(fs|path|os|util|events|stream|crypto|http|https|url|buffer|process|child_process|cluster|net|tls|zlib|readline|tty|timers|perf_hooks|worker_threads|module|assert|test)(\/|$)/.test(spec)) overflow = true;
 					if (overflow) break;
 				}
 				if (files.size > 65536) overflow = true;
@@ -1681,7 +1685,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					cur = p;
 				}
 			}
-			const inc = collectConfigIncludes([join(common, "config")], undefined, true);
+			const inc = collectConfigIncludes([join(common, "config")], undefined, false);
 			if (inc === null) return null;
 			files.push(...inc);
 			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
@@ -1902,7 +1906,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					}
 				} catch { /* no worktrees dir */ }
 				const seeds = [join(common, "config"), join(common, "config.worktree"), ...wtConfigs];
-				const included = collectConfigIncludes(seeds, undefined, true);
+				const included = collectConfigIncludes(seeds, undefined, false);
 				if (included === null) return false;
 				const seenTargets = new Set<string>();
 				const targets: { path: string; content: string }[] = [];
@@ -2039,7 +2043,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// hidden by the sentinel, not a blanket pre-exec refusal.
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-			if (!hideHostGitInputs() || !hiddenIntact() || infoAttrDriverBindingPresent(cwd)) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
+			if (infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration unreadable before host git operation; refusing");
+			if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 			const spawned = hostOptions.rawStdout
 				? (spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 						env: preEnv,
@@ -2087,7 +2092,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// the pure-fs info/attributes binding check (see above).
 				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 				if (!guardUnchanged()) return refused("git driver/configuration changed before host git operation; refusing");
-				if (!hideHostGitInputs() || !hiddenIntact() || infoAttrDriverBindingPresent(cwd)) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
+				if (infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration unreadable before host git operation; refusing");
+				if (!hideHostGitInputs() || !hiddenIntact()) { restoreHostGitInputs(); return refused("git driver/configuration unreadable before host git operation; refusing"); }
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: preEnv,
 					timeout: hostGitTimeoutMs,
@@ -4178,7 +4184,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// unchanged, so a mid-verification plant still fails.
 			const configBaseline = configSnapshot(dir, sourceRoot);
 			if (configBaseline === null) return false;
-			if (commonInputsSnapshot(sourceRoot) === null) return false;
+			{
+				const ciSnap = commonInputsSnapshot(sourceRoot);
+				if (ciSnap === null) return false;
+				const ciKey = resolve(sourceRoot);
+				const ciPrior = sharedPinnedCommonInputs.get(ciKey);
+				if (ciPrior === undefined) sharedPinnedCommonInputs.set(ciKey, ciSnap);
+				else if (ciPrior !== ciSnap) return false;
+			}
 			if (infoAttrDriverBindingPresent(sourceRoot)) return false;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
@@ -5203,8 +5216,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// must not brick its own second run).
 						const wdReal = realpathOrResolve(record.workdir);
 						const pinInWorkdir = realKey.startsWith(`${wdReal}/`) || leafKey.startsWith(`${wdReal}/`) || realKey.startsWith(`${resolve(record.workdir)}/`) || leafKey.startsWith(`${resolve(record.workdir)}/`);
-						if (pin !== undefined && realKey === execRealPath && (writableByNonOwner(execRealPath) || nonOwnerWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
-						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (writableByNonOwner(fp.path) || nonOwnerWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
+						if (pin !== undefined && realKey === execRealPath && (anchoredWritableFile(execRealPath) || anchoredWritableDir(dirname(execRealPath)))) { commandFingerprints = null; break; }
+						if (pin !== undefined && realKey !== execRealPath && !pinInWorkdir && (anchoredWritableFile(fp.path) || anchoredWritableDir(dirname(realKey)))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5228,8 +5241,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 							const trusted =
 								inWorkdir ||
 								(realKey === execRealPath
-									? (!writableByNonOwner(execRealPath) && !nonOwnerWritableDir(dirname(execRealPath)))
-									: !writableByNonOwner(fp.path) && !nonOwnerWritableDir(dirname(realKey)));
+									? (!anchoredWritableFile(execRealPath) && !anchoredWritableDir(dirname(execRealPath)))
+									: !anchoredWritableFile(fp.path) && !anchoredWritableDir(dirname(realKey)));
 							if (!trusted) { commandFingerprints = null; break; }
 							pendingCommandPins.set(leafKey, fp.stamp);
 						}
@@ -5395,11 +5408,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const included = collectConfigIncludes([
 					join(commonDir, "config"),
 					join(gitDir, "config.worktree"),
-				], trustedHome, true);
+				], trustedHome, false);
 				if (included !== null) {
 					const optional = [
 						join(commonDir, "config"),
 						join(commonDir, "info", "attributes"),
+						join(commonDir, "info", "exclude"),
+						join(commonDir, "objects", "info", "commit-graph"),
 						join(gitDir, "config.worktree"),
 						...included,
 						...included.map((p) => realpathOrResolve(p)),
@@ -5453,7 +5468,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						...sourceFiles.flatMap((p) => parentDirsDownTo(p, record.source)),
 						...parentDirsDownTo(join(commonDir, "info", "attributes"), commonDir),
 						...parentDirsDownTo(join(gitDir, "config.worktree"), gitDir),
-						dirname(record.workdir),
 						gitDir,
 						commonDir,
 						join(commonDir, "worktrees"),
@@ -5463,7 +5477,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// source root (upward resolution climbs all three), so a
 					// transient plant create+delete moves a dir ctime and is
 					// caught post-run even if it evades the poll interval.
-					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, resolve(record.source)]) { let a = startAnc; for (;;) { parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
+					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, resolve(record.source)]) { let a = startAnc; for (;;) { if (a !== dirname(resolve(record.workdir))) parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
 					// F-4: fingerprint subdirectories of ancestor plant
 					// dirs too, so creating+deleting a file deep inside a
 					// plant moves a tracked subdir ctime at poll/post-run.

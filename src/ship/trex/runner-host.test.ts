@@ -1835,7 +1835,7 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
-	test("F-2: dynamic import and a >512-entry directory argument do not refuse the run", async () => {
+	test("F-2: dynamic import and a >512-entry directory argument fail closed (overflow refuses the run)", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-dyn-"));
 		try {
 			writeFileSync(join(ext, "dyn.ts"), "const n = 'helper'; const m = await import('./' + n + '.js'); console.log(m.x);\n");
@@ -1845,11 +1845,10 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 			for (let i = 0; i < 600; i += 1) writeFileSync(join(bigDir, `f${i}.txt`), "x");
 			const sandbox = host();
 			const handle = sandbox.acquire(source, { now: 0 });
-			const dyn = await sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 });
-			expect(dyn.exitCode).toBe(0);
-			expect(dyn.stdout).toContain("42");
-			const dirRun = await sandbox.run(handle, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 });
-			expect(dirRun.exitCode).toBe(0);
+			await expect(sandbox.run(handle, [BUN, join(ext, "dyn.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			const handle2 = sandbox.acquire(source, { now: 1 });
+			await expect(sandbox.run(handle2, [BUN, "-e", "console.log('ok')", bigDir], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			sandbox.yield(handle2);
 			sandbox.yield(handle);
 			await sandbox.whenIdle();
 		} finally { rmSync(ext, { recursive: true, force: true }); }
