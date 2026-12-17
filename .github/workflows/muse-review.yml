@@ -38,6 +38,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      # TREX runner-host opt-in (SPE-51265, amended design): the rung
+      # fires only with this plus GITHUB_ACTIONS=true and
+      # RUNNER_ENVIRONMENT=github-hosted, both set by the runner.
+      ULTRATHINK_TREX_RUNNER_HOST: "true"
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
     permissions:
