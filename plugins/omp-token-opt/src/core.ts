@@ -701,9 +701,8 @@ outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later 
 			let envRecordedEnd = 0;
 			const expandShellPath = (tok: string): string | null => {
 				const assignedHere = new Set([...s.slice(0, curTokIdx).matchAll(/(?:^|[\s&;|"'`(=])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] as string));
-				if (tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) return null; // HOME provenance unrecorded: plugin process.env.HOME is not proof of host-shell HOME, so ~ expansion fails closed instead of resolving to a plugin-side decoy.
-				if ((tok === "~" || tok.startsWith("~/") || tok.startsWith("~\\")) && !process.env.HOME) return null;
-				let out = tok.startsWith("~") ? `${process.env.HOME ?? ""}${tok.slice(1)}` : tok;
+				if (tok.startsWith("~")) return null; // HOME provenance unrecorded: plugin process.env.HOME is not proof of host-shell HOME, so any ~ expansion (~, ~/, ~user/…) fails closed instead of resolving to a plugin-side decoy.
+				let out = tok;
 				let missing = false;
 				out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_m: string, a: string | undefined, b: string | undefined) => {
 					const vn = (a ?? b) as string; if (assignedHere.has(vn) || shellEnvOverrides.has(vn) || vn === "HOME" || vn === "PATH") { missing = true; return ""; } const v = process.env[vn]; // HOME/PATH plugin-env fallback removed: unrecorded host HOME/PATH may differ, so expansion fails closed.
@@ -823,7 +822,7 @@ outer: for (const s of strs) { // F-4: never pre-scan the whole string: a later 
 							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
 							// F-2/F-3: logical segment after the token: join backslash-newline continuations (incl. backslash+blank+newline) and do not split on separators/newlines inside quotes or escaped, so a --pre/-exec/--output flag on a continued or quoted following line cannot evade the exclusions.
-							const segRestAfterTok = (() => { let out = ""; let inS = false; let inD = false; for (let ci = tokMatch.index + tok.length; ci < s.length; ci += 1) { const ch = s[ci] as string; if (ch === "\\") { let cj = ci + 1; while (cj < s.length && (s[cj] === " " || s[cj] === "\t")) cj += 1; if (s[cj] === "\n" || (s[cj] === "\r" && s[cj + 1] === "\n")) { out += " "; ci = cj + (s[cj] === "\r" ? 1 : 0); continue; } if (ci + 1 < s.length) { out += ch + s[ci + 1]; ci += 1; } else out += ch; continue; } if (inS) { if (ch === "'") inS = false; out += ch; continue; } if (inD) { if (ch === '"') inD = false; out += ch; continue; } if (ch === "'") { inS = true; out += ch; continue; } if (ch === '"') { inD = true; out += ch; continue; } if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") break; out += ch; } return out; })();
+							const segRestAfterTok = (() => { let out = ""; let inS = false; let inD = false; for (let ci = tokMatch.index + tok.length; ci < s.length; ci += 1) { const ch = s[ci] as string; if (inS) { if (ch === "'") inS = false; else out += ch; continue; } if (ch === "\\" && !inD) { let cj = ci + 1; while (cj < s.length && (s[cj] === " " || s[cj] === "\t")) cj += 1; if (s[cj] === "\n" || (s[cj] === "\r" && s[cj + 1] === "\n")) { out += " "; ci = cj + (s[cj] === "\r" ? 1 : 0); continue; } if (ci + 1 < s.length) { out += s[ci + 1]; ci += 1; } continue; } if (inD) { if (ch === '"') inD = false; else if (ch === "\\" && ci + 1 < s.length && '"$`\\\n'.includes(s[ci + 1] as string)) { if (s[ci + 1] !== "\n") out += s[ci + 1]; ci += 1; } else out += ch; continue; } if (ch === "'") { inS = true; continue; } if (ch === '"') { inD = true; continue; } if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") break; out += ch; } return out; })(); // splice adjacent shell word parts (quotes/backslash-escapes removed) so --pr''e, --pr\e, -ex''ec, --out''put match the exclusions below as the shell passes them
 							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(segRestAfterTok));
 							if (scriptTok === "tree" && /(?:^|[\s"'`(=])(?:--output(?:\s|=|$|["'])|-[A-Za-z]*o(?![A-Za-z]))/.test(segRestAfterTok)) allowlisted = false;
 							// F-2/F-5: `rg --pre <script>` runs a preprocessor and `--pager <cmd>` runs a pager command; neither is in command position, so exclude both (quoted or =-joined forms included) from the allowlist so they fail closed instead of skipping inspection/digest/post-run eviction.
@@ -2172,6 +2171,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
 		clearSkimArchive();
 		preRunScriptDigests.clear();
+		untrustedScripts.clear();
 		shellEnvOverrides.clear();
 		setSkimWorkspaceRoot(typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
 		prefixHash = null;
