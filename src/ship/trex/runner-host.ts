@@ -1131,6 +1131,35 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		return null;
 	}
 
+	// F-6: stamp guard over the config files host git reads for `cwd`
+	// (common config, info/attributes, per-worktree config, includes).
+	function configGuardStamp(cwd: string): string | null {
+		try {
+			const common = commonDirFor(cwd);
+			if (common === null) return null;
+			const files = [join(common, "config"), join(common, "info", "attributes")];
+			let cur = resolve(cwd);
+			for (;;) {
+				const dot = join(cur, ".git");
+				try {
+					const st = lstatSync(dot);
+					if (st.isFile()) {
+						const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+						if (m) files.push(join(resolve(cur, (m[1] as string).trim()), "config.worktree"));
+						break;
+					}
+					break;
+				} catch {
+					const p = dirname(cur);
+					if (p === cur) break;
+					cur = p;
+				}
+			}
+			const inc = collectConfigIncludes([join(common, "config")]);
+			if (inc !== null) files.push(...inc);
+			return files.map((f) => { try { const s = lstatSync(f, { bigint: true }); return `${f}:${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch (e) { return `${f}:${(e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "absent" : "err"}`; } }).join("\n");
+		} catch { return null; }
+	}
 	/**
 	 * Host-side git only: sanitised env (no inherited GIT_* location or
 	 * config; system/global config pinned to /dev/null; attributes from
@@ -1176,6 +1205,18 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				),
 			};
 		}
+		// F-6: post-exec guard — a driver/config planted in the gap
+		// after enumeration changes the driver snapshot or a config
+		// stamp (ctime), so the result is discarded, never trusted.
+		const guardDriversBefore = driverSnapshot(cwd);
+		const guardStampsBefore = configGuardStamp(cwd);
+		const guardResult = <T extends { error?: unknown }>(res: T): T => {
+			if (res.error) return res;
+			const stampsOk = guardStampsBefore === null || configGuardStamp(cwd) === guardStampsBefore;
+			const driversOk = guardDriversBefore === null || driverSnapshot(cwd) === guardDriversBefore;
+			if (stampsOk && driversOk) return res;
+			return { ...res, status: null, error: new Error("git driver/configuration changed during host git operation; refusing result") } as T;
+		};
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
 			return {
@@ -1265,13 +1306,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			hostOptions.inputFile !== undefined ||
 			hostOptions.outputFd !== undefined;
 		if (!streamed) {
-			return spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
+			return guardResult(spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd)),
 				timeout: hostGitTimeoutMs,
 				maxBuffer: 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
-			});
+			}));
 		}
 		let outFd: number | undefined;
 		let ownedOutFd = false;
@@ -1309,12 +1350,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				if (devNullInFd !== undefined) closeSync(devNullInFd);
 				if (devNullOutFd !== undefined) closeSync(devNullOutFd);
 			}
-			return {
+			return guardResult({
 				...result,
 				stdout: "",
 				stderr: Buffer.isBuffer(result.stderr) ? result.stderr.toString("utf8") : "",
 				output: [result.pid ?? null, null, Buffer.isBuffer(result.stderr) ? result.stderr : null],
-			} as SpawnSyncReturns<string>;
+			} as SpawnSyncReturns<string>);
 		} finally {
 			if (ownedOutFd && outFd !== undefined) closeSync(outFd);
 			if (inFd !== undefined) closeSync(inFd);
@@ -2201,7 +2242,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						const r = rel === "" ? n : `${rel}/${n}`;
 						try {
 							const s2 = lstatSync(full);
-							if (s2.isDirectory() && !s2.isSymbolicLink()) walkP(full, r, d + 1);
+							if (s2.isDirectory() && !s2.isSymbolicLink()) { const b = lstatSync(full, { bigint: true }); parts.push(`${r}/:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`); walkP(full, r, d + 1); }
 							else if (s2.isFile()) {
 								const b = lstatSync(full, { bigint: true });
 								parts.push(`${r}:${b.dev}:${b.ino}:${b.mode}:${b.size}:${b.mtimeNs}:${b.ctimeNs}`);
@@ -2227,7 +2268,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// between handles. The first pin stands for the host lifetime.
 		for (const p of paths) {
 			const c = canonPlantPath(p);
-			if (baselinePlants === null || !baselinePlants.has(c)) continue;
 			if (!plantPins.has(c)) plantPins.set(c, plantStamp(c));
 			if (!plantFastPins.has(c)) plantFastPins.set(c, plantStampFast(c));
 		}
@@ -2258,9 +2298,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// changed/missing pin (incl. a survivor-recreated
 				// node_modules, F-1) refuses.
 				const pin = fast ? plantFastPins.get(canon) : plantPins.get(canon);
-				if (baselinePlants !== null && !baselinePlants.has(canon)) return true;
 				if (pin === undefined) return true;
-				return pin !== (fast ? plantStampFast(path) : plantStamp(path));
+				if (pin !== (fast ? plantStampFast(path) : plantStamp(path))) return true;
+				// F-5: a pre-existing plant is tolerated only when it is
+				// tracked-and-intact repo content; an untracked same-uid
+				// plant (package.json/node_modules/bunfig.toml) above
+				// tempRoot would be loaded by the pinned process via
+				// upward resolution and could forge its output.
+				return !isTrackedAncestorPlant(path);
 			}
 			if (known !== undefined) return true;
 			// F-4: no tracked exemption without an acquire baseline.
@@ -2317,7 +2362,13 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			/* walk to filesystem root: delete non-excluded plants wherever found */
 			for (const name of ANCESTOR_PLANTS) {
 				const candidate = join(anc, name);
-				if (!skip.has(canonPlantPath(candidate))) {
+				const candCanon = canonPlantPath(candidate);
+				const candDir = dirname(candCanon);
+				// F-2: only delete inside host-owned tempRoot; plants
+				// above it may belong to unrelated/shared processes
+				// and are refused while present, never deleted.
+				const insideHost = candDir === tempRootReal || candDir.startsWith(`${tempRootReal}/`);
+				if (insideHost && !skip.has(candCanon)) {
 					try {
 						lstatSync(candidate);
 						// R2 F-5: a plant not in the at-acquire exclude set
@@ -4261,10 +4312,33 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// transient plant create+delete moves a dir ctime and is
 					// caught post-run even if it evades the poll interval.
 					for (const startAnc of [dirname(resolve(record.workdir)), tempRootReal, resolve(record.source)]) { let a = startAnc; for (;;) { parents.add(a); for (const n of ANCESTOR_PLANTS) optSet.add(join(a, n)); const p = dirname(a); if (p === a) break; a = p; } }
+					// F-4: fingerprint subdirectories of ancestor plant
+					// dirs too, so creating+deleting a file deep inside a
+					// plant moves a tracked subdir ctime at poll/post-run.
+					for (const plantPath of [...optSet]) {
+						if (!ANCESTOR_PLANTS.includes(basename(plantPath))) continue;
+						let pst: ReturnType<typeof lstatSync>;
+						try { pst = lstatSync(plantPath); } catch { continue; }
+						if (!pst.isDirectory() || pst.isSymbolicLink()) continue;
+						const stackDirs = [plantPath];
+						while (stackDirs.length > 0 && parents.size < 30000) {
+							const d0 = stackDirs.pop() as string;
+							let names0: string[];
+							try { names0 = readdirSync(d0); } catch { continue; }
+							for (const n0 of names0) {
+								const sub = join(d0, n0);
+								try { const ss = lstatSync(sub); if (ss.isDirectory() && !ss.isSymbolicLink()) { parents.add(sub); optSet.add(sub); stackDirs.push(sub); } } catch { /* raced: parent stamps catch */ }
+							}
+						}
+					}
 					for (const dir of currentTrustedPath().split(":")) { if (dir.length === 0) continue; parents.add(dir); optSet.add(dir); optSet.add(join(dir, "git")); }
-					// R2 F-4: the index is fingerprinted below like every
-					// other consumed file (see GIT_DIR note); entries are
-					// additionally re-derived by verifyPristine.
+					// F-1: the index and its containing gitDir are NOT
+					// raw-fingerprinted: a legitimate pinned-code
+					// `git status`/`update-index --refresh` creates
+					// index.lock and rename-replaces the index, moving
+					// gitDir/index inode/mtime/ctime. Index integrity is
+					// enforced by indexDigest over entries (stat-cache
+					// ignored) at capture, poll, and post-run instead.
 					const gitMeta: string[] = [
 						join(commonDir, "refs"),
 						join(commonDir, "objects"),
@@ -4336,29 +4410,18 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						optSet.add(dirname(p));
 						parents.add(dirname(p));
 					}
-					// R2 F-4: GIT_DIR itself and the pinned index ARE
-					// fingerprinted (below) — excluding them let a forged
-					// index be swapped in during the spawn and restored
-					// before settle, invisible to post-run re-derivation.
-					// Rename/swap-and-restore moves inode/ctime, so the
-					// ctime fingerprint catches it; a legitimate refresh
-					// therefore fails closed rather than passing forged.
-					optSet.add(join(gitDir, "index"));
-					// F-3: gitDir and the raw index ARE raw-fingerprinted
-					// (parents/optSet above, explicit in `required` below):
-					// a forged index swapped in, read, and restored within
-					// one poll interval still moves index/gitDir ctime, so
-					// the post-run fingerprint check catches it even when
-					// indexDigest bytes are restored. A legitimate refresh
-					// therefore fails closed rather than passing forged.
+					// F-1: gitDir dir stamp and raw index stamp are
+					// deliberately excluded (see parents note above);
+					// a transient index.lock rename must not abort a
+					// legitimate refresh. Forged entries change
+					// indexDigest and are caught at poll/post-run.
 					hostGit(["update-index", "--refresh"], record.workdir);
 					indexDigestAtSpawn = indexDigest(join(gitDir, "index"), record.pinnedSha.length);
 					
+					parents.delete(gitDir);
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
-						join(gitDir, "index"),
-						gitDir,
 						
 						join(gitDir, "commondir"),
 						join(gitDir, "gitdir"),
@@ -4396,7 +4459,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
 				!fingerprintsUnchanged(tamperFingerprints) ||
 				plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
-				sourcePlantsViolated(record.source, trackedPaths)
+				sourcePlantsViolated(record.source, trackedPaths) ||
+				configSnapshot(record.workdir, record.source) !== record.configFingerprint
 			) {
 				disposeTrustedHome(trustedHome);
 				record.expiryRearm.delete(rearmExpiry);
@@ -4499,7 +4563,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// spawn that tampers then times out must throw, not
 			// return a verdict-shaped result from forged state.
 			const tampered =
-				spawnError === null &&
 				(tamperDuringRun ||
 					!fingerprintsUnchanged(tamperFingerprints) ||
 					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||
@@ -4511,7 +4574,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						pinnedGitFinal !== null &&
 						indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn));
 			disposeTrustedHome(trustedHome);
-			if (spawnError !== null) throw spawnError;
 			if (tampered) {
 				live.delete(record.slot);
 				releaseRecord(record, true);
@@ -4520,6 +4582,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					"runner worktree was tampered with during the run; refusing to return its result as the verdict",
 				);
 			}
+			if (spawnError !== null) throw spawnError;
 			return {
 				// A run ended by kill has no exit code of its own, whatever
 				// the shell of the child reported while being terminated.

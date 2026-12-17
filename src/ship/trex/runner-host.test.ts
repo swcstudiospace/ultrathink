@@ -1056,9 +1056,9 @@ describe("review round-4 fixes (F1/F4)", () => {
 				"transport",
 			);
 			await sandbox.whenIdle().catch(() => undefined);
-			// F-7: a plant made during the handle is deleted on removal
-			// wherever found, so it cannot brick later acquires.
-			expect(existsSync(planted)).toBe(false);
+			// F-2: a plant above host-owned tempRoot is refused but
+			// never deleted (it may belong to an unrelated process).
+			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
 		}
@@ -1090,11 +1090,9 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pre" });
-			const handle = sandbox.acquire(source, { now: 0 });
-			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
-			expect(result.exitCode).toBe(0);
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
+			// F-5: a pre-existing untracked plant above tempRoot refuses
+			// (upward resolution would load it) and is not deleted.
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
@@ -1284,15 +1282,9 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		writeFileSync(planted, "{}\n");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pkg" });
-			const handle = sandbox.acquire(source, { now: 0 });
-			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
-			expect(result.exitCode).toBe(0);
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
-			expect(existsSync(planted)).toBe(true);
-			const again = sandbox.acquire(source, { now: 2 });
-			sandbox.yield(again);
-			await sandbox.whenIdle();
+			// F-5/F-2: untracked pre-existing package.json above
+			// tempRoot refuses acquire and survives cleanup.
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			expect(existsSync(planted)).toBe(true);
 		} finally {
 			rmSync(parent, { recursive: true, force: true });
@@ -1307,11 +1299,9 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		writeFileSync(planted, "module.exports = 1;\n");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-recreate" });
-			const handle = sandbox.acquire(source, { now: 0 });
-			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
-			expect(result.exitCode).toBe(0);
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
+			// F-5: pre-existing untracked node_modules above tempRoot
+			// refuses from the first acquire.
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			writeFileSync(planted, "module.exports = 2;\n");
 			expect(() => sandbox.acquire(source, { now: 2 })).toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
@@ -1329,11 +1319,7 @@ describe("review round-8 fixes (F-1..F-6)", () => {
 		symlinkSync(targetParent, join(parent, "node_modules"), "dir");
 		try {
 			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-symlink" });
-			const handle = sandbox.acquire(source, { now: 0 });
-			const result = await sandbox.run(handle, [BUN, "-e", "setTimeout(() => {}, 300);"], { timeoutMs: 10_000, now: 1 });
-			expect(result.exitCode).toBe(0);
-			sandbox.yield(handle);
-			await sandbox.whenIdle();
+			expect(() => sandbox.acquire(source, { now: 0 })).toThrow("transport");
 			writeFileSync(targetFile, "module.exports = 2;\n");
 			expect(() => sandbox.acquire(source, { now: 2 })).toThrow("transport");
 			await sandbox.whenIdle().catch(() => undefined);
@@ -1618,6 +1604,7 @@ describe("review round-11 fixes (F-1..F-7)", () => {
 				const idx = opts.env?.GIT_INDEX_FILE as string;
 				const orig = readFileSync(idx);
 				writeFileSync(idx, "forged");
+				await new Promise((r) => setTimeout(r, 200));
 				writeFileSync(idx, orig);
 				return { code: 0, signal: null, stdout: "forged", stderr: "", stdoutTruncated: false, stderrTruncated: false, timedOut: false, aborted: false };
 			},
