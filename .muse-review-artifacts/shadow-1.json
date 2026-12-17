@@ -1,19 +1,19 @@
 {
-  "briefHash": "87fad058c867284eea1d09f89ff2a6c03532b7ad11201ee9e91ff5acb7c10b42",
+  "briefHash": "ce8760ca6cecc014416b5140660bad56de9115a0f06cc12d16a9e1cd56aa8a15",
   "verdict": {
-    "briefHash": "87fad058c867284eea1d09f89ff2a6c03532b7ad11201ee9e91ff5acb7c10b42",
+    "briefHash": "ce8760ca6cecc014416b5140660bad56de9115a0f06cc12d16a9e1cd56aa8a15",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "289cdb211f603407c052d4bfd0f430262819dabe",
+    "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 3,
+      "openMajors": 4,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "289cdb211f603407c052d4bfd0f430262819dabe",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "A key planted before first genuine anchoring can be made permanently established: hasEstablishedMarker verifies a marker MAC computed under the currently-read anchor key itself, and the reset-proof pa",
-        "body": "A key planted before first genuine anchoring can be made permanently established: hasEstablishedMarker verifies a marker MAC computed under the currently-read anchor key itself, and the reset-proof paths then reuse (never rotate) that same key because genuine records have by then been sealed under it. The planter's knowledge of the key therefore survives the operator reset that is supposed to rotate a planted root, and converts into permanent origin-seal forgery with only sessions-dir write access thereafter.\n\nChain: 1) Before first genuine anchoring, an attacker who can briefly write the state parent plants a known key K at the predictable hashed anchorKeyPath, plus anchor and sidecar MACed under K naming the sessions dir, plus an established-v1 marker whose MAC is establishedMarkerMac(K, candidate) (computable because K is attacker-known and hasEstablishedMarker only checks the MAC under the currently read key against the candidate core). 2) First genuine invocation: matching-anchor paths skip rotation because writeAnchorWithBootstrapKey is called with rotate=!hasEstablishedMarker (reset path) or only when !hasEstablishedMarker (default path); K is pinned by readTrustedAnchorKey as the trust root. 3) Host writers seal genuine records under K via sealForRecordWithKey/anchorKeyForStateDir. 4) Operator later deletes .sessions-anchor.json and runs the reset: sessionsDirResetProven passes on those now-verifying seals (proven>0, sidecar naming candidate), and writeAnchorWithBootstrapKey on this path uses rotatePreexisting=false, so ensureAnchorKey returns K unchanged and the already-present marker is accepted. 5) The attacker, retaining only knowledge of K and sessions-dir write access, forges origin seals with the public computeOriginSeal over arbitrary stems/records (forged workRepos/plan/ship), passing sessionOriginRepos/originMismatch in bind, bound and find for victim-authored PRs — permanently, because every recovery path either checks the self-MACed marker or reuses the key the seal proof relied on.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: reset-proof paths call writeAnchorWithBootstrapKey with rotatePreexisting=false after sessionsDirResetProven seal verification (src/ship/cli.ts), and host writers seal under readTrustedAnchorKey (src/claude/origin-seal.ts) — two independent paths that both preserve the first-read key\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts headVerified: the fallback clause returns true for any non-empty, whitespace-free boundHead when status.headSha is valid hex, without requiring !isValidHead(boundHead); a wrong full or",
+        "body": "src/ship/cli.ts headVerified: the fallback clause returns true for any non-empty, whitespace-free boundHead when status.headSha is valid hex, without requiring !isValidHead(boundHead); a wrong full or abbreviated SHA therefore verifies against GitHub's different head in bind/bound/mark-merged/find, defeating head-change protection (only PR number/repo/author/origin are then checked).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "289cdb211f603407c052d4bfd0f430262819dabe",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "A replacement sessions directory can be re-anchored on the mismatched-anchor reset path by combining a boundary-proven deletion of the genuine dir with a single copied genuine sealed record: the seal ",
-        "body": "A replacement sessions directory can be re-anchored on the mismatched-anchor reset path by combining a boundary-proven deletion of the genuine dir with a single copied genuine sealed record: the seal proof binds stem+content, not the candidate dir's dev/ino/real, and the mismatched path accepts recreatedDeletionProven alone (sidecar shortcut disabled) — so the persistent anchor and sidecar are overwritten onto the attacker's dir.\n\nChain: 1) Sessions/state-dir writer attacker copies one genuine sealed record aside (its seal verifies under any dir at the same stem). 2) During a long-lived in-process invocation, after the last sessionsPin recheck, the attacker deletes the pinned genuine sessions dir; closeSessionsPins records provenDeletedPins{dev,ino,boundary:true} because pinWasDeleted(pin) at close. 3) Attacker recreates a look-alike sessions dir at the pathname containing only the copied record (proven=1, unsealed=0). 4) Operator hits the anchor mismatch and follows ANCHOR_RECOVERY with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 on a fresh run. 5) sessionsPin mismatched branch computes deletionProven=true from the boundary proof and calls sessionsDirResetProven(lexical, candidate, deletionProven, allowSidecarShortcut=false); it returns true via recreatedDeletionProven despite the MACed sidecar still naming the genuine ino, because verifyOriginSeal binds stem+record fields only. 6) writeAnchorWithBootstrapKey (rotate=false) overwrites .sessions-anchor.json and the external sidecar onto the attacker's dir under the existing key, persisting the substitution across processes; the genuine dir no longer matches the anchor.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: originSealInput MACs stem+origins+ship+clarifications+plan+result+decisions only, never candidate dev/ino/real (src/claude/origin-seal.ts), while the mismatched-anchor branch accepts boundary deletion proof with allowSidecarShortcut=false (src/ship/cli.ts sessionsPin/sessionsDirResetProven)\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts hasEstablishedMarker/readEstablishedMarkerKey: establishment is proven only by a MAC under a second key file in the same state-parent directory, read with no trust pin; an attacker abl",
+        "body": "src/ship/cli.ts hasEstablishedMarker/readEstablishedMarkerKey: establishment is proven only by a MAC under a second key file in the same state-parent directory, read with no trust pin; an attacker able to plant the anchor key at its predictable hashed path before first genuine anchoring can plant the marker key and a valid marker for the genuine candidate dir, so the default matching-anchor path and the reset path (rotate=!hasEstablishedMarker) never rotate the planted key, and the missing-anchor reset reuses it once genuine records are sealed under it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,71 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "289cdb211f603407c052d4bfd0f430262819dabe",
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsPin matching-anchor default branch: rotation is triggered solely by !hasEstablishedMarker, even when records verify under the current key (the adjacent comment claims no verify",
+        "body": "src/ship/cli.ts sessionsPin matching-anchor default branch: rotation is triggered solely by !hasEstablishedMarker, even when records verify under the current key (the adjacent comment claims no verifying seal exists, and hasVerifyingSealedRecord is unused); a key established in the crash window between anchor/sidecar write and marker write in writeAnchorWithBootstrapKey, or whose marker is lost/corrupt, is rotated on the next invocation, invalidating all genuine origin seals under it.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsDirResetProven: it returns sidecarShortcut || recreatedDeletionProven, so on the mismatched-anchor path (allowSidecarShortcut=false) boundary deletion proof plus one copied gen",
+        "body": "src/ship/cli.ts sessionsDirResetProven: it returns sidecarShortcut || recreatedDeletionProven, so on the mismatched-anchor path (allowSidecarShortcut=false) boundary deletion proof plus one copied genuine sealed record (proven>0; the seal binds stem+content, not candidate dev/ino/real) is enough to rewrite anchor+sidecar onto a replacement sessions dir in a long-lived process that recorded the boundary deletion at closeSessionsPins.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "The unsealed>0 reset blockade converts a mixed genuine dir (sealed records plus any pre-seal legacy record) into permanent anchor-recovery failure, forcing the operator to destroy the trust root (dele",
-        "body": "The unsealed>0 reset blockade converts a mixed genuine dir (sealed records plus any pre-seal legacy record) into permanent anchor-recovery failure, forcing the operator to destroy the trust root (delete key+sidecar+sealed records) and fresh-bootstrap whatever directory then sits at the pathname — an attacker-staged replacement dir is anchored under a new key and genuine provenance is lost.\n\nChain: 1) Attacker with sessions-dir write adds one unsealed .json record to the genuine dir (or strips one record's originSeal field). 2) The anchor is lost/corrupt/mismatched (attacker deletes .sessions-anchor.json in the writable state dir, or the dir is legitimately recreated). 3) Operator runs the documented reset: sessionsDirResetProven counts unsealed=1 and returns false at `if (proven === 0 || unsealed > 0) return false;` before the sidecarShortcut/recreatedDeletionProven return — even when every sealed record verifies and the MACed sidecar exactly names the genuine candidate. 4) Null-key bootstrap is also refused while sealed records or a sidecar exist (hasPriorTrustRoot), so the only operator exit is deleting the key, sidecar and sealed records and setting both RESET and BOOTSTRAP. 5) Attacker pre-stages a replacement dir at the pathname holding only unsealed forged records (hasPriorTrustRoot=false); the fresh bootstrap anchors that dir under a newly created key, permanently transferring the trust root and destroying genuine seal provenance — an impact neither the unsealed counting nor the fail-closed bootstrap shows alone.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: hasPriorTrustRoot blocks null-key bootstrap while a sidecar or any sealed record exists and ANCHOR_RECOVERY forbids deleting the key while sealed records/sidecar exist (src/ship/cli.ts), leaving key+record deletion as the only exit once the unsealed>0 rule blocks the sidecar path\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A key planted before first genuine anchoring can be made permanently established. The separate established-marker key is also at a predictable state-parent path, is returned as-is if already present (",
+        "body": "A key planted before first genuine anchoring can be made permanently established. The separate established-marker key is also at a predictable state-parent path, is returned as-is if already present (and is adopted if it races production creation), and is never rotated or backed up with the anchor key; rotation of the anchor key on matching-anchor and default paths is gated on hasEstablishedMarker, while the missing-anchor reset path reuses the existing key after a seal proof under that same key. Host writers then seal genuine records under the planted key, so the planter's knowledge converts into permanent origin-seal forgery.\n\nChain: 1) Before first genuine anchoring, an attacker able to write the state parent plants known anchor key K at the predictable hashed anchorKeyPath, known marker key M at the predictable .established.key path, anchor+sidecar MACed under K naming the sessions dir, an established-v1 marker MACed under M over that candidate core and hash(K) with K's dev/ino, and a record sealed under K (alternatively, the attacker races ensureEstablishedMarkerKey creation, whose link-failure path returns the racer's marker key instead of failing closed). 2) First genuine matching-anchor invocation: hasEstablishedMarker reads planted M and returns true, so writeAnchorWithBootstrapKey is called with rotate=!hasEstablishedMarker=false (reset path) or skipped (default path); alternatively on the missing-anchor reset path sessionsDirResetProven passes on the self-sealed forged record plus planted sidecar and writeAnchorWithBootstrapKey reuses K with rotatePreexisting=false, after which production writes a valid marker under the planted/adopted M. 3) readTrustedAnchorKey pins K as first-read trust root in the process and host writers (src/claude/hook.ts savePlanRecord, src/host/omp.ts recordEditAttribution, hooks/answers.ts) seal genuine workRepos/plan/ship under K via sealForRecordWithKey/anchorKeyForStateDir. 4) The attacker, retaining only knowledge of K (and M to re-establish a replacement K2), forges origin seals with the public computeOriginSeal over arbitrary stems/records (forged workRepos, plan.task.repo, ship.pr/history) that pass verifyOriginSeal in sessionOriginRepos/originMismatch for bind, bound and find on victim-authored PRs. 5) Permanence: every recovery either checks the marker verifiable under planted M or, on reset paths, reuses the very key the seal proof relied on; ensureEstablishedMarkerKey returns an existing M unchanged and writeAnchorWithBootstrapKey backs up the marker file but not the marker key, so M is never rotated.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ensureEstablishedMarkerKey in src/ship/cli.ts returns an existing marker key and adopts a raced key on link failure, while ensureAnchorKey in src/claude/origin-seal.ts fails closed on a creation race and rotates only when replaceCorrupt is passed with rotate gated on !hasEstablishedMarker\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1b3b22d25166fa6201204e827abe4dfd6593c391",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "A replacement sessions directory can be re-anchored on the mismatched-anchor reset path by combining a boundary-proven deletion of the genuine dir with a single copied genuine sealed record. The seal ",
+        "body": "A replacement sessions directory can be re-anchored on the mismatched-anchor reset path by combining a boundary-proven deletion of the genuine dir with a single copied genuine sealed record. The seal proof binds stem+content, not the candidate dir's dev/ino/real, and the mismatched path accepts recreatedDeletionProven alone with allowSidecarShortcut=false, so attacker-timed deletion at an invocation boundary manufactures the proof that distinguishes a legitimate recreate from a substitution.\n\nChain: 1) A sessions/state-dir writer copies one genuine sealed record aside; its seal verifies under any directory at the same stem because originSealInput MACs stem, origins, ship, clarifications, plan, result and decisions only. 2) In a long-lived in-process invocation, after the last sessionsPin/inSessionsDir recheck, the attacker deletes the pinned genuine sessions dir; closeSessionsPins records provenDeletedPins{dev,ino,boundary:true} from pinWasDeleted at close, and the entry is not cleared at the boundary. 3) The attacker recreates a look-alike sessions dir at the pathname containing only the copied record (proven=1, unsealed records ignored). 4) The operator hits the anchor mismatch and follows ANCHOR_RECOVERY with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 on a fresh invocation. 5) The mismatched branch computes deletionProven=true from the boundary proof matching the anchor dev/ino and calls sessionsDirResetProven(lexical, candidate, deletionProven, allowSidecarShortcut=false); it returns true via recreatedDeletionProven despite the MACed sidecar still naming the genuine ino. 6) writeAnchorWithBootstrapKey with rotate=false overwrites .sessions-anchor.json and the external sidecar onto the attacker's dir under the existing key, persisting the substitution across processes and displacing the genuine dir.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: originSealInput/computeOriginSeal in src/claude/origin-seal.ts never MAC dev/ino/real of the candidate directory, while sessionsDirResetProven in src/ship/cli.ts accepts recreatedDeletionProven as a substitute for the sidecar naming this candidate on the mismatched-anchor path\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +140,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.65"
       },
       {
         "stage": "claude",
@@ -104,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -119,7 +166,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -223,17 +270,17 @@
         }
       ]
     },
-    "synthesisAt": 1797525170667,
-    "signature": "9f4cdb850d3ca7b3bfc88f6e1bcd4efb4e17218697c404a798e4dbf4bafe5f24"
+    "synthesisAt": 1797525624023,
+    "signature": "b491e81cde3900a2f1098190441cbbf33a314459723a700756fefd6ecf31810b"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 3,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -244,10 +291,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 1,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,24 +317,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|A key planted before first genuine anchoring can be made permanently established: hasEstablishedMarker verifies a marker",
+      "src/ship/cli.ts|security|A key planted before first genuine anchoring can be made permanently established. The separate established-marker key is",
       "src/ship/cli.ts|security|A replacement sessions directory can be re-anchored on the mismatched-anchor reset path by combining a boundary-proven d",
-      "src/ship/cli.ts|security|The unsealed>0 reset blockade converts a mixed genuine dir (sealed records plus any pre-seal legacy record) into permane"
+      "|correctness|src/ship/cli.ts hasEstablishedMarker/readEstablishedMarkerKey: establishment is proven only by a MAC under a second key ",
+      "|correctness|src/ship/cli.ts headVerified: the fallback clause returns true for any non-empty, whitespace-free boundHead when status.",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven: it returns sidecarShortcut || recreatedDeletionProven, so on the mismatched-anch",
+      "|correctness|src/ship/cli.ts sessionsPin matching-anchor default branch: rotation is triggered solely by !hasEstablishedMarker, even "
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|sessionsDirResetProven returns false whenever unsealed>0, despite comments stating unsealed legacy records are ignored a",
-      "src/ship/cli.ts|correctness|writeAnchorWithBootstrapKey restoreBackups/recordLanded race: recordLanded records any inode differing from pre-existing",
-      "src/ship/cli.ts|security|Contingent on src/claude/atomic.ts writeFileAtomic not forcing 0600 when no mode is passed: src/ship/cli.ts writeAnchorW",
-      "src/ship/cli.ts|security|Key backup by copy in writeAnchorWithBootstrapKey uses writeFileAtomic(backup, hex key) with no explicit 0600 mode in th",
-      "src/ship/cli.ts|security|hasEstablishedMarker/establishedMarkerMac: marker is an HMAC under the anchor key itself, so a pre-first-anchoring plant",
-      "src/ship/cli.ts|security|src/ship/cli.ts hasEstablishedMarker/establishedMarkerMac verifies a labelled HMAC computed under the currently read anc",
-      "src/ship/cli.ts|security|src/ship/cli.ts writeAnchorWithBootstrapKey recordLanded() records whatever inode currently sits at each backup target d"
+      "src/ship/cli.ts|correctness|In sessionsDirResetProven the unified rule ignores unsealed records entirely (continue), yet hasPriorTrustRoot and the n",
+      "src/ship/cli.ts|security|A key planted before first genuine anchoring can be made permanently established on the missing-anchor reset path: that ",
+      "src/ship/cli.ts|security|A replacement sessions directory can be re-anchored on the mismatched-anchor reset path in a long-lived in-process impor",
+      "src/ship/cli.ts|security|On the mismatched-anchor reset path, sessionsDirResetProven can return true from recreatedDeletionProven alone with allo",
+      "src/ship/cli.ts|security|hasEstablishedMarker still trusts a marker key planted before first genuine establishment: ensureEstablishedMarkerKey ad",
+      "src/ship/cli.ts|security|writeAnchorWithBootstrapKey backs up the anchor key by copy with writeFileAtomic(backup, hex) relying only on the explic"
     ]
   },
   "perLens": [
@@ -300,9 +349,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -314,7 +363,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -328,7 +377,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-289cdb211f60",
+    "runId": "ci-swcstudiospace/ultrathink-515-1b3b22d25166",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

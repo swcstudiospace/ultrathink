@@ -2413,7 +2413,7 @@ function sessionsAnchorBootstrap(): boolean {
 	return process.env.ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP === "1";
 }
 /** F-4: with an existing key, the seal proof alone does not prove dir identity (the seal binds stem+content, not dev/ino), so a missing-anchor re-anchor additionally requires the MACed state-parent sidecar to name exactly this candidate dir. No key (null) is the fresh-bootstrap case, gated by {@link sessionsAnchorBootstrap}; a corrupt key or absent/corrupt/mismatched sidecar fails closed (operator recovery removes the key+sidecar for a fresh bootstrap). */
-/** F-5: a prior trust root exists when a sidecar file is present or any record carries a seal. Null-key bootstrap is refused then: deleting the key must not vacously anchor whatever sits at the pathname under a fresh key. */
+/** F-5/F-7: a prior trust root for the null-key bootstrap gate is the MACed sidecar file (it names a dir identity under the lost key). Sealed records alone are NOT a root when no key remains to verify them under: they are orphaned seals under a lost key, and blocking bootstrap on them forced deleting genuine sealed+legacy records as the only recovery. Records that cannot even be bound still block (fail closed). */
 function hasPriorTrustRoot(lexical: string): boolean {
 	try {
 		lstatSync(externalAnchorPath(lexical));
@@ -2424,9 +2424,7 @@ function hasPriorTrustRoot(lexical: string): boolean {
 	try {
 		for (const name of readdirSync(lexical)) {
 			if (!name.endsWith(".json") || name === "last.json") continue;
-			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound) return true;
-			if ((bound.record as { originSeal?: unknown }).originSeal !== undefined) return true;
+			if (!readRecordNoFollowBound(join(lexical, name))) return true;
 		}
 	} catch {
 		return true;
@@ -2515,10 +2513,12 @@ function sessionsDirResetProven(
 		externalBefore.pino === candidate.pino;
 	try {
 		let proven = 0;
+		let unsealed = 0;
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
 			if (!bound) return false;
 			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) {
+				unsealed++;
 				continue;
 			}
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
@@ -2526,19 +2526,27 @@ function sessionsDirResetProven(
 		}
 		const external = externalBefore;
 		if (external === undefined) return false;
-		// Unified rule (unsealed legacy records ignored in every branch):
-		// a verifying seal is always required; a present sidecar must either
-		// name this candidate (shortcut) or be backed by boundary deletion
-		// proof; no sidecar (operator removed the stale one, or legacy)
-		// passes on seal proof alone. An empty dir proves nothing.
 		if (proven === 0) return false;
-		// Seal proof binds stem+record fields, not the directory identity:
-		// a replacement dir holding only copied genuine sealed records
-		// passes the seal check, so an absent sidecar (external === null,
-		// e.g. removed during recovery) never proves this candidate is the
-		// genuine dir. Require the MACed sidecar naming exactly this
-		// candidate, or boundary deletion proof.
-		return sidecarShortcut || recreatedDeletionProven;
+		// F-5: a PRESENT sidecar naming a DIFFERENT dir vetoes re-anchor outright,
+		// even with boundary deletion proof: seals bind stem+content, not dev/ino,
+		// so a replacement dir holding copied genuine records + deletion proof of
+		// the genuine dir must not overwrite anchor+sidecar onto the replacement.
+		const sidecarNamesCandidate =
+			external !== null &&
+			candidate !== undefined &&
+			external.dev === candidate.dev &&
+			external.ino === candidate.ino &&
+			external.real === candidate.real &&
+			external.pdev === candidate.pdev &&
+			external.pino === candidate.pino;
+		if (external !== null && !sidecarNamesCandidate) return false;
+		if (sidecarShortcut || sidecarNamesCandidate) return true;
+		// F-7: no sidecar (absent/removed, legacy): seal proof alone suffices on
+		// the missing-anchor path (allowSidecarShortcut); on the strict
+		// mismatched-anchor path require boundary deletion proof and no unsealed
+		// records. Unsealed legacy records otherwise never block a mixed dir.
+		if (allowSidecarShortcut) return true;
+		return recreatedDeletionProven && unsealed === 0;
 	} catch {
 		return false;
 	}
@@ -2596,25 +2604,57 @@ function readEstablishedMarkerKey(lexical: string): Buffer | null | undefined {
 	} catch (error) { return (error as { code?: string })?.code === "ENOENT" ? null : undefined; }
 	finally { if (fd !== undefined) closeSync(fd); }
 }
+/** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
+const productionEstablishedMarkerKeys = new Map<string, { dev: number; ino: number; hash: string }>();
 function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
-	const existing = readEstablishedMarkerKey(lexical);
-	if (existing) return existing;
-	if (existing === undefined) return undefined;
+	// F-4: NEVER adopt a pre-existing marker key. Establishment always generates
+	// a fresh marker key and atomically renames it over the target (no unlink
+	// gap, no following a planted symlink), then pins its landed identity.
 	const target = establishedMarkerKeyPath(lexical);
 	const markerKey = randomBytes(32);
 	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	let fd: number | undefined;
+	let landed = false;
 	try {
 		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
 		const bytes = Buffer.from(`${markerKey.toString("hex")}\n`, "utf8");
 		let off = 0;
 		while (off < bytes.length) { const n = writeSync(fd, bytes, off, bytes.length - off, off); if (n <= 0) return undefined; off += n; }
 		fsyncSync(fd); closeSync(fd); fd = undefined;
-		try { linkSync(tmp, target); unlinkSync(tmp); } catch { const raced = readEstablishedMarkerKey(lexical); try { unlinkSync(tmp); } catch { /* gone */ } return raced ?? undefined; }
-		const landedKey = readEstablishedMarkerKey(lexical);
-		return landedKey && landedKey.equals(markerKey) ? landedKey : undefined;
+		renameSync(tmp, target);
+		landed = true;
+		let kfd: number | undefined;
+		try {
+			kfd = openSync(target, (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+			const kst = fstatSync(kfd);
+			if (!kst.isFile() || (kst.mode & 0o077) !== 0) return undefined;
+			const buf = Buffer.alloc(kst.size);
+			let loff = 0;
+			while (loff < kst.size) { const n = readSync(kfd, buf, loff, kst.size - loff, loff); if (n <= 0) return undefined; loff += n; }
+			const landedKey = Buffer.from(buf.toString("utf8", 0, loff).trim(), "hex");
+			if (landedKey.length !== 32 || !landedKey.equals(markerKey)) return undefined;
+			productionEstablishedMarkerKeys.set(lexical, { dev: kst.dev, ino: kst.ino, hash: createHash("sha256").update(landedKey).digest("hex") });
+			return landedKey;
+		} finally { if (kfd !== undefined) closeSync(kfd); }
 	} catch { return undefined; }
-	finally { if (fd !== undefined) closeSync(fd); try { unlinkSync(tmp); } catch { /* gone */ } }
+	finally { if (fd !== undefined) closeSync(fd); if (!landed) { try { unlinkSync(tmp); } catch { /* gone */ } } }
+}
+function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
+	const pin = productionEstablishedMarkerKeys.get(lexical);
+	if (!pin) return undefined;
+	let fd: number | undefined;
+	try {
+		fd = openSync(establishedMarkerKeyPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.dev !== pin.dev || st.ino !== pin.ino || st.nlink !== 1 || (st.mode & 0o077) !== 0 || (st.size !== 64 && st.size !== 65)) return undefined;
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) return undefined; off += n; }
+		const k = Buffer.from(buf.toString("utf8", 0, off).trim(), "hex");
+		if (k.length !== 32 || createHash("sha256").update(k).digest("hex") !== pin.hash) return undefined;
+		return k;
+	} catch { return undefined; }
+	finally { if (fd !== undefined) closeSync(fd); }
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
 	return createHmac("sha256", markerKey)
@@ -2633,7 +2673,9 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 		if (!key) return false;
 		const parsed = JSON.parse(readFileSync(establishedMarkerPath(lexical), "utf8")) as Record<string, unknown>;
 		if (parsed.marker !== "established-v1") return false;
-		const markerKey = readEstablishedMarkerKey(lexical);
+		// F-4: only a marker key generated+pinned by this process at genuine
+		// establishment counts; a planted/adopted marker key never verifies.
+		const markerKey = trustedEstablishedMarkerKey(lexical);
 		if (!markerKey) return false;
 		if (typeof parsed.keyHash !== "string" || typeof parsed.keyDev !== "number" || typeof parsed.keyIno !== "number") return false;
 		if (parsed.keyHash !== createHash("sha256").update(key).digest("hex")) return false;
@@ -2727,9 +2769,30 @@ function writeAnchorWithBootstrapKey(
 		try {
 			// F-9: never hardlink the key file (nlink=2 breaks every concurrent
 			// nlink===1 key reader for the whole rotation); back it up by copy.
-			if (target === keyTarget && boundKey)
-				writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`, { mode: 0o600 });
-			else linkSync(target, backup);
+			if (target === keyTarget && boundKey) {
+				// F-6: track the backup path BEFORE the copy and verify it landed
+				// 0600 with the exact key bytes before proceeding; a failed/partial
+				// copy must not leave an untracked (possibly world-readable) secret.
+				try {
+					writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`, { mode: 0o600 });
+					const bst = lstatSync(backup);
+					const text = readFileSync(backup, "utf8").trim();
+					if (
+						bst.isSymbolicLink() ||
+						!bst.isFile() ||
+						(bst.mode & 0o077) !== 0 ||
+						text !== boundKey.key.toString("hex")
+					)
+						throw new Error("key backup verification failed");
+				} catch (error) {
+					try {
+						unlinkSync(backup);
+					} catch {
+						/* already gone */
+					}
+					throw error;
+				}
+			} else linkSync(target, backup);
 			backups.set(target, backup);
 		} catch {
 			for (const b of backups.values()) {
