@@ -1,10 +1,10 @@
 {
-  "briefHash": "feb5e58eedd66d58bbad8b6febf7d549b75508c322a5b20a2b8091f930683067",
+  "briefHash": "e9274c12f2fb1002ad374d3e2ef3d124d2ff5dc456b8ab43f1e507ae1064913c",
   "verdict": {
-    "briefHash": "feb5e58eedd66d58bbad8b6febf7d549b75508c322a5b20a2b8091f930683067",
+    "briefHash": "e9274c12f2fb1002ad374d3e2ef3d124d2ff5dc456b8ab43f1e507ae1064913c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "26429357a7bfac04af0b3b39c0d122ea4f462bcb",
+    "headSha": "4a120619fdb05843279e406227fbf8375d8653e5",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "26429357a7bfac04af0b3b39c0d122ea4f462bcb",
+        "headSha": "4a120619fdb05843279e406227fbf8375d8653e5",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bare flag-only node/perl/lua/deno take the trusted-system-bin skip unlatched: interpBase() allowlists every interpreter, but segInteractiveShell() covers bare startup only for bash/sh/zsh/fish/pwsh/po",
-        "body": "Bare flag-only node/perl/lua/deno take the trusted-system-bin skip unlatched: interpBase() allowlists every interpreter, but segInteractiveShell() covers bare startup only for bash/sh/zsh/fish/pwsh/powershell/python/bun/php/ruby, and segHasInlineCode is false for e.g. `node --input-type=module -v`, `perl -v`, bare `lua`/`deno` (no -c/-e/-r/-l/script token, pipe or heredoc), so noteSkimScriptRan/scriptRanTaint and forgetStatLessSkim never fire, including for victims archived before or after the call and across beginSession where host-profile loader env was never recorded.\n\nChain: 1. Victim is skim-archived stat-less (unresolvable from plugin cwd) and stamped scriptTainted=false under its expectedHash pin; no script taint latched this session. 2. Attacker plants the interpreter startup payload in a workspace load-path location (sitecustomize.pl/.rb equivalent, or a module resolved via the host profile's PERL5LIB/NODE_PATH/LUA_PATH/LUA_INIT/NODE_OPTIONS, none recorded from the host profile) via a non-bash write tool, building paths dynamically so mention eviction misses the victim basename. 3. Attacker records a trusted PATH with a standalone PATH=/usr/bin:/bin assignment segment, which the persistent-env flush records. 4. Attacker (or the model, e.g. a version check) runs bare `perl -v`, `node --input-type=module`, bare `lua` or bare `deno` with stdin EOF: allowlisted=true via interpBase, segInteractiveShell=false for these interpreters, segHasInlineCode/segHasScriptArg=false, so the trustedSystemBin branch continues at the interpreter token with no taint latch or stat-less eviction; beginSession also misses it because no scriptRanTaint/hadShellShadow was latched from the unrecorded profile loader env. 5. Host interpreter startup loads the planted sitecustomize/preload/LUA_INIT/NODE_OPTIONS module code before version/REPL handling on every such invocation, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call, including after a session boundary. 6. read_span(victim, expectedHash=pin): scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten; the model acts on stale benign content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: interpBase() makes every interpreter allowlisted for the trusted-system-bin skip, while segInteractiveShell() enumerates bare startup only for bash/sh/zsh/fish/pwsh/powershell/python/bun/php/ruby and the trusted-PATH before-victim test list covers bare bash/sh/fish/zsh/pwsh/powershell/python/bun/php but no bare node/perl/lua/deno startup case\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() fo",
+        "body": "Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l token) takes the trusted-system-bin continue unlatched: segInteractiveShell() for bash/sh only returns true on an -i/-l spelling, unlike the bare-startup branches for zsh/fish/pwsh/python/bun/php/ruby/perl/lua/node/deno, and segHasInlineCode/segHasScriptArg are false, so no scriptRanTaint latch or stat-less eviction fires.\n\nChain: 1. Victim is skim-archived stat-less under an expectedHash pin with scriptTainted=false and no taint latched this session. 2. Attacker plants a startup payload at the file named by the host environment's BASH_ENV (host-profile loader env the plugin never records in shellEnvOverrides, so beginSession's hadShellShadow misses it) via a non-bash write tool, using a dynamically built path so mention eviction misses the victim basename. 3. Attacker records a trusted PATH via a standalone PATH=/usr/bin:/bin assignment. 4. Bare `bash`/`bash -v` runs with stdin EOF: allowlisted via interpBase, segInteractiveShell=false (no -i/-l), segHasInlineCode=false, segHasScriptArg=false, so the trustedSystemBin branch continues at the bash token with no taint latch, including across a session boundary. 5. Non-interactive bash sources $BASH_ENV host-side at startup before reading stdin, so the payload rewrites the victim on disk or spawns a detached mutator that rewrites a victim archived stat-less after this call. 6. read_span(victim, expectedHash=pin): scriptRanTaint gate is false and entry.scriptTainted is false, so the stat-less branch serves the pre-mutation archived body as the pinned current version while the on-disk file is attacker-rewritten.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: segInteractiveShell() enumerates bare startup for zsh/fish/pwsh/powershell/python/bun/php/ruby/perl/lua/node/deno but bash/sh only via -i/-l spellings, and the trusted-PATH/tint tests latch `bash -i` while no bare `bash`/`bash -v` case exists\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 664268 bytes, over 524288"
+        "detail": "ember review: diff is 666727 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797527029873,
-    "signature": "aaa34f79843dd5191c07273edc25a1e521878c08816b832640fc8e607f5240db"
+    "synthesisAt": 1797527316058,
+    "signature": "dde4f8e93ff1eacd56212ccce3af44e485cbedcfe96ffabe073fbdf7651c6ee5"
   },
   "panelScore": {
     "score": 4,
@@ -205,10 +205,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 3,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -236,19 +236,18 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only node/perl/lua/deno take the trusted-system-bin skip unlatched: interpBase() allowlists every interpreter,"
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash (e.g. `bash`, `bash -v`, `bash --version` with a recorded trusted PATH and no script/-c/-i/-l "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty generated file normalize-ab-results.json is tracked in the PR despite bench/.gitignore listing it as generated out",
-      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only perl/lua/node still take the trusted-system-bin skip unlatched: interpBase() allowlists them, but segInte",
-      "plugins/omp-token-opt/src/core.ts|security|Bare flag-only perl/lua/node/deno still take the trusted-system-bin skip unlatched: interpBase makes them allowlisted, b",
-      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive `bash` with no -i/-l flag takes the same unlatched trusted-system-bin skip, even though a non-inter"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty generated file is tracked despite bench/.gitignore listing normalize-ab-results.json as generated output, and src/",
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash still takes the trusted-system-bin skip unlatched: segInteractiveShell() returns true for bash",
+      "plugins/omp-token-opt/src/core.ts|security|Bare non-interactive bash takes the trusted-system-bin skip unlatched: segInteractiveShell() returns true for bare fish/"
     ]
   },
   "perLens": [
@@ -289,7 +288,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-26429357a7bf",
+    "runId": "ci-swcstudiospace/ultrathink-530-4a120619fdb0",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
