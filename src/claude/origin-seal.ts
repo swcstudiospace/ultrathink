@@ -263,6 +263,8 @@ export interface OriginFields {
 	decisions?: unknown;
 	/** F-4: the ship section is MAC-covered too, so editing ship.pr/history/rounds in a genuinely sealed file breaks verification instead of laundering forged provenance through public GitHub data. */
 	ship?: unknown;
+	/** F-4: repoMismatch is MAC-covered too, so editing its edited set (to a non-array, or to suppress the mismatch warning) in a sealed record breaks verification. */
+	repoMismatch?: unknown;
 }
 
 /** Stable JSON with recursively sorted object keys (F-4): the canonical ship projection for the MAC, independent of key order. */
@@ -336,6 +338,7 @@ export function originSealInput(
 	plan?: unknown,
 	result?: unknown,
 	decisions?: unknown,
+	repoMismatch?: unknown,
 ): string {
 	return JSON.stringify([
 		stem,
@@ -345,6 +348,7 @@ export function originSealInput(
 		canonicalShip(plan),
 		canonicalShip(result),
 		canonicalShip(decisions),
+		canonicalShip(repoMismatch),
 	]);
 }
 
@@ -367,6 +371,7 @@ export function computeOriginSeal(
 				record?.plan,
 				record?.result,
 				record?.decisions,
+				record?.repoMismatch,
 			),
 		)
 		.digest("hex");

@@ -1097,6 +1097,8 @@ export function markShipMerged(
 	opts: {
 		mergedAt?: number;
 		mergeSha?: string;
+		/** GitHub's authoritative head SHA for the verified PR (F-9); stamped on the merge attempt instead of a legacy branch-style pr.head. */
+		githubHeadSha?: string;
 		expectedPr?: PrRef;
 		/** Origin repos verified from the caller's snapshot; the locked record must still prove exactly these. */
 		expectedOrigins?: string[];
@@ -1125,6 +1127,8 @@ export function markShipMerged(
 			)
 				return { outcome: "mismatch" };
 			if (opts.mergeSha !== undefined && !isValidHead(opts.mergeSha))
+				return { outcome: "mismatch" };
+			if (opts.githubHeadSha !== undefined && !isValidHead(opts.githubHeadSha))
 				return { outcome: "mismatch" };
 			const bound = readRecordBound(statePath);
 			const record = bound?.record;
@@ -1292,7 +1296,14 @@ export function markShipMerged(
 			const mergeAttempt: ShipAttempt = {
 				at: now,
 				step: "merge",
-				headSha: pr.head,
+				// F-9: a legacy branch-style pr.head names no GitHub head and
+				// can never corroborate in find; stamp GitHub's head when the
+				// caller verified it, falling back to pr.head only otherwise.
+				headSha: isValidHead(pr.head)
+					? pr.head
+					: isValidHead(opts.githubHeadSha)
+						? opts.githubHeadSha
+						: pr.head,
 				outcome: "passed",
 				...(opts.mergeSha
 					? { detail: `merge ${opts.mergeSha}`.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL) }

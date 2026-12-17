@@ -114,6 +114,28 @@ describe("origin seal stamp / verify", () => {
 			expect(
 				verifyOriginSeal({ ...stamped, decisions: [{ planted: true }] }, "s", dir),
 			).toBe(false);
+			// F-4: editing repoMismatch (non-array edited, or a set suppressing
+			// the warning) in a genuinely sealed record breaks the seal.
+			const withMismatch = withOriginSeal(
+				{ ...record, repoMismatch: { labelled: "o/r", edited: ["o/r"] } },
+				"s",
+				dir,
+			);
+			expect(verifyOriginSeal(withMismatch, "s", dir)).toBe(true);
+			expect(
+				verifyOriginSeal(
+					{ ...withMismatch, repoMismatch: { labelled: "o/r", edited: "o/r" } } as typeof withMismatch,
+					"s",
+					dir,
+				),
+			).toBe(false);
+			expect(
+				verifyOriginSeal(
+					{ ...withMismatch, repoMismatch: { labelled: "o/r", edited: ["evil/repo"] } },
+					"s",
+					dir,
+				),
+			).toBe(false);
 			// F-4: editing only ship in a genuinely sealed record breaks the seal.
 			expect(
 				verifyOriginSeal(

@@ -2572,7 +2572,7 @@ function sessionsDirResetProven(
 		// sealed record verifying and no unsealed record) plus the
 		// one-shot operator reset is the cross-process proof instead.
 		const deletionReplace =
-			!allowSidecarShortcut && (recreatedDeletionProven || true) && sidecarNamesAnchored;
+			!allowSidecarShortcut && recreatedDeletionProven && sidecarNamesAnchored;
 		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
 		if (sidecarShortcut) return true;
 		// F-7: on the missing-anchor path seal proof alone never suffices:
@@ -2589,7 +2589,7 @@ function sessionsDirResetProven(
 		// it proved deleted) with verifying seals suffices on the
 		// operator-reset mismatched-anchor path; in-process deletion proof
 		// is unavailable in a fresh process and must not block recovery.
-		return sidecarNamesCandidate || sidecarNamesAnchored || recreatedDeletionProven;
+		return recreatedDeletionProven && (sidecarNamesCandidate || sidecarNamesAnchored);
 	} catch {
 		return false;
 	}
@@ -2700,13 +2700,9 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	const hash = createHash("sha256").update(bound.key).digest("hex");
 	const pin = productionEstablishedMarkerKeys.get(lexical);
 	if (pin && (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)) return undefined;
-	// F-4 (cross-process): a valid bound marker key first seen in this
-	// process is TOFU-pinned (dev/ino+hash, like trustedAnchorKeys), so a
-	// marker established by a prior process verifies here instead of
-	// forcing a key rotation on every fresh invocation. A later swap of
-	// the file in this process fails closed against the pin.
-	if (!pin)
-		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	// F-5: no TOFU pin on first read — only a key this process generated
+	// (or restored from its own rollback) is pinned above and counts.
+	if (!pin) return undefined;
 	return bound.key;
 }
 function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
@@ -3189,7 +3185,7 @@ function sessionsPin(): SessionsPin | undefined {
 			// soon as host writers seal under it, so hasVerifyingSealedRecord
 			// must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
-			} else if (!hasEstablishedMarker(lexical, candidate)) {
+			} else if (!hasEstablishedMarker(lexical, candidate) && !hasVerifyingSealedRecord(lexical)) {
 				// F-4: on the default path a matching anchor whose key has
 				// verified no seal yet is indistinguishable from a key+anchor
 				// +sidecar planted before first genuine anchoring. Rotate it
@@ -3225,11 +3221,10 @@ function sessionsPin(): SessionsPin | undefined {
 			// lock out the legitimate dir, so an existing key is reused as
 			// the trust root (ensureAnchorKey(false)); only an absent key is
 			// created fresh, and a corrupt key still fails closed here.
-			// F-8: rotate a pre-existing key here too, as the matching-anchor
-			// paths do: a key planted at the predictable path before first
-			// genuine anchoring must never be legitimized by writing a
-			// production established marker over it on reset.
-			!writeAnchorWithBootstrapKey(lexical, candidate, true)
+			// F-7: reuse the existing key here — the proof above verified
+			// seals under it (or no key exists to reuse), so rotating would
+			// invalidate the very seals that proved this directory.
+			!writeAnchorWithBootstrapKey(lexical, candidate, false)
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;
@@ -4201,6 +4196,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	if (!pr) return { ok: false, done: false, reason: "no PR is bound to this session" };
 	let effectiveMergedAt: number | undefined;
 	let effectiveMergeSha: string | undefined;
+	let effectiveHeadSha: string | undefined;
 	// Always re-verify on GitHub, merged phase or not: phase alone (a partial/corrupt
 	// write with no recorded merge) is never authoritative here.
 	if (pr) {
@@ -4258,6 +4254,12 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		// F-11/F-9: always persist GitHub's full merge SHA, never the caller's form (a short prefix-matching caller SHA is not merge proof, and a missing/invalid GitHub SHA persists nothing).
 		effectiveMergeSha =
 			ghMergeSha !== undefined && /^[0-9a-f]{40,64}$/i.test(ghMergeSha) ? ghMergeSha : undefined;
+		// F-9: GitHub's head SHA for the state layer, so a legacy branch-style
+		// pr.head is not stamped on the merge attempt (find would reject it).
+		effectiveHeadSha =
+			typeof status.headSha === "string" && /^[0-9a-f]{7,64}$/i.test(status.headSha)
+				? status.headSha
+				: undefined;
 	}
 	if (!inSessionsDir(ctx.statePath))
 		return sessionsFailureOutput("state path is not in a sessions directory");
@@ -4267,6 +4269,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			...opts,
 			...(effectiveMergedAt !== undefined ? { mergedAt: effectiveMergedAt } : {}),
 			...(effectiveMergeSha !== undefined ? { mergeSha: effectiveMergeSha } : {}),
+			...(effectiveHeadSha !== undefined ? { githubHeadSha: effectiveHeadSha } : {}),
 			...(pr ? { expectedPr: pr } : {}),
 			expectedOrigins: sessionOriginRepos(boundRecord, ctx.statePath),
 			confine: (p) => inSessionsDir(p),
