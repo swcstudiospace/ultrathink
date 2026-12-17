@@ -34,8 +34,6 @@ interface SkimEntry {
 const skimArchive = new Map<string, SkimEntry>();
 /** Last skim result per path keyed by body hash (F-5): a re-read of the same oversize body reuses it after one hash pass instead of repaying the line scan. */
 const skimMemo = new Map<string, { hash: string; result: string }>();
-/** Successful/failed content-pin results by canonical key (F-2): repeated spans for an unchanged stat fingerprint skip the full read+hash. Keyed by the deterministic retained-body contentHash (not the random per-skim hash pin) so a re-archived identical body still hits, while a changed body misses (F-8). */
-const skimPinCache = new Map<string, { fp: string; contentHash: string; ok: boolean }>();
 /** Token -> canonical path cache for mention scans (F-3), bounded by evicting the oldest entry when full (never a clear-all that re-pays realpath for every token). */
 const skimTokenCanonCache = new Map<string, string>();
 /** Cross-call script-inspection cache (F-3/F-4): canonical script path -> stat fingerprint + inspected text. Lives here so clearSkimArchive/forgetSkim can invalidate it with the archive it serves; a stale entry must never re-apply old mention sets to a newly archived body. */
@@ -102,7 +100,6 @@ export function forgetStatLessSkim(): void {
 export function clearSkimArchive(): void {
 	skimArchive.clear();
 	skimMemo.clear();
-	skimPinCache.clear();
 	scriptTextCache.clear();
 	skimTokenCanonCache.clear();
 }
@@ -138,7 +135,7 @@ export function rememberSkim(
 			: SKIM_ARCHIVE_MAX_BODY;
 	let body = original.length > bound ? original.slice(0, bound) : original;
 	// F-5: a code-unit slice can split a surrogate pair; the dangling high surrogate can never match the on-disk decoded prefix (byte-length pin), so drop the incomplete code point.
-	if (original.length > bound && body.length > 0) {
+	if (original.length >= bound && body.length > 0) {
 		const lastUnit = body.charCodeAt(body.length - 1);
 		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) body = body.slice(0, -1);
 	}
@@ -203,7 +200,6 @@ export function forgetSkim(path: string): void {
 	const key = cachedCanonicalSkimPath(path);
 	skimArchive.delete(key);
 	skimMemo.delete(key);
-	skimPinCache.delete(key);
 	scriptTextCache.delete(key);
 	skimTokenCanonCache.delete(path);
 	invalidateCanonTokensFor(new Set([key]));
@@ -253,7 +249,6 @@ export function forgetSkimMentioned(text: string): void {
 		) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
-			skimPinCache.delete(p);
 			removed.add(p);
 		}
 	}
@@ -300,7 +295,6 @@ export function forgetSkimByMentionSets(canonical: Set<string>, basenames: Set<s
 		if (canonical.has(p) || (base.length > 0 && basenames.has(base))) {
 			skimArchive.delete(p);
 			skimMemo.delete(p);
-			skimPinCache.delete(p);
 			removed.add(p);
 		}
 	}
