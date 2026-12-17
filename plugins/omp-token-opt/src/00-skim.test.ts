@@ -387,6 +387,28 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r9pHash)).toBeNull();
 			}
+			// F-2: a plain `cd sub` in an earlier call persists host-side, so a later ./subonly.sh (existing only in sub/) is inspected against sub/, not the call cwd, and evicts a victim archived stat-less before it.
+			handlers.get("session_start")?.({ sessionId: "sess-r10-cwd" }, {});
+			writeFileSync(join(sub, "subonly.sh"), "#!/bin/sh\ntrue\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r10Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r10Hash)).toBeNull();
+			// F-3: a bash command padded past the 1024-char walk bound latches untracked shell state, so its unseen export LD_PRELOAD still evicts a victim archived afterwards on a later trusted-PATH cat.
+			handlers.get("session_start")?.({ sessionId: "sess-r10-overflow" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `${"x ".repeat(600)}; export LD_PRELOAD=./payload.so` }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r10oHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r10oHash)).toBeNull();
+			// F-4: a definition in a post-phase call with an empty archive is still recorded, so a victim archived afterwards evicts on a later trusted-PATH cat.
+			handlers.get("session_start")?.({ sessionId: "sess-r10-empty-post" }, {});
+			clearSkimArchive();
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export LD_PRELOAD=./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r10eHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r10eHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();

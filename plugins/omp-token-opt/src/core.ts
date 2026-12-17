@@ -590,6 +590,9 @@ let shellEnvLoaderEvicted = false;
 // F-2: persistent shell state installed via eval, a sourced file, or opaque writers (declare/indirect assignment, printf -v, read, for) that the plugin cannot fully record latches untracked state: later tokens fail closed instead of trusting a PATH resolution the host shell may shadow.
 let shellEnvEvicted = false;
 let shellStateUntracked = false;
+// F-2: cross-call persistent-shell cwd, like shellEnvOverrides/shellFunctions: a plain `cd sub` in an earlier bash call leaves the host shell in sub/, so a later call's relative script tokens must canonicalize there, not at that call's event cwd. Null = no cd recorded (seed from event cwd); shellCwdUnknown = a recorded cd target could not be resolved, so later relative scripts fail closed.
+let shellCwd: string | null = null;
+let shellCwdUnknown = false;
 // F-4: shell function definitions from earlier bash calls persist in the host shell and shadow PATH binaries; record affected names (bounded, overflow latches fail-closed).
 const shellFunctions = new Set<string>();
 let shellFunctionsOverflow = false;
@@ -633,13 +636,13 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 	walk(input, 0);
 	// F-4: never wipe every stat-less entry on an unrelated call. Stat-less entries are served only under an exact expectedHash pin while unresolved, and skimSource archives the omitted body as the sole recovery path, so an unconditional forgetStatLessSkim here (for every tool result, and again for bash/on overflow/after any script run below) destroyed pinned lines for paths never mentioned. Only mentioned/archived paths (below) and paths named by a script that actually ran are evicted.
 	// F-1: input-walk overflow (string >1024 chars truncated, depth >4, or >64 strings) means a mention/script token past the inspected prefix was never seen, so the token-count fail-closed path below could never fire for it; stat-less entries (servable under their pin with no on-disk revalidation) fail closed here. Stat-pinned entries revalidate at span time.
-	if (overflow) forgetStatLessSkim();
+	if (overflow) { forgetStatLessSkim(); if (toolName === "bash" || toolName === undefined) shellStateUntracked = true; } // F-3: a bash string truncated at the walk bound may carry a persistent definition (export LD_PRELOAD, function, hash -p) past the inspected prefix that persists host-side unrecorded, so latch untracked shell state (not only the current archive) for later trusted-token checks
 	// F-5: host-omitted bash input collects no strings and would skip every eviction below; an unknown bash call fails closed for stat-less entries.
 	if (strs.length === 0 && (toolName === "bash" || toolName === undefined || !READONLY_SKIM_TOOLS.has(toolName))) forgetStatLessSkim();
 	for (const s of strs) if ((s.includes("/") || s.includes("\\") || s.includes(".")) && isSkimArchived(s, baseRoot)) forgetSkim(s);
 	if (strs.length > 0) forgetSkimMentioned(strs.join("\n"), baseRoot);
 	// F-5: with an empty skim archive there is nothing to evict — skip the token canonicalization + script reads entirely.
-	if (toolName === "bash" && (skimArchiveSize() > 0 || phase === "pre")) {
+	if (toolName === "bash") { // F-4: run the token loop in post phase even with an empty archive (as the early return above promises), so its recordPersistentShellEnv flush records persisted definitions from this call for later calls; guarding on archive size here lost them on hosts without a pre phase (or a pre fault)
 		// F-2: inline interpreter code (python -c, node -e, heredocs) builds targets dynamically with no script file to inspect, and a script may mutate then exit non-zero, so evict stat-less entries fail-closed regardless of isError.
 		// F-1: splice adjacent shell word parts (quotes/backslash removed) before testing interpreter/flag spellings, exactly as the host shell and the token loop below do, so py''thon3, 'python3', -''c and -c'code' are recognized.
 		const couldExpandToTestFlag = (rawTok: string): boolean => {
@@ -776,11 +779,14 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 			let segLastNonFlag: string | null = null;
 			let prevTokEnd = -1;
 			// F-1/F-2: per-segment working directory (host root, moved by `cd` segments, restored at subshell close) that script tokens resolve against.
-			let segCwd = baseRoot;
-			const cwdStack: Array<{ cwd: string; unknown: boolean }> = [];
+			const seededShellCwd = shellCwd !== null && (shellCwd === baseRoot || shellCwd.startsWith(baseRoot.endsWith("/") ? baseRoot : `${baseRoot}/`)) ? shellCwd : null; // F-2: seed from the persistent host-shell cwd recorded by an earlier call's cd (only when still under this call's root), never re-judge a later ./mutate.sh against baseRoot where it does not exist
+			let segCwd = seededShellCwd ?? baseRoot;
+			let shellSegCwd = seededShellCwd ?? baseRoot; // F-2: parallel cwd moved only by real `cd` (not env -C, which runs in a subshell and must not persist), persisted cross-call at the post-phase flush below
+			const cwdStack: Array<{ cwd: string; unknown: boolean; shellCwd: string; shellUnknown: boolean }> = [];
 			let pendingCd = false;
 			let cdDashDash = false;
-			let cdUnknown = false;
+			let cdUnknown = (seededShellCwd !== null || shellCwd === null) && shellCwdUnknown;
+			let shellCdUnknown = cdUnknown;
 			let expectModule = false;
 			let wrapPrefix: string | null = null;
 			let wrapFlagPending = false;
@@ -812,8 +818,8 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 				const tok = tokMatch[0]; curTokIdx = tokMatch.index;
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
 				// F-4: past the caps a script may be uninspected, so fail closed by evicting stat-less entries (stat-pinned revalidate at span time) instead of breaking with nothing evicted.
-				if (++tokensScanned > 1024) { forgetStatLessSkim(); break outer; }
-				if (scriptTokOverflow) { forgetStatLessSkim(); break outer; }
+				if (++tokensScanned > 1024) { forgetStatLessSkim(); shellStateUntracked = true; break outer; } // F-3: breaking here skips the trailing recordPersistentShellEnv flush, so a definition past the bound persists host-side unrecorded; latch untracked shell state, not only the current archive
+				if (scriptTokOverflow) { forgetStatLessSkim(); shellStateUntracked = true; break outer; }
 				// F-4: record only assignment segments fully before this token (terminator already passed), never later segments of the same command.
 				{ let lastSep = -1; for (let ci = tokMatch.index - 1; ci >= envRecordedEnd; ci -= 1) { const cc = s.charCodeAt(ci); if (cc === 0x3b || cc === 0x7c || cc === 0x26 || cc === 0x0a) { lastSep = ci; break; } } if (lastSep >= envRecordedEnd) { recordPersistentShellEnv(s.slice(envRecordedEnd, lastSep + 1)); envRecordedEnd = lastSep + 1; } }
 				// F-6: only a script that actually ran is inspected — command position, after an
@@ -821,10 +827,10 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 				// A read-only mention (grep foo.py, ls *.sh) must not evict anything.
 				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
 				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) {
-					if (pendingCd && prevTokEnd >= 0) { const home = expandShellPath("~"); if (home !== null) { segCwd = resolve(home); cdUnknown = false; } else cdUnknown = true; }
+					if (pendingCd && prevTokEnd >= 0) { const home = expandShellPath("~"); if (home !== null) { segCwd = resolve(home); cdUnknown = false; shellSegCwd = segCwd; shellCdUnknown = false; } else { cdUnknown = true; shellCdUnknown = true; } }
 					segPrev = null; segLastNonFlag = null; pendingCd = false; cdDashDash = false; expectModule = false; wrapPrefix = null; wrapFlagPending = false; timeoutDurPending = false; segInterpBase = ""; segPrevWasFlagArg = false; segFlagArgDone = false; envChdirPending = false; segPrefixBase = "";
-					if (gap.includes("(")) cwdStack.push({ cwd: segCwd, unknown: cdUnknown });
-					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; }
+					if (gap.includes("(")) cwdStack.push({ cwd: segCwd, unknown: cdUnknown, shellCwd: shellSegCwd, shellUnknown: shellCdUnknown });
+					if (gap.includes(")")) { const saved = cwdStack.pop(); segCwd = saved?.cwd ?? seededShellCwd ?? baseRoot; cdUnknown = saved?.unknown ?? false; shellSegCwd = saved?.shellCwd ?? seededShellCwd ?? baseRoot; shellCdUnknown = saved?.shellUnknown ?? false; }
 				}
 				const prevBase = segPrev !== null ? segPrev.slice(Math.max(segPrev.lastIndexOf("/"), segPrev.lastIndexOf("\\")) + 1) : "";
 				const lastBase = segLastNonFlag !== null ? segLastNonFlag.slice(Math.max(segLastNonFlag.lastIndexOf("/"), segLastNonFlag.lastIndexOf("\\")) + 1) : "";
@@ -857,7 +863,7 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 					const target = bareTok === "-" ? (process.env.OLDPWD ?? null) : expandShellPath(scriptTok);
 					const resolvedTarget = target !== null && target.length > 0 ? resolve(segCwd, target) : null;
 					// F-9/F-5: a cd target that does not exist (or expands from a shell variable absent in the plugin env) cannot be trusted as segCwd; mark unknown so a following script fails closed instead of being skipped via existsSync.
-					if (resolvedTarget !== null && existsSync(resolvedTarget)) { segCwd = resolvedTarget; cdUnknown = false; } else cdUnknown = true;
+					if (resolvedTarget !== null && existsSync(resolvedTarget)) { segCwd = resolvedTarget; cdUnknown = false; shellSegCwd = resolvedTarget; shellCdUnknown = false; } else { cdUnknown = true; shellCdUnknown = true; }
 					pendingCd = false; cdDashDash = false;
 				}
 				else if (isCdFlag) {
@@ -1039,6 +1045,7 @@ outer: for (let s of strs) { s = s.replace(/\\[ \t]*\r?\n/g, ""); // F-1: delete
 			}
 			// F-4: flush trailing assignment segments only after every token of this string was judged, for later calls.
 			recordPersistentShellEnv(s.slice(envRecordedEnd));
+			if (phase !== "pre") { const outerShell = cwdStack[0]; shellCwd = outerShell !== undefined ? outerShell.shellCwd : shellSegCwd; shellCwdUnknown = outerShell !== undefined ? outerShell.shellUnknown : shellCdUnknown; } // F-2: persist the shell cwd after the post-phase replay of this call's cd segments (pre must not persist, or post would seed from mid-command cwd and re-judge `cd sub` as sub/sub); an unclosed subshell leaves the outer cwd in place
 		}
 	}
 }
@@ -2296,6 +2303,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		shellEnvLoaderEvicted = false;
 		shellEnvEvicted = false;
 		shellStateUntracked = false;
+		shellCwd = null;
+		shellCwdUnknown = false;
 		shellFunctions.clear();
 		shellFunctionsOverflow = false;
 		setSkimWorkspaceRoot(typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);

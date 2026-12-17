@@ -1,10 +1,10 @@
 {
-  "briefHash": "3699eb704ea3a270e71aa25b71ecef67362949df0242edafa17d80b1d03d0643",
+  "briefHash": "9293a9aac9f203496366d518fc00cbc869eb767672091295d3b74313087e54a4",
   "verdict": {
-    "briefHash": "3699eb704ea3a270e71aa25b71ecef67362949df0242edafa17d80b1d03d0643",
+    "briefHash": "9293a9aac9f203496366d518fc00cbc869eb767672091295d3b74313087e54a4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "d9e4caafac7ea2e3ad63dab20f3cbed8fb5c7ee3",
+    "headSha": "594fb064f72dac0ad54336c0efc757ddf264d9fd",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "d9e4caafac7ea2e3ad63dab20f3cbed8fb5c7ee3",
+        "headSha": "594fb064f72dac0ad54336c0efc757ddf264d9fd",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Cross-call persistent-shell cwd is not tracked: segCwd in evictSkimForInput is a per-bash-call local initialized to baseRoot (the call's event cwd) and moved only by within-command cd/env -C handling,",
-        "body": "Cross-call persistent-shell cwd is not tracked: segCwd in evictSkimForInput is a per-bash-call local initialized to baseRoot (the call's event cwd) and moved only by within-command cd/env -C handling, while shellEnvOverrides/shellFunctions recorded from earlier calls persist module-wide for later calls. A plain `cd sub` in an earlier bash call therefore leaves no plugin-side cwd state, so a later call running ./mutate.sh (present only in sub/) canonicalizes against baseRoot, fails existsSync, and is skipped in both pre and post phases with no pre-run digest and no forgetStatLessSkim, while the persistent host shell is still in sub/ and executes sub/mutate.sh. Combined with a victim archived stat-less plugin-side under its published skim hash, the mutation survives to a pinned read_span.\n\nChain: 1. Place a mutating script only in sub/ of the workspace; it rewrites ../victim.ts via a runtime-built path containing no victim basename. 2. In an earlier bash call run plain `cd sub`: plugin-side segCwd moves only within that call and is discarded at call end (no persistent cwd record, unlike shellEnvOverrides/shellFunctions), while the persistent host shell remains in sub/. 3. Archive the benign victim stat-less plugin-side under its published skim hash (after the cd, so any setup-time eviction cannot touch it). 4. In a later bash call run `./mutate.sh`: plugin-side segCwd resets to baseRoot, the token canonicalizes to the nonexistent <baseRoot>/mutate.sh, existsSync fails, hadPreRunDigest is false, and the token is continued past with no script read, digest, or forgetStatLessSkim in either phase. 5. Host-side the persistent shell is still in sub/ and executes sub/mutate.sh, which mutates the victim. 6. A later read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: persistent shell state is explicitly module-persistent across bash calls for env overrides and shell functions (recordPersistentShellEnv/setShellEnvOverride and shellFunctions, with tests evicting on later calls), while segCwd/cdUnknown are per-call locals in evictSkimForInput initialized from baseRoot; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Cross-call persistent-shell cwd is not tracked: segCwd/cdUnknown are per-bash-call locals in evictSkimForInput initialised from baseRoot (the call event cwd) and moved only by within-command cd/env -C",
+        "body": "Cross-call persistent-shell cwd is not tracked: segCwd/cdUnknown are per-bash-call locals in evictSkimForInput initialised from baseRoot (the call event cwd) and moved only by within-command cd/env -C, while shellEnvOverrides, shellFunctions and preRunScriptDigests persist module-wide across calls until beginSession. A cd in an earlier bash call therefore changes the persistent host shell cwd with no plugin-side cwd record, so a later relative script token canonicalises against baseRoot, fails existsSync, and is skipped in both pre and post phases with no pre-run digest, no script read/mention scan and no forgetStatLessSkim, even though the host shell executes the script from the earlier cwd. Combined with a victim archived stat-less and served under its published skim hash in readSkimSpan's stat-less branch, the mutation survives to a pinned read_span.\n\nChain: 1. Attacker places a mutating script only in sub/ of the workspace; it rewrites ../victim.ts via a runtime-built path containing no victim basename. 2. Earlier bash call: plain `cd sub` — plugin-side segCwd moves only within that call and is discarded at call end (unlike shellEnvOverrides/shellFunctions, no persistent cwd state is recorded), while the persistent host shell remains in sub/. 3. Victim is archived stat-less plugin-side under its published skim hash (after the cd, so setup-time eviction cannot touch it). 4. Later bash call: `./mutate.sh` — plugin-side segCwd resets to baseRoot, the token canonicalises to the nonexistent <baseRoot>/mutate.sh, existsSync fails, hadPreRunDigest is false, and the token is continued past with no script read, digest or forgetStatLessSkim in either phase. 5. Host-side the persistent shell is still in sub/ and executes sub/mutate.sh, which mutates the victim. 6. Later read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: persistent shell state is explicitly module-persistent across bash calls for env overrides and shell functions (shellEnvOverrides/shellFunctions, cleared only in beginSession, with tests evicting on later calls), while segCwd/cdUnknown/cwdStack are per-call locals in evictSkimForInput initialised from baseRoot and tests cover only within-call cd/env -C forms; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 532595 bytes, over 524288"
+        "detail": "ember review: diff is 530607 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797511059850,
-    "signature": "2a0331afd6786ead07069406852d15cfbe2df891592f2498c2664166a54a3f11"
+    "synthesisAt": 1797511456249,
+    "signature": "91904c4537593a215646241c6ecc25a21f7c767600d159310f752e1aca6555ee"
   },
   "panelScore": {
     "score": 4,
@@ -205,13 +205,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 6,
+    "openBlockers": 1,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,21 +236,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Cross-call persistent-shell cwd is not tracked: segCwd in evictSkimForInput is a per-bash-call local initialized to base"
+      "plugins/omp-token-opt/src/core.ts|security|Cross-call persistent-shell cwd is not tracked: segCwd/cdUnknown are per-bash-call locals in evictSkimForInput initialis"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty generated-output file defeats the new bench/.gitignore rule in the same diff: plugins/omp-token-opt/bench/",
-      "plugins/omp-token-opt/src/core.ts|security|Residual stat-less skim evasion via env-chdir combined with an unresolved-$ script token: expandShellPath fails closed f",
-      "plugins/omp-token-opt/src/core.ts|security|cd tracking now accepts builtin/command as prevBase/lastBase, but wasCmdPos/prevIsCmdish still depend on cmdPrefix/assig",
-      "plugins/omp-token-opt/src/core.ts|security|decodeShellWord handles $'...' and $\"...\" at token start, but bareTok/scriptTok paths that go through splicedToks/regex ",
-      "plugins/omp-token-opt/src/core.ts|security|env -C handling is recognised for separated/attached forms via WRAP_FLAG_ARGS, but the chdir target is consumed as a wra",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv strips builtin/command only in the newly added leading-prefix regex for the whole-segment assig"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|The diff adds plugins/omp-token-opt/bench/normalize-ab-results.json as a tracked empty file while bench/.gitignore adds ",
+      "plugins/omp-token-opt/src/core.ts|security|Cross-call persistent-shell cwd is not tracked: segCwd in evictSkimForInput is a per-bash-call local initialized to base",
+      "plugins/omp-token-opt/src/core.ts|security|Cross-call persistent-shell cwd not tracked, combined with stat-less pinned skim serving: plugin-side segCwd resets to b",
+      "plugins/omp-token-opt/src/core.ts|security|Env-chdir combined with unresolved-$ script token evades both phases and reaches stat-less pinned serving: env -C target",
+      "plugins/omp-token-opt/src/core.ts|security|Overflow paths fail closed only for the current archive and never latch untracked persistent shell state: the input walk",
+      "plugins/omp-token-opt/src/core.ts|security|Persistent shellEnvOverrides/shellFunctions recorded cross-call but segCwd/cdUnknown not, combined with loader-env persi",
+      "plugins/omp-token-opt/src/core.ts|security|The post-phase recording path contradicts its own comment: the early return says bash calls still record persisted shell"
     ]
   },
   "perLens": [
@@ -291,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-d9e4caafac7e",
+    "runId": "ci-swcstudiospace/ultrathink-530-594fb064f72d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
