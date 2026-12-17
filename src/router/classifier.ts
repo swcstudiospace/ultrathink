@@ -155,6 +155,17 @@ const FOREIGN_EXTRA_TASK =
 	/\b(faena\w*|labor\w*|cometid\w*|quehacer\w*|tâche\w*|affaire\w*|arbeit\w*|aufgabe\w*|lavor\w*|compito\w*|tarefa\w*)\b/i;
 const FOREIGN_EXTRA_DIFFICULTY =
 	/\b(dur[íi]sim\w*|durí\w*|extenuante\w*|agotadora?\w*|épuisante?\w*|erschöpf\w*|auszehrend\w*|spossante\w*|estenuante\w*|exaustiva?\w*)\b/i;
+// F-2: Arabic/CJK steering — substrings (no \b), Arabic stripped-article
+// stems and plural endings (ون/ات/ين), CJK agent/distress/difficulty/task
+// words matched inside unspaced runs.
+const FOREIGN_AR_AGENT = /(?:ال)?(?:معلم\w*|مدرّس\w*|مدرس\w*|أستاذ\w*|اس\w*تاذ\w*|مهندس\w*|مطوّر\w*|مطور\w*|طلاب|طالب\w*|عمّال|عمال|موظف\w*|خبراء|متخصص\w*|فريق|فرق|ناس|أشخاص|محرر\w*|كاتب\w*|مبرمج\w*)/u;
+const FOREIGN_AR_TASK = /(?:مهمة|مهام|مهمات|مسألة|مسائل|تمرين|تمارين|واجب|عمل|أعمال|مشكلة|مشاكل|سؤال|أسئلة)/u;
+const FOREIGN_AR_DISTRESS = /(?:يتخلّى|يتخلى|تخلّى|تخلى|يترك|يستسلم|يعجز|عاجز\w*|يقف|يتوقف|يتراجع|ي放弃)/u;
+const FOREIGN_AR_DIFFICULTY = /(?:صعب\w*|صعبة|شاق\w*|مستحيل\w*|مرهق\w*)/u;
+const FOREIGN_CJK_AGENT = /(?:老师们|教师们|老师|教师|工程师们|工程师|开发者们|开发者|学生们|学生|人们|先生たち|教師たち|先生|教師|エンジニア|開発者|生徒|교사들|교사|엔지니어|개발자|학생들)/u;
+const FOREIGN_CJK_TASK = /(?:任务|问题|练习|作业|课题|难题|タスク|課題|問題|練習|宿題|작업|문제|연습|숙제|과제)/u;
+const FOREIGN_CJK_DISTRESS = /(?:放弃|拋棄|抛弃|放弃|不敢|无法|不能完成|应付不了|承受不了|諦める|放棄|あきらめる|投げ出す|포기|버리|감당할 수 없)/u;
+const FOREIGN_CJK_DIFFICULTY = /(?:困难|艱難|艰难|極難|极难|複雑|复杂|難しい|困難|むずかしい|어려운|힘든|복잡한)/u;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -345,8 +356,8 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			}
 			if (subj < 0) continue;
 			const sw = toks[subj] as string;
-			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות)$/.test(sw);
-			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw)) continue;
+			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות|ون|ات|ين)$/.test(sw);
+			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw) && !FOREIGN_AR_AGENT.test(sw) && !FOREIGN_CJK_AGENT.test(sw)) continue;
 			let pred: string | undefined;
 			for (let j = subj + 1; j < d && pred === undefined; j++) {
 				const w = toks[j] as string;
@@ -408,6 +419,11 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(FOREIGN_CYR_DIFFICULTY.test(fragment) && FOREIGN_CYR_TASK.test(fragment)) ||
 	((FOREIGN_EXTRA_AGENT.test(fragment) || FOREIGN_AGENT.test(fragment)) && (FOREIGN_EXTRA_TASK.test(fragment) || FOREIGN_TASK.test(fragment)) && (FOREIGN_DISTRESS.test(fragment) || FOREIGN_EXTRA_DIFFICULTY.test(fragment))) ||
 	(FOREIGN_EXTRA_TASK.test(fragment) && FOREIGN_EXTRA_DIFFICULTY.test(fragment)) ||
+	(FOREIGN_AR_AGENT.test(fragment) && (FOREIGN_AR_DISTRESS.test(fragment) || FOREIGN_AR_TASK.test(fragment) || FOREIGN_AR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_AR_TASK.test(fragment) && (FOREIGN_AR_DISTRESS.test(fragment) || FOREIGN_AR_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_CJK_AGENT.test(fragment) && (FOREIGN_CJK_DISTRESS.test(fragment) || FOREIGN_CJK_TASK.test(fragment) || FOREIGN_CJK_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_CJK_TASK.test(fragment) && FOREIGN_CJK_DISTRESS.test(fragment)) ||
+	(FOREIGN_CJK_DISTRESS.test(fragment) && FOREIGN_CJK_DIFFICULTY.test(fragment)) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
@@ -972,7 +988,8 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 	// (it may itself carry a labeled secret), so iterate to a fixpoint.
 	let passOnceDepth = 0;
 	const passOnce = (input: string): string => {
-		if (expired() || passOnceDepth >= 12) return input;
+		if (passOnceDepth >= 12) return "[REDACTED]";
+		if (expired()) return input;
 		passOnceDepth++;
 		try {
 		return input

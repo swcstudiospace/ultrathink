@@ -252,6 +252,11 @@ export function hasAuditedWonderTrace(d: RoutingDecision): boolean {
 	}
 }
 
+/** True iff this id was minted as a Wonder trace in this process, whatever record is now presented under it (a relabelled copy must not hide). */
+export function wasIssuedWonderId(id: string): boolean {
+	try { return issuedWonderTraces.has(id) || auditedWonderTraces.has(id); } catch { return false; }
+}
+
 /** True iff this module minted this exact Wonder trace in this process (accounting guardrail consumes this). */
 export function hasIssuedWonderTrace(d: RoutingDecision): boolean {
 	try {

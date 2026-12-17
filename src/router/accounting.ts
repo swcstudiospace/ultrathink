@@ -11,7 +11,7 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import { MAX_WONDER_INHERITANCE_HOPS, verifyWonderTraceMac } from "./router.ts";
+import { MAX_WONDER_INHERITANCE_HOPS, verifyWonderTraceMac, wasIssuedWonderId } from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -103,6 +103,20 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 // mediums keep their deciders; budget downgrades set isBudgetForced).
 const relabelledWonder = (d: RoutingDecision, adverseAt: number): boolean => {
 	if (!isRouterTier(d.tier) || d.tier === "high") return false;
+	// F-4: an id this process issued as Wonder, now presented as non-high,
+	// is relabelled whatever (attacker-controlled) fields were rewritten.
+	try { if (wasIssuedWonderId(d.id)) return true; } catch { /* ledger probe is best-effort */ }
+	// F-4: derivation consistency a genuine heuristics-decided record
+	// cannot violate: its tier is the heuristic tier (classifier-unavailable
+	// path, or classifier medium+heuristic medium agreement), unavailable
+	// signals carry no classifier tier/score, and classifier-medium adverse
+	// lands on two-signal-gate, never heuristics.
+	if (d.decidingClassifier === "heuristics") {
+		const hs = d.signals;
+		if (hs?.heuristicTier && hs.heuristicTier !== d.tier) return true;
+		if (hs?.classifierStatus === "unavailable" && (hs.classifierTier !== null || hs.confidenceScore !== null)) return true;
+		if (hs?.classifierStatus === "ok" && hs.classifierTier === "medium" && typeof hs.confidenceScore === "number" && Number.isFinite(hs.confidenceScore) && hs.confidenceScore <= adverseAt) return true;
+	}
 	if (d.phase === "planning") return true;
 	if (d.decidingClassifier === "classifier+confidence") return true;
 	if (d.escalationId || d.wonderTraceMac) return true;
