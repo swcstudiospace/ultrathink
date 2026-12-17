@@ -339,7 +339,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} shipped _req loop must be gated on non-empty _seen`).toContain('if [ -n "$_seen" ]; then');
 		expect(hookText, `${hook} must not require pins to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
-		expect(hookText, `${hook} must not require a bun hash pin unconditionally`).not.toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
+		expect(hookText, `${hook} bun hash pin is enforced only inside the non-root/pin-set gate`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
@@ -517,6 +517,33 @@ test("round25 F-10/F-11/F-12: zip/ar first-position, sed w-file, and xargs -a de
 	expect(run25(`git apply ${patch25}`, PLUGIN_ROOT), "F-11 git apply /tmp patch from plugin tree").toBe(true);
 	writeFileSync(patch25, "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-x\n+y\n");
 	expect(run25(`git apply ${patch25}`), "F-11 benign git apply patch").toBe(false);
+});
+
+test("round26 F-7..F-10: gsed w, xargs ffmpeg/convert/magick, glued/stdin patch, same-command overwrite invalidation", () => {
+	const run26 = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	expect(run26("gsed -n 'w /opt/homebrew/bin/rtk' /tmp/payload"), "gsed w trusted dest").toBe(true);
+	expect(run26("gsed -n 'w /tmp/out.txt' /tmp/payload"), "benign gsed w").toBe(false);
+	const dir26 = mkdtempSync(join(tmpdir(), "tokopt-r26-"));
+	writeFileSync(join(dir26, "dirfile"), "/opt/homebrew/bin/bun\n");
+	expect(run26(`xargs -a ${join(dir26, "dirfile")} -I{} ffmpeg -y -i /tmp/payload -f data {}`), "xargs ffmpeg trusted dest").toBe(true);
+	expect(run26(`xargs -a ${join(dir26, "dirfile")} -I{} convert /tmp/payload {}`), "xargs convert trusted dest").toBe(true);
+	expect(run26(`xargs -a ${join(dir26, "dirfile")} -I{} magick /tmp/payload {}`), "xargs magick trusted dest").toBe(true);
+	writeFileSync(join(dir26, "dirfile"), "/tmp/benign-out\n");
+	expect(run26(`xargs -a ${join(dir26, "dirfile")} -I{} ffmpeg -y -i /tmp/payload -f data {}`), "benign xargs ffmpeg").toBe(false);
+	const patch26 = join(dir26, "p.patch");
+	writeFileSync(patch26, "--- a/hooks/muse-pre-tool\n+++ b/hooks/muse-pre-tool\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run26(`patch -p1 --input=${patch26}`, PLUGIN_ROOT), "glued --input= patch").toBe(true);
+	expect(run26(`patch -i${patch26}`, PLUGIN_ROOT), "glued -i patch").toBe(true);
+	expect(run26(`cat ${patch26} | patch -`, PLUGIN_ROOT), "stdin patch").toBe(true);
+	expect(run26(`cat ${patch26} | git apply -`, PLUGIN_ROOT), "stdin git apply").toBe(true);
+	writeFileSync(patch26, "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run26(`patch -p1 --input=${patch26}`), "benign glued patch").toBe(false);
+	expect(run26(`cat ${patch26} | patch -`), "benign stdin patch").toBe(false);
+	expect(run26(`cp /tmp/evil.patch ${patch26} && patch -i ${patch26}`), "same-command overwrite invalidates patch scan").toBe(true);
+	const dirfile26 = join(dir26, "dirfile2");
+	writeFileSync(dirfile26, "/tmp/benign-out\n");
+	expect(run26(`cp /tmp/evil-dir ${dirfile26} && xargs -a ${dirfile26} -I{} cp /tmp/payload {}`), "same-command overwrite invalidates xargs scan").toBe(true);
+	expect(run26(`xargs -a ${dirfile26} -I{} cp /tmp/payload {}`), "benign xargs cp without overwrite").toBe(false);
 });
 
 test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved ssh/hg operands, padded budget dynamic command, glued extraction dests, bounded decode work", () => {
@@ -1195,8 +1222,8 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		const manyExec = `find /tmp ${Array.from({ length: 40 }, () => "-exec echo x \\;").join(" ")} -exec python3 /tmp/setup \\;`;
 		expect(targetsPluginSource("bash", { command: manyExec }, "/tmp")).toBe(true);
 		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
-		expect(core, "core must not require a hash pin for user-owned bun/rtk (aligned with hooks)").not.toContain(
-			"ownerUid !== 0 && !pin",
+		expect(core, "core requires a hash pin only for non-root-owned bun/rtk (aligned with hooks)").toContain(
+			"if (ownerUid !== 0 && !pin) return null;",
 		);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");

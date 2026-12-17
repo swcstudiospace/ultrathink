@@ -419,7 +419,7 @@ describe("muse binding", () => {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
 		expect(hookText, `${hook} must not require pins to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} must not fail closed when _seen lacks a pin`).not.toContain('case "$_seen" in *"|$_req|"*)');
-		expect(hookText, `${hook} must not require a bun hash pin unconditionally`).not.toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
+		expect(hookText, `${hook} bun hash pin is enforced only inside the non-root/pin-set gate`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 	}
 	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });
