@@ -348,6 +348,10 @@ describe("tokenOpt", () => {
 				["sess-taint-glob", "./mu*.sh"],
 				["sess-taint-brace", "./{mutate,other}.sh"],
 				["sess-taint-dollar", "./$SCRIPT.sh"],
+				["sess-taint-dollar-dollar", "./$$.sh"], // F-4: $$ (host shell PID) leaves a $ after $VAR expansion, so it must fail closed like $VAR instead of existsSync-skipping the literal spelling
+				["sess-taint-dollar-pos", "./$1mutate.sh"], // F-4: $1 positional form likewise
+				["sess-taint-dollar-dash", "./$-mutate.sh"], // F-4: $- special-param form likewise
+				["sess-taint-dollar-default", "./${TOKEN_OPT_UNSET_XYZ:-mutate}.sh"], // F-4: ${VAR:-default} fragment likewise
 				["sess-taint-tilde", "~/mutate.sh"],
 				["sess-taint-module", "python3 -m nonexistent_module_xyz"],
 				["sess-taint-cdunknown", "cd /nonexistent_xyz_dir; ./mutate.sh"],
@@ -464,7 +468,7 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, opaqueHash)).toBeNull();
 			// F-2/F-3: unrecorded host-profile LD_/DYLD_ loader env and PROMPT_COMMAND/PS prompt hooks (never in shellEnvOverrides) fail closed on a later trusted-PATH cat for a victim archived before it.
-			for (const [envNm, envVal] of [["LD_PRELOAD", "./payload.so"], ["LD_AUDIT", "./payload.so"], ["DYLD_INSERT_LIBRARIES", "./payload.dylib"], ["PROMPT_COMMAND", "./payload.sh"], ["PS1", "$(./mutate.sh) "]] as const) {
+			for (const [envNm, envVal] of [["LD_PRELOAD", "./payload.so"], ["LD_AUDIT", "./payload.so"], ["DYLD_INSERT_LIBRARIES", "./payload.dylib"], ["PROMPT_COMMAND", "./payload.sh"], ["PS1", "$(./mutate.sh) "], ["CDPATH", "./evil"]] as const) { // F-3: host-profile CDPATH counts as unrecorded loader/cwd state like LD_/PROMPT_COMMAND/PS
 				const prevEnv = process.env[envNm];
 				process.env[envNm] = envVal;
 				cleanups.push(() => { if (prevEnv === undefined) delete process.env[envNm]; else process.env[envNm] = prevEnv; });
@@ -868,6 +872,16 @@ describe("tokenOpt", () => {
 				clearSkimArchive(); rememberSkim(victim, body); const cdpathIHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `CDPATH=${evilDir} cd sub; ./only.sh` }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, cdpathIHash)).toBeNull();
+				// F-3: host-profile/process-env CDPATH (never assigned via a bash call) redirects the same bare relative cd, so it must latch cwd-unknown too instead of resolving plugin-side under segCwd.
+				const prevCdpath = process.env.CDPATH;
+				process.env.CDPATH = evilDir;
+				cleanups.push(() => { if (prevCdpath === undefined) delete process.env.CDPATH; else process.env.CDPATH = prevCdpath; });
+				try {
+					handlers.get("session_start")?.({ sessionId: "sess-r15-cdpath-host" }, {});
+					clearSkimArchive(); rememberSkim(victim, body); const cdpathHHash = skimHashOf(victim) as string;
+					handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub; ./only.sh" }, content: [{ type: "text", text: "ok" }] });
+					expect(readSkimSpan(victim, 1, 1, cdpathHHash)).toBeNull();
+				} finally { if (prevCdpath === undefined) delete process.env.CDPATH; else process.env.CDPATH = prevCdpath; }
 			}
 			// F-2 (round+3): a cd word built by command substitution (null override) invoked via $x or directly latches cwd-unknown/untracked, same-call and cross-call, instead of persisting baseRoot.
 			for (const [sess, cmd] of [

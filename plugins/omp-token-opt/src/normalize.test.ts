@@ -650,6 +650,17 @@ describe("normalizeOutput through the core", () => {
 		expect(/\n… omitted \d+ chars …\n/.test(reply?.text ?? "")).toBe(false);
 	});
 
+	test("on: genuine LF marker before non-ASCII-only tail lines is left untouched, no spurious x (F-2)", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "norm-f2cjk" });
+		const text = `head line\n… omitted 42 chars …\n中文尾行\n中文第二行`;
+		const reply = await host.emit("toolResult", { toolName: "bash", texts: [text] });
+		expect(reply?.text).toContain("中文尾行");
+		expect(reply?.text).toContain("中文第二行");
+		expect(reply?.text).not.toContain("中文第二行x");
+		expect(reply?.text).not.toContain("行x");
+	});
+
 	test("flag-off: TAB-bearing text is sanitized, not shipped raw (F-3)", async () => {
 		const host = mount(false);
 		await host.emit("sessionStart", { sessionId: "norm-f3tab" });
