@@ -101,4 +101,50 @@ describe("resolveTrexHost", () => {
 		expect(resolved.reason).toBe("injected-host");
 		expect(resolved.host).toBeDefined();
 	});
+
+	test("GITHUB_ACTIONS=true with no socket or seams resolves the runner host", async () => {
+		const resolved = await resolveTrexHost({ GITHUB_ACTIONS: "true" });
+		expect(resolved.reason).toBe("runner-host");
+		const host = resolved.host;
+		if (!host) throw new Error("expected a host");
+		// The runner host is the one-slot-per-job adapter (SPE-51264).
+		expect(host.limits.slots).toBe(1);
+		expect(resolved.drain).toBeDefined();
+		await resolved.drain?.();
+	});
+
+	test("GITHUB_ACTIONS=true with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {
+		const resolved = await resolveTrexHost(
+			{ GITHUB_ACTIONS: "true", REALM_SOCKET: "/tmp/realm.sock" },
+			{
+				realmClientForWorkdir: () => ({
+					up: async () => undefined,
+					call: async () => ({}),
+				}),
+			},
+		);
+		expect(resolved.reason).toBe("realm-socket");
+		expect(resolved.host).toBeDefined();
+		await resolved.drain?.();
+	});
+
+	test("injected seams win over both env rungs", async () => {
+		const env = { GITHUB_ACTIONS: "true", REALM_SOCKET: "/tmp/realm.sock" };
+		const byHost = await resolveTrexHost(env, { sandboxHost: createEchoSandboxHost() });
+		expect(byHost.reason).toBe("injected-host");
+		const byTransport = await resolveTrexHost(env, {
+			realmTransport: {
+				up: async () => undefined,
+				exec: async () => ({ outcome: "done", exitCode: 0, stdout: "", stderr: "" }),
+			},
+		});
+		expect(byTransport.reason).toBe("injected-transport");
+		await byTransport.drain?.();
+	});
+
+	test("a non-true GITHUB_ACTIONS value with no socket still resolves realm-transport-missing", async () => {
+		const resolved = await resolveTrexHost({ GITHUB_ACTIONS: "false" });
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toBe("realm-transport-missing");
+	});
 });
