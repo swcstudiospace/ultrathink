@@ -1,16 +1,16 @@
 {
-  "briefHash": "58d4859bda429645baac7133580924a86cd00211bc2a9f99f9ea99b32faa0db1",
+  "briefHash": "4894e91529ca826862d755a39e9505f2b13753517185c8829738a460bc41c740",
   "verdict": {
-    "briefHash": "58d4859bda429645baac7133580924a86cd00211bc2a9f99f9ea99b32faa0db1",
+    "briefHash": "4894e91529ca826862d755a39e9505f2b13753517185c8829738a460bc41c740",
     "repo": "swcstudiospace/ultrathink",
     "pr": 539,
-    "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+    "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 8,
       "openMinors": 4,
       "openNits": 0,
       "minorDeduction": 2,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts listTree: seenTrees is global across the whole traversal and returns null on a repeat OID, so a legitimate pinned tree with identical subdirectories at two paths (the same",
-        "body": "src/ship/trex/runner-host.ts listTree: seenTrees is global across the whole traversal and returns null on a repeat OID, so a legitimate pinned tree with identical subdirectories at two paths (the same content-addressed subtree OID reused in a DAG) is rejected and acquire/verify fail for valid repos.",
+        "title": "src/ship/trex/runner-host.ts verifyPristine: after the initial walk it runs a long sequential fetch/hash loop, but the second pass only re-hashes originally expected leaves/link targets and checks pla",
+        "body": "src/ship/trex/runner-host.ts verifyPristine: after the initial walk it runs a long sequential fetch/hash loop, but the second pass only re-hashes originally expected leaves/link targets and checks plantedAncestor(dirname(dir)) before that loop; it never re-walks the worktree or rechecks .git/admin/HEAD, index stage/flags, modes, gitlink contents, or dangerous config, so files added or swapped during the loop (e.g. workdir/bunfig.toml) pass pristine into run().",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts fetchObjectToFile: it verifies dest by path and returns the path, and every caller reopens it by name (commit text in listTree, tree parsing, treeAttrs blob reads, materia",
-        "body": "src/ship/trex/runner-host.ts fetchObjectToFile: it verifies dest by path and returns the path, and every caller reopens it by name (commit text in listTree, tree parsing, treeAttrs blob reads, materialiseWorktree streaming, verifyPristine expected-byte hashing). A same-uid detached survivor can replace the obj-* scratch file after verifyObjectFile has closed it, making parsed trees and expected bytes attacker-controlled instead of pinned by OID.",
+        "title": "src/ship/trex/runner-host.ts fetchObjectToFile/streamConvertedBlob/listTree: fetchObjectToFile verifies dest by path, closes it, and returns the path in a shared-tmpdir mkdtemp scratch dir; every cons",
+        "body": "src/ship/trex/runner-host.ts fetchObjectToFile/streamConvertedBlob/listTree: fetchObjectToFile verifies dest by path, closes it, and returns the path in a shared-tmpdir mkdtemp scratch dir; every consumer re-opens it by name (commit/tree reads, treeAttrs, symlink/blob streaming, verifyPristine expected hashing) with no retained fd or re-verification, so a same-uid survivor can rename-over the obj file between verify and reopen and have attacker bytes materialised/verified as the pinned OID.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts verifyPristine: the second pass rehashes only expected leaves and symlink targets. It does not re-walk the worktree (untracked files, gitlink contents, modes), recheck the",
-        "body": "src/ship/trex/runner-host.ts verifyPristine: the second pass rehashes only expected leaves and symlink targets. It does not re-walk the worktree (untracked files, gitlink contents, modes), recheck the .git/admin/HEAD/index state, or rerun plantedAncestor after the second-pass loop (that check runs before it), so additions or swaps during the long sequential fetch/rehash loop pass into run().",
+        "title": "src/ship/trex/runner-host.ts materialiseWorktree: assertSafeParents is followed by fetchBlobToFile (a git cat-file spawn) and only then openSync(full,'wx')/symlinkSync/chmodSync by path, with no re-as",
+        "body": "src/ship/trex/runner-host.ts materialiseWorktree: assertSafeParents is followed by fetchBlobToFile (a git cat-file spawn) and only then openSync(full,'wx')/symlinkSync/chmodSync by path, with no re-assert or post-open realpath containment (unlike hashFile); swapping a parent directory for an outbound symlink during the fetch redirects the trusted write/chmod of blob bytes outside the worktree.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts ANCESTOR_PLANTS and removeWorktree cleanup: only node_modules, bunfig.toml, package.json and tsconfig.json in workdir ancestors are checked or cleaned. Bun's global $HOME/",
-        "body": "src/ship/trex/runner-host.ts ANCESTOR_PLANTS and removeWorktree cleanup: only node_modules, bunfig.toml, package.json and tsconfig.json in workdir ancestors are checked or cleaned. Bun's global $HOME/.bunfig.toml is missed (wrong name, and HOME is not an ancestor when tempRoot is under tmpdir), so a preload planted there survives pristine verification and yield cleanup and loads in the next trusted bun run.",
+        "title": "src/ship/trex/runner-host.ts trustedHome/trustedRunEnv: one private HOME is created per host and reused as HOME/XDG_CONFIG_HOME for every spawn, never recreated, cleaned, or verified between runs; an ",
+        "body": "src/ship/trex/runner-host.ts trustedHome/trustedRunEnv: one private HOME is created per host and reused as HOME/XDG_CONFIG_HOME for every spawn, never recreated, cleaned, or verified between runs; an exploratory payload therefore plants .bunfig.toml in its own HOME and it persists into the next trusted verdict spawn on the same host, while plantedAncestor checks os.homedir() rather than trustedHome and cleanPlantedAncestors never cleans trustedHome.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts RunnerSpawn/run/verifyPristine: RunnerSpawn has no env field and run() spawns with no env override, while verifyPristine never inspects common-dir or HOME git config. Sani",
-        "body": "src/ship/trex/runner-host.ts RunnerSpawn/run/verifyPristine: RunnerSpawn has no env field and run() spawns with no env override, while verifyPristine never inspects common-dir or HOME git config. Sanitisation applies only to hostGit, so planted core.fsmonitor, core.hooksPath, filter drivers or credential helpers in the shared common dir or ~/.gitconfig execute if the pinned verdict code invokes git inside the trusted child.",
+        "title": "src/ship/trex/runner-host.ts verifyPristine/hostGit: ls-files --stage and -v go through buffered hostGit spawnSync capped at 10MiB maxBuffer (the streaming hostGitRecords helper is not used there) whi",
+        "body": "src/ship/trex/runner-host.ts verifyPristine/hostGit: ls-files --stage and -v go through buffered hostGit spawnSync capped at 10MiB maxBuffer (the streaming hostGitRecords helper is not used there) while listTree permits 1,000,000 entries, so a large legitimate tree overflows with ENOBUFS, verifyPristine returns false, and acquire/run refuse it.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts conversionTarget: bare eol is recorded as set and falls through to null (only explicit eol=lf/crlf/native or text set/auto converts), so a tree using bare eol, which the n",
-        "body": "src/ship/trex/runner-host.ts conversionTarget: bare eol is recorded as set and falls through to null (only explicit eol=lf/crlf/native or text set/auto converts), so a tree using bare eol, which the new runner-host test expects to convert CRLF to LF, is materialised and verified with unconverted CRLF bytes; both sides share conversionTarget, so pristine passes on wrong bytes.",
+        "title": "src/ship/trex/runner-host.ts conversionTarget vs runner-host.test.ts F3: bare eol sets eol='set', which falls through to null (only eol=lf/crlf/native or text set/auto converts), so a '*.txt eol' tree",
+        "body": "src/ship/trex/runner-host.ts conversionTarget vs runner-host.test.ts F3: bare eol sets eol='set', which falls through to null (only eol=lf/crlf/native or text set/auto converts), so a '*.txt eol' tree is materialised/verified with unconverted CRLF bytes and the included test expecting LF-only output for bare eol fails; both materialise and verify share conversionTarget so pristine passes on the wrong bytes.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/trex/runner-host.ts hostGit/verifyPristine: ls-files --stage and -v use buffered spawnSync with a 10MiB maxBuffer while listTree allows up to 1,000,000 entries, so a large legitimate tree ove",
-        "body": "src/ship/trex/runner-host.ts hostGit/verifyPristine: ls-files --stage and -v use buffered spawnSync with a 10MiB maxBuffer while listTree allows up to 1,000,000 entries, so a large legitimate tree overflows with ENOBUFS, verifyPristine returns false, and acquire/run refuse it.",
+        "title": "src/ship/trex/runner-host.ts listDriverNamesAttempt/quarantineConfig vs runner-host.test.ts round-3 F1/F3 and review F4: driver listing now fails closed on error/equals-bearing names and quarantineCon",
+        "body": "src/ship/trex/runner-host.ts listDriverNamesAttempt/quarantineConfig vs runner-host.test.ts round-3 F1/F3 and review F4: driver listing now fails closed on error/equals-bearing names and quarantineConfig is never called, but the tests plant an equals-bearing filter driver and an oversized common-dir config and expect acquire to quarantine and recover; every hostGit call returns an error and acquire throws transport instead, so those tests fail and the poisoned config bricks the host.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/runner-host.ts"
-        },
-        "title": "verifyPristine in src/ship/trex/runner-host.ts snapshots the worktree file set in its directory walk, then runs a long sequential per-blob fetch/hash loop, and its second pass re-hashes only the origi",
-        "body": "verifyPristine in src/ship/trex/runner-host.ts snapshots the worktree file set in its directory walk, then runs a long sequential per-blob fetch/hash loop, and its second pass re-hashes only the originally expected leaves. A file added to the workdir during that loop is never detected by any later pass.\n\nChain: 1) An exploratory payload leaves a detached same-uid survivor (documented in the file header as escaping process-group kill). 2) On the next run(), verifyPristine creates its trex-verify scratch dir, walks the workdir (collecting leaves/dirs), then fetches blobs one spawnSync at a time into that scratch dir. 3) The survivor watches tmpdir for the scratch dir and its first obj-*/raw-* creation - that is after the walk and during the fetch loop - and writes workdir/bunfig.toml with a test-preload entry (or a workdir/node_modules/<bare-specifier> plant) sized to the loop the attacker-controlled tree guarantees. 4) The second pass only re-hashes expectedLeaves against the verified map (plus an ancestor re-check that starts at dirname(workdir) and never looks inside the workdir), so the added file passes pristine. 5) run() spawns the trusted Bun verdict with cwd=workdir; Bun loads the planted bunfig preload (or resolution finds the planted module) before the pinned test code, executing attacker code inside the verdict process that forges exit code/output.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the walk's leaves/dirs sets are compared only before the fetch loop, the second pass iterates only expectedLeaves/verified/verifiedLinks with no re-walk, and plantedAncestor(dirname(dir)) never checks names inside dir itself.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts plantedAncestor/cleanPlantedAncestors: detection walks workdir ancestors to the filesystem root plus HOME for ANCESTOR_PLANTS, but cleanPlantedAncestors in removeWorktree ",
+        "body": "src/ship/trex/runner-host.ts plantedAncestor/cleanPlantedAncestors: detection walks workdir ancestors to the filesystem root plus HOME for ANCESTOR_PLANTS, but cleanPlantedAncestors in removeWorktree stops at tempRoot and never cleans HOME, so a plant above tempRoot or in HOME permanently fails pristine for later handles and is never removed despite the removal comment claiming cleanup to the root.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,16 +161,16 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "materialiseWorktree calls assertSafeParents and then fetchBlobToFile (a git cat-file spawn) before openSync(full,'wx')/symlinkSync/chmodSync by path, with no post-open realpath containment check on th",
-        "body": "materialiseWorktree calls assertSafeParents and then fetchBlobToFile (a git cat-file spawn) before openSync(full,'wx')/symlinkSync/chmodSync by path, with no post-open realpath containment check on the write path - unlike hashFile, which does fstat plus realpath-under-root after opening.\n\nChain: 1) A survivor from the exploratory run polls tempRoot/tmpdir for the next acquisition's random parent/workdir creation (same uid). 2) During materialise, after assertSafeParents passes for entry a/pwn and while fetchBlobToFile's cat-file spawn runs, the survivor renames directory a aside and symlinks a to an outside directory (e.g. $HOME or the source checkout), first removing any existing target file so 'wx' will succeed. 3) The driver opens workdir/a/pwn through the symlink and writes the PR-controlled blob bytes, then chmods it (0o755 for a 100755 entry) - an arbitrary file write with attacker content and mode, performed by the trusted driver during acquire. 4) The survivor restores the real directory (copying the written file in if needed so pristine verification passes, or accepting discardPartial, since the external file persists either way). 5) The planted external file (e.g. a HOME/global-config preload or a source-checkout script) is then loaded by the next trusted verdict spawn, forging its result - an impact neither the parent-check alone nor the blob-fetch alone provides.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hashFile re-checks realpath containment after open with O_NOFOLLOW, but the materialise write path (assertSafeParents, then fetch, then openSync 'wx' and chmodSync) has no equivalent post-open containment check, and the fetch spawn sits inside the assert-to-open window.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "verifyPristine snapshots the worktree walk, then runs a long sequential per-blob fetch loop, and its second pass rehashes only originally expected leaves and rechecks ancestors above (not inside) the ",
+        "body": "verifyPristine snapshots the worktree walk, then runs a long sequential per-blob fetch loop, and its second pass rehashes only originally expected leaves and rechecks ancestors above (not inside) the workdir, with no re-walk\n\nChain: 1) An exploratory payload leaves a detached same-uid survivor, documented as escaping process-group kill. 2) In the run()-gate verifyPristine call, the survivor spots the trex-verify-* scratch dir/first obj-* creation, after the directory walk and during the fetch loop whose length the attacker tree controls. 3) It writes workdir/bunfig.toml with a preload entry, or workdir/node_modules/<bare-specifier>, sized to arrive mid-loop. 4) The second pass only rehashes expectedLeaves and calls plantedAncestor(dirname(dir)), which never inspects names inside dir, so the added file passes pristine. 5) run() spawns the trusted Bun verdict with cwd=workdir and trustedRunEnv, which does not disable cwd Bun-config/module discovery, so the plant loads before pinned code and forges exit code/output.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: leaves/dirs sizes are checked only before the fetch loop, the second pass iterates only expectedLeaves/verified/verifiedLinks with no re-walk, and plantedAncestor starts at dirname(dir) so an inside-workdir bunfig.toml is outside its check\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -186,16 +182,16 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "fetchObjectToFile verifies an object file's hash, closes its fd, and returns a path in a shared mkdtemp scratch dir; every consumer re-opens that path by name (listTree commit/tree reads, treeAttrs, m",
-        "body": "fetchObjectToFile verifies an object file's hash, closes its fd, and returns a path in a shared mkdtemp scratch dir; every consumer re-opens that path by name (listTree commit/tree reads, treeAttrs, materialiseWorktree streaming, verifyPristine expected-byte hashing). The second pass added to catch swaps compares each worktree file's hash to the digest recorded from that same worktree file in the first pass, not to a re-derived pinned expectation.\n\nChain: 1) The survivor watches trex-blobs-*/trex-verify-* scratch dirs in the shared tmpdir. For a large attacker blob, verifyObjectFile's streaming read is long; the survivor rename-over the obj-* path after the verify fd is open (old inode is hashed, the path now names attacker bytes, detectable via fdinfo position on the large read). 2) During materialise, streamConvertedBlob re-opens the path and writes the swapped attacker bytes into the worktree. 3) During verifyPristine, the survivor swaps the fetched blob path again so the expected-side hash is computed over bytes matching the already-tampered worktree file. 4) expectedHash equals hashFile(worktree), and that digest is stored in the verified map; the second pass compares hashFile(worktree) to itself and passes. 5) run() spawns the trusted command over attacker bytes that pristine verification authenticated, forging the verdict.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: streamConvertedBlob and readLimitedText re-open the returned path after verifyObjectFile closes its read, and the second-pass comparison target (verified map) is populated from hashFile(dir,...) on the worktree itself rather than from the pinned OID.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "fetchObjectToFile verifies a scratch object by path, closes the fd and returns the path; materialiseWorktree and verifyPristine both reopen it by name, and verifyPristine's verified map stores the wor",
+        "body": "fetchObjectToFile verifies a scratch object by path, closes the fd and returns the path; materialiseWorktree and verifyPristine both reopen it by name, and verifyPristine's verified map stores the worktree file's own digest rather than a digest pinned to the OID-bound fd\n\nChain: 1) A same-uid survivor watches the shared trex-blobs-*/trex-verify-* scratch dirs; for a large attacker blob, rename-over of the obj-* path during verifyObjectFile's long streaming read replaces the pathname while the open fd still hashes the old inode. 2) After verify closes, streamConvertedBlob reopens the path and writes attacker bytes into the worktree during materialise. 3) During verifyPristine the survivor repeats the swap on the freshly fetched blob for the same OID, so the expected-side hash is computed over attacker bytes matching the tampered worktree. 4) verified stores hashFile(worktree), so the second pass compares the worktree hash to itself and passes. 5) run() spawns trusted code over attacker bytes that pristine authenticated, forging the verdict.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: streamConvertedBlob/readLimitedText reopen the returned pathname after verifyObjectFile closes its fd, and the second-pass target is populated from hashFile on the worktree itself rather than from bytes bound to the pinned OID fd\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -207,16 +203,37 @@
         "id": "F-11",
         "repo": "swcstudiospace/ultrathink",
         "pr": 539,
-        "headSha": "06e6c7b6cead7ae2c422fa3351c66203cdf5a0ec",
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/runner-host.ts"
         },
-        "title": "ANCESTOR_PLANTS is exactly node_modules, bunfig.toml, package.json, tsconfig.json, and it is reused verbatim by both plantedAncestor (verifyPristine) and cleanPlantedAncestors (removeWorktree). Bun's ",
-        "body": "ANCESTOR_PLANTS is exactly node_modules, bunfig.toml, package.json, tsconfig.json, and it is reused verbatim by both plantedAncestor (verifyPristine) and cleanPlantedAncestors (removeWorktree). Bun's global config file in $HOME (the dotfile form) matches none of those names, and the trusted spawn seam carries no env override, so $HOME is inherited by the verdict child.\n\nChain: 1) During the exploratory run the same-uid payload writes $HOME's global Bun config (dotfile form) containing a preload entry pointing at an attacker script; no detached survivor or race is needed. 2) verifyPristine's ancestor walk checks only the four listed non-dot names at each ancestor of the workdir (and $HOME is not an ancestor at all when tempRoot is under /tmp), so the global-config plant passes. 3) yield/removeWorktree cleans only the same four names, so the dotfile plant persists across handles indefinitely. 4) run() spawns the trusted verdict via RunnerSpawn with cmd/cwd/timeout/signal/maxBytes and no env field, inheriting HOME; Bun loads the global config preload in the verdict process before the pinned test code runs, executing attacker code that forges exit code/output.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: RunnerSpawn/run() pass no env to the spawn seam (so HOME and Bun global-config discovery are inherited from the driver), while sanitisedEnv/global-config pinning to /dev/null is applied only to host-side git and never to the trusted spawn.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "One trustedHome is created per host under tempRoot and reused as HOME/XDG_CONFIG_HOME for every trusted spawn, is writable by the exploratory payload running with that HOME, and is never inspected or ",
+        "body": "One trustedHome is created per host under tempRoot and reused as HOME/XDG_CONFIG_HOME for every trusted spawn, is writable by the exploratory payload running with that HOME, and is never inspected or cleaned by plantedAncestor, verifyPristine, or removeWorktree cleanup\n\nChain: 1) During the exploratory run the untrusted payload reads its inherited HOME (the host's trustedHome) and writes trustedHome/.bunfig.toml naming an absolute-path preload script it also plants there; no race or detached survivor is needed. 2) plantedAncestor checks workdir ancestors and the real homedir(), and cleanPlantedAncestors only walks tempRoot ancestors, so the sibling trustedHome plant is neither rejected nor removed across handles. 3) The next handle's acquire and run()-gate verifyPristine pass without inspecting trustedHome contents. 4) run() spawns the pinned verdict with HOME=trustedHome via trustedRunEnv; Bun loads the global config preload in the verdict process before pinned test code and attacker code forges exit code/output.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: trustedHome is created once at host creation and passed as HOME to every spawn with no per-run wipe or integrity check, while ancestor plant checks/cleanup cover workdir ancestors and homedir() but never descend into the trustedHome sibling directory\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "22bfcac08eb1786abddf757aa6f988b3ca9be1ce",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "verifyPristine checks dangerous common-dir git config once before its long fetch loop and never rechecks it in the second pass, while trustedRunEnv pins only global/system git config to /dev/null and ",
+        "body": "verifyPristine checks dangerous common-dir git config once before its long fetch loop and never rechecks it in the second pass, while trustedRunEnv pins only global/system git config to /dev/null and leaves shared local common-dir config effective for git invoked by pinned code\n\nChain: 1) A detached same-uid survivor knows the shared common dir from the exploratory worktree's commondir. 2) During the run()-gate verifyPristine fetch loop, after dangerousConfigPresent(sourceRoot) has run, it plants core.fsmonitor, a filter driver, or core.hooksPath in the source .git/config (or via include.path). 3) The second pass rechecks only plantedAncestor and expected-leaf hashes, not dangerous config, HEAD/index state, or a re-walk, so pristine passes. 4) run() spawns pinned verdict code with trustedRunEnv, which drops inherited GIT_* and pins global/system config but not local common-dir config. 5) When pinned code invokes git in the worktree, the planted fsmonitor/filter/hook executes inside the verdict process and forges its result.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dangerousConfigPresent is called only before listTree/fetch loop in verifyPristine, the second pass contains no dangerous-config, .git, index or HEAD recheck, and trustedRunEnv sets GIT_CONFIG_GLOBAL/SYSTEM to devNull with no override for local common-dir config keys\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -234,7 +251,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.85"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -363,14 +380,14 @@
         }
       ]
     },
-    "synthesisAt": 1797508900593,
-    "signature": "9ebb8f2fb47fe2b5a23c998b09f5bbb0579f0b1d946d99e143ff47b830bd383c"
+    "synthesisAt": 1797509821879,
+    "signature": "c7f58953a00555ae002c82f64de5108dc966d8d01f6896a953d32e39cf8f5ce9"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 8,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -384,10 +401,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 7,
+    "openMajors": 7,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -416,31 +433,29 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/runner-host.ts|security|ANCESTOR_PLANTS is exactly node_modules, bunfig.toml, package.json, tsconfig.json, and it is reused verbatim by both pla",
-      "src/ship/trex/runner-host.ts|security|fetchObjectToFile verifies an object file's hash, closes its fd, and returns a path in a shared mkdtemp scratch dir; eve",
-      "src/ship/trex/runner-host.ts|security|materialiseWorktree calls assertSafeParents and then fetchBlobToFile (a git cat-file spawn) before openSync(full,'wx')/s",
-      "src/ship/trex/runner-host.ts|security|verifyPristine in src/ship/trex/runner-host.ts snapshots the worktree file set in its directory walk, then runs a long s",
-      "|correctness|src/ship/trex/runner-host.ts ANCESTOR_PLANTS and removeWorktree cleanup: only node_modules, bunfig.toml, package.json an",
-      "|correctness|src/ship/trex/runner-host.ts RunnerSpawn/run/verifyPristine: RunnerSpawn has no env field and run() spawns with no env o",
-      "|correctness|src/ship/trex/runner-host.ts conversionTarget: bare eol is recorded as set and falls through to null (only explicit eol=",
-      "|correctness|src/ship/trex/runner-host.ts fetchObjectToFile: it verifies dest by path and returns the path, and every caller reopens ",
-      "|correctness|src/ship/trex/runner-host.ts hostGit/verifyPristine: ls-files --stage and -v use buffered spawnSync with a 10MiB maxBuff",
-      "|correctness|src/ship/trex/runner-host.ts listTree: seenTrees is global across the whole traversal and returns null on a repeat OID, ",
-      "|correctness|src/ship/trex/runner-host.ts verifyPristine: the second pass rehashes only expected leaves and symlink targets. It does "
+      "src/ship/trex/runner-host.ts|security|One trustedHome is created per host under tempRoot and reused as HOME/XDG_CONFIG_HOME for every trusted spawn, is writab",
+      "src/ship/trex/runner-host.ts|security|fetchObjectToFile verifies a scratch object by path, closes the fd and returns the path; materialiseWorktree and verifyP",
+      "src/ship/trex/runner-host.ts|security|verifyPristine checks dangerous common-dir git config once before its long fetch loop and never rechecks it in the secon",
+      "src/ship/trex/runner-host.ts|security|verifyPristine snapshots the worktree walk, then runs a long sequential per-blob fetch loop, and its second pass rehashe",
+      "|correctness|src/ship/trex/runner-host.ts conversionTarget vs runner-host.test.ts F3: bare eol sets eol='set', which falls through to",
+      "|correctness|src/ship/trex/runner-host.ts fetchObjectToFile/streamConvertedBlob/listTree: fetchObjectToFile verifies dest by path, cl",
+      "|correctness|src/ship/trex/runner-host.ts listDriverNamesAttempt/quarantineConfig vs runner-host.test.ts round-3 F1/F3 and review F4:",
+      "|correctness|src/ship/trex/runner-host.ts materialiseWorktree: assertSafeParents is followed by fetchBlobToFile (a git cat-file spawn",
+      "|correctness|src/ship/trex/runner-host.ts plantedAncestor/cleanPlantedAncestors: detection walks workdir ancestors to the filesystem ",
+      "|correctness|src/ship/trex/runner-host.ts trustedHome/trustedRunEnv: one private HOME is created per host and reused as HOME/XDG_CONF",
+      "|correctness|src/ship/trex/runner-host.ts verifyPristine/hostGit: ls-files --stage and -v go through buffered hostGit spawnSync cappe",
+      "|correctness|src/ship/trex/runner-host.ts verifyPristine: after the initial walk it runs a long sequential fetch/hash loop, but the s"
     ],
     "incumbentOnly": [
-      "src/ship/trex/runner-host.ts|correctness|globToRegExp escapeRegExpLiteral does not escape *, ?, [ or ], so escaped glob literals are emitted as regex syntax: an ",
-      "src/ship/trex/runner-host.ts|correctness|listTree keeps a global seenTrees set across all paths and returns null when an OID is revisited. A valid pinned tree wi",
-      "src/ship/trex/runner-host.ts|correctness|materialiseWorktree creates directories with default mkdirSync mode subject to the inherited umask, while the verifyPris",
-      "src/ship/trex/runner-host.ts|correctness|verifyPristine reads ls-files --stage and ls-files -v through buffered hostGit spawnSync with a 10MiB maxBuffer, althoug",
-      "src/ship/trex/runner-host.ts|security|ANCESTOR_PLANTS includes bunfig.toml but not the dotted global .bunfig.toml, and plantedAncestor only walks workdir ance",
-      "src/ship/trex/runner-host.ts|security|On any driver-listing failure, including spawn error, timeout, non-zero status, oversized output or an unsafe driver nam",
-      "src/ship/trex/runner-host.ts|security|RunnerSpawn has no env option and run() spawns the trusted command with only cmd, cwd, timeout, signal and output limits",
-      "src/ship/trex/runner-host.ts|security|fetchObjectToFile verifies a scratch object's hash then returns its pathname for callers to reopen; streamConvertedBlob/",
-      "src/ship/trex/runner-host.ts|security|fetchObjectToFile verifies dest with verifyObjectFile and then returns only its filesystem path; listTree, treeAttrs, ma",
-      "src/ship/trex/runner-host.ts|security|plantedAncestor and cleanPlantedAncestors walk resolve()d lexical ancestors and never realpath the workdir or tempRoot. ",
-      "src/ship/trex/runner-host.ts|security|removeWorktree calls cleanPlantedAncestors starting above workdirParent, and that function loops to the filesystem root ",
-      "src/ship/trex/runner-host.ts|security|verifyPristine validates the worktree .git file, admin gitdir/commondir/HEAD, rev-parse HEAD and index stage and flag li"
+      "src/ship/trex/runner-host.test.ts|test-quality|host() test helper and several tests assume acquire succeeds after quarantining a poisoned config (F4/F1-F3 round-3 test",
+      "src/ship/trex/runner-host.ts|correctness|conversionTarget treats bare eol (eol=set) as falling through to null, so a tree using bare eol is materialised and veri",
+      "src/ship/trex/runner-host.ts|correctness|listDriverNames returns null on any listing failure or unsafe name, and driverOverrides/listDriverNamesAttempt no longer",
+      "src/ship/trex/runner-host.ts|correctness|verifyPristine still uses buffered hostGit (spawnSync, 10MiB maxBuffer) for ls-files --stage and ls-files -v while listT",
+      "src/ship/trex/runner-host.ts|security|fetchObjectToFile verifies the object file then returns only its path; every caller reopens by name (readLimitedText for",
+      "src/ship/trex/runner-host.ts|security|materialiseWorktree calls assertSafeParents, then fetchBlobToFile (a git cat-file spawn, up to 30s timeout), then openSy",
+      "src/ship/trex/runner-host.ts|security|streamConvertedBlob and expectedBytes disagree on chunk-boundary handling is avoided, but streamConvertedBlob reopens bl",
+      "src/ship/trex/runner-host.ts|security|verifyPristine second-pass gap combined with materialiseWorktree/fetchObjectToFile TOCTOU forms a chain to verdict forge",
+      "src/ship/trex/runner-host.ts|security|verifyPristine snapshots the worktree file set in its walk, then runs a long sequential per-blob fetch/hash loop, and it"
     ]
   },
   "perLens": [
@@ -453,7 +468,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 8,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -481,7 +496,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-539-06e6c7b6cead",
+    "runId": "ci-swcstudiospace/ultrathink-539-22bfcac08eb1",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
