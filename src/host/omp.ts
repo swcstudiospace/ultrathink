@@ -1443,14 +1443,12 @@ export function recordEditAttribution(
 			const stem = stemOfPath(recordPath);
 			const anchorKey = anchorKeyForStateDir(dir);
 			const verified = verifyOriginSealWithKey(anchorKey, record, stem);
-			// F-6: seal-absent with a key present is unverified, exactly as in
-			// hook.ts savePlanRecord / state.ts stampRecord / answers.ts:
-			// deleting originSeal must not downgrade a tampered record to
-			// trusted legacy that this edit then freshly seals verbatim.
-			const sealable =
-				!verified &&
-				(record.originSeal !== undefined ||
-					sealForRecordWithKey(anchorKey, record, stem) !== undefined);
+			// F-5: only a present-but-invalid seal is tampered prior content
+			// (sealable, pruned below). A legacy unsealed record (no
+			// originSeal) in a key-present dir is not sealable: it keeps its
+			// plan/result/decisions and is sealed as-is on this edit, instead
+			// of being pruned to only the edited repo and written unsealed.
+			const sealable = !verified && record.originSeal !== undefined;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
@@ -1482,7 +1480,13 @@ export function recordEditAttribution(
 					const { originSeal: _staleSeal, ...unsealed } = pruned;
 					return unsealed as unknown as typeof record;
 				}
-				if (!verified) return undefined;
+				if (!verified) {
+					// F-5: legacy unsealed prior (sealable is false here): seal
+					// the record as-is under the captured key, preserving
+					// plan/result/decisions; no key -> leave it unsealed/unchanged.
+					const seal = sealForRecordWithKey(anchorKey, record, stem);
+					return seal !== undefined ? { ...record, originSeal: seal } : undefined;
+				}
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal
 					? { ...record, originSeal: seal }

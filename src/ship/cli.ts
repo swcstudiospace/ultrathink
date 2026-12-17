@@ -2590,12 +2590,15 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
-			// F-4: rotate any pre-existing key on reset, never reuse it (as the
-			// matching-anchor path does): a well-formed key planted at the
-			// predictable hashed path before first anchoring is attacker-known
-			// and must not become the permanent trust root after the reset
-			// meant to evict it. An absent key is created fresh by the same call.
-			!(ensureAnchorKey(lexical, true) !== undefined &&
+			// F-4: never rotate a pre-existing key on this path. The proof
+			// above passed only because this dir's records verify under that
+			// key, yet a seal binds stem+content, not this dir's dev/ino: a
+			// replacement dir holding one copied genuine record passes the
+			// same proof. Rotating would invalidate every genuine seal and
+			// lock out the legitimate dir, so an existing key is reused as
+			// the trust root (ensureAnchorKey(false)); only an absent key is
+			// created fresh, and a corrupt key still fails closed here.
+			!(ensureAnchorKey(lexical, false) !== undefined &&
 				writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
