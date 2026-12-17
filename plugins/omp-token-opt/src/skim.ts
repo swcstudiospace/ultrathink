@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { escapeSequenceEndAt } from "./normalize.ts";
@@ -30,27 +30,29 @@ interface SkimEntry {
 	/** Hash of the whole original body when it was fully known at archive time (F-2): truncated stat-pinned spans revalidate the whole on-disk file against it, so a same-size/mtime-restored rewrite anywhere in the file stales the entry. Undefined when the archived subject was itself a truncated prefix of the true file. */
 	fullHash?: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
-	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
+	stat: { mtimeMs: number; size: number; dev?: number; ino?: number; ctimeMs?: number } | null;
 	/** Available retained line count, computed once at archive time (F-3): span requests must not repay a full-body newline scan per call. */
 	availLines: number;
 	/** True when archived stat-less while a ran script's detached child may still mutate it (F-4): pinned spans must not serve it. */
 	scriptTainted?: boolean;
 }
 const skimArchive = new Map<string, SkimEntry>();
+/** Validated on-disk pin cache (F-7): fingerprint includes ctimeMs, which a same-size/mtime-restored edit cannot restore, so a hit safely skips the repeated full read/hash. */
+const skimPinCache = new Map<string, { fp: string; pin: string }>();
 /** Latched when a readable script's post-run eviction fires (F-4): a detached child may outlive that eviction and mutate a later-archived stat-less victim, which has no on-disk pin to revalidate, so such entries are stamped at archive time and refused at span time. Reset with the archive (session start clears both). */
 let skimStatLessTainted = false;
 export function noteSkimScriptRan(): void { skimStatLessTainted = true; }
 /** Single archive lookup shared by skimEntryIsStatLess/readSkimSpan (F-4): canonical key first, then the bounded-token-cache key, so the handler's stat-less check and the span read can never diverge on a spelling whose cached and fresh canonical keys differ. */
-function skimLookup(path: string): { key: string; entry: SkimEntry | undefined } {
-	const key = canonicalSkimPath(path);
+function skimLookup(path: string, baseDir?: string): { key: string; entry: SkimEntry | undefined } {
+	const key = canonicalSkimPath(path, baseDir);
 	const entry = skimArchive.get(key);
 	if (entry !== undefined) return { key, entry };
-	const cached = cachedCanonicalSkimPath(path);
+	const cached = cachedCanonicalSkimPath(path, baseDir);
 	return cached !== key ? { key: cached, entry: skimArchive.get(cached) } : { key, entry };
 }
 /** True when the archived entry for `path` carries no on-disk stat pin (F-4); a missing entry is not stat-less (undefined !== null). */
-export function skimEntryIsStatLess(path: string): boolean {
-	return skimLookup(path).entry?.stat === null;
+export function skimEntryIsStatLess(path: string, baseDir?: string): boolean {
+	return skimLookup(path, baseDir).entry?.stat === null;
 }
 /** Last skim selection per path keyed by body hash (F-5): a re-read of the same oversize body reuses the kept lines after one hash pass instead of repaying the line scan. The random marker pin is built per call (F-3 review), never memoized, so a memo hit cannot return a stale first pin that diverges from the archive entry. */
 const skimMemo = new Map<string, { hash: string; selected: string }>();
@@ -126,22 +128,22 @@ export function canonicalSkimPath(path: string, baseDir?: string): string {
 	}
 }
 
-function skimStat(path: string): { mtimeMs: number; size: number; dev: number; ino: number } | null {
+function skimStat(path: string, baseDir?: string): { mtimeMs: number; size: number; dev: number; ino: number; ctimeMs: number } | null {
 	try {
-		// F-3: a relative path with no threaded host root must not pin to a same-named
+		// F-3/F-8: a relative path with no threaded host root must not pin to a same-named
 		// decoy at the plugin process cwd; stay stat-less so that decoy can never
-		// validate the archived body at span time.
-		if (!isAbsolute(path) && skimBaseDir === undefined) return null;
-		const st = statSync(canonicalSkimPath(path));
-		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size, dev: st.dev, ino: st.ino } : null;
+		// validate the archived body at span time. An explicit per-call baseDir is threaded provenance.
+		if (!isAbsolute(path) && skimBaseDir === undefined && !(typeof baseDir === "string" && baseDir.length > 0)) return null;
+		const st = statSync(canonicalSkimPath(path, baseDir));
+		return st.isFile() ? { mtimeMs: st.mtimeMs, size: st.size, dev: st.dev, ino: st.ino, ctimeMs: st.ctimeMs } : null;
 	} catch {
 		return null;
 	}
 }
 
 /** Hash stored for an archived path, or null when unarchived (F-2): callers pass it back as `expectedHash` to pin a span to that exact version. */
-export function skimHashOf(path: string): string | null {
-	const e = skimArchive.get(canonicalSkimPath(path));
+export function skimHashOf(path: string, baseDir?: string): string | null {
+	const e = skimArchive.get(canonicalSkimPath(path, baseDir));
 	return e !== undefined ? e.hash : null;
 }
 
@@ -169,8 +171,8 @@ export function clearSkimArchive(): void {
 }
 
 /** Deterministic retained-body hash for an archived path (F-8), or null when unarchived: stable across re-archives of the same body, unlike the random skim hash pin. */
-export function skimContentHashOf(path: string): string | null {
-	const e = skimArchive.get(canonicalSkimPath(path));
+export function skimContentHashOf(path: string, baseDir?: string): string | null {
+	const e = skimArchive.get(canonicalSkimPath(path, baseDir));
 	return e !== undefined ? e.contentHash : null;
 }
 
@@ -190,6 +192,7 @@ export function rememberSkim(
 	maxBody: number = SKIM_ARCHIVE_MAX_BODY,
 	precomputedHash?: string,
 	fullLength?: number,
+	baseDir?: string,
 ): void {
 	if (typeof path !== "string" || path.length === 0 || typeof original !== "string") return;
 	// Retention collapses with the caller's cap-scaled bound (F-7), never above SKIM_ARCHIVE_MAX_BODY.
@@ -205,8 +208,9 @@ export function rememberSkim(
 		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) { body = body.slice(0, -1); droppedHighSurrogate = true; }
 	}
 	// F-1: a path that does not stat to a real file from this process (relative host-workspace path, virtual path) is archived stat-less under its canonical resolved key, so the same spelling in readSkimSpan hits the same entry; readSkimSpan serves such entries only while still unresolved (a supplied expectedHash pin is enforced, an omitted pin falls back to the current entry).
-	const stat = skimStat(path);
-	const key = canonicalSkimPath(path);
+	const stat = skimStat(path, baseDir);
+	const key = canonicalSkimPath(path, baseDir);
+	skimPinCache.delete(key);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
 	let hash =
@@ -236,7 +240,12 @@ export function rememberSkim(
 	if (!truncated && declaredLen !== body.length && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1))) hash = skimHash(body);
 	const prefixHash = truncated ? skimHash(body) : hash;
 	// F-2: preserve a genuine full-body skimHash declaring trueFullLength as fullHash; without it truncated spans fail closed forever (subjects capped at SKIM_SCAN_MAX / declared-full-length hashes).
-	const declaredFullHash = trueFullLength === original.length ? skimHash(original) : declaredLen === trueFullLength && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1)) ? hash : undefined;
+	// F-6: a truncated subject (fullLength past the retained prefix, random 32-hex marker pin) has no genuine full hash in the pin, but a stat-pinned file fitting the bound can be hashed whole from disk at archive time, so truncated spans revalidate the whole file and a mutation past the retained prefix stales the entry.
+	let diskFullHash: string | undefined;
+	if (truncated && stat !== null && stat.size <= SKIM_ARCHIVE_MAX_BODY) {
+		try { const disk = readFileSync(key, "utf8"); if (disk.length === trueFullLength) diskFullHash = skimHash(disk); } catch { diskFullHash = undefined; }
+	}
+	const declaredFullHash = diskFullHash ?? (trueFullLength === original.length ? skimHash(original) : declaredLen === trueFullLength && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1)) ? hash : undefined);
 	// F-3: count retained lines once at archive time; span requests reuse this instead of rescanning the full body per call.
 	let availLines = 0;
 	if (body.length > 0) {
@@ -276,8 +285,9 @@ export function forgetSkim(path: string): void {
 }
 
 /** Evict only the archived body, keeping the skim memo (F-9): a non-shortening re-read supersedes the archive entry but must not force a memo re-scan. */
-export function forgetSkimArchiveEntry(path: string): void {
-	const key = canonicalSkimPath(path);
+export function forgetSkimArchiveEntry(path: string, baseDir?: string): void {
+	const key = canonicalSkimPath(path, baseDir);
+	skimPinCache.delete(key);
 	skimArchive.delete(key);
 	skimTokenCanonCache.delete(path);
 	invalidateCanonTokensFor(new Set([key]));
@@ -434,8 +444,9 @@ export function readSkimSpan(
 	start: number,
 	end: number,
 	expectedHash?: string,
+	baseDir?: string,
 ): string | null {
-	const { key, entry } = skimLookup(path); // F-4: same lookup as skimEntryIsStatLess, so a stat-less entry found via the cached key is the one judged/served here
+	const { key, entry } = skimLookup(path, baseDir); // F-4: same lookup as skimEntryIsStatLess, so a stat-less entry found via the cached key is the one judged/served here; F-3/F-8: per-call baseDir keys relative paths to the caller's cwd, not only the session root
 	if (entry === undefined) return null;
 	if (expectedHash !== undefined && entry.hash !== expectedHash) return null;
 	// Range/truncated-availability precheck (F-2): judged from the in-memory
@@ -460,9 +471,13 @@ export function readSkimSpan(
 		// Fail closed for this call only (F-5): never destroy the archive/memo on a
 		// stat mismatch, pin failure, or out-of-range request - a later legitimate
 		// span for the retained prefix must still be servable.
-		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size) {
+		if (now === null || now.mtimeMs !== entry.stat.mtimeMs || now.size !== entry.stat.size || (entry.stat.ctimeMs !== undefined && now.ctimeMs !== entry.stat.ctimeMs)) {
 			return null;
 		}
+		// F-7: ctime-inclusive fingerprint cache — a same-size/mtime-restored edit changes ctime, so a hit proves the validated bytes are unchanged and repeated spans skip the full read/hash.
+		const pinFp = `${now.mtimeMs}:${now.size}:${now.dev}:${now.ino}:${now.ctimeMs}`;
+		const pinId = `${entry.contentHash}|${entry.fullHash ?? ""}|${entry.prefixHash}`;
+		const pinHit = skimPinCache.get(key)?.fp === pinFp && skimPinCache.get(key)?.pin === pinId;
 		// Content pin (F-8): stat alone is forgeable (same size, preserved mtime), so the
 		// on-disk body must hash to the archived full-body hash before any span is served.
 		// F-3/F-5: skip the pin when the file exceeds the archive bound (a full
@@ -476,8 +491,9 @@ export function readSkimSpan(
 		// openSync forever (F-3): fail closed instead of opening by pathname.
 		{
 			// F-2: no pin-cache hit — the stat fingerprint is forgeable (same-size edit + restored mtime on the same inode), so every span re-reads and re-hashes the on-disk body by fd below and only a contentHash match serves the archived body.
-			if (constants.O_NONBLOCK === undefined) return null;
-			try {
+			if (pinHit) {}
+			else if (constants.O_NONBLOCK === undefined) return null;
+			else try {
 				const fd = openSync(
 					key,
 					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK,
@@ -522,8 +538,10 @@ export function readSkimSpan(
 						ok = filled === st.size && skimHash(content) === entry.contentHash;
 					}
 					// F-2: deliberately not cached — a fingerprint-keyed success would serve a stale body after a same-size/mtime-restored edit.
+					if (ok) { if (skimPinCache.size >= 8 && !skimPinCache.has(key)) skimPinCache.delete(skimPinCache.keys().next().value as string); skimPinCache.set(key, { fp: pinFp, pin: pinId }); }
 					if (!ok) {
 						// F-5: a pin failure means this entry can never validate (poisoned decode or a same-size/mtime-restored edit); evict it and its memo so a re-read re-archives fresh instead of re-serving the same poisoned body forever.
+						skimPinCache.delete(key);
 						skimArchive.delete(key);
 						skimMemo.delete(key);
 						return null;
@@ -538,11 +556,11 @@ export function readSkimSpan(
 	} else {
 		// F-2 (review): stat-less entries serve while the caller's spelling still does not stat. A supplied expectedHash is enforced above (hash mismatch returns null); an omitted pin is the legacy read_span contract (expectedHash is new/optional in the tool schema), so unpinned callers keep serving the current archived entry instead of losing previously served spans — guarded by the script-taint stamp and the appeared-on-disk check below, not by requiring the pin.
 		// F-6: a relative path with no threaded host root cannot be statted via skimStat (always null, so a decoy at the plugin cwd cannot validate the body), but the canonical archive key itself can be probed: if a file now exists at that key the archived body may be pre-mutation, so fail closed. Absolute/host-root spellings use skimStat directly.
-		if (!isAbsolute(path) && skimBaseDir === undefined) {
+		if (!isAbsolute(path) && skimBaseDir === undefined && !(typeof baseDir === "string" && baseDir.length > 0)) {
 			let appeared = false;
 			try { appeared = statSync(key).isFile(); } catch { appeared = false; }
 			if (appeared) return null;
-		} else if (skimStat(path) !== null) return null;
+		} else if (skimStat(path, baseDir) !== null) return null;
 		// F-4: a stat-less entry archived after a script ran may have been mutated by that script's detached child with no on-disk revalidation possible, so neither a pin nor the legacy unpinned fallback may serve the pre-mutation body.
 		if (entry.scriptTainted) return null;
 	}
@@ -608,6 +626,7 @@ export function skimSource(
 	path: string,
 	maxScan: number = SKIM_SCAN_MAX,
 	fullLength?: number,
+	baseDir?: string,
 ): string {
 	try {
 		const body = typeof text === "string" ? text : "";
@@ -631,7 +650,7 @@ export function skimSource(
 		const subjectTruncated = totalLength > retained.length;
 		// One hash pass serves the memo check and the marker (F-5); a re-read of the same body reuses the memoized skim instead of rescanning.
 		const bodyHash = skimHash(retained);
-		const memoKey = canonicalSkimPath(path);
+		const memoKey = canonicalSkimPath(path, baseDir);
 		// F-6: bail on the retained subject (what is actually skimmed) before any
 		// memo reuse, in truncated and untruncated cases alike.
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(retained)) return body;

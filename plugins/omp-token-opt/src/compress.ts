@@ -569,8 +569,9 @@ export function headTail(text: string, cap: number, extraOmitted = 0): string {
 	// balance dropped from a retained slice are absent from the emitted segments, so they
 	// count as omitted; retainedOut (copied chars actually emitted, synthetic tail
 	// re-openers excluded) is the retained measure, never retainedInput coverage.
-	const tailRetained = Math.max(0, tailInfo.retainedOut.length - tailOpeners.length);
-	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedOut.length - tailRetained);
+	// F-4: count the same dropped set core accounting uses (retainedInput: lone/Cf drops excluded, stray-PDI coverage included), minus synthetic tail re-openers — never retainedOut lengths, which drop stray PDIs balance removed.
+	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
+	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedInput - tailRetained);
 	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
 
@@ -589,7 +590,9 @@ export function shrinkToolText(
 		if (looksLikeEditableSource(text)) return unchanged(text);
 		const collapsed = collapseDuplicateLines(text);
 		// F-1: core verifies markers with balanceInfo retained accounting, which excludes lone surrogates dropped from the retained text. The pure-collapse marker (collapsed text emitted verbatim, lone surrogates still present) therefore claims against retainedInput. But headTail/headTailWithin emit balanceInfo retainedOut slices, which already exclude lone surrogates in the retained head/tail, so passing that retainedInput-based count as extraOmitted would count retained lone surrogates twice (once in the extra, once via the shorter retainedOut). The head/tail paths take only the raw collapse delta (duplicate lines actually removed); retained lone surrogates are counted by headTail's retainedOut lengths.
-		const collapseOmitted = Math.max(0, text.length - balanceInfo(collapsed).retainedInput);
+		const collapseInfo = balanceInfo(collapsed);
+	const collapseBalanced = collapseInfo.text; // F-4: pure-collapse emission ships balanceInfo's dropped set (lone/Cf/stray PDIs dropped, isolates closed), never the verbatim collapsed text that recombines dropped points
+	const collapseOmitted = Math.max(0, text.length - collapseInfo.retainedInput);
 		const collapseOmittedRaw = Math.max(0, text.length - collapsed.length);
 		let next = collapsed;
 		if (next.length > limit)
@@ -597,7 +600,7 @@ export function shrinkToolText(
 		else if (next !== text) {
 			// Pure collapse under cap still drops duplicate lines, so disclose it with a marker whose claim satisfies omitted = original - retained (core accounting); when the marker cannot fit a cap-inclusive budget, cut the collapsed text with the raw collapse delta as extraOmitted instead.
 			const marker = `\n… omitted ${collapseOmitted} chars …\n`;
-			next = !capInclusive || collapsed.length + marker.length <= limit ? collapsed + marker : headTailWithin(collapsed, limit, collapseOmittedRaw);
+			next = !capInclusive || collapseBalanced.length + marker.length <= limit ? collapseBalanced + marker : headTailWithin(collapsed, limit, collapseOmittedRaw);
 		}
 		const baseline = estimateTokens(text);
 		const current = estimateTokens(next);
@@ -615,7 +618,7 @@ export function headTailWithin(text: string, cap: number, extraOmitted = 0): str
 	if (text.length <= cap) {
 		if (!(extraOmitted > 0)) return text;
 		const earlyMarker = `\n… omitted ${extraOmitted} chars …\n`;
-		if (text.length + earlyMarker.length <= cap) return text + earlyMarker;
+		if (text.length + earlyMarker.length <= cap && balanceInfo(text).text === text) return text + earlyMarker; // F-4: text balance would drop/recombine points in must fall through to the balanced headTail cut, never ship verbatim
 		// Marker cannot fit alongside the full text: fall through to the cut below, whose omitted count already includes extraOmitted.
 	}
 	// Cap-inclusive (F-4): budget the head+tail content so head+marker+tail never

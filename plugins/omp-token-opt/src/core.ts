@@ -651,11 +651,14 @@ function hostProfileFunctionShadow(nm: string): boolean {
 	// F-4: follow source/. and eval indirections (bounded BFS); dynamic/unresolvable targets fail closed as shadows.
 	const expandTok = (t: string): string | null => { let s = t.replace(/^['"]|['"]$/g, ""); if (s === "/dev/null") return ""; s = s.replace(/^\$\{HOME\}|^\$HOME/, home).replace(/^\$\{ZDOTDIR\}|^\$ZDOTDIR/, zd).replace(/^\$\{XDG_CONFIG_HOME\}|^\$XDG_CONFIG_HOME/, xdg).replace(/^~/, home); return /[$`*?[\]()]/.test(s) ? null : s; };
 	const seen = new Set<string>(); const queue = [join(home, ".bashrc"), join(home, ".bash_profile"), join(home, ".bash_login"), join(home, ".profile"), join(zd, ".zshrc"), join(zd, ".zshenv"), join(zd, ".zprofile"), join(xdg, "fish", "config.fish"), "/etc/bash.bashrc", "/etc/profile"];
-	for (let qi = 0; qi < queue.length && qi < 16; qi += 1) { const f = queue[qi] as string; if (seen.has(f)) continue; seen.add(f); let content: string; try { const st = statSync(f); if (!st.isFile() || st.size > 262144) continue; content = readFileSync(f, "utf8"); } catch { continue; }
+	const required = new Set<string>(); // F-2: files an rc actually sources must be readable/scanned, else fail closed as a shadow instead of returning false
+	for (let qi = 0; qi < queue.length && qi < 16; qi += 1) { const f = queue[qi] as string; if (seen.has(f)) continue; seen.add(f); let content: string; try { const st = statSync(f); if (!st.isFile() || st.size > 262144) { if (required.has(f)) return true; continue; } content = readFileSync(f, "utf8"); } catch { if (required.has(f)) return true; continue; }
 		if (defRe.test(content)) return true;
-		for (const m of content.matchAll(/eval\s+["']([^"']*)["']/g)) if (defRe.test(m[1] as string)) return true;
-		if (/\beval\b[^\n]*(\$\(|`)/.test(content)) return true;
-		for (const m of content.matchAll(/(?:^|[\n;&|{(]\s*)(?:source|\.)\s+([^\s;"'\\]+(?:["'][^\s;"']*)?)/g)) { const ex = expandTok(m[1] as string); if (ex === null) return true; if (ex === "") continue; const targets = isAbsolute(ex) ? [ex] : [join(dirname(f), ex), join(home, ex)]; for (const t of targets) if (!seen.has(t)) queue.push(t); }
+		// F-2: follow eval payloads in every spelling (quoted, bare, $/`/substitution-built); an unresolvable payload fails closed, a literal payload's own sources are queued.
+		for (const m of content.matchAll(/\beval\b[^\n]*?(?:\s+("[^"\n]*"|'[^'\n]*'|[^\s;&|]+))/g)) { const a = m[1] as string; if (/[$`]/.test(a) || a.includes("(")) return true; const payload = a.replace(/^["']|["']$/g, ""); if (defRe.test(payload)) return true; for (const sm of payload.matchAll(/(?:^|[\n;&|{(]\s*)(?:(?:builtin|command)\s+)?(?:source|\.)\s+("[^"\n]+"|'[^'\n]+'|[^\s;"'\\]+)/g)) { const ex = expandTok(sm[1] as string); if (ex === null) return true; if (ex === "") continue; const targets = isAbsolute(ex) ? [ex] : [join(dirname(f), ex), join(home, ex)]; for (const t of targets) { required.add(t); if (!seen.has(t)) queue.push(t); } } }
+		for (const lm of content.matchAll(/[^\n]*\beval\b[^\n]*/g)) if (/[$`]/.test(lm[0])) return true; // any remaining $-built eval line (eval "$x", eval $(...), backticks) is an unproven indirection
+		// F-2: broader source spellings (quoted/$-built paths, builtin/command-prefixed) — expandTok rejects variable-built paths, which fail closed instead of being missed by the literal regex.
+		for (const m of content.matchAll(/(?:^|[\n;&|{(]\s*)(?:(?:builtin|command)\s+)?(?:source|\.)\s+("[^"\n]+"|'[^'\n]+'|[^\s;"'\\]+)/g)) { const ex = expandTok(m[1] as string); if (ex === null) return true; if (ex === "") continue; const targets = isAbsolute(ex) ? [ex] : [join(dirname(f), ex), join(home, ex)]; for (const t of targets) { required.add(t); if (!seen.has(t)) queue.push(t); } }
 	}
 	try { return statSync(join(xdg, "fish", "functions", `${nm}.fish`)).isFile(); } catch { return false; }
 }
@@ -3064,7 +3067,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		if (/[\x1b\u0090\u0098\u009b\u009d\u009e\u009f]/.test(text)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
 		// F-5: a marked fragment with a threaded prior but no genuine-marker provenance may be a fragment-local cut whose introducer lived in a discarded fragment (payload suffix now plain); balance-only closure would ship it as trusted tail. Force a fresh full-scan closure.
 		// F-7: drop the marker-presence condition: a tail-only fragment (marker in the discarded part) with a threaded prior but no genuine provenance is still fragment-local.
-		if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex < 0) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex);
+		if (flags.normalizeOutput && !(priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex >= 0)) return finalizeChecked(text, cap, priorOmitted, genuineMarkerIndex); // F-5: undefined/negative prior or no genuine marker (incl. no-marker tail fragments) never takes balance-only closure on the flagged path
 	// F-4: threaded provenance that no longer points at a marker (stale index after a fragment-local cut) cannot prove full-context escape adjustment; a payload suffix fragment must close through a fresh full scan, not balance-only trust.
 	// F-7: stale provenance also covers a fragment with no marker at all (marker discarded with the head fragment): verify the threaded index unconditionally on a known-prior flagged call.
 	if (flags.normalizeOutput && priorOmitted !== undefined && priorOmitted >= 0 && genuineMarkerIndex >= 0) {
@@ -3466,7 +3469,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		label: "Read span",
 		description: "Return up to 200 archived skim lines for a path; pass expectedHash from the skim marker to pin that version. For stat-pinned entries this stats and re-reads/hashes the on-disk file by fd on every span, so it touches disk.",
 		parameters: { path: "string", start: "number", end: "number", expectedHash: "string" },
-		async execute(params) {
+		async execute(params, call) {
 			try {
 				const path = params.path;
 				const start = typeof params.start === "number" ? params.start : Number(params.start);
@@ -3493,9 +3496,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					typeof params.expectedHash === "string" && params.expectedHash.length > 0
 						? params.expectedHash
 						: undefined;
-				const spanCwd = (params as { cwd?: unknown }).cwd;
-				void spanCwd;
-				const text = scriptRanTaint && skimEntryIsStatLess(path) ? null : readSkimSpan(path, start, end, expectedHash); // F-4: stat-less entries archived after a script ran in this session may carry a detached child's mutation with no on-disk revalidation, so fail closed at the handler too
+				const spanCwdRaw = call?.cwd ?? (params as { cwd?: unknown }).cwd;
+				const spanCwd = typeof spanCwdRaw === "string" && spanCwdRaw.length > 0 ? spanCwdRaw : undefined; // F-3/F-8: resolve relative span paths against the calling cwd, not only the session root
+				const text = scriptRanTaint && skimEntryIsStatLess(path, spanCwd) ? null : readSkimSpan(path, start, end, expectedHash, spanCwd); // F-4: stat-less entries archived after a script ran in this session may carry a detached child's mutation with no on-disk revalidation, so fail closed at the handler too
 				if (text === null) {
 					return {
 						content: [{ type: "text", text: "token-opt: path not in skim archive" }],
@@ -4052,13 +4055,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
 				// F-5/F-3: the WHOLE tool subject is part of the dedupe key — cwd plus every input field (path canonicalized; command/url/query, read offset/limit, grep pattern/glob, bash cwd, …): identical text produced for a different subject is not a repeat and must not be elided under the first subject's framing or before its own archive entry is created.
-				hash.update(str(event.cwd ?? "")).update("\0");
+				const dedupeBase = typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : skimWorkspaceRoot(); hash.update(dedupeBase).update("\0"); // F-3: omitted cwd hashes the effective resolution base, never "" colliding across roots
 				{
 					const inp = (event.input ?? {}) as Record<string, unknown>;
 					for (const k of Object.keys(inp).sort()) {
 						const v = inp[k];
 						hash.update(k).update("\0");
-						if (k === "path" && typeof v === "string" && v.length > 0) hash.update(cachedCanonicalSkimPath(v));
+						if (k === "path" && typeof v === "string" && v.length > 0) hash.update(cachedCanonicalSkimPath(v, dedupeBase));
 						else if (typeof v === "string") hash.update(v);
 						else { try { hash.update(JSON.stringify(v) ?? String(v)); } catch { hash.update(String(v)); } }
 						hash.update("\0");
@@ -4181,13 +4184,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const skimSubject = bounded
 					? joinedSlice(texts as string[], 0, Math.min(joinedLength, SKIM_SCAN_MAX))
 					: joined.slice(0, SKIM_SCAN_MAX);
-				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength);
+				const skimmedRaw = skimSource(skimSubject, event.input.path, SKIM_SCAN_MAX, joinedLength, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined); // F-3/F-8: memo key resolves against this call's cwd
 				// F-2: a read that skim no longer shortens is a superseding version; evict the stale archive (rememberSkim below re-adds when skimmed).
-				if (skimmedRaw.length >= skimSubject.length) forgetSkimArchiveEntry(event.input.path);
+				if (skimmedRaw.length >= skimSubject.length) forgetSkimArchiveEntry(event.input.path, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);
-					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1], joinedLength);
+					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1], joinedLength, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined); // F-3/F-8: archive key/stat pin resolve against this read's cwd
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;
