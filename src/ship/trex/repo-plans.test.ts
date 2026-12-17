@@ -102,24 +102,38 @@ describe("resolveTrexHost", () => {
 		expect(resolved.host).toBeDefined();
 	});
 
-	// Plain env vars any parent process/step can set: none of this
-	// proves a github-hosted/ephemeral VM or fork exclusion (F-5/F-6).
-	const spoofableRunnerEnv = {
+	// Amended design (2026-12-17 owner ruling; design §C-1/§5/§6):
+	// the runner rung fires only when ALL THREE signals hold together.
+	const runnerEnv = {
 		GITHUB_ACTIONS: "true",
 		RUNNER_ENVIRONMENT: "github-hosted",
 		ULTRATHINK_TREX_RUNNER_HOST: "true",
 	};
 
-	test("spoofed runner env vars never resolve an unconfined host (fail closed)", async () => {
+	test("all three runner signals with no socket or seams resolves the runner host", async () => {
+		const resolved = await resolveTrexHost({ ...runnerEnv });
+		expect(resolved.reason).toBe("runner-host");
+		const host = resolved.host;
+		if (!host) throw new Error("expected a host");
+		// The runner host is the one-slot-per-job adapter (SPE-51264).
+		expect(host.limits.slots).toBe(1);
+		expect(resolved.drain).toBeDefined();
+		await resolved.drain?.();
+	});
+
+	test("each runner signal missing or different in turn falls through to realm-transport-missing", async () => {
 		for (const env of [
 			{ GITHUB_ACTIONS: "true" },
 			{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
 			{ GITHUB_ACTIONS: "true", ULTRATHINK_TREX_RUNNER_HOST: "true" },
-			{ ...spoofableRunnerEnv },
-			{ ...spoofableRunnerEnv, RUNNER_ENVIRONMENT: "self-hosted" },
-			{ ...spoofableRunnerEnv, GITHUB_ACTIONS: "false" },
-			{ ...spoofableRunnerEnv, GITHUB_ACTIONS: " TRUE " },
-			{ ...spoofableRunnerEnv, RUNNER_ENVIRONMENT: " GitHub-Hosted " },
+			{ RUNNER_ENVIRONMENT: "github-hosted", ULTRATHINK_TREX_RUNNER_HOST: "true" },
+			{ ...runnerEnv, RUNNER_ENVIRONMENT: "self-hosted" },
+			{ ...runnerEnv, GITHUB_ACTIONS: "false" },
+			{ ...runnerEnv, ULTRATHINK_TREX_RUNNER_HOST: "false" },
+			{ ...runnerEnv, GITHUB_ACTIONS: " TRUE " },
+			{ ...runnerEnv, RUNNER_ENVIRONMENT: " GitHub-Hosted " },
+			// Opt-in set but not in Actions:
+			{ ULTRATHINK_TREX_RUNNER_HOST: "true", RUNNER_ENVIRONMENT: "github-hosted" },
 		]) {
 			const resolved = await resolveTrexHost(env);
 			expect(resolved.host).toBeUndefined();
@@ -127,64 +141,11 @@ describe("resolveTrexHost", () => {
 		}
 	});
 
-	test("no event type resolves a host from env, even with same-repo payloads (F-6/F-8)", async () => {
-		const writeEvent = (headRepo: string): string => {
-			const path = join(tmpRepo(), "event.json");
-			writeFileSync(
-				path,
-				JSON.stringify({
-					pull_request: {
-						head: { repo: { full_name: headRepo } },
-						base: { repo: { full_name: "acme/app" } },
-					},
-				}),
-			);
-			return path;
-		};
-		const sameRepoPayload = writeEvent("acme/app");
-		const forkPayload = writeEvent("contributor/app");
-		const eventNames = [
-			"pull_request",
-			"pull_request_target",
-			"pull_request_review",
-			"pull_request_review_comment",
-			"workflow_run",
-			"push",
-			"schedule",
-			"workflow_dispatch",
-			"repository_dispatch",
-			" Pull_Request ",
-			"PULL_REQUEST_TARGET",
-			"Workflow_Run",
-		];
-		for (const name of eventNames) {
-			for (const path of [sameRepoPayload, forkPayload, undefined]) {
-				const resolved = await resolveTrexHost({
-					...spoofableRunnerEnv,
-					GITHUB_EVENT_NAME: name,
-					...(path ? { GITHUB_EVENT_PATH: path } : {}),
-				});
-				expect(resolved.host).toBeUndefined();
-				expect(resolved.reason).toBe("realm-transport-missing");
-			}
-		}
-		// Attacker-controlled GITHUB_EVENT_PATH (same-repo payload on disk)
-		// and missing payload path also fail closed.
-		for (const path of [sameRepoPayload, join(tmpRepo(), "missing.json")]) {
-			const resolved = await resolveTrexHost({
-				...spoofableRunnerEnv,
-				GITHUB_EVENT_NAME: "pull_request_target",
-				GITHUB_EVENT_PATH: path,
-			});
-			expect(resolved.host).toBeUndefined();
-		}
-	});
-
-	test("an unusable REALM_SOCKET fails closed even on a spoofed-eligible runner (F-7)", async () => {
+	test("an unusable REALM_SOCKET fails closed even with all three runner signals", async () => {
 		// No bundled daemon client: socket cause is reported, never
-		// silently discarded for an unconfined fallback.
+		// silently discarded in favour of the runner rung.
 		const noClient = await resolveTrexHost({
-			...spoofableRunnerEnv,
+			...runnerEnv,
 			REALM_SOCKET: "/tmp/realm.sock",
 		});
 		expect(noClient.host).toBeUndefined();
@@ -201,9 +162,9 @@ describe("resolveTrexHost", () => {
 		expect(resolved.reason).toContain("REALM_SOCKET is set but no Realm daemon client");
 	});
 
-	test("GITHUB_ACTIONS=true with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {
+	test("all three runner signals with REALM_SOCKET and a daemon client still resolves realm-socket", async () => {
 		const resolved = await resolveTrexHost(
-			{ GITHUB_ACTIONS: "true", REALM_SOCKET: "/tmp/realm.sock" },
+			{ ...runnerEnv, REALM_SOCKET: "/tmp/realm.sock" },
 			{
 				realmClientForWorkdir: () => ({
 					up: async () => undefined,
@@ -217,7 +178,7 @@ describe("resolveTrexHost", () => {
 	});
 
 	test("injected seams win over both env rungs", async () => {
-		const env = { GITHUB_ACTIONS: "true", REALM_SOCKET: "/tmp/realm.sock" };
+		const env = { ...runnerEnv, REALM_SOCKET: "/tmp/realm.sock" };
 		const byHost = await resolveTrexHost(env, { sandboxHost: createEchoSandboxHost() });
 		expect(byHost.reason).toBe("injected-host");
 		const byTransport = await resolveTrexHost(env, {
