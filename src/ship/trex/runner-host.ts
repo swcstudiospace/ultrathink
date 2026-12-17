@@ -1174,7 +1174,9 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
 			const res = hostGit(args, cwd, { outputFd: fd });
 			if (res.error || res.status !== 0) return null;
-			if (indexBefore !== null && indexBefore !== indexStampFor(cwd)) return null;
+			// F-8: a missing/unreadable before-stamp fails closed —
+			// never skip the guard (swap-and-restore would pass).
+			if (indexBefore === null || indexBefore !== indexStampFor(cwd)) return null;
 			const records: string[] = [];
 			try {
 				const dec = new StringDecoder("utf8");
@@ -1918,11 +1920,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		return found;
 	}
+	// F-1: content pins for plants present at acquire, keyed by canon path.
+	const plantPins = new Map<string, string>();
+	function plantStamp(p: string): string {
+		try {
+			const st = lstatSync(p, { bigint: true });
+			const base = `${st.dev}:${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+			if (st.isSymbolicLink()) return `${base}:${readlinkSync(p)}`;
+			if (st.isFile()) return st.size > 10n * 1024n * 1024n ? base : `${base}:${createHash("sha256").update(readFileSync(p)).digest("hex")}`;
+			if (st.isDirectory()) {
+				const parts: string[] = [];
+				const walkP = (abs: string, rel: string): void => {
+					if (parts.length > 10000) return;
+					for (const n of readdirSync(abs).sort()) {
+						const full = join(abs, n); const r = rel === "" ? n : `${rel}/${n}`;
+						try { const s2 = lstatSync(full); if (s2.isDirectory() && !s2.isSymbolicLink()) walkP(full, r); else parts.push(`${r}:${plantStamp(full)}`); } catch { parts.push(`${r}:err`); }
+					}
+				};
+				walkP(p, ""); return `${base}:${parts.join("\0")}`;
+			}
+			return base;
+		} catch { return "absent"; }
+	}
+	function pinPlantPaths(paths: Iterable<string>): void {
+		for (const p of paths) { const c = canonPlantPath(p); plantPins.set(c, plantStamp(c)); }
+	}
 	// F-2: a plant at/inside host-chosen tempRoot always refuses; a plant
 	// ABOVE tempRoot that already existed at acquire (e.g. the repo's own
 	// package.json when tempRoot is nested under it) is tolerated, while
 	// one appearing during the handle still refuses.
 	function plantedAncestor(startDir: string, knownPlants?: ReadonlySet<string>): boolean {
+		// F-3: prune denied entries whose plant is gone (no forever-brick).
+		for (const c of [...deniedPlants]) { try { lstatSync(c); } catch { deniedPlants.delete(c); plantPins.delete(c); } }
 		const known = knownPlants === undefined ? undefined : new Set([...knownPlants].map((p) => canonPlantPath(p)));
 		return listPlantedAncestorPaths(startDir).some((path) => {
 			const canon = canonPlantPath(path);
@@ -1932,6 +1961,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// Existed-at-acquire above tempRoot is tolerated; a plant appearing
 			// during the handle refuses regardless of tracked status (a planter
 			// can init+commit a repo to self-satisfy isTrackedAncestorPlant).
+			// F-1: existed-at-acquire alone is NOT safe — files above
+			// tempRoot must be tracked-and-intact; node_modules dirs
+			// must match their pinned content stamp.
+			if (known !== undefined && known.has(canon)) {
+				if (basename(canon) === "node_modules")
+					return plantPins.get(canon) === undefined || plantPins.get(canon) !== plantStamp(path);
+				return !isTrackedAncestorPlant(path);
+			}
 			if (known !== undefined) return !known.has(canon);
 			// F-4: no tracked exemption without an acquire baseline.
 			// A same-uid planter can git-init an ancestor and commit
@@ -1984,8 +2021,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!skip.has(canonPlantPath(candidate))) {
 					try {
 						lstatSync(candidate);
-						if (anc.startsWith(`${stopReal}/`)) {
+						// F-3: plants AT tempRoot (anc===stopReal) made
+						// during this handle are host-area plants and are
+						// deleted like strictly-inside ones; only plants
+						// above tempRoot (never visited: loop breaks at
+						// stopReal) stay denied, and those entries are
+						// pruned once absent (see plantedAncestor).
+						if (anc === stopReal || anc.startsWith(`${stopReal}/`)) {
 							rmSync(candidate, { recursive: true, force: true });
+							deniedPlants.delete(canonPlantPath(candidate));
 						} else {
 							deniedPlants.add(canonPlantPath(candidate));
 						}
@@ -2515,7 +2559,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			["rev-parse", "--path-format=absolute", "--git-common-dir"],
 			sourceRoot,
 		);
-		const commonDir = typeof commonHost.stdout === "string" ? commonHost.stdout.trim() : "";
+		// F-7: canonicalise (realpath) so commondir/gitdir writes and
+		// later canon checks agree even when the rev-parse path is
+		// symlinked. Admin HEAD below is the raw SHA — git's detached
+		// HEAD form — which rev-parse/worktree-remove accept.
+		const commonDirRaw = typeof commonHost.stdout === "string" ? commonHost.stdout.trim() : "";
+		let commonDir = commonDirRaw;
+		try { if (commonDirRaw.length > 0) commonDir = realpathSync(commonDirRaw); } catch { /* keep raw; checks fail closed */ }
 		if (commonHost.error || commonHost.status !== 0 || commonDir.length === 0) {
 			throw new Error(
 				commonHost.error?.message ??
@@ -2794,20 +2844,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		if (!map.has(entry.path)) map.set(entry.path, sourceLeafDescriptor(sourceRoot, entry));
 	}
 	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
-		void convertedDigest;
+		// F-2: never pin on first use inside verifyPristine — that
+		// self-baselines tampering landing before the leaf is first
+		// checked. Pins are established once, at acquire (see acquire);
+		// an unpinned leaf must match the strict blob/converted form.
 		const pinned = pinnedSourceFor(sourceRoot);
 		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
-		// Dirty first-acquire leaves legitimately differ from blob/converted
-		// forms; pin the current descriptor instead of bricking the source.
-		pinSourceLeafOnFirstUse(sourceRoot, entry);
-		return true;
+		return sourceLeafIntact(sourceRoot, entry, convertedDigest);
 	}
 	function sourceLinkMatchesPin(sourceRoot: string, entry: TreeEntry, target: string): boolean {
-		void target;
 		const pinned = pinnedSourceFor(sourceRoot);
 		if (pinned !== undefined) return pinned.get(entry.path) === sourceLeafDescriptor(sourceRoot, entry);
-		pinSourceLeafOnFirstUse(sourceRoot, entry);
-		return true;
+		return sourceLinkIntact(sourceRoot, entry, target);
 	}
 	/**
 	 * Pristine check for a fresh (or about-to-first-run) worktree,
@@ -3447,6 +3495,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// F-2: pin dirty-source leaves at first acquire from this source.
 			if (!pinnedSourceLeaves.has(sourceRoot)) {
 				const pinEntries = listTree(sourceRoot, resolvedSha);
+				// F-2: fail closed if leaves cannot be pinned at
+				// acquire; never defer pinning into verifyPristine.
+				if (pinEntries === null) {
+					throw new SandboxError("transport", "runner worktree materialisation failed: cannot pin source leaves at acquire");
+				}
 				if (pinEntries !== null) {
 					pinnedSourceLeaves.set(
 						sourceRoot,
@@ -3479,6 +3532,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const dir = join(parent, `${free}-${token}`);
 			// F-4: snapshot pre-acquire plants; cleanup never deletes them.
 			const plantsAtAcquireStart = new Set(listPlantedAncestorPaths(dirname(resolve(dir))));
+			pinPlantPaths(plantsAtAcquireStart);
 			// A null (unreadable/oversized) driver listing is a refused
 			// acquisition, never a skipped comparison: proceeding
 			// would leave planted drivers unaccounted for.
@@ -3824,8 +3878,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						commonDir,
 						join(commonDir, "worktrees"),
 					]);
+					// F-6: the index is deliberately NOT fingerprinted
+					// here — a legitimate git-status stat-cache refresh
+					// during the spawn rewrites it; verifyPristine
+					// re-derives its entries after settle instead.
 					const gitMeta: string[] = [
-						join(gitDir, "index"),
 						join(commonDir, "refs"),
 						join(commonDir, "objects"),
 						join(commonDir, "packed-refs"),
@@ -3868,9 +3925,29 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// stamp (file ctime/presence or fanout-dir ctime).
 					// The index is already in gitMeta above and likewise
 					// fingerprinted (never excluded here).
+					// F-5: fingerprint EVERY loose object file, pack
+					// file, and loose ref file present at capture —
+					// not only pinned OIDs — so rewriting a non-pinned
+					// (subtree/pack/ref-reachable) object in place, or
+					// creating+restoring one in a fanout dir (parent
+					// dir stamps are also fingerprinted), fails.
 					const looseObjects = [record.pinnedSha, ...tamperEntries.map((entry) => entry.oid)].map(
 						(oid) => join(commonDir, "objects", oid.slice(0, 2), oid.slice(2)),
 					);
+					const enumFiles = (root0: string, depth: number): void => {
+						if (depth > 8) return;
+						let names: string[];
+						try { names = readdirSync(root0); } catch { return; }
+						for (const n of names) {
+							const full = join(root0, n);
+							try { const s3 = lstatSync(full);
+								if (s3.isDirectory() && !s3.isSymbolicLink()) enumFiles(full, depth + 1);
+								else if (s3.isFile()) looseObjects.push(full);
+							} catch { /* raced removal: parent stamp catches */ }
+						}
+					};
+					enumFiles(join(commonDir, "objects"), 0);
+					enumFiles(join(commonDir, "refs"), 0);
 					for (const p of looseObjects) {
 						optSet.add(p);
 						optSet.add(dirname(p));
@@ -3994,9 +4071,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// null-exit result a caller could read as a verdict.
 			// An untouched killed run still passes every check here
 			// and returns exitCode null below.
+			// F-4: judge tamper evidence even on timedOut runs — a
+			// spawn that tampers then times out must throw, not
+			// return a verdict-shaped result from forged state.
 			const tampered =
 				spawnError === null &&
-				!result.timedOut &&
 				(tamperDuringRun ||
 					!fingerprintsUnchanged(tamperFingerprints) ||
 					!verifyPristine(record.workdir, record.pinnedSha, record.source, record.plantsAtAcquire) ||

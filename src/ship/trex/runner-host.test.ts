@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -41,11 +41,25 @@ beforeAll(() => {
 	writeFileSync(join(source, "file.txt"), "source-v1\n");
 	git(source, ["add", "file.txt"]);
 	git(source, ["commit", "--quiet", "-m", "fixture"]);
+	sourceConfigSnapshot = readFileSync(join(source, ".git", "config"), "utf8");
 });
 
 afterAll(() => {
 	rmSync(source, { recursive: true, force: true });
 	rmSync(tempRoot, { recursive: true, force: true });
+});
+
+// F-9: snapshot/restore shared source config so a mid-test failure
+// cannot poison later tests (order independence).
+let sourceConfigSnapshot = "";
+afterEach(() => {
+	if (sourceConfigSnapshot.length > 0) {
+		writeFileSync(join(source, ".git", "config"), sourceConfigSnapshot);
+		for (const name of readdirSync(join(source, ".git"))) {
+			if (name.startsWith("config.trex-quarantine-"))
+				rmSync(join(source, ".git", name), { force: true });
+		}
+	}
 });
 
 function host(
@@ -1020,14 +1034,18 @@ describe("review round-4 fixes (F1/F4)", () => {
 	});
 
 	test("F-3/F-4: a plant above tempRoot made during a handle is refused on run and NOT deleted on removal", async () => {
-		const { dirname } = await import("node:path");
-		const planted = join(dirname(tempRoot), "node_modules");
-		if (existsSync(planted)) return;
-		const sandbox = host();
-		const handle = sandbox.acquire(source, { now: 0 });
-		mkdirSync(join(planted, "evil"), { recursive: true });
-		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
+		// F-9: isolated parent/tempRoot so dirname(tempRoot) is fresh
+		// and guaranteed plant-free (no silent early-return pass).
+		const parent = mkdtempSync(join(tmpdir(), "trex-above-"));
+		const isoTempRoot = join(parent, "temp");
+		mkdirSync(isoTempRoot);
+		const planted = join(parent, "node_modules");
+		expect(existsSync(planted)).toBe(false);
 		try {
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above" });
+			const handle = sandbox.acquire(source, { now: 0 });
+			mkdirSync(join(planted, "evil"), { recursive: true });
+			writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 })).rejects.toThrow(
 				"transport",
 			);
@@ -1037,7 +1055,7 @@ describe("review round-4 fixes (F1/F4)", () => {
 			// recorded denied instead. Removed by finally below.
 			expect(existsSync(planted)).toBe(true);
 		} finally {
-			rmSync(planted, { recursive: true, force: true });
+			rmSync(parent, { recursive: true, force: true });
 		}
 	});
 });
@@ -1054,13 +1072,19 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 		}
 	});
 	test("F-4: a plant above tempRoot pre-dating acquire is tolerated and not deleted", async () => {
-		const { dirname } = await import("node:path");
-		const planted = join(dirname(tempRoot), "node_modules");
-		if (existsSync(planted)) return;
+		// F-9: isolated parent/tempRoot; plant is created by this test
+		// above the isolated tempRoot (no silent early-return pass).
+		// F-1: tolerance now requires the acquire-time content pin
+		// to remain unchanged through the run.
+		const parent = mkdtempSync(join(tmpdir(), "trex-above-pre-"));
+		const isoTempRoot = join(parent, "temp");
+		mkdirSync(isoTempRoot);
+		const planted = join(parent, "node_modules");
+		expect(existsSync(planted)).toBe(false);
 		mkdirSync(join(planted, "evil"), { recursive: true });
 		writeFileSync(join(planted, "evil", "index.js"), "module.exports = 1;\n");
 		try {
-			const sandbox = host();
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pre" });
 			const handle = sandbox.acquire(source, { now: 0 });
 			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
 			expect(result.exitCode).toBe(0);
@@ -1068,7 +1092,7 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 			await sandbox.whenIdle();
 			expect(existsSync(planted)).toBe(true);
 		} finally {
-			rmSync(planted, { recursive: true, force: true });
+			rmSync(parent, { recursive: true, force: true });
 		}
 	});
 	test("F-8: a dirty tracked source leaf is pinned at acquire and runs; later tamper fails", async () => {
