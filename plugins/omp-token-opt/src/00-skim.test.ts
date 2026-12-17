@@ -434,6 +434,60 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r11cHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "bun run build" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r11cHash)).toBeNull();
+			// F-2: pushd in an earlier call (and popd) moves the persistent host cwd unrecorded, so a later ./subonly.sh evicts fail-closed instead of existsSync-skipping at baseRoot.
+			handlers.get("session_start")?.({ sessionId: "sess-r12-pushd" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "pushd sub" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r12pHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12pHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-r12-popd" }, {});
+			clearSkimArchive(); rememberSkim(victim, body); const r12poHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "pushd sub; ./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12poHash)).toBeNull();
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "popd" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r12popHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12popHash)).toBeNull();
+			// F-3: a cd inside a sourced file or a quoted eval payload persists host-side unrecorded by the token loop, so a later ./subonly.sh fails closed instead of seeding at baseRoot.
+			for (const [sess, cmd] of [
+				["sess-r12-source-cd", ". ./evil-cd.sh"],
+				["sess-r12-eval-cd", "eval 'cd sub'"],
+				["sess-r12-eval-dq-cd", 'eval "cd sub"'],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				writeFileSync(join(dir, "evil-cd.sh"), "cd sub\n");
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r12eHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r12eHash)).toBeNull();
+			}
+			// F-4: cd - must not resolve from plugin process.env.OLDPWD (an existing decoy dir); after a tracked cd sub, host OLDPWD diverges, so cd -; ./mutate.sh (existing only in the true cwd dir/) fails closed instead of being judged absent in the decoy.
+			handlers.get("session_start")?.({ sessionId: "sess-r12-cd-dash" }, {});
+			const decoyOldpwd = tempDir("token-opt-oldpwd-decoy-");
+			const prevOldpwd = process.env.OLDPWD;
+			process.env.OLDPWD = decoyOldpwd;
+			cleanups.push(() => { if (prevOldpwd === undefined) delete process.env.OLDPWD; else process.env.OLDPWD = prevOldpwd; });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd sub" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r12dHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd -; ./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12dHash)).toBeNull();
+			if (prevOldpwd === undefined) delete process.env.OLDPWD; else process.env.OLDPWD = prevOldpwd;
+			// F-5: cd to an existing file fails host-side leaving cwd unchanged, so it must latch unknown instead of setting segCwd/shellCwd to the file path where ./mutate.sh canonicalizes to a nonexistent path and skips.
+			handlers.get("session_start")?.({ sessionId: "sess-r12-cd-file" }, {});
+			clearSkimArchive(); rememberSkim(victim, body); const r12fHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd package.json; ./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12fHash)).toBeNull();
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd package.json" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r12f2Hash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r12f2Hash)).toBeNull();
+			// F-6: ~-prefixed ran scripts expand ~ host-side, so they fail closed like $VAR tokens instead of canonTok segCwd/~/... existsSync-skipping uninspected in pre and post phases.
+			handlers.get("session_start")?.({ sessionId: "sess-r12-tilde" }, {});
+			for (const command of ["~/mutate.sh", "python3 ~/mutate.py"]) {
+				clearSkimArchive(); rememberSkim(victim, body); const r12tHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r12tHash)).toBeNull();
+			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
