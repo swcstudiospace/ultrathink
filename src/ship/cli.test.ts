@@ -4491,12 +4491,12 @@ describe("session↔PR binding commands", () => {
 		});
 	});
 
-	test("F-51: a fresh process never adopts a pre-existing marker key; the unestablished anchor key rotates", async () => {
+	test("F-59: a fresh process pins the established marker key on first bound read; the genuine anchor key is not rotated", async () => {
 		seedSession();
 		const keyBefore = readFileSync(anchorKeyPathForTest(), "utf8");
 		resetEstablishedMarkerPinForTest();
-		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: null });
-		expect(readFileSync(anchorKeyPathForTest(), "utf8")).not.toBe(keyBefore);
+		expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({ ok: true, done: true, pr: { number: 7 } });
+		expect(readFileSync(anchorKeyPathForTest(), "utf8")).toBe(keyBefore);
 	});
 
 	test("F-5/F-6: missing anchor fails closed for a non-empty sessions dir; operator reset re-anchors", async () => {

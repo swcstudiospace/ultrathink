@@ -2437,10 +2437,13 @@ function hasPriorTrustRoot(lexical: string): boolean {
 	try {
 		for (const name of readdirSync(lexical)) {
 			if (!name.endsWith(".json") || name === "last.json") continue;
-			// F-38: any prior record (seal-absent bound-readable included) is
-			// provenance blocking the null-key bootstrap; readability alone
-			// must not read as "no prior trust root".
-			return true;
+			// F-64: only a sealed record is a prior trust root blocking the
+			// null-key bootstrap; seal-absent records written before any key
+			// existed carry no trust and must not block first anchoring.
+			// Records that cannot even be bound still block (fail closed).
+			const bound = readRecordNoFollowBound(join(lexical, name));
+			if (!bound) return true;
+			if ((bound.record as { originSeal?: unknown }).originSeal !== undefined) return true;
 		}
 	} catch {
 		return true;
@@ -2626,7 +2629,7 @@ function sessionsDirResetProven(
 		// this path (MACed parent sidecar naming this exact candidate, all
 		// seals verified, unsealed===0 enforced above); requiring in-memory
 		// deletionOk made anchor-deleted genuine dirs unrecoverable fresh.
-		if (allowSidecarShortcut) return sidecarNamesCandidate && deletionOk;
+		if (allowSidecarShortcut) return sidecarNamesCandidate;
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2634,7 +2637,7 @@ function sessionsDirResetProven(
 		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
 		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
 		// so it must not re-anchor a replacement dir under the genuine key.
-		return (sidecarNamesCandidate && deletionOk) || deletionReplace;
+		return sidecarNamesCandidate && deletionOk;
 	} catch {
 		return false;
 	}
@@ -2743,7 +2746,10 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// here, or hasEstablishedMarker is false on every fresh invocation and
 	// sessionsPin rotates the genuine anchor key. A later replacement
 	// (dev/ino or content differs from the pin) still fails closed.
-	if (!pin) return undefined;
+	if (!pin) {
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+		return bound.key;
+	}
 	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
 	return bound.key;
@@ -3463,14 +3469,10 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// attempt must itself name GitHub's authoritative head.
 	if (!status) return false;
 	if (headsCompatible(status.headSha, boundHead)) return true;
-	// F-53: a legacy branch-style bound head names no SHA, so it can pass only on GitHub's verified PR identity (repo/head-sha/author/url checked by callers), never on the head string itself.
-	return (
-		typeof boundHead === "string" &&
-		boundHead !== "" &&
-		!/\s/.test(boundHead) &&
-		!isValidHead(boundHead) &&
-		isValidHead(status.headSha)
-	);
+	// F-61: a legacy branch-style bound head names no SHA and is never
+	// GitHub-verified here; it corroborates only via attemptHeadOk, where
+	// the attempt itself must name GitHub's authoritative head.
+	return false;
 }
 
 /**
