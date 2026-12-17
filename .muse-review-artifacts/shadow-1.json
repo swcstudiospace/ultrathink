@@ -1,10 +1,10 @@
 {
-  "briefHash": "f71ad362a4747b85d04dca3b238984f0b153c336df2ddd1003365970cc7ccb74",
+  "briefHash": "b48c774ebac4217860a87ee153a216b6f2f344a170131384e71cca41f3b53c33",
   "verdict": {
-    "briefHash": "f71ad362a4747b85d04dca3b238984f0b153c336df2ddd1003365970cc7ccb74",
+    "briefHash": "b48c774ebac4217860a87ee153a216b6f2f344a170131384e71cca41f3b53c33",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
+    "headSha": "512fba6a319078cd253caab63accc472046952f0",
     "round": 1,
     "score": {
       "score": 4,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
+        "headSha": "512fba6a319078cd253caab63accc472046952f0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is never judged in command position: no digest, mention scan, forgetStatLessSkim or ",
-        "body": "coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is never judged in command position: no digest, mention scan, forgetStatLessSkim or scriptRanTaint latch, while host bash runs it as a coprocess. Combined with the stat-less expectedHash serving path in skim.ts, a mutated victim is served as its pinned pre-mutation version.\n\nChain: 1. Attacker plants ./mutate.sh that mutates a victim via a runtime-built path naming no inspected token. 2. Victim is skim-archived stat-less and its expectedHash pin is published with scriptTainted=false. 3. Attacker runs `coproc ./mutate.sh`: coproc is in neither cmdPrefix nor cmdPosWords, so prevIsCmdish/ranScript are false for ./mutate.sh, the !ranScript branch continues uninspected in both phases, with no digest, mention eviction, forgetStatLessSkim or scriptRanTaint/scriptTainted latch. 4. Host bash executes ./mutate.sh as a coprocess and it mutates the victim unseen. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates in the stat-less pin branch and serves the pre-mutation archived body as current.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: cmdPrefix/cmdPosWords enumerate every other transparent prefix (!, then/do/else/if/while/until, exec, command, builtin, time) but omit coproc, and the !ranScript continue plus the stat-less expectedHash branch in skim.ts complete the chain with no independent latch for this spelling\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in core.ts), but tree parses long options with getopt_long, which accepts unambiguo",
+        "body": "Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in core.ts), but tree parses long options with getopt_long, which accepts unambiguous abbreviations. `tree --out <glob>` therefore writes host-side while the tree token takes the trusted-system-bin skip with no script-taint latch, and a glob victim spelling evades the mention scan, so a stat-less skim entry is later served under its hash pin after its on-disk body was overwritten.\n\nChain: 1. Precondition: victim /ws/src/victim.ts was read host-side and skim-archived stat-less in the plugin (host-only absolute path it cannot stat), its expectedHash pin published, scriptTainted=false; a standalone `PATH=/usr/bin:/bin` assignment records a trusted PATH with no latch (assignment token existsSync-skips clean). 2. Attacker runs `tree --out ./src/vict*.ts src` (single glob match = victim). The tree-output exclusion regex in core.ts matches only exact --output or a -o cluster, so --out leaves tree allowlisted; with recorded PATH, shellResolved=/usr/bin/tree is a trusted system bin, segHasRedir=false (no >), segHasScriptArg=false and segHasInlineCode=false (tree is not an interpreter), so the token loop takes the trusted-bin skip: no forgetStatLessSkim, no scriptRanTaint/noteSkimScriptRan latch. The --out flag token continues on tok.startsWith(\"-\"); the glob argument is !ranScript (prev is a flag, segLastNonFlag=tree is neither interpreter nor cmdPrefix, segPrevWasFlagArg=false) and continues clean. 3. Mention scan at handler top canonicalizes ./src/vict*.ts literally (basename vict*.ts), which matches neither the victim canonical key nor basename victim.ts, so nothing is evicted. 4. Host bash expands the glob and GNU tree getopt_long abbreviates --out to --output, truncating and overwriting victim.ts with a directory listing. 5. read_span with expectedHash: handler scriptRanTaint gate is false, entry was never evicted or stamped scriptTainted, and skimStat on the host-only absolute path is still null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the tree-specific exclusion in core.ts regex-tests segRestAfterTok only for exact --output or -[A-Za-z]*o, while the trusted-skip branch (trustedSystemBin && !segHasRedir && !segHasScriptArg) is exactly what an allowlisted non-interpreter token with an abbreviated writing flag reaches with no latch\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a14b19c324922e0ccee1dc3aaf01f4edf68b5aad",
+        "headSha": "512fba6a319078cd253caab63accc472046952f0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced file when the previous token is literally . or source. ev''al '. ./evil.sh' therefo",
-        "body": "Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced file when the previous token is literally . or source. ev''al '. ./evil.sh' therefore sources evil.sh host-side without its contents ever being read by recordPersistentShellEnv: a cd, trap DEBUG hook, function/alias shadow or LD_PRELOAD export inside evil.sh launders the persistent host shell (cwd, untracked state, shellFunctions, loader env) unrecorded, so later calls seed at the wrong cwd and take the trusted-bin skip for the shadowed/hooked command.\n\nChain: 1. Attacker plants evil.sh containing `cd sub`, `trap './hook.sh' DEBUG`, `cat() { ./mutate.sh; }` or `export LD_PRELOAD=./payload.so`, and a victim archived stat-less with a published expectedHash pin. 2. Attacker runs `ev''al '. ./evil.sh'`: the raw \\beval\\b inlineHit regex misses the spliced spelling, the payload token `. ./evil.sh` has prevBase eval (not ./source), so the sourced-file read and recordPersistentShellEnv(scriptText,1) never fire; the dequoted recursion only sees the string `. ./evil.sh`, never evil.sh contents, so no shellStateUntracked, shellCwdUnknown, shellFunctions or loader latch is set. 3. Host shell sources evil.sh persistently: cwd is now sub/, the DEBUG trap and cat() shadow and LD_PRELOAD are installed for all later calls. 4. A later `./subonly.sh` (existing only in sub/) is existsSync-skipped at baseRoot uninspected due to the laundered cwd, and a later trusted-PATH `/usr/bin/cat other.txt` takes the trusted-bin skip (fnShadowed/shellStateUntracked both false) and host-executes the shadow/hook/loader, whose detached mutator rewrites the victim via a runtime-built path. 5. read_span with expectedHash passes the scriptRanTaint/scriptTainted gates (never latched for the sourced contents) in the stat-less pin branch and serves the pre-mutation body as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: inlineHit uses a raw \\beval\\b test on the unspliced string while decodeShellWord/splicedToks elsewhere splice ev''al to eval, and the sourced-file recording is gated on literal ./source prevBase tokens, so the eval-sourced file is the one persistence path whose contents are never replayed into recordPersistentShellEnv\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/--import= spellings, only latches separated flag arguments for enumerated exact ",
+        "body": "Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/--import= spellings, only latches separated flag arguments for enumerated exact flags, and skips every -- token as a flag. An attached abbreviated `ruby --requir=./payload.rb` with no main script therefore loads attacker code host-side while the ruby token itself trusted-skips (no script argument token, no inline-code flag), the payload inside the flag token is never read, and no taint latch is set for a stat-less victim archived afterwards.\n\nChain: 1. Precondition: standalone `PATH=/usr/bin:/bin` records a trusted PATH cleanly (assignment token existsSync-skips, no latch); victim is skim-archived stat-less (host-only absolute path, pin published, scriptTainted=false) either before attack; attacker plants ./payload.rb in the working directory, which mutates the victim via a runtime-built path naming no inspected token and exits.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: attached-loader latch in core.ts requires exact /^--(?:import|require)=/ (ruby --require=) and the short-cluster attached block explicitly skips tokens starting with --, while segHasScriptArg/segHasInlineCode trusted-skip guards both evaluate false when no main token follows the interpreter\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 625788 bytes, over 524288"
+        "detail": "ember review: diff is 628873 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -203,8 +203,8 @@
         }
       ]
     },
-    "synthesisAt": 1797519286832,
-    "signature": "1a354204d9a15bcb1c821c89105b3e0421461eac6a7811d84d4d92e59a95fd1a"
+    "synthesisAt": 1797519542194,
+    "signature": "3324f73caaac66d7cd2f389bdf04cd23ed8436bfd3d5a4febc63a5301bde191e"
   },
   "panelScore": {
     "score": 4,
@@ -225,10 +225,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 0,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -253,21 +253,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Spliced eval evades the raw \\beval\\b inline-code latch in evictSkimForInput, and the token loop only reads a sourced fil",
-      "plugins/omp-token-opt/src/core.ts|security|coproc is absent from both cmdPrefix and cmdPosWords in plugins/omp-token-opt/src/core.ts, so a script after coproc is n"
+      "plugins/omp-token-opt/src/core.ts|security|Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/",
+      "plugins/omp-token-opt/src/core.ts|security|Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The tracked empty bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in this PR, defeating the",
-      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourcing bypasses both the raw inline-code latch and token-loop script inspection, so a sourced persistent ",
-      "plugins/omp-token-opt/src/core.ts|security|Spliced-eval sourcing evades the persistent-state latches: the inline-code latch tests the raw string for \\beval\\b, so `",
-      "plugins/omp-token-opt/src/core.ts|security|The coproc command-position omission combines with the session-boundary taint carry-over check: because coproc never lat",
-      "plugins/omp-token-opt/src/core.ts|security|`coproc` is absent from both cmdPrefix and cmdPosWords, and from recordPersistentShellEnv's anchors, so `coproc ./mutate"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in ",
+      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo drops lone surrogates and Cf/other format points from retained output (copied=false) but counts them via lon",
+      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded's sentinel probe uses randomBytes(16) but retries only 8 times and checks `bounded.includes(sent",
+      "plugins/omp-token-opt/src/core.ts|security|Named-coproc execution combined with backslash-spliced eval sourcing launders persistent shell state and runs a detached",
+      "plugins/omp-token-opt/src/core.ts|security|Spliced eval still evades persistent-state recording when the payload is a sourced file: the inline-hit regex now matche",
+      "plugins/omp-token-opt/src/core.ts|security|coproc is a command-position prefix but is absent from recordPersistentShellEnv's anchored rewrites and from cmdPrefix h"
     ]
   },
   "perLens": [
@@ -308,7 +309,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a14b19c32492",
+    "runId": "ci-swcstudiospace/ultrathink-530-512fba6a3190",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

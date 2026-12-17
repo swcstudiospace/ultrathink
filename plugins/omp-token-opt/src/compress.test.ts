@@ -24,6 +24,15 @@ describe("shrinkToolText", () => {
 		expect(copiedPrefixCoverage("aa\ud800bb", 3)).toBe(3);
 	});
 
+	test("balanceInfo drops lone surrogates/Cf inside escape payloads and coverage agrees (F-4)", () => {
+		const text = "aa\u001b]8;;http://x\ud800\u200bzz\u0007bb";
+		const info = balanceInfo(text);
+		expect(info.retainedOut).not.toContain("\ud800");
+		expect(info.retainedOut).not.toContain("\u200b");
+		expect(info.retainedInput).toBe(text.length - 2);
+		expect(copiedPrefixCoverage(text, info.retainedOut.length)).toBe(info.retainedInput);
+	});
+
 	test("reduces a 20k repeated-log blob", () => {
 		const blob = "ERROR connection reset by peer\n".repeat(700);
 		expect(blob.length).toBeGreaterThan(20_000);

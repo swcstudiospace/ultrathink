@@ -73,6 +73,8 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 		const len = cp > 0xffff ? 2 : 1;
 		const s = text.slice(i, i + len);
 		if (i < escapeEnd) {
+			// F-4: lone surrogates/Cf inside an escape payload drop exactly as outside it, so a copied lone half can never recombine with an adjacent copied half and retainedInput counts the drop.
+			if (len === 1 && (cp >= 0xd800 && cp <= 0xdfff || cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0x200b && cp <= 0x200f && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb))) { loneDropped += 1; metaRiRunVal = 0; metaPrevVisible = -1; i += len; continue; }
 			out += s;
 			boundInput.push(i + len);
 			boundLone.push(loneDropped);
@@ -255,8 +257,8 @@ export function copiedPrefixCoverage(text: string, outLen: number): number {
 		const len = cp > 0xffff ? 2 : 1;
 		const inEsc = i < escapeEnd;
 		if (!inEsc && isIntroCp(cp)) escapeEnd = Math.max(escapeSequenceEndAt(text, i), i + len);
-		// F-8/F-7/F-6: lone surrogates and Cf points balanceInfo drops (its copied=false set, U+200D excepted) outside escapes are not copied, so they neither count toward copied coverage nor advance it.
-		if (!inEsc && len === 1 && (cp >= 0xd800 && cp <= 0xdfff || cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0x200b && cp <= 0x200f && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb))) {
+		// F-8/F-7/F-6: lone surrogates and Cf points balanceInfo drops (its copied=false set, U+200D excepted) are not copied inside escapes either (F-4), so they neither count toward copied coverage nor advance it.
+		if (len === 1 && (cp >= 0xd800 && cp <= 0xdfff || cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0x200b && cp <= 0x200f && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb))) {
 			loneDropped += 1;
 			i += len;
 			continue;

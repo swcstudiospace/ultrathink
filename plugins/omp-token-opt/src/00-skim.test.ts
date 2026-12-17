@@ -356,6 +356,8 @@ describe("tokenOpt", () => {
 				["sess-taint-subst-emptyq", "''$(printf ./mutate.sh)"], // F-2: $(...) form of the empty-quoted-prefix bypass
 				["sess-taint-backtick-interp", "bash `printf ./mutate.sh`"], // F-3 (review): backtick substitution after an interpreter likewise // F-2: an unenumerated separated interpreter flag's argument may be a host-side loader specifier; with a nonexistent main existsSync-skipped later, it must latch taint like loaderHitNow/enumerated flagArgHit loaders or a stat-less victim archived afterwards is stamped scriptTainted=false
 				["sess-taint-bang-script", "! ./mutate.sh"], // F-1: negated command position ran the script uninspected (no `!` in cmdPrefix), so no digest/mention/taint latch
+				["sess-taint-coproc-script", "coproc ./mutate.sh"], // F-1: coproc command position ran the script uninspected
+				["sess-taint-coproc-name", "coproc MYCOPROC ./mutate.sh"], // F-1: coproc NAME form likewise (token after NAME is in command position)
 				["sess-taint-then-script", "if true; then ./mutate.sh; fi"], // F-1: then-wrapped command position likewise bypassed ran-script inspection
 				["sess-taint-if-script", "if ./mutate.sh; then true; fi"], // F-1: if-condition command position likewise
 				["sess-taint-do-script", "while true; do ./mutate.sh; done"], // F-1: do-body command position likewise
@@ -414,6 +416,16 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const r5sHash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, r5sHash)).toBeNull();
+			// F-1/F-2: coproc-wrapped persistent assignment and spliced-eval sourcing of a file defining LD_PRELOAD are recorded, so a later trusted-PATH cat evicts.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-coproc-evalsource" }, {});
+			writeFileSync(join(dir, "evil.sh"), "export LD_PRELOAD=./payload.so\n");
+			for (const command of ["coproc MYCOPROC export LD_PRELOAD=./payload.so", "coproc export LD_PRELOAD=./payload.so", "ev''al '. ./evil.sh'"]) {
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const ceHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, ceHash), command).toBeNull();
+			}
 			// F-4/F-5: separated loader specifiers with a nonexistent main, and continuation-joined --test, evict even with no other script token.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r5loader" }, {});
 			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs", "node --conditions prod missing.mjs", "node --unknown-loader payload missing.mjs", "bun --config payload.toml missing.ts", "python3 -Y payload missing.py", "ruby --require ./payload", "ruby --require ./payload --verbose", "ruby --require ./payload missing.rb", "ruby --requir\\e ./payload", "node --load\\er ./loader"]) {
