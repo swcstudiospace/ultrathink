@@ -855,4 +855,27 @@ describe("review round fixes (F1-F8)", () => {
 			writeFileSync(configPath, original);
 		}
 	});
+	test("SHA-256 repo: pristine acquire/run succeeds and tampering is refused", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "trex-runner-sha256-"));
+		try {
+			git(repo, ["init", "--quiet", "--object-format=sha256"]);
+			git(repo, ["config", "user.email", "trex-runner@test.invalid"]);
+			git(repo, ["config", "user.name", "trex-runner-test"]);
+			writeFileSync(join(repo, "file.txt"), "sha256-v1\n");
+			git(repo, ["add", "file.txt"]);
+			git(repo, ["commit", "--quiet", "-m", "sha256-fixture"]);
+			const sandbox = host();
+			const handle = sandbox.acquire(repo, { now: 0 });
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("sha256-v1\n");
+			const ok = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(ok.exitCode).toBe(0);
+			writeFileSync(join(handle.workdir, "file.txt"), "tampered\n");
+			await expect(sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 2 })).rejects.toThrow(
+				"transport",
+			);
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
 });

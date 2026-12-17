@@ -410,9 +410,59 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * without the local config is safe. A missing common dir (not a
 	 * repo) cannot be quarantined and still fails closed.
 	 */
+	/**
+	 * Common dir for quarantine only: a `.git` directory is the repo's
+	 * own; a `.git` file is trusted only for a canonical linked
+	 * worktree registration (`<common>/worktrees/<id>` whose `gitdir`
+	 * back-pointer names this `.git` file). A `.git` file pointing at
+	 * an arbitrary gitdir/`commondir` must never let a listing failure
+	 * rename config in an attacker-chosen directory.
+	 */
+	function trustedCommonDirFor(cwd: string): string | null {
+		const canon = (p: string): string => {
+			try {
+				return realpathSync(p);
+			} catch {
+				return resolve(p);
+			}
+		};
+		let cur = resolve(cwd);
+		for (;;) {
+			const dot = join(cur, ".git");
+			let stat: ReturnType<typeof lstatSync>;
+			try {
+				stat = lstatSync(dot);
+			} catch {
+				const parent = dirname(cur);
+				if (parent === cur) return null;
+				cur = parent;
+				continue;
+			}
+			if (stat.isDirectory()) return dot;
+			if (!stat.isFile()) return null;
+			const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+			if (match === null) return null;
+			const gitdir = resolve(cur, (match[1] as string).trim());
+			let common = gitdir;
+			try {
+				const declared = readFileSync(join(gitdir, "commondir"), "utf8").trim();
+				if (declared.length > 0) common = resolve(gitdir, declared);
+			} catch {
+				// No commondir file: the gitdir itself is the common dir.
+			}
+			if (canon(dirname(gitdir)) !== canon(join(common, "worktrees"))) return null;
+			try {
+				const back = readFileSync(join(gitdir, "gitdir"), "utf8").trim();
+				if (canon(resolve(gitdir, back)) !== canon(dot)) return null;
+			} catch {
+				return null;
+			}
+			return common;
+		}
+	}
 	function quarantineConfig(cwd: string): boolean {
 		try {
-			const common = commonDirFor(cwd);
+			const common = trustedCommonDirFor(cwd);
 			if (common === null) return false;
 			let quarantined = false;
 			for (const candidate of [join(common, "config"), join(common, "config.worktree")]) {
@@ -1048,10 +1098,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			closeSync(fd);
 		}
 	}
-	/** Hex SHA-1/SHA-256 of a file's bytes, streamed. */
-	function hashFile(path: string): string | null {
+	/** Hex SHA-1/SHA-256 of a file's bytes, streamed; algorithm follows the pinned oid length. */
+	function hashFile(path: string, oid: string): string | null {
 		try {
-			const hash = createHash(statSync(path).size >= 0 ? "sha1" : "sha1");
+			const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
 			const fd = openSync(path, "r");
 			try {
 				const buf = Buffer.alloc(65536);
@@ -1748,14 +1798,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (actual.symlink) return false;
 					if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
 					// F5: compare streamed hashes, never whole buffers.
-					const expectedHash = createHash("sha1");
+					const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
 					streamConvertedBlob(
 						blobPath,
 						entry,
 						attrs.get(entry.path) as AttrMap,
 						(chunk) => expectedHash.update(chunk),
 					);
-					if (hashFile(join(dir, entry.path)) !== expectedHash.digest("hex")) return false;
+					if (hashFile(join(dir, entry.path), entry.oid) !== expectedHash.digest("hex"))
+						return false;
 				}
 			}
 			return true;
@@ -2066,11 +2117,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			} catch (error) {
 				discardPartial();
 				const detail = error instanceof Error ? error.message : "materialisation failed";
-				if (
-					/filter-driver|diff\/textconv-driver|working-tree-encoding|requires .* attribute/.test(
-						detail,
-					)
-				)
+				if (/^pinned tree requires [\w-]+ attribute handling/.test(detail))
 					throw new SandboxError("filter", `runner worktree materialisation failed: ${detail}`);
 				throw new SandboxError("transport", `runner worktree materialisation failed: ${detail}`);
 			}
