@@ -891,6 +891,54 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(amb.findings[0]?.location?.path).toBe("src/old/util.ts");
 		expect(amb.findings[0]?.headSha).toBe(raisedHead);
 	});
+	test("F-41: a similarity rename to a candidate does not defeat the unverified-relocation pin", () => {
+		const amb = seeded({
+			location: { path: "src/old/util.ts", lineStart: 12, side: "RIGHT" },
+		});
+		readjudicateLedger(
+			amb,
+			{
+				changedFiles: ["src/old/util.ts", "src/x/util.ts"],
+				deletedFiles: ["src/old/util.ts"],
+				addedFiles: ["src/x/util.ts"],
+				treeFiles: new Set(["src/x/util.ts"]),
+			},
+			{ round: 2, headSha: HEAD_B },
+		);
+		expect(amb.findings[0]?.disposition.evidence).toContain("unverified relocation candidate");
+		const pinnedHead = amb.findings[0]?.headSha;
+		// A later run whose diff similarity-reclassifies the move as a
+		// rename to the candidate: the pin holds - no retarget, no head
+		// stamp, evidence intact; the target is aliased as a candidate.
+		readjudicateLedger(
+			amb,
+			{
+				changedFiles: ["src/old/util.ts", "src/x/util.ts"],
+				renames: new Map([["src/old/util.ts", "src/x/util.ts"]]),
+				treeFiles: new Set(["src/x/util.ts"]),
+			},
+			{ round: 3, headSha: "c".repeat(40) },
+		);
+		expect(amb.findings[0]?.location?.path).toBe("src/old/util.ts");
+		expect(amb.findings[0]?.headSha).toBe(pinnedHead);
+		expect(amb.findings[0]?.disposition.evidence).toContain("unverified relocation candidate");
+		expect(amb.findings[0]?.priorPaths).toContain("src/x/util.ts");
+	});
+	test("F-42: an open decoy finding's marker-shaped evidence does not pin an applied id at parse", () => {
+		const led = seeded();
+		Object.assign(led.findings[0] as Finding, {
+			disposition: {
+				status: "open",
+				round: 1,
+				evidence: "disposition marker in comment 999 by acme",
+			},
+		});
+		led.appliedDispositionCommentIds = [999];
+		const parsed = parseLedgerFromComment(
+			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${serialiseLedger(led)} -->`,
+		);
+		expect(parsed?.appliedDispositionCommentIds).toEqual([]);
+	});
 	test("F-29: a list marker followed by 5+ spaces makes the fence line indented code, not a fence", () => {
 		// "-     ```" is a list item whose content is an indented code
 		// block on GitHub: the backticks do NOT open a fence, so the

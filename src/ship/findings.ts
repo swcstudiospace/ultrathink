@@ -644,6 +644,26 @@ export function readjudicateLedger(
 			// changedFiles fallback: a PR-touched path absent from the head
 			// tree may have been renamed/moved rather than deleted.
 			const renameTarget = renamesByLower?.get(path.toLowerCase());
+			if (
+				renameTarget &&
+				finding.disposition.evidence?.includes("unverified relocation candidate") === true
+			) {
+				// F-41: a finding already pinned by an unverified delete+add
+				// relocation must not be retargeted by a later similarity-
+				// detected rename to one of the candidates: that is the same
+				// decoy shape arriving through the rename branch, and
+				// overwriting the evidence + stamping the head here defeated
+				// the F-28 anchor pin. Alias the target like any other
+				// candidate and keep the anchor, the head and the evidence.
+				finding.priorPaths ??= [];
+				const n = normaliseFindingPath(renameTarget);
+				if (
+					n.toLowerCase() !== path.toLowerCase() &&
+					!finding.priorPaths.some((p) => normaliseFindingPath(p).toLowerCase() === n.toLowerCase())
+				)
+					finding.priorPaths.push(n);
+				continue;
+			}
 			if (renameTarget) {
 				// Confirmed rename (similarity-detected by the PR API): retarget,
 				// stay open, and record the move - prior path alias + evidence -
@@ -1346,6 +1366,17 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		//   blob cannot seed an alias to an attacker-chosen path.
 		const citedIds = new Set<number>();
 		for (const f of ledger.findings as Finding[]) {
+			// F-42: only a marker CLOSURE can legitimately cite a marker.
+			// An open (or machine-closed) finding carrying marker-shaped
+			// evidence is a decoy: its citation must not pin an id in the
+			// applied set, where it would suppress a genuine future
+			// marker as already-applied.
+			if (
+				f.disposition.status !== "waived" &&
+				f.disposition.status !== "false-positive" &&
+				f.disposition.status !== "disputed"
+			)
+				continue;
 			const cited = /^disposition marker in comment (\d+) by /.exec(f.disposition.evidence ?? "");
 			if (cited) citedIds.add(Number(cited[1]));
 		}
