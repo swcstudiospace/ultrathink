@@ -586,6 +586,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					htmlHexUpperBoth,
 					pctOf(true),
 					pctOf(false),
+					Buffer.from(s, "utf8").toString("base32" as BufferEncoding), // F-73: whole-secret base32 form
 				]),
 			].filter((f) => f.length >= 2 && f !== s); // F-71: keep short forms (reversed/encoded 2-3 char fragments)
 		};
@@ -685,12 +686,31 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					return m;
 				}
 			});
+		// F-73: decode per-fragment base32 runs of any length (canonical re-encode + printable gate).
+		const decodeB32Runs = (t: string): string =>
+			t.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => {
+				try {
+					const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+					const clean = m.replace(/=+$/, "").toUpperCase();
+					if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m;
+					let bits = "";
+					for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+					let out = "";
+					for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+					if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m;
+					let rb = "";
+					for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0");
+					let re = "";
+					for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
+					return re === clean ? out : m;
+				} catch { return m; }
+			});
 		const decodeOnce = (t: string): string => {
 			// F-74: iterate to a fixpoint so double-encoded fragments decode too.
 			// F-73: also hex/base64-decode runs, so compositions like hex(pct(s)) and b64(html(s)) decode here.
 			let cur = t;
 			for (let i = 0; i < 5; i += 1) {
-				const next = decodeB64Runs(decodeHexRuns(decodePct(decodeHtml(decodeFullwidth(cur)))));
+				const next = decodeB32Runs(decodeB64Runs(decodeHexRuns(decodePct(decodeHtml(decodeFullwidth(cur)))))); // F-73
 				if (next === cur) break;
 				cur = next;
 			}
@@ -703,7 +723,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			for (const t of parts) {
 				for (const run of t.match(/[0-9A-Za-z+/=_-]{4,}/g) ?? []) {
 					for (let off = 0; off + 4 <= run.length; off += 1) {
-						for (const wlen of [4, 6, 8, 12, 16]) {
+						for (const wlen of [2, 4, 5, 6, 7, 8, 12, 16]) { // F-73: base32 fragment windows
 							if (off + wlen > run.length) continue;
 							const w = run.slice(off, off + wlen);
 							if (/^[0-9a-fA-F]+$/.test(w) && w.length % 2 === 0) {
@@ -717,6 +737,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 									const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
 									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("base64") === padded) out.push(dec);
 								} catch { /* not b64 */ }
+							}
+							if (/^[A-Za-z2-7]+={0,6}$/.test(w) && [0, 2, 4, 5, 7].includes(w.replace(/=+$/, "").length % 8)) { // F-73
+								try {
+									const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = w.replace(/=+$/, "").toUpperCase();
+									let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+									let dec = ""; for (let i = 0; i + 8 <= bits.length; i += 8) dec += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+									if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec)) { let rb = ""; for (const b of Buffer.from(dec, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; if (re === clean) out.push(dec); }
+								} catch { /* not b32 */ }
 							}
 						}
 					}

@@ -1392,7 +1392,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
-				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{8,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); return /^[\x20-\x7e]*$/.test(out) && out.length >= 2 ? out : m; } catch { return m; } });
+				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
+				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
 				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; });
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
 				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
@@ -1407,11 +1408,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
-				const decodeForms = (x: string): { forms: string[]; complete: boolean } => {
-					// F-69: chunked overlapping decode (a secret after >256KiB of padding is decoded, not truncated away),
-					// xorDec per <=100k chunk, and deadline/frontier overflow reports complete=false so the caller
-					// fails closed instead of auditing partial forms.
-					const decodeDeadline = Date.now() + 8_000;
+				// F-74: async chunked decode on ONE shared deadline (passed in), yielding every chunk so heartbeat timers run; never three sequential sync deadlines.
+				const decodeForms = async (x: string, decodeDeadline: number): Promise<{ forms: string[]; complete: boolean }> => {
 					const CHUNK = 100_000;
 					const STEP = 90_000;
 					const chunks: string[] = [];
@@ -1421,11 +1419,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const forms: string[] = [x];
 					let complete = true;
 					for (const chunk of chunks) {
+						await new Promise<void>((r) => setImmediate(r)); // F-74: yield per chunk
 						if (Date.now() > decodeDeadline) { complete = false; break; }
 						const chunkSeen = new Set<string>([chunk]);
 						const chunkForms: string[] = [chunk];
 						let frontier: string[] = [chunk];
 						for (let i = 0; i < 6; i += 1) {
+							await new Promise<void>((r) => setImmediate(r)); // F-74: yield per decode round
 							if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
 							const next: string[] = [];
 							for (const cur of frontier) {
@@ -1463,26 +1463,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					}
 					return { forms: [...new Set(forms)], complete };
 				};
-				const decodedAddedObj = decodeForms(audited);
+				const auditSharedDeadline = Date.now() + 10_000; // F-74: single shared deadline for decode + tiling
+				const decodedAddedObj = await decodeForms(audited, auditSharedDeadline);
 				const decodedFormsAdded = decodedAddedObj.forms;
 				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
 				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
 				// F-67: before-text must be the BASE tree (headSha), never removed+context from the concatenated base..tip patch -- tip context replays ancestor fragments introduced inside the pushed range, which would suppress (tilesBefore) a leak this very push introduces. Reconstruct from the base commit's version of each changed path; paths absent at base contribute nothing.
 				const beforeText = (() => { const parts: string[] = []; if (/^[0-9a-f]{40}$/.test(headSha)) for (const p of changedPaths) { if (p === "/dev/null") continue; const atBase = run([...safeAuditGit, "show", `${headSha}:${p}`], { cwd: input.cwd, timeoutMs }); if (atBase.exitCode === 0) parts.push(atBase.stdout); } return parts.join("\n"); })();
-				const decodedBeforeObj = decodeForms(beforeText);
+				const decodedBeforeObj = await decodeForms(beforeText, auditSharedDeadline);
 				const decodedFormsBefore = decodedBeforeObj.forms;
 				const decodedBefore = decodedFormsBefore.join("\n");
 				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
 				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
 				// F-71 (round 3): bounded audit -- deadline fail-closed (return true = treat as leak) instead of unbounded synchronous tiling over attacker-controlled patch/haystack/secret sizes.
-				const auditDeadline = Date.now() + 10_000;
-				const tilesMin4 = (hayNorm: string, sn: string): boolean => {
+				const auditDeadline = auditSharedDeadline; // F-74
+				const tilesMin4 = async (hayNorm: string, sn: string): Promise<boolean> => {
 					if (sn.length === 0) return true;
 					if (sn.length > 8192 || hayNorm.length > 4_000_000) return true;
 					const bestEnd = new Map<number, number>([[0, 0]]);
 					let changed = true;
 					while (changed) {
+						await new Promise<void>((r) => setImmediate(r)); // F-74: yield between tiling passes
 						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
 						changed = false;
 						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
@@ -1504,10 +1506,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					return bestEnd.has(sn.length);
 				};
 				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
-				const tilesDistinctLines = (text: string, sn: string): boolean => {
+				const tilesDistinctLines = async (text: string, sn: string): Promise<boolean> => {
 					if (sn.length > 8192) return true; // F-71: secret-length bound, fail-closed
 					let dp = new Map<number, number>([[0, 0]]);
+					let lineIdx = 0;
 					for (const line of text.split("\n")) {
+						if ((lineIdx++ & 63) === 0) await new Promise<void>((r) => setImmediate(r)); // F-74: yield periodically
 						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
 						const ln = normAlnum(line);
 						// F-67: <4-char fragments count only from a labelled/pure-fragment line, so incidental
@@ -1530,34 +1534,58 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const used = dp.get(sn.length);
 					return used !== undefined && used >= 2;
 				};
-				const fragLeak75 =
-					hostSecrets.length > 0 && !decodedAddedObj.complete
-						? true // F-69: partial decode fails closed
-						: hostSecrets.some((s) => {
-								const t = s.trim();
-								if (t.length < 4) return false; // F-68: length floor before any exact check (1-3 char values match incidental text)
-								const sn = normAlnum(t);
-								if (sn.length < 4) return false;
-								if (t.startsWith("/")) return false; // path-shaped values are not tiling secrets
-								// F-68: exact checks need a floor (raw >=4, norm >=8) and before-text suppression
-								// (pre-existing context must not refuse every push).
-								const exactIn = (forms: string[]): boolean =>
-									forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
-								if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) return true;
-								if (sn.length < 8) {
-									return (
-										decodedFormsAdded.some((f) => tilesDistinctLines(f, sn)) &&
-										!decodedFormsBefore.some((f) => tilesDistinctLines(f, sn))
-									);
+				// F-72: 1-3 char fragments in filenames tile a host secret in path order -- assemble from path tokens (each piece within one token, >=2 tokens, diff or sorted order).
+				const pathFragLeak = ((): boolean => {
+					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
+					const orders = [paths, [...paths].sort()];
+					for (const s of hostSecrets) {
+						const sn = normAlnum(s.trim());
+						if (sn.length < 4) continue;
+						for (const ps of orders) {
+							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
+							const seen = new Set<string>(); const queue: [number, number, number][] = [[0, 0, 0]]; let steps = 0;
+							while (queue.length > 0) {
+								if (++steps > 200_000 || Date.now() > auditDeadline) return true;
+								const [pos, ti, used] = queue.shift() as [number, number, number];
+								if (pos === sn.length && used >= 2) return true;
+								if (ti >= toks.length) continue;
+								queue.push([pos, ti + 1, used]);
+								const low = (toks[ti] as string).toLowerCase();
+								for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
+									if (!low.includes(sn.slice(pos, pos + len))) continue;
+									const k = `${pos + len}:${ti + 1}:${used + 1}`;
+									if (!seen.has(k)) { seen.add(k); queue.push([pos + len, ti + 1, used + 1]); }
 								}
-								const tilesAdded = decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
-								// F-69: incomplete before-decode cannot suppress.
-								const tilesBefore =
-									decodedBeforeObj.complete &&
-									decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
-								return tilesAdded && !tilesBefore;
-							});
-				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
+							}
+						}
+					}
+					return false;
+				})();
+				let fragLeak75 = hostSecrets.length > 0 && !decodedAddedObj.complete; // F-69: partial decode fails closed
+				if (!fragLeak75) {
+					for (const s of hostSecrets) {
+						const t = s.trim();
+						if (t.length < 4) continue;
+						const sn = normAlnum(t);
+						if (sn.length < 4 || t.startsWith("/")) continue;
+						const exactIn = (forms: string[]): boolean => forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
+						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
+						if (sn.length < 8) {
+							let addedHit = false;
+							for (const f of decodedFormsAdded) if (await tilesDistinctLines(f, sn)) { addedHit = true; break; }
+							let beforeHit = false;
+							if (addedHit) for (const f of decodedFormsBefore) if (await tilesDistinctLines(f, sn)) { beforeHit = true; break; }
+							if (addedHit && !beforeHit) { fragLeak75 = true; break; }
+							continue;
+						}
+						let tilesAdded = false;
+						for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesAdded = true; break; }
+						let tilesBefore = false;
+						if (tilesAdded && decodedBeforeObj.complete) for (const f of decodedFormsBefore) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesBefore = true; break; }
+						if (tilesAdded && !(decodedBeforeObj.complete && tilesBefore)) { fragLeak75 = true; break; }
+					}
+				}
+				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75 || pathFragLeak) { // F-72
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: fix commit contains secret-shaped/host-secret content; refusing to push" };
 				}

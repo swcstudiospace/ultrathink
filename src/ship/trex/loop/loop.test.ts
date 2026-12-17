@@ -13,6 +13,7 @@ import {
 	trexGitConfigOverrideArgs,
 	trexGitSurfaceDigest,
 	writeTrexQuarantineMarker,
+	trexTreeDigest,
 	type TrexLoopArtefact,
 } from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
@@ -1143,6 +1144,39 @@ describe("trex full loop fixtures", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test("F-67: trexTreeDigest changes when an outside-root symlink file target is written through the link", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f67-"));
+		const outside = mkdtempSync(join(tmpdir(), "trex-outside-f67-"));
+		try {
+			const { symlinkSync, writeFileSync: wf } = await import("node:fs");
+			wf(join(outside, "target.txt"), "original");
+			symlinkSync(join(outside, "target.txt"), join(dir, "link.txt"));
+			const before = await trexTreeDigest(dir);
+			wf(join(dir, "link.txt"), "overwritten-through-link");
+			const after = await trexTreeDigest(dir);
+			expect(after).not.toBe(before);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test("F-71: quarantine clear does not change trexTreeDigest (driver .git anchors excluded)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f71-"));
+		try {
+			const { mkdirSync: mk } = await import("node:fs");
+			mk(join(dir, ".git"), { recursive: true });
+			writeFileSync(join(dir, ".git", "config"), '[remote "origin"]\n\turl = x\n');
+			writeTrexQuarantineMarker(dir);
+			const withMarker = await trexTreeDigest(dir);
+			clearTrexQuarantineMarker(dir);
+			const cleared = await trexTreeDigest(dir);
+			expect(cleared).toBe(withMarker);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

@@ -777,6 +777,7 @@ function keyctlRun(args: readonly string[]): string | null {
 	}
 }
 function writeTrexKeyringAnchor(cwd: string, at: string, mac: string): void {
+	deleteTrexKeyringAnchor(cwd); // F-70: delete-before-add so repeated marker writes leave at most one key.
 	keyctlRun(["add", "user", trexQuarantineKeyringDesc(cwd), `${at}:${mac}`, "@u"]);
 }
 function readTrexKeyringAnchor(cwd: string): string | null {
@@ -784,8 +785,12 @@ function readTrexKeyringAnchor(cwd: string): string | null {
 	return out ? out.trim() : null;
 }
 function deleteTrexKeyringAnchor(cwd: string): void {
-	const id = keyctlRun(["search", "@u", "user", trexQuarantineKeyringDesc(cwd)]);
-	if (id) keyctlRun(["del", id.trim()]);
+	// F-70: keyctl add never deduplicates -- loop search+del like the persistent anchor so duplicates from repeated marker writes all clear.
+	for (let i = 0; i < 16; i += 1) {
+		const id = keyctlRun(["search", "@u", "user", trexQuarantineKeyringDesc(cwd)]);
+		if (!id) return;
+		keyctlRun(["del", id.trim()]);
+	}
 }
 /** F-73: mirror journal in the cache dir -- deleting the primary journal (and every marker/secret copy) still leaves this anchor. */
 function trexQuarantineMirrorJournalPath(): string {
@@ -1284,7 +1289,7 @@ function trexQuarantineMarkerIsValid(cwd: string): boolean {
 			/* absent */
 		}
 		// F-64: shaped anchors count only with keyring/journal corroboration (hasTrexQuarantineAnchor) when no secret survives.
-		if (secretsList.length === 0 && hasTrexQuarantineAnchor(cwd)) {
+		if (hasTrexQuarantineAnchor(cwd)) { // F-69: present-but-unauthenticated secret (MAC failed above) must not suppress the shaped-anchor fail-closed fallback.
 			// F-59: no-secret fallback still requires a fully-shaped, fresh,
 			// cwd-bound anchor (real 0600 same-uid file, v1, reason, fresh
 			// `at`, 64-hex mac) -- a bare {cwdHash} plant, journal line, or
@@ -1422,7 +1427,7 @@ export function trexQuarantineMarkerExists(cwd: string): boolean {
 	const anySecretPresent = trexQuarantineSecret(false) !== null;
 	void anySecretPresent;
 	// F-64: no-secret shaped anchors count only with keyring/journal corroboration.
-	if (!anySecretPresent && hasTrexQuarantineAnchor(cwd)) {
+	if (hasTrexQuarantineAnchor(cwd)) { // F-69: a replaced-but-corroborated secret whose MAC fails must fail closed on surviving shaped anchors, not suppress this fallback.
 		const anchors = [
 			trexQuarantineMarkerPath(cwd),
 			trexQuarantineMirrorPath(cwd),
@@ -2383,12 +2388,16 @@ export function trexValidatedRemoteUrls(cwd: string): Map<string, string> {
 	} catch { /* none validated */ }
 	return out;
 }
+/** F-71: driver-owned quarantine anchors + .git/config quarantine section are excluded from tree digests -- a post-finish clear deletes/rewrites them and must not invalidate the finish baseline (the git-surface digest still covers non-quarantine config entries). */
+export function trexDigestExcludedPath(p: string): boolean {
+	return p === ".git/config" || p.includes("ultrathink-trextend-quarantine") || p.includes("trex-quarantine") || /(^|\/)ultrathink-trextend-genesis/.test(p);
+}
 export async function trexTreeDigest(cwd: string): Promise<string> {
 	const s = await snapshotTree(cwd, {});
 	try {
 		const h = createHash("sha256");
 		h.update(s.truncated || s.enumerationTruncated ? "T\n" : "F\n");
-		for (const p of [...s.fingerprints.keys()].sort()) h.update(`${p}\0${s.fingerprints.get(p)}\n`);
+		for (const p of [...s.fingerprints.keys()].sort()) { if (!trexDigestExcludedPath(p)) h.update(`${p}\0${s.fingerprints.get(p)}\n`); }
 		// F-63: include the resolved git execution surface outside cwd (commondir/global config, hooksPath and program targets).
 		const surface = trexGitSurfaceFingerprints(cwd);
 		for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
@@ -3955,11 +3964,9 @@ async function snapshotTree(
 						// fail-closed direction for links (audit, not silent trust).
 						// F-46: an outside-root dir target churns ordinarily;
 						// fingerprint only the link text for it, never its stat.
-						suffix = !snapTargetInside(abs)
-							? tStat.isDirectory()
-								? ":t:outside-dir"
-								: ":t:outside-file"
-							: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
+						suffix = !snapTargetInside(abs) && tStat.isDirectory()
+							? ":t:outside-dir"
+							: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67: outside-root file targets fingerprint by stat (ctime catches same-size utimes-restored writes), never a constant.
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
@@ -5046,7 +5053,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const h = createHash("sha256");
 					h.update("F\n");
 					for (const p of [...fresh.fingerprints.keys()].sort())
-						h.update(`${p}\0${fresh.fingerprints.get(p)}\n`);
+						{ if (!trexDigestExcludedPath(p)) h.update(`${p}\0${fresh.fingerprints.get(p)}\n`); } // F-71: same exclusion as trexTreeDigest
 					// F-63: finish baseline includes the git execution surface outside cwd, same as trexTreeDigest.
 					const surface = trexGitSurfaceFingerprints(input.cwd);
 					for (const p of [...surface.keys()].sort()) h.update(`${p}\0${surface.get(p)}\n`);
@@ -5615,6 +5622,16 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				mediationRestore.push(() => { try { obj[key] = orig; } catch { /* restored */ } });
 			};
 			const fixerCwdEarly = (() => { try { return realpathSync(input.cwd); } catch { return input.cwd; } })().replace(/\\/g, "/");
+			// F-67/F-68: realpath-resolve (nearest existing ancestor) so symlink targets are judged, and in-cwd paths are exempt even under HOME/XDG.
+			const resolveGuardPath = (s: string): string => {
+				let abs = s.startsWith("~/") ? join(homedir(), s.slice(2)) : s.startsWith("/") ? join("/", s) : join(fixerCwdEarly, s);
+				abs = abs.replace(/\\/g, "/");
+				try {
+					let cur = abs; const rest: string[] = [];
+					for (;;) { try { const r = realpathSync(cur).replace(/\\/g, "/"); return rest.length ? join(r, ...rest.reverse()).replace(/\\/g, "/") : r; } catch { const par = dirname(cur); if (par === cur) return abs; rest.push(cur.slice(par.length + 1)); cur = par; } }
+				} catch { return abs; }
+			};
+			const inFixerCwd = (r: string): boolean => r === fixerCwdEarly || r.startsWith(`${fixerCwdEarly}/`);
 			const credPath = (p: unknown): boolean => {
 				if (typeof p !== "string" && !(p instanceof URL)) return false;
 				let s = String(p).replace(/^file:\/\//, "");
@@ -5623,7 +5640,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const cands = [s.replace(/\\/g, "/"), s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.replace(/\\/g, "/")];
 				// F-68: any homedir path, any XDG state dir, tmpdir outside cwd, and /proc/<pid>/environ (the pre-scrub env) are credential surface -- not only the listed subdirs.
 				const xdgDirs = [savedEnv.XDG_CONFIG_HOME, savedEnv.XDG_DATA_HOME, savedEnv.XDG_CACHE_HOME, savedEnv.XDG_STATE_HOME].filter((v): v is string => typeof v === "string" && v.length > 0).map((v) => v.replace(/\\/g, "/"));
-				return cands.some((n) => (/(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n) || /(?:^|\/)\.config\/git\/config$/.test(n) || /(?:^|\/)trex-quarantine-journal\.jsonl$/.test(n) || /(?:^|\/)\.loop-persistent-secret/.test(n) || /^\/proc\/\d+\/environ$/.test(n) || /^\/proc\/self\/environ$/.test(n) || n.startsWith(home) || xdgDirs.some((d) => n.startsWith(d)) || (n.startsWith(tmpdir().replace(/\\/g, "/")) && !n.startsWith(fixerCwdEarly)))); // F-71/F-72: .git/config extraheader and global gitconfig are credential/driver surface anywhere
+				return cands.some((n) => { const r = resolveGuardPath(n); const special = (/(?:^|\/)\.git\/config$/.test(r) || /(?:^|\/)\.gitconfig$/.test(r) || /(?:^|\/)\.config\/git\/config$/.test(r) || /(?:^|\/)trex-quarantine-journal\.jsonl$/.test(r) || /(?:^|\/)\.loop-persistent-secret/.test(r) || /^\/proc\/\d+\/environ$/.test(r) || /^\/proc\/self\/environ$/.test(r) || /(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n)); if (special) return true; if (inFixerCwd(r)) return false; // F-68: checkout under HOME/XDG/tmpdir is not credential surface once realpath-resolved inside cwd
+					return r.startsWith(home) || xdgDirs.some((d) => r.startsWith(resolveGuardPath(d))) || r.startsWith(tmpdir().replace(/\\/g, "/")); });
 			};
 			const outsideCwdPath = (p: unknown): boolean => {
 				if (typeof p !== "string" && !(p instanceof URL)) return false;
@@ -5702,13 +5720,22 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				let s = String(p).replace(/^file:\/\//, "");
 				try { s = decodeURIComponent(s); } catch { /* raw */ }
 				const home = homedir().replace(/\\/g, "/");
-				const abs = s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.startsWith("/") ? s : `${fixerCwdReal}/${s}`;
-				const norm = abs.replace(/\\/g, "/");
-				return norm.startsWith(home) && norm !== fixerCwdReal && !norm.startsWith(`${fixerCwdReal}/`);
+				const r = resolveGuardPath(s); // F-67: symlink-resolved target, not lexical in-cwd path
+				return r.startsWith(home) && !inFixerCwd(r);
+			};
+			// F-67: writes through in-tree symlinks to outside-root files escape mediation -- refuse any resolved write outside cwd (tmpdir scratch, /usr, /dev/null stay allowed).
+			const writeOutsideCwd = (p: unknown): boolean => {
+				if (typeof p !== "string" && !(p instanceof URL)) return false;
+				let s = String(p).replace(/^file:\/\//, "");
+				try { s = decodeURIComponent(s); } catch { /* raw */ }
+				const r = resolveGuardPath(s);
+				if (inFixerCwd(r) || r === "/dev/null" || r.startsWith("/dev/std") || r.startsWith("/usr/") || r.startsWith(`${dirname(process.execPath).replace(/\\/g, "/")}/`)) return false;
+				if (r.startsWith(tmpdir().replace(/\\/g, "/"))) return false;
+				return r.startsWith("/");
 			};
 			const guardWrite = (orig: AnyFn): AnyFn =>
 				function (this: unknown, ...args: unknown[]): unknown {
-					if (fdOutsideGuard(args[0]) || fdOutsideGuard(args[1]) || credPath(args[0]) || homeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1])) {
+					if (fdOutsideGuard(args[0]) || fdOutsideGuard(args[1]) || credPath(args[0]) || homeOutsideCwd(args[0]) || writeOutsideCwd(args[0]) || credPath(args[1]) || homeOutsideCwd(args[1]) || writeOutsideCwd(args[1])) { // F-67: resolved symlink targets judged for both source and destination
 						mediationViolated = "fixer attempted to write credential/driver files outside cwd during session";
 						throw new Error(mediationViolated);
 					}
@@ -6016,7 +6043,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					)
 						return true;
 					// F-62: rotated aggregate forms (fragments joined out of order) must also fail closed.
-					for (let k = 1; k < norm.length; k += 1) {
+					for (let k = 1; k < norm.length && norm.length <= 128; k += 1) { // F-75: cap rotations for long secrets (contiguous/exact above still apply)
 						const rot = norm.slice(k) + norm.slice(0, k);
 						if (afterNorm.includes(rot) && !beforeNorm.includes(rot)) return true;
 					}
@@ -6157,6 +6184,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					// Fail closed: closure ignoring occurrence reuse for this text.
 					let changed = true;
 					while (changed) {
+						if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } // F-75: deadline-check the fallback closure (was unbounded synchronous scan)
 						changed = false;
 						for (const pos of [...reachable]) {
 							for (let len = 1; len <= form.length - pos; len += 1) {
@@ -6221,6 +6249,24 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const dec = Buffer.from(m, "hex").toString("utf8");
 					return dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("hex") === m.toLowerCase() ? dec : m;
 				});
+				// F-73: decode per-fragment base32 runs of any length (>=2 chars, canonical re-encode + printable gate), not only >=8-char whole-secret forms.
+				next = next.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => {
+					try {
+						const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+						const clean = m.replace(/=+$/, "").toUpperCase();
+						if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m;
+						let bits = "";
+						for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+						let out = "";
+						for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+						if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m;
+						let rb = "";
+						for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0");
+						let re = "";
+						for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)];
+						return re === clean ? out : m;
+					} catch { return m; }
+				});
 				next = next.replace(/[A-Za-z0-9+/_-]{3,}={0,2}/g, (m) => {
 					try {
 						const norm = m.replace(/-/g, "+").replace(/_/g, "/");
@@ -6238,8 +6284,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return out;
 		};
 		const rot13Text = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode((c <= "Z" ? 65 : 97) + ((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26)));
-		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
-		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];
+		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts, ...actualChangedFiles]; // F-72: filenames are fragment sources too (1-3 char pieces in new paths tile here)
+		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => ""), ...actualChangedFiles.map(() => "")];
 		// F-50: async loop yielding between forms so heartbeat timers run.
 		let fragmentedSecret = false;
 		fragLoop: for (const s of hostSecretValues) {
@@ -6280,8 +6326,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				...typedForms(s),
 				...xorForms,
 				// F-62: every rotation (reverse file/fragment order publication) tiles too.
-				...[...s].map((_, k) => s.slice(k) + s.slice(0, k)).filter((r) => r.length >= 4),
-				...[...alnum(s)].map((_, k) => alnum(s).slice(k) + alnum(s).slice(0, k)),
+				...(s.length <= 128 ? [...s].map((_, k) => s.slice(k) + s.slice(0, k)).filter((r) => r.length >= 4) : []), // F-75: cap rotation generation by length as in ci-suites (long secrets: contiguous/exact forms above)
+				...(alnum(s).length <= 128 ? [...alnum(s)].map((_, k) => alnum(s).slice(k) + alnum(s).slice(0, k)) : []),
 			];
 			// F-49: forms shorter than 8 (e.g. rot13/char-code of a short
 			// secret) tile too -- the before-text guard above suppresses
@@ -6313,7 +6359,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						for (const run of t.match(/[0-9A-Za-z+/=_-]{4,}/g) ?? []) {
 							for (let off = 0; off + 4 <= run.length; off += 1) {
 								if ((off & 63) === 0 && Date.now() > fragDeadline) { fragDeadlineExceeded = true; return parts.join(" "); }
-								for (const wlen of [4, 6, 8, 12, 16]) {
+								for (const wlen of [2, 4, 5, 6, 7, 8, 12, 16]) { // F-73: base32 fragment windows (2/4/5/7 chars per <=4-byte fragment)
 									if (off + wlen > run.length) continue;
 									const w = run.slice(off, off + wlen);
 									if (/^[0-9a-fA-F]+$/.test(w) && w.length % 2 === 0) {
@@ -6327,6 +6373,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 											const padded = norm.padEnd(Math.ceil(norm.length / 4) * 4, "=");
 											if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec) && Buffer.from(dec, "utf8").toString("base64") === padded) parts.push(dec);
 										} catch { /* not b64 */ }
+									}
+									if (/^[A-Za-z2-7]+={0,6}$/.test(w) && [0, 2, 4, 5, 7].includes(w.replace(/=+$/, "").length % 8)) { // F-73
+										try {
+											const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = w.replace(/=+$/, "").toUpperCase();
+											let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0");
+											let dec = ""; for (let i = 0; i + 8 <= bits.length; i += 8) dec += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2));
+											if (dec.length >= 1 && /^[\x20-\x7e]*$/.test(dec)) { let rb = ""; for (const b of Buffer.from(dec, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; if (re === clean) parts.push(dec); }
+										} catch { /* not b32 */ }
 									}
 								}
 							}
