@@ -113,6 +113,7 @@ function hasFlagOffControl(text: string): boolean {
 		const cp = text.codePointAt(i) ?? 0;
 		const len = cp > 0xffff ? 2 : 1;
 		const nextCp = i + len < text.length ? (text.codePointAt(i + len) ?? -1) : -1;
+		if (cp >= 0xd800 && cp <= 0xdfff) return true;
 		if (cp >= 0xe0100 && cp <= 0xe01ef) return true;
 		// Interior grapheme spoofs normalize would drop or re-render (F-6): a stray
 		// keycap mark, a skin-tone modifier not on an emoji base, an enclosing mark,
@@ -328,14 +329,8 @@ function closestMarkerIndex(s: string): number {
 /** Copied-input coverage of one retained segment of shrink output (F-5): balanceInfo retainedInput accounting (stray-PDI coverage included, lone drops excluded) minus synthetic balance parts balance appended at generation — trailing PDIs for a head, leading re-openers plus trailing PDIs for a tail. */
 function segmentCopiedRetained(seg: string, isTail: boolean): number {
 	const info = balanceInfo(seg);
-	let trailingRun = 0;
-	while (trailingRun < seg.length && seg.charCodeAt(seg.length - 1 - trailingRun) === 0x2069) trailingRun += 1;
-	// Synthetic appended PDIs are at most the closers balance would append to the stripped segment; real trailing PDIs (depth 0, balance appended none) are retained, not subtracted wholesale.
-	let appended = 0;
-	if (trailingRun > 0) {
-		const stripped = balanceInfo(seg.slice(0, seg.length - trailingRun));
-		appended = Math.min(trailingRun, Math.max(0, stripped.text.length - stripped.retainedOut.length));
-	}
+	// Synthetic appended PDIs are only those balance would append to `seg` itself (F-1): trailing PDIs already in `seg` that close its openers are real retained text, never synthetic.
+	const appended = Math.max(0, info.text.length - info.retainedOut.length);
 	let synthetic = appended;
 	if (isTail) {
 		let lead = 0;
@@ -1136,9 +1131,9 @@ function escapeAdjustedTailStart(texts: string[], tailStart: number): number {
 		ESCAPE_INTRO_RE.lastIndex = 0;
 		const first = ESCAPE_INTRO_RE.exec(ext);
 		if (!first || first.index >= cutInExt) {
-			// No introducer in the whole bounded region before the cut: keep the tail (a plain single-line run keeps its verdict) instead of dropping it wholesale.
+			// No introducer in the bounded region: a pre-budget introducer may span the cut, so drop the tail as inconclusive (F-5).
 			ESCAPE_INTRO_RE.lastIndex = 0;
-			return tailStart;
+			return length;
 		}
 		scanFrom = first.index;
 	}
@@ -1998,7 +1993,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					ESCAPE_INTRO_RE.lastIndex = 0;
 					const first = ESCAPE_INTRO_RE.exec(ext);
 					if (!first || first.index >= cutInExt) {
-						// No introducer in the bounded region before the cut: keep the tail.
+						dropTail = true;
 						scanFrom = cutInExt;
 					} else scanFrom = first.index;
 				}
@@ -2161,7 +2156,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			while (n < appendedPdi && n < s.length && s.charCodeAt(s.length - 1 - n) === 0x2069) n += 1;
 			if (n > 0) { skipped += n; s = s.slice(0, s.length - n); }
 		}
-		return countStrippedUnits(s) + skipped;
+		return countStrippedUnits(s);
 	}
 	function normalizeCheckedBounded(
 		text: string,
@@ -2235,7 +2230,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const outMarkers = [...outText.matchAll(markerReN)];
 			if (outMarkers.length > 0) {
 				let keepIdx = preCapMarkerIndex;
-				if (keepIdx < 0 && boundedInfo.omitted === 0) {
+				if (keepIdx < 0 && boundedInfo.omitted === 0 && knownPriorOmitted > 0) {
 					const boundedMarkers = [...bounded.matchAll(markerReN)];
 					if (boundedMarkers.length === 1) {
 						const bm = boundedMarkers[0] as RegExpExecArray;
@@ -2243,8 +2238,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						keepIdx = normalizeCheckedOutput(headSegN).text.length + (headSegN.endsWith("\r") ? 0 : 1);
 					}
 				}
-				const boundedHasMarker = /\n… omitted \d+ chars …\n/.test(bounded);
-				if (keepIdx >= 0 || !boundedHasMarker) {
+				if (outMarkers.length > 0) {
 					let rebuilt = "";
 					let prevN = 0;
 					for (const om of outMarkers) {
@@ -2303,7 +2297,15 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		let budget = cap;
 		for (let i = 0; i < 8; i += 1) {
 			const normalized = normalizeCheckedOutput(cur).text;
-			if (normalized.length <= cap) return normalized;
+			if (normalized.length <= cap) {
+				if (priorOmitted !== undefined && priorOmitted > 0) {
+					const bumped = bumpMarkerByPrior(normalized, priorOmitted, genuineMarkerIndex);
+					if (bumped.length <= cap) return bumped;
+					cur = bumped;
+					continue;
+				}
+				return normalized;
+			}
 			const excess = normalized.length - budget;
 			budget = Math.max(0, budget - excess - 8);
 			cur = hardCapFinal(normalized, budget, priorOmitted, genuineMarkerIndex);
@@ -2469,16 +2471,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			};
 			// F-2: when preCapRaw truncated, the genuine marker is at boundedInfo.markerIndex by construction — take it by provenance, never by closest-to-60/40 search over attacker content (a forged marker near the split must not win). The normalized counterpart is anchored at the normalized head length derived from that index.
 			let preM = genuine(preNorm);
+			let trustedMarker = false;
 			if (genuineMarkerIndex >= 0) {
 				markerRe.lastIndex = genuineMarkerIndex;
 				const atG = markerRe.exec(preNorm);
-				if (atG !== null && atG.index === genuineMarkerIndex) preM = atG;
+				if (atG !== null && atG.index === genuineMarkerIndex) { preM = atG; trustedMarker = true; }
 				markerRe.lastIndex = 0;
 			}
 			if (boundedInfo.omitted > 0 && boundedInfo.markerIndex >= 0) {
 				markerRe.lastIndex = boundedInfo.markerIndex;
 				const atIdx = markerRe.exec(preNorm);
-				if (atIdx !== null && atIdx.index === boundedInfo.markerIndex) preM = atIdx;
+				if (atIdx !== null && atIdx.index === boundedInfo.markerIndex) { preM = atIdx; trustedMarker = true; }
 				markerRe.lastIndex = 0;
 			}
 			let postM = genuine(normalized);
@@ -2508,7 +2511,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const stripped =
 					strippedByNormalize(preNorm.slice(0, preM.index), false, boundedInfo.omitted > 0 ? boundedInfo.headAppendedPdi : syntheticTrailingPdi(preNorm.slice(0, preM.index))) +
 					strippedByNormalize(preNorm.slice(preM.index + preM[0].length), true, 0, boundedInfo.omitted > 0 ? 0 : leadingOpenerCount(preNorm.slice(preM.index + preM[0].length)));
-				if (base >= 0 && Number.isSafeInteger(base)) {
+				if (base >= 0 && trustedMarker && Number.isSafeInteger(base)) {
 					adjustedOmitted = base + stripped;
 					normalized = normalized.slice(0, postM.index) + `\n… omitted ${adjustedOmitted} chars …\n` + normalized.slice(postM.index + postM[0].length);
 				} else {
