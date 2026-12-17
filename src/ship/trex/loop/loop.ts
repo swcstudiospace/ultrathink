@@ -1045,7 +1045,23 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 			/* best-effort */
 		}
 	}
-	// F-69: journal lines for this cwd are retained as evidence across a clean settle -- filtering them would erase the record that a fixer window/quarantine ran.
+	// F-70: drop THIS cwd's journal lines -- a surviving line authenticates a fresh quarantine under the still-present corroborated secret (trexQuarantineSecret(false)/mirror copies survive a clear), so retained lines resurrect a cleared quarantine until TTL. Other cwds' lines are evidence and stay.
+	for (const journal of [join(dirname(trexQuarantineBaseDir()), "trex-quarantine-journal.jsonl"), trexQuarantineMirrorJournalPath()]) {
+		try {
+			const raw = readFileSync(journal, "utf8");
+			const kept = raw.split("\n").filter((line) => {
+				if (!line.trim()) return false;
+				try {
+					return (JSON.parse(line) as { cwdHash?: unknown }).cwdHash !== hash;
+				} catch {
+					return true;
+				}
+			});
+			if (kept.length * 1 !== raw.split("\n").filter(Boolean).length) writeFileNoFollow(journal, kept.length ? `${kept.join("\n")}\n` : "");
+		} catch {
+			/* absent */
+		}
+	}
 	try {
 		const cfgPath = join(cwd, ".git", "config");
 		const cfg = readFileSync(cfgPath, "utf8");

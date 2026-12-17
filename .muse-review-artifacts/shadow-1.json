@@ -1,10 +1,10 @@
 {
-  "briefHash": "498c2e50b65f864eb4a8b0049c98568f3d8b3e8c0f2a26a74cf8c96fb1350925",
+  "briefHash": "a35e68084d4b395bce32990502e350f7cbf643fc4178a0ad17e2f3f7d648124d",
   "verdict": {
-    "briefHash": "498c2e50b65f864eb4a8b0049c98568f3d8b3e8c0f2a26a74cf8c96fb1350925",
+    "briefHash": "a35e68084d4b395bce32990502e350f7cbf643fc4178a0ad17e2f3f7d648124d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "36aab588b139f10524ef5cfb2afd94bc9cbd1978",
+    "headSha": "e720135eea76a58777c6c7f8d049328b661c8e3f",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "36aab588b139f10524ef5cfb2afd94bc9cbd1978",
+        "headSha": "e720135eea76a58777c6c7f8d049328b661c8e3f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Pooled multi-commit audit reintroduces before-text suppression of a fragmented host secret: fragments added in an intermediate commit reappear as context in the tip commit, so the pooled before-text (",
-        "body": "Pooled multi-commit audit reintroduces before-text suppression of a fragmented host secret: fragments added in an intermediate commit reappear as context in the tip commit, so the pooled before-text (removed+context across all commits in headSha..tip) tiles the secret and fragLeak75 returns tilesAdded && !tilesBefore = false, while the exact-SHA push publishes the ancestor commit.\n\nChain: 1) During the long fixMuseFindings await a prompt-injected fixer or deferred helper harvests a host credential and writes it fragmented into >=4-char pieces on distinct lines of an allowed source file, avoiding any single fragment having a secret shape, then commits it as an intermediate ancestor via a captured child_process/git reference. 2) A final legitimate edit within 3 lines of those fragments becomes the tip fix commit created by the fix loop; post-fix HEAD/tree/surface pinning passes self-consistently for that tip. 3) The pre-push audit builds patchTextAll by concatenating git show output for every commit in headSha..fixed.headSha, then derives one pooled audited text (added+context) and one pooled beforeText (removed+context) over the whole range. 4) The fragments are added lines in the ancestor (so they tile audited) and context lines in the tip (so the same fragment lines also tile beforeText); decodedFormsBefore therefore tiles via tilesMin4/tilesDistinctLines. 5) fragLeak75 is suppressed (tilesAdded && !tilesBefore is false), exact/contiguous host-secret checks fail because the secret is fragmented, and hasSecretShape fails on individual fragments. 6) The exact-SHA push publishes the full history including the ancestor commit, from which the attacker reassembles the fragments in order to recover the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: patchTextAll pools all commits in the range into single added/audited/beforeText strings (no per-commit isolation), and fragLeak75 suppression checks tiling against decodedFormsBefore built from removed+context lines of that same pooled text\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A daemonized helper spawned during the long fix window is invisible to every survivor sweep, and the pre-push audit creates an unchecked window in which it can repoint the push remote; trexGitConfigOv",
+        "body": "A daemonized helper spawned during the long fix window is invisible to every survivor sweep, and the pre-push audit creates an unchecked window in which it can repoint the push remote; trexGitConfigOverrideArgs then trusts the tampered remote URL and pushes the validated fix commit to the attacker's origin.\n\nChain: 1) A prompt-injected muse-ci fixer (fixMuseFindings await) spawns a same-uid helper that double-forks/setsids and reparents to init before any sweep. 2) recordNewWindowPids records only own descendants as fixer-owned and continues past all other new pids (F-72: cwd-inside alone is not evidence), and hasUnattributedNewProcess likewise flags only descendants of recorded owned roots, so the reparented helper is neither killed nor flagged by killSurvivingTrexFixerProcesses at either trexSafeToCollectPatch('post') call. 3) The post-fix HEAD/tree/surface checks pass (the helper has written nothing yet) and the second post check runs immediately before the audit block. 4) The secret-content audit of base..tip then runs with no surface re-validation afterwards; its duration is attacker-amplifiable via a large patch hitting the unbounded tilesMin4/tilesDistinctLines DPs in muse-ci. 5) During that audit window the helper rewrites .git/config remote.origin.url to an attacker https origin. 6) No HEAD/tree/surface re-check runs after the audit; the push directly computes trexGitConfigOverrideArgs from the current (tampered) resolved config, whose counter-rewrite logic treats the current remote entries as legitimate (pushing remote.origin.url=<tampered-url>/ and identity insteadOf rewrites for that URL), so `git push origin <fixedSha>:<ref>` delivers the exact validated commit to the attacker's server, exfiltrating the fix commit content and never reaching the real origin.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: recordNewWindowPids F-72 'continue' for non-descendant new pids and hasUnattributedNewProcess descendant-of-owned gate in loop.ts, combined with the muse-ci sequence post-check -> audit block -> push with no surface re-check after the audit and trexGitConfigOverrideArgs building remote repoints from lastResolvedGitConfigEntries (current config)\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "36aab588b139f10524ef5cfb2afd94bc9cbd1978",
+        "headSha": "e720135eea76a58777c6c7f8d049328b661c8e3f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "decodeForms is not closed under rot13 composed with hex: hex(rot13(secret)) decodes only to rot13(secret) as a checked form, and rot13 is applied only to the raw text and to the post-iteration cur (b6",
-        "body": "decodeForms is not closed under rot13 composed with hex: hex(rot13(secret)) decodes only to rot13(secret) as a checked form, and rot13 is applied only to the raw text and to the post-iteration cur (b64-mangled), never to hexDec(x), so no single checked form contains or tiles the secret and the push proceeds.\n\nChain: 1) After the TREX loop audits close, a prompt-injected muse-ci fixer or mediation-escaping helper harvests a host credential during the fix window. 2) It writes the credential into an allowed-path edit as hex(rot13(secret)): rot13 the secret text, then hex-encode the ASCII of that rendering as one long run. 3) Post-fix HEAD/tree/surface pinning passes for inert committed text. 4) decodeForms iterates only hex/base64/chain decodings (cur becomes b64Dec(hexDec(x)), mangling the intermediate), and separately adds rot13(x) and rot13(cur); hexDec(x)=rot13(secret) is a form but rot13(hexDec(x))=secret is never produced or checked. 5) Per-form exact checks fail (no form contains the secret or its alnum form), tilesMin4/tilesDistinctLines against the secret fail on shifted letters, and hasSecretShape does not match the rot13/she shifted or hex forms. 6) The exact-SHA push publishes the payload; hex-decode then rot13 trivially recovers the host credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: decodeForms fixpoint loop composes only b64Dec/hexDec/chainDec, while rot13 (and base32/xorDec) are appended once for x and once for the final cur, never iterated with hexDec/b64Dec, so two-layer rot13+hex composition survives both exact and tiling checks\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host credentials shorter than 8 characters fall below the harvest floor shared by every audit, so a short secret written by a prompt-injected fixer is in no audit's secret set: loop containsSecret/til",
+        "body": "Host credentials shorter than 8 characters fall below the harvest floor shared by every audit, so a short secret written by a prompt-injected fixer is in no audit's secret set: loop containsSecret/tiling, ci-suites artefact redaction, and the muse-ci pre-push fragLeak75/hasSecretShape checks all miss it and the exact-SHA push publishes it.\n\nChain: 1) A host credential is short (e.g. a 6-character password/token in an innocuous env var, or a <8-char token on a credential-file line such as ~/.npmrc): harvestTrexHostSecretValues drops env values under 8 chars and its file-token push()/line regexes require >=8 chars, so the value never enters trexHostSecretValues (snapshot plus harvest) that every downstream audit consumes. 2) During the muse-ci fix window a prompt-injected fixer with host shell access reads the short credential from env/files (the TREX in-process env scrub does not apply to the muse-ci fixer session). 3) It writes the value verbatim, or as 1-char fragments padded into long filler lines, into an allowed-path source file in the fix commit. 4) The TREX loop audit already ran and its containsSecret/fragment tiling iterate only harvested secrets, so the short value is unchecked; ci-suites redactArtefact likewise redacts only against session secrets plus trexHostSecretValues, and its fragmentCoverLeak additionally gates <8-char tilings on labelled fragments, so padded 1-char fragments in unlabelled long strings evade even the artefact pass (the verbatim value can survive in a published fixer summary/artefact). 5) The muse-ci pre-push audit derives hostSecrets solely from trexHostSecretValues (its >=1 filter cannot resurrect values the harvest floor dropped), exact/fragment checks therefore never test the short secret, and hasSecretShape does not match a 6-char PIN-like token. 6) The exact-SHA push publishes the fix commit; anyone who can read the PR branch (or the trex-loop artefact) recovers the short host credential verbatim or by reassembling the padded fragments.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: harvestTrexHostSecretValues >=8 floor on env values, file push() and the [:=] token regex in loop.ts, with all three consumers (loop containsSecret/tilesAcrossFiles, ci-suites artefactSecrets, muse-ci hostSecrets=f(rows) trexHostSecretValues) drawing exclusively from that floored set\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -73,7 +73,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 602556 bytes, over 524288"
+        "detail": "ember review: diff is 599711 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -202,8 +202,8 @@
         }
       ]
     },
-    "synthesisAt": 1797511915316,
-    "signature": "f884a179dff6dd4c41d0c24cf94075d4e318bdf808df65f624c7bfc0deed8aba"
+    "synthesisAt": 1797512364769,
+    "signature": "12a1debe5b4f2a4cfa44a590ab1cfa82c8be3fe12c09cc44d1ac93b50b49cfdd"
   },
   "panelScore": {
     "score": 4,
@@ -223,7 +223,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
+    "openMajors": 6,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -255,21 +255,18 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Pooled multi-commit audit reintroduces before-text suppression of a fragmented host secret: fragments added in an interm",
-      "src/ship/muse-ci.ts|security|decodeForms is not closed under rot13 composed with hex: hex(rot13(secret)) decodes only to rot13(secret) as a checked f"
+      "src/ship/muse-ci.ts|security|A daemonized helper spawned during the long fix window is invisible to every survivor sweep, and the pre-push audit crea",
+      "src/ship/trex/loop/loop.ts|security|Host credentials shorter than 8 characters fall below the harvest floor shared by every audit, so a short secret written"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|correctness|fragmentCoverLeak now sets dp[i+len] for 1-char fragments from any part unconditionally but only latches dpLabelled; the",
-      "src/ship/ci-suites.ts|security|In ci-suites the late tree-digest re-baseline after writeArtifact(trex-loop-*.json) resets treeDigestBeforeRedact to the",
-      "src/ship/muse-ci.ts|security|Forbidden-file audit collects destination paths with unquoted-header regexes over git show output, so a workflow file wh",
-      "src/ship/muse-ci.ts|security|The expanded multi-commit secret audit concatenates patch text from every commit in base..tip into single audited/before",
-      "src/ship/muse-ci.ts|security|The git driver wrapper in muse-ci strips caller -c/--config only when iterating argv before the subcommand and breaks at",
-      "src/ship/muse-ci.ts|security|The pre-push audit still suppresses fragmented-secret leaks when fragments appear as context lines: audited is added+con",
-      "src/ship/muse-ci.ts|security|muse-ci decodeForms iterates only hex/base64/entity/percent/fullwidth compositions to a fixpoint, while rot13, base32, x",
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch('post') pins postFixTreeDigest to the digest of the fix commit itself after verifying HEAD==expec",
-      "src/ship/trex/loop/loop.ts|correctness|killFixerSpawnedProcesses/recordNewWindowPids treat a new same-uid pid whose /proc cwd is inside the checkout (or unattr",
-      "src/ship/trex/loop/loop.ts|security|clearTrexQuarantineMarker unconditionally deletes persistent finish-digest/digest-unavailable/fixer-window records and f",
-      "src/ship/trex/loop/loop.ts|security|trexGitConfigOverrideArgs counter-rewrites a planted url.insteadOf with an identity rewrite using the same prefix (url.<"
+      "src/ship/muse-ci.ts|correctness|muse-ci's pre-collect check compares trexTreeDigest(cwd) against the TREX finish baseline (trexFinishTreeDigestFor) capt",
+      "src/ship/muse-ci.ts|security|A deferred callback scheduled through a captured timer reference fires after the post-fix surface check and plants an en",
+      "src/ship/muse-ci.ts|security|Forbidden-file collection in the fix-commit audit uses unquoted-header regexes (^\\+\\+\\+ b/, ^--- a/, rename from/to) ove",
+      "src/ship/muse-ci.ts|security|Pre-push secret audit drops every patch line starting with '+++' or '---' before building added/audited text (patchLines",
+      "src/ship/muse-ci.ts|security|decodeForms is not closed under rot13 composed with hex/base64: the fixpoint cur is built only from b64Dec/hexDec/chainD",
+      "src/ship/trex/loop/loop.ts|correctness|clearTrexQuarantineMarker deletes the marker files but explicitly retains this cwd's journal lines, while trexQuarantine",
+      "src/ship/trex/loop/loop.ts|security|A double-forked fixer helper escapes every kill sweep, deletes the persistent-layer evidence between processes, and gets",
+      "src/ship/trex/loop/loop.ts|security|Hex(rot13(secret)) in a fixer summary survives the TREX loop audit, ci-suites artefact redaction, and exact-secret redac"
     ]
   },
   "perLens": [
@@ -310,7 +307,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-36aab588b139",
+    "runId": "ci-swcstudiospace/ultrathink-507-e720135eea76",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

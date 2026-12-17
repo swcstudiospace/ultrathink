@@ -172,7 +172,7 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
-	test("F-69: clearing quarantine retains this cwd's journal evidence (no filtering on clean settle)", () => {
+	test("F-70: clearing quarantine drops this cwd's journal lines (no resurrection) but retains other cwds' lines", () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-f71-"));
 		const cache = mkdtempSync(join(tmpdir(), "trex-f71-cache-"));
 		const prevCache = process.env.XDG_CACHE_HOME;
@@ -185,9 +185,11 @@ describe("trex full loop fixtures", () => {
 			expect(existsSync(mirror)).toBe(true);
 			const hash = createHash("sha256").update(realpathSync(dir)).digest("hex");
 			expect(readFileSync(mirror, "utf8")).toContain(hash);
+			writeFileSync(mirror, `${readFileSync(mirror, "utf8")}{"cwdHash":"other-cwd"}\n`);
 			clearTrexQuarantineMarker(dir);
-			// F-69: the journal line is evidence that a fixer window/quarantine ran -- a clean settle clears the marker but must retain it.
-			expect(readFileSync(mirror, "utf8")).toContain(hash);
+			// F-70: this cwd's journal line must go (a surviving MACed line under the corroborated secret would resurrect the quarantine); another cwd's line is retained.
+			expect(readFileSync(mirror, "utf8")).not.toContain(hash);
+			expect(readFileSync(mirror, "utf8")).toContain("other-cwd");
 			expect(trexQuarantineMarkerExists(dir)).toBe(false);
 		} finally {
 			if (prevCache === undefined) delete process.env.XDG_CACHE_HOME; else process.env.XDG_CACHE_HOME = prevCache;

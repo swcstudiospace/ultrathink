@@ -19,7 +19,7 @@
  * in the env.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
@@ -1103,6 +1103,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
+	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
+	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
+		const dir = join(input.cwd, ".muse-review-artifacts");
+		let names: string[] = [];
+		try { names = readdirSync(dir).filter((n) => /^trex-loop-[^/]+\.json$/.test(n)); } catch { names = []; }
+		const saved = new Map<string, Buffer>();
+		for (const n of names) { try { saved.set(n, readFileSync(join(dir, n))); } catch { /* unreadable: nothing to restore */ } }
+		try {
+			for (const n of saved.keys()) {
+				const atHead = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${n}`], { cwd: input.cwd, timeoutMs });
+				const p = join(dir, n);
+				try { if (atHead.exitCode === 0) writeFileSync(p, atHead.stdout); else rmSync(p, { force: true }); } catch { /* best-effort restore; digest still compares */ }
+			}
+			return await trexTreeDigest(input.cwd);
+		} finally {
+			for (const [n, buf] of saved) { try { writeFileSync(join(dir, n), buf); } catch { /* best-effort */ } }
+		}
+	};
 	const trexSafeToCollectPatch = async (
 		phase: "pre" | "post" = "pre",
 		expectedHeadSha?: string,
@@ -1167,7 +1185,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const baseline = trexFinishTreeDigestFor(input.cwd);
 		if (baseline !== undefined) {
 			try {
-				const ok = (await trexTreeDigest(input.cwd)) === baseline;
+				const ok = (await trexDigestWithArtefactRestoredToHead()) === baseline; // F-71: prior-state restore around the digest, as in the ci-suites late audit
 				if (ok) { finishBaselineVerifiedAtPre = true; if (gitSurfaceBaseline === undefined) return false; if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; } // F-69: surface must still match the pre-window baseline, chained to the verified finish digest
 				return ok;
 			} catch {
@@ -1299,17 +1317,45 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						return { ok: false, error: "trex quarantine: fix commit contains a binary patch; refusing to push unaudited content" };
 					}
 					patchTextAll += `${show.stdout}\n`;
-					for (const m of show.stdout.matchAll(/^\+\+\+ b\/(.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
-					for (const m of show.stdout.matchAll(/^--- a\/(.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
-					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
-					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add((m[1] as string).trim());
+					// F-69: git C-quotes paths containing '"', '\\' or control chars even with core.quotePath=false (header becomes +++ "b/...") -- unquote before collecting, or such destinations never reach isForbiddenFixerFile.
+					const unquoteGitPath = (raw: string): string => {
+						const t = raw.trim();
+						if (!t.startsWith('"')) return t;
+						let out = "";
+						for (let i = 1; i < t.length; i += 1) {
+							const c = t[i] as string;
+							if (c === '"') break;
+							if (c === "\\") {
+								const n = t[++i] ?? "";
+								if (n === "n") out += "\n";
+								else if (n === "t") out += "\t";
+								else if (n === '"' || n === "\\") out += n;
+								else if (n >= "0" && n <= "7") { let oct = n; while (oct.length < 3 && (t[i + 1] ?? "") >= "0" && (t[i + 1] ?? "") <= "7") oct += t[++i]; out += String.fromCharCode(Number.parseInt(oct, 8)); }
+								else out += n;
+							} else out += c;
+						}
+						return out;
+					};
+					for (const m of show.stdout.matchAll(/^\+\+\+ (.+)$/gm)) { const p = unquoteGitPath(m[1] as string); changedPathsAll.add(p.startsWith("b/") ? p.slice(2) : p); }
+					for (const m of show.stdout.matchAll(/^--- (.+)$/gm)) { const p = unquoteGitPath(m[1] as string); changedPathsAll.add(p.startsWith("a/") ? p.slice(2) : p); }
+					for (const m of show.stdout.matchAll(/^(?:rename|copy) (?:from|to) (.+)$/gm)) changedPathsAll.add(unquoteGitPath(m[1] as string));
 				}
 				const changedPaths = [...changedPathsAll].filter((p) => p !== "/dev/null");
 				if (changedPaths.some((p) => isForbiddenFixerFile(p))) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: fix commit touches a forbidden fixer file; refusing to push" };
 				}
-				const patchLines = patchTextAll.split("\n").filter((l) => !l.startsWith("---") && !l.startsWith("+++"));
+				// F-67: drop only the pre-hunk file headers (before the first @@ of each file, reset at each diff --git) -- never body lines: an added line whose content starts with '++'/'--' (patch line '+++<secret>') is auditable content, not a header.
+				const patchLines: string[] = [];
+				{
+					let inBody = false;
+					for (const l of patchTextAll.split("\n")) {
+						if (l.startsWith("diff --git ")) { inBody = false; continue; }
+						if (l.startsWith("@@")) { inBody = true; continue; }
+						if (!inBody) continue;
+						patchLines.push(l);
+					}
+				}
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n");
@@ -1332,17 +1378,32 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const decodeForms = (x: string): string[] => {
+					// F-68: closed under rot13 composed with hex/base64 at EVERY layer (frontier fixpoint over intermediate forms): hexDec(x) then rot13 recovers hex(rot13(secret)), and rot13(x) then b64Dec/hexDec recovers rot13(b64/hex(secret)) -- neither was a checked form before.
+					const seen = new Set<string>([x]);
 					const forms: string[] = [x];
-					let cur = x;
+					let frontier: string[] = [x];
 					for (let i = 0; i < 6; i += 1) {
-						const n1 = b64Dec(hexDec(chainDec(cur)));
-						const n2 = chainDec(b64Dec(hexDec(cur)));
-						let changed = false;
-						for (const f of [n1, n2]) if (f !== cur) { forms.push(f); changed = true; }
-						cur = n2;
-						if (!changed) break;
+						const next: string[] = [];
+						for (const cur of frontier) {
+							for (const f of [
+								b64Dec(hexDec(chainDec(cur))),
+								chainDec(b64Dec(hexDec(cur))),
+								rot13(cur),
+								rot13(hexDec(cur)),
+								rot13(b64Dec(cur)),
+								hexDec(rot13(cur)),
+								b64Dec(rot13(cur)),
+								b32dec(cur),
+								rot13(b32dec(cur)),
+							]) {
+								if (!seen.has(f)) { seen.add(f); forms.push(f); next.push(f); }
+							}
+						}
+						if (next.length === 0) break;
+						frontier = next;
 					}
-					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), rot13(x), b32dec(x), xorDec(x), chainDec(x), hexDec(x), b64Dec(x), rot13(cur));
+					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), xorDec(x), chainDec(x));
+					for (const f of [...forms]) forms.push(xorDec(f));
 					return [...new Set(forms)];
 				};
 				const decodedFormsAdded = decodeForms(audited);
