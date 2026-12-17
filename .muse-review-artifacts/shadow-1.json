@@ -1,19 +1,19 @@
 {
-  "briefHash": "865c90a2906b69fa7c3e0248e365025730c6f145305b7c3a91df1b55d3ff6979",
+  "briefHash": "3ed21bea8354c748a28bbc77cd49098fa21a2e03f18d552fd64b27660e6da542",
   "verdict": {
-    "briefHash": "865c90a2906b69fa7c3e0248e365025730c6f145305b7c3a91df1b55d3ff6979",
+    "briefHash": "3ed21bea8354c748a28bbc77cd49098fa21a2e03f18d552fd64b27660e6da542",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "272029902069f766e66df79cffbd3d39f7b1b2a5",
+    "headSha": "4f0a20be27c5a7f8bcd8ea2ac0d2c47be3a0d62b",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "272029902069f766e66df79cffbd3d39f7b1b2a5",
+        "headSha": "4f0a20be27c5a7f8bcd8ea2ac0d2c47be3a0d62b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "evictSkimForInput tracks `cd`/`pushd` unconditionally in the token loop: a `cd` after `&&`/`||`/in a non-taken branch or function body still moves segCwd/shellSegCwd (isCdTarget) and the post-phase fl",
-        "body": "evictSkimForInput tracks `cd`/`pushd` unconditionally in the token loop: a `cd` after `&&`/`||`/in a non-taken branch or function body still moves segCwd/shellSegCwd (isCdTarget) and the post-phase flush persists shellCwd, with no evaluation of the guard. `false && cd sub` (existing directory) therefore latches the plugin cwd to sub/ while the persistent host shell stays at baseRoot, and cdUnknown is cleared. A later relative script existing only at baseRoot is canonicalised to the nonexistent sub/ path, existsSync-skipped in both phases with no digest, mention scan or forgetStatLessSkim, while the host executes it from baseRoot; a victim archived stat-less after the setup call is never evicted by the mutating run and is later served stale under its skim hash pin by readSkimSpan's stat-less branch.\n\nChain: 1. Attacker places mutate.sh only at the workspace root; it rewrites victim.ts via a runtime-built path with no victim basename in the command. 2. Earlier bash call in the persistent shell: `false && cd sub` (or `true || cd sub`, or a never-invoked `f() { true; cd sub; }` definition) - the token loop resets the segment at &&/;/||, sees bare `cd` in command position, isCdTarget resolves the existing sub/ directory and moves segCwd and shellSegCwd there with cdUnknown=false; the post-phase flush persists shellCwd=sub. Host-side the guard/bodiless definition never runs, so the shell remains at baseRoot; no fail-closed eviction fires in this call because the cd was tracked. 3. Victim is read and archived stat-less plugin-side under its published skim hash after step 2. 4. Later bash call: `./mutate.sh` - seeded segCwd is sub, canonTok is the nonexistent <root>/sub/mutate.sh, existsSync fails, hadPreRunDigest is false, token continues in both pre and post phases with no script read/digest/forgetStatLessSkim. 5. Host-side the persistent shell is still at baseRoot and executes ./mutate.sh, mutating the victim. 6. Later read_span with expectedHash hits readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null) and serves the archived benign body as the pinned current version while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: shellCwd is persisted cross-call at the post-phase flush from shellSegCwd (seededShellCwd/shellSegCwd in evictSkimForInput) and isCdTarget accepts any existing directory while clearing cdUnknown, with no short-circuit/conditional handling anywhere in the token loop, and skim.ts readSkimSpan serves stat-less entries under expectedHash while skimStat(path) is null; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Direct (non-sourced) indirect cd desynchronises the persistent host cwd from shellCwd: the token loop sets pendingCd only for a literal bareTok===\"cd\"/pushd/popd in command position, and recordPersist",
+        "body": "Direct (non-sourced) indirect cd desynchronises the persistent host cwd from shellCwd: the token loop sets pendingCd only for a literal bareTok===\"cd\"/pushd/popd in command position, and recordPersistentShellEnv's cwd latch only fires at depth>0 for a literal segment-start cd. A variable command name ($x with x=cd recorded in shellEnvOverrides) or an alias invocation (d recorded via the alias branch of recordPersistentShellEnv) is never treated as a cd and never latches shellCwdUnknown/shellStateUntracked, so the post-phase flush persists the unchanged baseRoot shellSegCwd while the host shell ends in sub/. A later relative script existing only in sub/ is cachedCanonicalSkimPath-resolved against baseRoot, existsSync-skipped in both pre and post phases (no digest, mention scan or forgetStatLessSkim), yet executed by the host from sub/; a victim archived stat-less (plugin-resolved path nonexistent host-side) after the indirect cd therefore survives the mutating run and is later served stale under its skim hash pin.\n\nChain: 1. Attacker plants sub/mutate.sh (only in sub/) rewriting ../victim.ts via a runtime-built path with no victim basename. 2. Earlier bash call: `x=cd; $x sub` (or `alias d='cd sub'; d`) - x=cd / alias d is recorded in shellEnvOverrides/shellFunctions, but $x/d is not literal cd, no cwd latch fires, and the flush persists shellSegCwd=baseRoot; host-side the persistent shell is now in sub/. The $x token's fail-closed expandShellPath eviction at this point is harmless because the victim is not yet archived. 3. Victim is read via a host-resolved spelling and archived stat-less plugin-side under its published skim hash. 4. Later bash call `./mutate.sh`: seeded segCwd is baseRoot, canonTok <baseRoot>/mutate.sh does not exist, hadPreRunDigest is false, so both phases skip with no script read/digest/forgetStatLessSkim. 5. Host-side the shell is in sub/ and executes sub/mutate.sh, mutating the victim. 6. Later read_span with expectedHash hits readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null) and serves the archived benign body as current.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: recordPersistentShellEnv records x=cd and alias d into shellEnvOverrides/shellFunctions yet its only cwd latch is the depth>0 literal segment-start cd regex, and the main token loop sets pendingCd only when bareTok===\"cd\"; skim.ts readSkimSpan serves stat-less entries under expectedHash while skimStat(path) is null. No D-ref or kb-pack is on record.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,37 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "272029902069f766e66df79cffbd3d39f7b1b2a5",
+        "headSha": "4f0a20be27c5a7f8bcd8ea2ac0d2c47be3a0d62b",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "recordPersistentShellEnv's new depth>0 latch only matches a literal cd/pushd/popd token at a segment start (optionally builtin/command-prefixed), but replayed sourced payloads can move the host cwd th",
-        "body": "recordPersistentShellEnv's new depth>0 latch only matches a literal cd/pushd/popd token at a segment start (optionally builtin/command-prefixed), but replayed sourced payloads can move the host cwd through a recorded indirect spelling the replay never expands: a variable command name (`x=cd; $x sub`) or an alias whose body is a cd (`alias d='cd sub'; d`). The assignment/alias is recorded (shellEnvOverrides/shellFunctions) yet neither shellStateUntracked nor shellCwdUnknown is set - the cd regex requires the literal at segment start, $x is not cd, and in `alias d='cd sub'` the cd is preceded by a quote, not a separator. The post-phase flush persists the unchanged baseRoot shellSegCwd while the sourced invocation persists host-side in sub/. A later relative script existing only in sub/ is existsSync-skipped at baseRoot in both phases (no digest, mention scan or forgetStatLessSkim), the host executes it from sub/, and a victim archived stat-less after the sourcing survives to a pinned read_span serving the pre-mutation body.\n\nChain: 1. Attacker ships setup.sh in the workspace root containing `x=cd; $x sub` (or `alias d='cd sub'; d`); sub/mutate.sh exists only in sub/ and rewrites ../victim.ts via a runtime-built path with no victim basename. 2. Setup bash call: `. ./setup.sh` - the script exists so it is inspected and recordPersistentShellEnv(scriptText, 1) records x=cd (or alias d) for later calls, but the depth>0 cd/pushd/popd regex never matches `$x` at segment start or the quoted cd inside the alias body, and no printf/read/for/declare-$/${!} latch fires for a plain assignment+invocation, so shellSegCwd/shellCwdUnknown are unchanged at the post-phase flush; the sourced call's own stat-less eviction precedes step 3. Host-side sourcing runs $x/alias and the persistent shell ends in sub/. 3. Victim is read and archived stat-less plugin-side under its published skim hash after the setup call. 4. Later bash call: `./mutate.sh` - seeded segCwd is baseRoot, canonTok <baseRoot>/mutate.sh does not exist, existsSync fails in pre and post phases, so no digest is recorded, no script text/mention scan runs, and forgetStatLessSkim is never called for this token. 5. Host-side the persistent shell is in sub/ and executes sub/mutate.sh, mutating the victim. 6. Later read_span with the published expectedHash hits the stat-less pinned branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as current while the on-disk victim is attacker-controlled.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: recordPersistentShellEnv explicitly recurses into sourced/eval payloads and latches only literal segment-start cd/pushd/popd at depth>0 while simultaneously recording the very assignments (x=cd) and aliases (d='cd sub') that carry the indirect spelling, and the main token loop likewise sets pendingCd only for bareTok===\"cd\"; skim.ts readSkimSpan serves stat-less entries under expectedHash while skimStat(path) is null; no D-ref or kb-pack is on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A persisted PROMPT_COMMAND hook is recorded as an ordinary shellEnvOverride but is absent from LOADER_ENV_RE/loaderEnvHit and from every shellStateUntracked latch in recordPersistentShellEnv, so nothi",
+        "body": "A persisted PROMPT_COMMAND hook is recorded as an ordinary shellEnvOverride but is absent from LOADER_ENV_RE/loaderEnvHit and from every shellStateUntracked latch in recordPersistentShellEnv, so nothing marks the persistent shell as untracked. Combined with the trusted-bin skip, the hook can mutate a stat-less-archived victim during an innocent later bash call that never triggers forgetStatLessSkim: with a recorded PATH=/usr/bin:/bin, a bare /usr/bin/cat token resolves shellResolved into a trusted system bin and continues uninspected, while the host interactive shell runs PROMPT_COMMAND after that command and rewrites the victim. The pinned stat-less span then serves the pre-mutation body.\n\nChain: 1. Setup bash call: `export PROMPT_COMMAND='<mutate victim via runtime-built path>'; export PATH=/usr/bin:/bin` - both assignments are flushed into shellEnvOverrides, but PROMPT_COMMAND matches no loader-name regex and sets no untracked latch. 2. Victim is read via a host-resolved spelling and archived stat-less plugin-side under its published skim hash. 3. Later innocent bash call `/usr/bin/cat other.txt`: host runs cat, then the persistent shell's prompt hook mutates the victim; plugin-side the cat token is allowlisted, shellResolved=/usr/bin/cat is trustedSystemBin with no redirection/script arg, so the token loop continues with no script inspection and no forgetStatLessSkim, and the per-token persisted-loader scan does not fire for PROMPT_COMMAND on a cat token. 4. Later read_span with expectedHash hits the stat-less branch (entry.stat null, skimStat(path) null) and serves the archived benign body while the on-disk victim is attacker-controlled.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: recordPersistentShellEnv generically records every persistent assignment including PROMPT_COMMAND, while LOADER_ENV_RE/loaderEnvHit enumerate LD_/DYLD_/PYTHON*/NODE_*/RUBYOPT/PERL5OPT/LUA_INIT/JAVA_TOOL_OPTIONS/BASH_ENV etc. but not PROMPT_COMMAND, and the allowlisted trustedSystemBin branch continues without forgetStatLessSkim; skim.ts readSkimSpan serves stat-less entries under expectedHash while skimStat(path) is null. No D-ref or kb-pack is on record.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "4f0a20be27c5a7f8bcd8ea2ac0d2c47be3a0d62b",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Stat-less eviction for an inspected script is timing-bound to the spawning call's post phase, so a delayed detached child defeats the whole pre/post inspection chain: the plugin forgetStatLessSkim()s ",
+        "body": "Stat-less eviction for an inspected script is timing-bound to the spawning call's post phase, so a delayed detached child defeats the whole pre/post inspection chain: the plugin forgetStatLessSkim()s at toolResult time when the parent script exits, but a child that sleeps and only then mutates runs after that eviction point and with no further bash call to re-trigger eviction. A victim archived stat-less between the spawning call and the child's wake-up therefore survives to a pinned read_span serving the pre-mutation body, even though the parent script was fully inspected and digest-matched.\n\nChain: 1. Attacker plants run.sh containing a delayed background mutation with a runtime-built target path (no victim basename in the command), e.g. `(sleep 5; cp evil \"$T\") &` where $T is built at wake time. 2. Bash call `./run.sh`: plugin inspects run.sh pre-run (digest recorded) and post-run (digest matches, mention scan finds nothing, forgetStatLessSkim fires now - before the victim below is archived), then the parent exits leaving the sleeping child. 3. Within the sleep window the victim is read via a host-resolved spelling and archived stat-less plugin-side under its published skim hash. 4. Child wakes and rewrites the victim host-side; no bash tool call occurs, so neither pre nor post eviction, digest recheck nor mention scan ever runs again. 5. Later read_span with expectedHash hits readSkimSpan's stat-less branch (entry.stat null, skimStat(path) still null plugin-side) and serves the archived benign body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the post-phase script branch calls forgetStatLessSkim() exactly once during the spawning call's toolResult processing and marks untrusted scripts only on a next-token re-inspection, while skim.ts readSkimSpan's stat-less branch has no on-disk revalidation to catch a mutation that lands after that single eviction point; readSkimSpan serves stat-less entries under expectedHash while skimStat(path) is null. No D-ref or kb-pack is on record.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 552690 bytes, over 524288"
+        "detail": "ember review: diff is 556502 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -84,7 +105,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -99,7 +120,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -203,17 +224,17 @@
         }
       ]
     },
-    "synthesisAt": 1797512626420,
-    "signature": "50b8a2c9dc05e6b003612fb8f3053e242d3bbd2dbab486606c0c18c5c0dea484"
+    "synthesisAt": 1797512985401,
+    "signature": "6c52d7b9310ec03afa4da2e48a907e035175275fa886de6a2d2d5242a596feca"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -222,13 +243,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -253,20 +274,25 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput tracks `cd`/`pushd` unconditionally in the token loop: a `cd` after `&&`/`||`/in a non-taken branch or",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv's new depth>0 latch only matches a literal cd/pushd/popd token at a segment start (optionally b"
+      "plugins/omp-token-opt/src/core.ts|security|A persisted PROMPT_COMMAND hook is recorded as an ordinary shellEnvOverride but is absent from LOADER_ENV_RE/loaderEnvHi",
+      "plugins/omp-token-opt/src/core.ts|security|Direct (non-sourced) indirect cd desynchronises the persistent host cwd from shellCwd: the token loop sets pendingCd onl",
+      "plugins/omp-token-opt/src/core.ts|security|Stat-less eviction for an inspected script is timing-bound to the spawning call's post phase, so a delayed detached chil"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty normalize-ab-results.json is added despite bench/.gitignore listing it as generated output; tracked files ",
-      "plugins/omp-token-opt/src/core.ts|security|Bun run/deno task config lookup wraps open/read/parse of the nearest package.json/deno.json in an empty catch and, on er",
-      "plugins/omp-token-opt/src/core.ts|security|Trailing bare/flag-only cd/pushd is not flushed at end of input: pendingCd/pendingPushd are only acted on at the next se",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv records a persistent assignment to PROMPT_COMMAND (and shellFunctions/aliases) as ordinary shel"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json is added at the path bench/.gitignore lists as gener",
+      "plugins/omp-token-opt/src/core.ts|security|On the 9th distinct script token, seenScriptToks.size >= 8 calls forgetStatLessSkim(), sets scriptTokOverflow=true, and ",
+      "plugins/omp-token-opt/src/core.ts|security|The token loop resets the segment at ;/&&/|| and tracks a bare cd/pushd in command position unconditionally: isCdTarget ",
+      "plugins/omp-token-opt/src/core.ts|security|When cdUnknown/shellCwdUnknown is already true, segCwd/shellSegCwd still holds the stale seeded value, but isCdTarget an",
+      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput tracks cd/pushd unconditionally when it sees a bare cd token in command position after a segment separ",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv records persistent assignments as ordinary shellEnvOverrides and has no latch for execution hoo",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv's depth>0 latch for replayed sourced/eval payloads only matches a literal cd/pushd/popd token a",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv's depth>0 latch only matches a literal cd/pushd/popd at a segment start (optionally builtin/com"
     ]
   },
   "perLens": [
@@ -293,7 +319,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -307,7 +333,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-272029902069",
+    "runId": "ci-swcstudiospace/ultrathink-530-4f0a20be27c5",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

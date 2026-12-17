@@ -533,6 +533,50 @@ describe("tokenOpt", () => {
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r12tHash)).toBeNull();
 			}
+			// F-2 (round+1): a relative cd/env-C after an unknown cwd was latched must not launder unknown by resolving against the stale seeded cwd; a later base-root script fails closed instead of skipping at the guessed sub/.
+			for (const [sess, setup, probe] of [
+				["sess-r13-unknown-cd", "cd sub", "./mutate.sh"],
+				["sess-r13-unknown-envc", "env -C sub ./mutate.sh", "./mutate.sh"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cd" }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: setup }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r13Hash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: probe }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r13Hash)).toBeNull();
+			}
+			// F-3 (round+1): a cd under an unevaluated &&/|| guard, in a non-taken branch, or in a never-invoked function definition must not latch the tracked cwd to sub/; a later base-root script fails closed instead of existsSync-skipping at sub/.
+			for (const [sess, cmd] of [
+				["sess-r13-guard-and", "false && cd sub"],
+				["sess-r13-guard-or", "true || cd sub"],
+				["sess-r13-branch", "if false; then cd sub; fi"],
+				["sess-r13-func-nocall", "f() { cd sub; }"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r13gHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./mutate.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r13gHash)).toBeNull();
+			}
+			// F-4 (round+1): a sourced indirect cd (x=cd; $x sub, alias d='cd sub'; d) moves the host cwd through a spelling the literal replay never expands, so a later subonly script fails closed instead of skipping at baseRoot.
+			for (const [sess, file] of [
+				["sess-r13-source-varcd", "evil-varcd.sh"],
+				["sess-r13-source-aliascd", "evil-aliascd.sh"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				writeFileSync(join(dir, file), file === "evil-varcd.sh" ? "x=cd\n$x sub\n" : "alias d='cd sub'\nd\n");
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `. ./${file}` }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const r13iHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, r13iHash)).toBeNull();
+			}
+			// F-5 (round+1): a cd after the 9th distinct script in one call is in the unseen remainder at the overflow break, so unknown must latch at the after-loop flush; a later subonly script fails closed instead of skipping at baseRoot.
+			handlers.get("session_start")?.({ sessionId: "sess-r13-overflow-cd" }, {});
+			for (let i = 0; i < 9; i += 1) writeFileSync(join(dir, `s${i}.sh`), "#!/bin/sh\ntrue\n");
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `${Array.from({ length: 9 }, (_, i) => `./s${i}.sh`).join("; ")}; cd sub` }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const r13oHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./subonly.sh" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, r13oHash)).toBeNull();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			clearSkimArchive();
