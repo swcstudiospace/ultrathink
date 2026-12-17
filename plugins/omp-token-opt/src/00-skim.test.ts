@@ -312,10 +312,22 @@ describe("tokenOpt", () => {
 			expect(readSkimSpan(victim, 1, 1, r5sHash)).toBeNull();
 			// F-4/F-5: separated loader specifiers with a nonexistent main, and continuation-joined --test, evict even with no other script token.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-r5loader" }, {});
-			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs", "node --conditions prod missing.mjs", "node --unknown-loader payload missing.mjs", "bun --config payload.toml missing.ts", "python3 -Y payload missing.py", "ruby --require ./payload", "ruby --require ./payload --verbose", "ruby --require ./payload missing.rb"]) {
+			for (const command of ["node --loader payload-loader missing.mjs", "node --experimental-loader payload-loader missing.mjs", "bun --preload payload-loader missing.ts", "node --te" + String.fromCharCode(92, 10) + "st missing.mjs", "node --conditions prod missing.mjs", "node --unknown-loader payload missing.mjs", "bun --config payload.toml missing.ts", "python3 -Y payload missing.py", "ruby --require ./payload", "ruby --require ./payload --verbose", "ruby --require ./payload missing.rb", "ruby --requir\\e ./payload", "node --load\\er ./loader"]) {
 				clearSkimArchive(); rememberSkim(victim, body); const r5lHash = skimHashOf(victim) as string;
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command }, content: [{ type: "text", text: "ok" }] });
 				expect(readSkimSpan(victim, 1, 1, r5lHash)).toBeNull();
+			}
+			// F-3/F-4: `export LD_PRELOAD+=...` persists like `=` and `hash -p <path> <name>` persistently redirects resolution, so a later trusted-PATH cat evicts a victim archived after them.
+			for (const [sess, cmd] of [
+				["sess-skim-append-ld", "export LD_PRELOAD+=./payload.so"],
+				["sess-skim-hash-p", "hash -p ./payload cat"],
+			] as const) {
+				handlers.get("session_start")?.({ sessionId: sess }, {});
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+				clearSkimArchive(); rememberSkim(victim, body); const apHash = skimHashOf(victim) as string;
+				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+				expect(readSkimSpan(victim, 1, 1, apHash)).toBeNull();
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
