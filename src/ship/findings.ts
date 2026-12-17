@@ -521,7 +521,7 @@ export interface ReAdjudicationResult {
  * the PR diff (`deletedFiles`) -> superseded (a confirmed rename, or a
  * delete+add relocation with exactly one same-basename added file,
  * instead retargets the finding and leaves it open).
- * §3.2: never closes on length alone — a cited line past EOF of a shrunk
+ * §3.2: never closes on length alone - a cited line past EOF of a shrunk
  * file stays open, since compaction may have shifted the defect up
  * intact; `fileContent` is retained for callers and never closes one.
  * Disputed and already-closed findings are exempt; unlocated findings skip.

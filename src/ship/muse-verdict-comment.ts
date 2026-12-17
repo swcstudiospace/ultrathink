@@ -344,7 +344,7 @@ export function buildVerdictComment(input: {
 				}
 			}
 			if (unlocated.length > 0) {
-				lines.push("", "Outstanding findings — needs human disposition:");
+				lines.push("", "Outstanding findings - needs human disposition:");
 				for (const finding of unlocated.slice(0, 50)) lines.push(ledgerFindingLine(finding));
 				if (unlocated.length > 50) {
 					lines.push(`- … and ${unlocated.length - 50} more (full text in the ledger below)`);
