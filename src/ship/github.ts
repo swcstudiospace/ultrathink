@@ -478,6 +478,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 			// shrink the list; bounding by the shrinking fields.length stopped
 			// retries after about six drops and never reached the core field set.
 			const fieldBudget = fields.length;
+			const triedProbes = new Set<string>();
 			for (let attempt = 0; r.exitCode !== 0 && attempt < fieldBudget; attempt++) {
 				const text = `${r.stderr}\n${r.stdout}`;
 				if (!/unknown.*field|invalid.*field/i.test(text)) return undefined;
@@ -494,6 +495,8 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// cumulative drops in fixed order losing required fields first.
 					// Only if no single drop succeeds (multiple culprits) fall
 					// back to cumulative drops.
+					// F-10/F-22: never probe-drop author/baseRefName (dropping
+					// them made legitimate PRs unverifiable on older gh).
 					const candidates = [
 						"mergeCommit",
 						"headRepository",
@@ -501,15 +504,19 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
-						"author",
-						"baseRefName",
-					].filter((f) => fields.includes(f));
+					].filter((f) => fields.includes(f) && !triedProbes.has(f));
 					let probed = false;
 					for (const cand of candidates) {
 						const trial = fields.filter((f) => f !== cand);
 						if (!trial.includes("state") || !trial.includes("headRefOid") || !trial.includes("url"))
 							continue;
+						triedProbes.add(cand);
 						const probe = view(trial.join(","));
+						// F-22: a probe failure that is not an unknown-field
+						// rejection (auth/network/rate-limit) aborts instead of
+						// masking the real error by probing further fields.
+						if (probe.exitCode !== 0 && !/unknown.*field|invalid.*field/i.test(`${probe.stderr}\n${probe.stdout}`))
+							return undefined;
 						if (probe.exitCode === 0) {
 							fields = trial;
 							r = probe;

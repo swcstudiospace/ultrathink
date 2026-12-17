@@ -51,7 +51,12 @@ function stampRecord(
 	// F-8: never re-stamp over an unverified prior (present-but-invalid seal, or a
 	// stripped seal in a key-present dir): write honestly unsealed instead of
 	// sealing forged ship provenance.
-	if (priorVerified !== true && (record.originSeal !== undefined || sealable !== undefined)) {
+	// F-14: strip only on a present-but-unverified seal carried in the record
+	// being written; a seal-absent legacy prior in a key-present dir is
+	// resealed (migration) over the caller's fresh/cleaned patch - writers
+	// that carry prior content prune it before stamping (F-5), and the
+	// GitHub-verified bind/mark paths pass only cleaned provenance.
+	if (priorVerified === false && record.originSeal !== undefined) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -340,6 +345,18 @@ function writeRecordConfined(
 					lstPre.ino !== bound.ino
 				)
 					throw new Error("record inode changed");
+				// F-13: recheck the bound hash + parent identity immediately
+				// before the rename, so a same-inode rewrite or parent swap
+				// after the caller's snapshot cannot be laundered by the seal.
+				if (bound.dirDev !== undefined && bound.dirIno !== undefined) {
+					const dl = lstatSync(dir);
+					if (dl.isSymbolicLink() || !dl.isDirectory() || dl.dev !== bound.dirDev || dl.ino !== bound.dirIno)
+						throw new Error("record parent changed before rename");
+				}
+				{
+					const cur = createHash("sha256").update(readFileSync(statePath)).digest("hex");
+					if (cur !== bound.hash) throw new Error("record changed before rename");
+				}
 				// F-11: Node has no fd-relative renameat, so the lexical rename
 				// is not bound by dirFd; revalidate confinement via the held
 				// dirFd and the bound parent/temp inodes after the rename and
@@ -760,8 +777,8 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	if (!source || typeof source !== "object" || Array.isArray(source)) return kept;
 	if (source.phase !== undefined) kept.phase = source.phase;
 	if (source.pr !== undefined) kept.pr = source.pr;
-	if (source.blockedReason !== undefined) kept.blockedReason = source.blockedReason;
-	if (source.nudgedAt !== undefined) kept.nudgedAt = source.nudgedAt;
+	// F-16: blockedReason/nudgedAt are unauthenticated prior state; never
+	// carry them across a GitHub-verified reseal.
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
 	stripProvenance(kept);
 	return kept;
@@ -784,6 +801,12 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	// a resealed verified history match. Strip them (cleanPriorShip already
 	// strips via stripProvenance); only a fresh GitHub-verified mark-merged
 	// stamp on the live ship records provenance again.
+	// F-15: preserve genuine merged provenance (mergedAt + attempts) on
+	// history entries so a rebind-archived merged PR stays findable;
+	// rounds/review provenance stay stripped above.
+	if (typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt))
+		kept.mergedAt = entry.mergedAt;
+	if (Array.isArray(entry.attempts)) kept.attempts = [...entry.attempts];
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
@@ -892,6 +915,7 @@ export function bindShip(
 						rounds: [],
 						...priorForHead(prior, pr.head, pr),
 						pr,
+						attempts: [],
 						updatedAt: now,
 					};
 					delete ship.mergedAt;

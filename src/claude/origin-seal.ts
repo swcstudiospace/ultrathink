@@ -158,15 +158,27 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 		try {
 			kfd = openSync(target, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
 			const kst = fstatSync(kfd);
+			// F-17: pin/return only the key actually landed at the target: read
+			// its bytes back through the fd and require they are the generated
+			// key, instead of trusting the in-memory key after a rename/link race.
+			const landedBuf = Buffer.alloc(kst.size);
+			let loff = 0;
+			while (loff < kst.size) {
+				const n = readSync(kfd, landedBuf, loff, kst.size - loff, loff);
+				if (n <= 0) return undefined;
+				loff += n;
+			}
+			const landedKey = Buffer.from(landedBuf.toString("utf8", 0, loff).trim(), "hex");
+			if (landedKey.length !== 32 || !landedKey.equals(key)) return undefined;
 			trustedAnchorKeys.set(lexical, {
 				dev: kst.dev,
 				ino: kst.ino,
-				hash: createHash("sha256").update(key).digest("hex"),
+				hash: createHash("sha256").update(landedKey).digest("hex"),
 			});
+			return landedKey;
 		} finally {
 			if (kfd !== undefined) closeSync(kfd);
 		}
-		return key;
 	} catch {
 		return undefined;
 	} finally {
@@ -204,9 +216,16 @@ export interface OriginFields {
 
 /** Stable JSON with recursively sorted object keys (F-4): the canonical ship projection for the MAC, independent of key order. */
 export function canonicalShip(ship: unknown): unknown {
-	if (ship === undefined) return null;
+	// F-4: undefined (only reachable at top level or as an array element, since
+	// object keys with undefined values are dropped below to match the JSON
+	// round-trip) and non-finite numbers get distinct sentinel encodings, so
+	// they never collapse onto null / each other under JSON.stringify.
+	if (ship === undefined) return { $undefined: true };
+	if (typeof ship === "number" && !Number.isFinite(ship))
+		return { $nonFinite: String(ship) };
 	if (ship === null || typeof ship !== "object") return ship;
-	if (Array.isArray(ship)) return ship.map((v) => canonicalShip(v));
+	if (Array.isArray(ship))
+		return ship.map((v) => (v === undefined ? { $undefined: true } : canonicalShip(v)));
 	const out: Record<string, unknown> = {};
 	for (const key of Object.keys(ship as Record<string, unknown>).sort()) {
 		const value = (ship as Record<string, unknown>)[key];
@@ -268,21 +287,20 @@ export function computeOriginSeal(
 	stem: string,
 	record: OriginFields | undefined,
 ): string {
-	const { originSeal: _droppedSeal, ...wholeRecord } = (record ?? {}) as Record<string, unknown>;
+	// F-23: MAC only the origin fields originSealInput names; MAC-ing the
+	// whole record would let any benign timestamp-only writer (recall,
+	// updatedAt, ...) silently invalidate the seal and unbind the session.
 	return createHmac("sha256", key)
 		.update(
-			JSON.stringify([
-				originSealInput(
-					stem,
-					effectiveOrigins(record),
-					record?.ship,
-					record?.clarifications,
-					record?.plan,
-					record?.result,
-					record?.decisions,
-				),
-				canonicalShip(wholeRecord),
-			]),
+			originSealInput(
+				stem,
+				effectiveOrigins(record),
+				record?.ship,
+				record?.clarifications,
+				record?.plan,
+				record?.result,
+				record?.decisions,
+			),
 		)
 		.digest("hex");
 }

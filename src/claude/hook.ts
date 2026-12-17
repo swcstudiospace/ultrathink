@@ -687,11 +687,13 @@ export function savePlanRecord(
 			// unverified provenance the checks meant to drop.
 			const stem = stemOfPath(statePath);
 			const anchorKey = anchorKeyForStateDir(stateDir);
+			// F-5: uniform strip-detection - in a key-present dir (captured key
+			// is a Buffer) ANY unverified prior prunes, seal present or stripped.
 			const priorUnverified =
 				prior !== undefined &&
-				!verifyOriginSealWithKey(anchorKey, prior, stem) &&
-				(prior.originSeal !== undefined ||
-					sealForRecordWithKey(anchorKey, prior, stem) !== undefined);
+				anchorKey !== null &&
+				anchorKey !== undefined &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem);
 			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
 			if (priorUnverified) {
 				// F-9: also drop workRepos and prior-origin clarifications (the
@@ -703,13 +705,14 @@ export function savePlanRecord(
 					clarifications: _allClarifications,
 					...rest
 				} = merged;
-				const priorKeys = new Set(
-					(prior?.clarifications ?? []).map(
-						(c) => `${normalizeQuestion(c.question)}\0${c.answer ?? ""}`,
-					),
+				// F-7: filter by prior QUESTION (not question+answer, which let a
+				// caller-merged prior clarification with an edited answer survive),
+				// taking the list from the prior itself as well as merged.
+				const priorQuestions = new Set(
+					(prior?.clarifications ?? []).map((c) => normalizeQuestion(c.question)),
 				);
 				const keptClarifications = (_allClarifications ?? []).filter(
-					(c) => !priorKeys.has(`${normalizeQuestion(c.question)}\0${c.answer ?? ""}`),
+					(c) => !priorQuestions.has(normalizeQuestion(c.question)),
 				);
 				merged = {
 					...rest,

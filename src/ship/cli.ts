@@ -2490,7 +2490,8 @@ function sessionsDirResetProven(
 		if (external !== null) return recreatedDeletionProven && proven > 0 && unsealed === 0;
 		// No sidecar: operator removed it after verification (or legacy
 		// pre-sidecar anchoring). Seal proof required, or an empty dir.
-		return records.length === 0 ? true : proven > 0 && unsealed === 0;
+		// F-18: an empty replacement dir proves nothing when a key exists.
+		return proven > 0 && unsealed === 0;
 	} catch {
 		return false;
 	}
@@ -2802,6 +2803,10 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
+	// F-19: a legacy non-hex stored head cannot prefix-match a SHA; GitHub's
+	// full head for the same PR number/repo/author is the migration proof.
+	if (typeof boundHead === "string" && boundHead !== "" && !/^[0-9a-f]{7,64}$/i.test(boundHead))
+		return /^[0-9a-f]{7,64}$/i.test(status.headSha);
 	return headsCompatible(status.headSha, boundHead);
 }
 
@@ -2843,6 +2848,9 @@ function inSessionsDir(statePath: string): boolean {
 		const realDir = realpathSync(dir);
 		const trusted = trustedSessionsReal();
 		if (trusted === undefined || realDir !== trusted || !isPinnedSessionsDir(dir)) return false;
+		// F-12: re-walk lexical components after realpath - a symlink ancestor
+		// planted between the first walk and realpathSync is not trusted.
+		if (hasSymlinkComponent(resolved)) return false;
 		// Physical containment of the raw path: resolve() above collapses `..`
 		// lexically, so `link/../outside.json` (link -> elsewhere/sessions) would
 		// pass while the OS traverses to elsewhere/outside.json. realpathSync on
@@ -2988,7 +2996,24 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 
 /** A stored PR validated as a PrRef (the state-layer invariant set), or null for any corrupt value. */
 function validatedPrRef(value: unknown): PrRef | null {
-	if (!isValidPrRef(value)) return null;
+	// F-19: legacy refs with a non-hex (branch-style) head stay visible;
+	// GitHub verification (headVerified/status head) decides mutating paths.
+	if (!isValidPrRef(value)) {
+		const pr = value as Record<string, unknown> | null;
+		if (
+			pr && typeof pr === "object" && !Array.isArray(pr) &&
+			typeof pr.number === "number" && Number.isInteger(pr.number) && pr.number > 0 &&
+			typeof pr.url === "string" && pr.url !== "" &&
+			typeof pr.head === "string" && pr.head !== "" && !/\s/.test(pr.head) &&
+			typeof pr.base === "string" && pr.base !== ""
+		)
+			return {
+				number: pr.number, url: pr.url, head: pr.head, base: pr.base,
+				...(typeof pr.repo === "string" ? { repo: pr.repo } : {}),
+				...(typeof pr.author === "string" ? { author: pr.author } : {}),
+			} as PrRef;
+		return null;
+	}
 	return {
 		number: value.number,
 		url: value.url,
@@ -3314,23 +3339,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const liveNeedsCorroboration = liveClaimsMerged || status?.state === "MERGED";
 				if (liveNeedsCorroboration && status?.state !== "MERGED") liveOk = false;
 				// F-8: a merged claim needs corroborated provenance, not ref fields alone.
-				if (liveOk && liveClaimsMerged) {
-					const mergedOk =
-						ship.mergedAt !== undefined &&
-						liveGhMergedMs !== undefined &&
-						Number.isFinite(liveGhMergedMs) &&
-						ship.mergedAt === liveGhMergedMs;
-					const tokenOk = liveMergeAttempts.some((a) => {
-						const tok =
-							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-						return (
-							tok !== undefined &&
-							liveGhSha !== undefined &&
-							headsCompatible(tok, liveGhSha)
-						);
-					});
-					if (!mergedOk && !tokenOk) liveOk = false;
-				}
+				// F-9: public mergedAt/mergeSha are not origin proof (the seal
+				// is); absence in either record or gh is not fatal, only a
+				// present-value contradiction (below) fails.
 				if (
 					liveOk &&
 					ship.mergedAt !== undefined &&
@@ -3412,11 +3423,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						status?.state !== "MERGED" ||
 						typeof e.mergedAt !== "number" ||
 						!Number.isFinite(e.mergedAt) ||
-						// F-8: a present mergedAt must match GitHub's; a gh
-						// that omits mergedAt does not excuse it.
-						(ghMergedMs === undefined ||
-							!Number.isFinite(ghMergedMs) ||
-							e.mergedAt !== ghMergedMs)
+						// F-9: present mergedAt must not contradict GitHub's
+						// when gh names one; gh omission excuses it.
+						(ghMergedMs !== undefined &&
+							(!Number.isFinite(ghMergedMs) || e.mergedAt !== ghMergedMs))
 					)
 						return false;
 				}
@@ -3428,26 +3438,13 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {
 						if (!/^[0-9a-f]{7,64}$/i.test(tok)) return false;
-						// F-8: a present token must match GitHub's merge SHA;
-						// a gh that omits it does not excuse it.
-						if (!ghSha || !headsCompatible(tok, ghSha)) return false;
+						// F-9: present token must not contradict GitHub's SHA
+						// when gh names one; gh omission excuses it.
+						if (ghSha && !headsCompatible(tok, ghSha)) return false;
 					}
 				}
-				// F-8: a merged claim needs corroborated provenance (matching
-				// mergedAt or matching merge-SHA token), not ref fields alone.
-				if (claimsMerged) {
-					const mergedOk =
-						e.mergedAt !== undefined &&
-						ghMergedMs !== undefined &&
-						Number.isFinite(ghMergedMs) &&
-						e.mergedAt === ghMergedMs;
-					const tokenOk = mergeAttempts.some((a) => {
-						const tok =
-							typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
-						return tok !== undefined && ghSha !== undefined && headsCompatible(tok, ghSha);
-					});
-					if (!mergedOk && !tokenOk) return false;
-				}
+				// F-9: no mergedAt/token corroboration required - origin is the
+				// seal (outer gate), not public GitHub mergedAt/mergeSha.
 				return true;
 			};
 			historyOk = historyEntries.some(verifyHistory);
@@ -3694,6 +3691,13 @@ async function runShipInner(
 		["--merged-at", mergedAt],
 		["--merge-sha", mergeSha],
 	] as [string, string | undefined][]) {
+		// F-20: preserve legacy messages for --state / --owner-override (their
+		// command-specific checks below emit '--state is required' /
+		// '--owner-override needs a non-empty reason'); a swallowed next flag
+		// still errors here with the legacy wording for --state.
+		if (flag === "--state" && value?.startsWith("--")) return usageError("--state is required");
+		if ((flag === "--state" || flag === "--owner-override") && value !== "" && !value?.startsWith("--")) continue;
+		if (flag === "--owner-override" && value?.startsWith("--")) continue;
 		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {

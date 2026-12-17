@@ -53,14 +53,27 @@ async function main(): Promise<void> {
 		input.session_id,
 		(record, recordPath) => {
 			const xmlPath = recordPath.replace(/\.json$/, ".xml");
-			const existing: Clarification[] = Array.isArray(record.clarifications)
-				? record.clarifications
-				: [];
+			const stem0 = stemOfPath(recordPath);
+			const anchorKey0 = anchorKeyForStateDir(stateDir);
+			// F-5/F-8: uniform strip-detection - unverified in a key-present dir
+			// (or present-invalid seal) prunes: prior clarifications/XML are not
+			// carried into a fresh seal; only answers to live questions are.
+			const prunePrior =
+				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
+				(record.originSeal !== undefined ||
+					(anchorKey0 !== null && anchorKey0 !== undefined));
+			const existing: Clarification[] = prunePrior
+				? []
+				: Array.isArray(record.clarifications)
+					? record.clarifications
+					: [];
 			const applied = applyAnswers(existing, input.tool_input, input.tool_response, Date.now());
 			matched = applied.matched;
-			const currentXml = existsSync(xmlPath)
-				? readFileSync(xmlPath, "utf8")
-				: (record.result?.xml ?? "");
+			const currentXml = prunePrior
+				? ""
+				: existsSync(xmlPath)
+					? readFileSync(xmlPath, "utf8")
+					: (record.result?.xml ?? "");
 			const xml = injectClarificationsXml(currentXml, applied.list).trimEnd();
 			writeFileAtomic(xmlPath, `${xml}\n`);
 			const next = { ...record, result: { ...record.result, xml }, clarifications: applied.list };
@@ -73,7 +86,8 @@ async function main(): Promise<void> {
 				// F-4/F-7: only a present-but-invalid seal is tampered; a
 				// seal-absent legacy record carries and is stamped with the
 				// captured key (honestly unsealed when no key exists).
-				const tampered = record.originSeal !== undefined;
+				// F-8: key-present stripped = tampered (prunePrior above), not legacy.
+				const tampered = prunePrior;
 				if (!tampered) {
 					const seal = sealForRecordWithKey(anchorKey, next, stem);
 					if (seal === undefined) {
