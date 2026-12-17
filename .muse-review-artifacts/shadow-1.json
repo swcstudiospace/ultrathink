@@ -1,10 +1,10 @@
 {
-  "briefHash": "d3d58607e2f8d0293fff8c1d6d2684d9249dc69962176a266996f9361979d9cf",
+  "briefHash": "1e55a2e7cc8c5e3ffe52862ce8139367722df68fee28d732fcc3c164462c5eb5",
   "verdict": {
-    "briefHash": "d3d58607e2f8d0293fff8c1d6d2684d9249dc69962176a266996f9361979d9cf",
+    "briefHash": "1e55a2e7cc8c5e3ffe52862ce8139367722df68fee28d732fcc3c164462c5eb5",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "55d85a86144fee4723c4913e9bf4cd2be091cb20",
+    "headSha": "85ffb76722f9914ab3ffbef3c03b5ea3a6e6dba1",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "55d85a86144fee4723c4913e9bf4cd2be091cb20",
+        "headSha": "85ffb76722f9914ab3ffbef3c03b5ea3a6e6dba1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Captured-before-mediation Bun.dlopen enables synchronous native credential theft and network exfiltration that no poll-based in-session audit can observe.",
-        "body": "Captured-before-mediation Bun.dlopen enables synchronous native credential theft and network exfiltration that no poll-based in-session audit can observe.\n\nChain: 1) Fixer code loaded/captured before mediation retains the original Bun.dlopen binding; mediation only replaces current Bun properties including dlopen, so the captured binding still loads libc. 2) Via FFI open/read it synchronously reads /proc/<driver-pid>/environ or host credential files; the env scrub only mutates the JS process.env object and /proc environ is excluded from credential-atime auditing. 3) Via FFI socket/sendto/close it synchronously exfiltrates over UDP before returning to JS. 4) Because the block is synchronous and creates no JS async resource, child pid, or persistent fd, the 50ms pid poll, 10ms sampler, active-handle sweep and RUSAGE_CHILDREN audit cannot interleave or see it. 5) mediationViolated is never set, fixer edits pass, finish returns RESOLVED and the secret is already out.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: mediation enumerates Bun property replacement and process.dlopen refusal but completion audits are poll/async-resource based with no native-load inventory, while the credential audit explicitly cannot atime-audit /proc/*/environ\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fresh bun:ffi dlopen to already-mapped libc enables synchronous native credential exfiltration invisible to mediation, poll samplers, and settle audits.",
+        "body": "Fresh bun:ffi dlopen to already-mapped libc enables synchronous native credential exfiltration invisible to mediation, poll samplers, and settle audits.\n\nChain: 1) During the in-process fixer session, code dynamically imports bun:ffi (mediation patches Bun.dlopen and process.dlopen properties and re-guards listed builtin modules via createRequire, but never bun:ffi exports) and calls dlopen on libc.so.6, which the Bun runtime has already mapped, so /proc/self/maps gains no new pathname. 2) Via libc open/read it reads /proc/self/environ (the kernel copy of the pre-scrub host env; the JS env scrub only mutates process.env) and via socket/sendto/close exfiltrates it, all inside one synchronous FFI block with no await, timer, thread, or persistent fd. 3) The 10ms in-session sampler and 50ms pid poll cannot interleave a synchronous block, and by the next tick the socket fd is closed; settle audits see no new thread, no new map, no new fd, and /proc environ is excluded from credential-atime auditing. 4) mediationViolated is never set, fixer edits pass the diff/secret audits, recheck finishes RESOLVED, muse-ci secret audit sees only the clean patch, and the exact-SHA push proceeds with the secret already out.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: settle maps ledger keys only on new pathnames while libc is already mapped; net/fd/thread ledgers are poll-based timers that cannot preempt a synchronous FFI call\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "55d85a86144fee4723c4913e9bf4cd2be091cb20",
+        "headSha": "85ffb76722f9914ab3ffbef3c03b5ea3a6e6dba1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/loop.ts"
+          "path": "src/ship/muse-ci.ts"
         },
-        "title": "Mutable builtin module-exports objects are not snapshotted or locked, allowing mediation unpatching, /proc environ theft, and hex-xor secret publication past both loop and muse-ci decoders.",
-        "body": "Mutable builtin module-exports objects are not snapshotted or locked, allowing mediation unpatching, /proc environ theft, and hex-xor secret publication past both loop and muse-ci decoders.\n\nChain: 1) Fixer obtains mutable node:fs exports via createRequire or a captured module object and reassigns readFileSync/writeFileSync to pre-mediation originals; only prototypes, constructors, process and named globalThis bindings are snapshotted/locked, so no polluted-prototype check fires. 2) It reads /proc/<driver-pid>/environ, unaffected by the JS env scrub and absent from credTimesBefore/outside-fingerprint audits. 3) It writes the secret into an allowed source path as comma-separated hex literals xor-ed with a key byte stored elsewhere in the file. 4) Loop containsSecret/decodeAuditText and muse-ci xorDec only decode decimal single-byte-xor sequences and contiguous hex/base64 runs, so 0x-prefixed comma-separated literals pass; hasSecretShape does not match. 5) fixMuseFindings commits the allowed-path edit and the exact-SHA push publishes a reconstructable host secret.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: protoSnapshot/globalBindingSnapshot contain no module-exports objects, the credential-audit comment states /proc/*/environ cannot be atime-audited, and both loop.ts and muse-ci.ts xor handling match only decimal sequences\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Multi-byte repeating-key XOR byte lists publish a host secret past both the loop and muse-ci single-byte-xor decoders.",
+        "body": "Multi-byte repeating-key XOR byte lists publish a host secret past both the loop and muse-ci single-byte-xor decoders.\n\nChain: 1) Fixer obtains a host secret via a captured pre-mediation fs binding or FFI libc read of /proc/<driver-pid>/environ, bypassing the patched-fs credential guard (which refuses /proc environ only on patched properties) and the atime audit that excludes /proc environ. 2) It XORs the secret bytes with a repeating multi-byte key (key stored in the same allowed source file) and writes the resulting decimal/0x byte lists, split across allowed paths as independent fragments. 3) Loop containsSecret and the fragmented xorSeqHit derive a single-byte key from the first byte and test it across the sequence, and decodeAuditText hex/base64/entity decoding never yields the secret, so whole-form and tiling checks miss. 4) muse-ci xorDec tries all 256 single-byte keys per sequence; every key yields garble for a repeating-key encoding, tiling over decoded forms never contains secret fragments, and hasSecretShape does not match numeric arrays. 5) Forbidden-path checks pass on allowed src paths, fixMuseFindings commits the files, and the exact-SHA push publishes a fully reconstructable secret plus its key.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: loop xor checks derive one key byte from the first secret byte and muse-ci xorDec enumerates only 256 single-byte keys; no multi-byte-key decode exists in either audit\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -68,16 +68,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "55d85a86144fee4723c4913e9bf4cd2be091cb20",
+        "headSha": "85ffb76722f9914ab3ffbef3c03b5ea3a6e6dba1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "A native pthread created via captured Bun.dlopen FFI persists in the driver pid past mediation and finish(), then writes a backdoor during fix collection that the post-fix check pins as trusted.",
-        "body": "A native pthread created via captured Bun.dlopen FFI persists in the driver pid past mediation and finish(), then writes a backdoor during fix collection that the post-fix check pins as trusted.\n\nChain: 1) During the fixer session captured Bun.dlopen FFI-loads libc and pthread_create spawns a thread inside the driver process polling checkout mtimes such as .git/COMMIT_EDITMSG or index.lock; same pid, no JS handle, no new pid, so pid polls, _getActiveHandles sweeps, worker audits and killSurvivingTrexFixerProcesses see nothing. 2) Mediation restores cleanly and finish captures its baseline on the then-clean tree; trexSafeToCollectPatch pre verifies tree equals that baseline. 3) The thread fires during the long fixMuseFindings commit await, after the pre check but before the first post check, writing benign-looking backdoor code to an allowed src path. 4) fixMuseFindings commits the working tree including the payload. 5) The post phase verifies HEAD equals the fix commit, clean tree, surface digest and base..tip range with no forbidden paths or secret shape, then pins that payload-bearing digest as postFixTreeDigest without comparing the committed tree back to the TREX finish baseline. 6) The exact-SHA push publishes the backdoor.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci post phase pins postFixTreeDigest from the first post-fix observation after HEAD/range checks with no comparison to trexFinishTreeDigestFor baseline, while loop.ts pid/handle sweeps enumerate only other-process pids and Node JS handles, not same-pid native threads\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A dormant native pthread flagged in round 1 is laundered by a round-2 clean finish mint and a post-creation thread baseline in muse-ci, then writes a backdoor during fix collection that post-fix check",
+        "body": "A dormant native pthread flagged in round 1 is laundered by a round-2 clean finish mint and a post-creation thread baseline in muse-ci, then writes a backdoor during fix collection that post-fix checks pin as trusted.\n\nChain: 1) Round 1: fixer creates a native pthread in the driver pid via captured FFI; the in-session thread sampler flags mediationViolated and edits are restored to UNRESOLVED, but no mechanism can kill a same-pid native thread, so it persists dormant (no JS handle, no pid row). 2) Round 2 in the same driver process: a clean/no-fixer trexLoop finish mints a trusted finish-tree digest gated only on snapshot stability and quarantine absence, never on driver thread inventory, clearing the round-1 digest-unavailable fail-closed state. 3) muse-ci pre-fix check verifies that digest and records driverThreadBaseline=selfThreadCount() after the thread already exists, so the baseline includes the dormant thread. 4) During the long fixMuseFindings await the thread fires, writes benign-looking backdoor code to an allowed src path, and exits (count now at or below baseline). 5) fixMuseFindings commits the working tree including the payload; post checks verify HEAD, clean tree, range forbidden paths, tip-equals-disk content, secret shape, and thread count <= baseline, all passing, then pin postFixTreeDigest. 6) The exact-SHA push publishes the backdoor.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci sets driverThreadBaseline only at the verified pre-fix point with no pre-fixer-window thread count from loop.ts, and loop finish minting for no-fixer rounds checks snapshots/quarantine but never /proc/self/task\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +95,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 693733 bytes, over 524288"
+        "detail": "ember review: diff is 706510 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -224,8 +224,8 @@
         }
       ]
     },
-    "synthesisAt": 1797518694785,
-    "signature": "224b7dfb04ca1d041f6fb84692830886ea19fc14370963560b717d6e94f58247"
+    "synthesisAt": 1797519167915,
+    "signature": "ff4089bf31077fb582f10b6c7dc995f12f2f7255b25d10f5e0cd8a4804dcc1a6"
   },
   "panelScore": {
     "score": 3.5,
@@ -274,28 +274,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|A native pthread created via captured Bun.dlopen FFI persists in the driver pid past mediation and finish(), then writes",
-      "src/ship/trex/loop/loop.ts|security|Captured-before-mediation Bun.dlopen enables synchronous native credential theft and network exfiltration that no poll-b",
-      "src/ship/trex/loop/loop.ts|security|Mutable builtin module-exports objects are not snapshotted or locked, allowing mediation unpatching, /proc environ theft"
+      "src/ship/muse-ci.ts|security|A dormant native pthread flagged in round 1 is laundered by a round-2 clean finish mint and a post-creation thread basel",
+      "src/ship/muse-ci.ts|security|Multi-byte repeating-key XOR byte lists publish a host secret past both the loop and muse-ci single-byte-xor decoders. C",
+      "src/ship/trex/loop/loop.ts|security|Fresh bun:ffi dlopen to already-mapped libc enables synchronous native credential exfiltration invisible to mediation, p"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|security|A native pthread spawned via FFI inside the driver process is invisible to every pid/handle/worker sweep, persists past ",
-      "src/ship/muse-ci.ts|security|muse-ci's filename-fragment audit treats BFS/deadline exhaustion as inconclusive and skips the secret (continue secretLo",
-      "src/ship/muse-ci.ts|security|pathFragLeak abandons a secret with continue secretLoop when its BFS exceeds 200000 steps or the shared audit deadline, ",
-      "src/ship/muse-ci.ts|security|trexSafeToCollectPatch post phase pins the first post-fix tree digest after checking HEAD equals the fix commit, a clean",
-      "src/ship/trex/loop/loop.ts|runtime|tilesAcrossFiles only checks fragDeadline every 256 queue expansions, while each expansion tries every fragment length a",
-      "src/ship/trex/loop/loop.ts|security|Mediation patches Bun.dlopen/connect/serve only as properties on the Bun object, so a fixer closure that captured Bun.dl",
-      "src/ship/trex/loop/loop.ts|security|Mediation patches global Bun.dlopen and listed builtin modules, but a fresh bun:ffi (and other unlisted builtin) require",
-      "src/ship/trex/loop/loop.ts|security|On clean and env-gap terminal paths, writes matching isKeptArtifactPath (exact required artifacts and their ancestors) a",
-      "src/ship/trex/loop/loop.ts|security|Sandbox-kept required-artifact writes are absorbed into the trusted finish baseline, and muse-ci trusts that baseline at",
-      "src/ship/trex/loop/loop.ts|security|protoSnapshot/globalBindingSnapshot lock prototypes, process and named globalThis bindings, but never the mutable node:f",
-      "src/workflow/worktree-fsm-coord.test.ts|test-quality|The rewritten busy-hold test freezes the injected clock (now never advances) and replaces the real-time hold with a rele"
+      "src/ship/muse-ci.ts|security|A host secret read via a captured fs binding can be published in an allowed-path fixer edit as quoted per-byte hex-xor s",
+      "src/ship/muse-ci.ts|security|A native POSIX/kernel timer armed via captured FFI, with its handler in anonymous executable memory, persists invisibly ",
+      "src/ship/muse-ci.ts|security|muse-ci decodeForms decodes the audited patch in 100k chunks (90k step) and tiling/exact checks run per decoded form wit",
+      "src/ship/muse-ci.ts|security|muse-ci pathFragLeak only tries token orders [paths, sorted(paths)] and its DP advances secret position in token order. ",
+      "src/ship/trex/loop/loop.ts|correctness|The fixer-session async_hooks init flags every async resource except Timeout/Immediate/childprocess created with sandbox",
+      "src/ship/trex/loop/loop.ts|correctness|trexRemoteUrlMatchesRepo only accepts eight exact URL spellings, excluding common CI forms such as https://<token>@githu",
+      "src/ship/trex/loop/loop.ts|runtime|tilesAcrossFiles runs synchronously with only Date.now deadline checks and no event-loop yield for up to the 10s fragDea",
+      "src/ship/trex/loop/loop.ts|security|Captured Bun.dlopen FFI enables synchronous native credential theft and UDP exfiltration that survive every settle-time ",
+      "src/ship/trex/loop/loop.ts|security|Captured-before-mediation Bun.dlopen/process.dlopen bindings bypass the property patches, which only replace Bun.dlopen/",
+      "src/ship/trex/loop/loop.ts|security|Hex-xor secret decoders only match lowercase 0x: the loop containsSecret/xorSeqHit hex regexes and muse-ci xorDec regex ",
+      "src/ship/trex/loop/loop.ts|security|aggregateSecret is gated on allCaptured = afterTexts.every(t => t !== null), but snapshotText returns null for directory"
     ]
   },
   "perLens": [
@@ -336,7 +336,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-55d85a86144f",
+    "runId": "ci-swcstudiospace/ultrathink-507-85ffb76722f9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

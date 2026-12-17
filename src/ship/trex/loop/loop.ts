@@ -2391,10 +2391,16 @@ export function trexExpectedRemoteUrl(repo: string): string | null {
 	return `https://github.com/${slug}.git`;
 }
 export function trexRemoteUrlMatchesRepo(url: string, repo: string): boolean {
-	const slug = repo.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git\/?$/, "").replace(/\/?$/, "");
+	const slug = repo.trim().replace(/^(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^@\s/]+@)?(?:github\.com(?::\d+)?\/)?|[^@\s]+@github\.com:)/i, "").replace(/\.git\/?$/, "").replace(/\/?$/, "");
 	if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(slug)) return false;
-	const u = url.trim().replace(/\/?$/, "");
-	return u === `https://github.com/${slug}` || u === `https://github.com/${slug}.git` || u === `git@github.com:${slug}` || u === `git@github.com:${slug}.git` || u === `ssh://git@github.com/${slug}` || u === `ssh://git@github.com/${slug}.git` || u === `git://github.com/${slug}` || u === `git://github.com/${slug}.git`;
+	const u = url.trim();
+	// F-74: parse, don't enumerate spellings -- token-embedded https userinfo and explicit ports (ssh :22) are the same repo.
+	const pathOf = (p: string): string => p.replace(/\.git\/?$/, "").replace(/\/?$/, "");
+	const urlM = /^(?:https?|ssh|git):\/\/(?:[^@\s/]+@)?github\.com(?::\d+)?\/(.+)$/i.exec(u);
+	if (urlM) return pathOf(urlM[1] as string) === slug;
+	const scpM = /^(?:[^@\s]+@)?github\.com:(.+)$/i.exec(u);
+	if (scpM) return pathOf(scpM[1] as string) === slug;
+	return false;
 }
 /** F-71: driver-owned quarantine anchors + .git/config quarantine section are excluded from tree digests -- a post-finish clear deletes/rewrites them and must not invalidate the finish baseline (the git-surface digest still covers non-quarantine config entries). */
 export function trexDigestExcludedPath(p: string): boolean {
@@ -5939,6 +5945,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-68: captured-original fetch/http/net bypass module patching and the fetch stub, and closure-copied env values survive scrub -- ledger the OS network table before the session so post-session diff (incl. TIME_WAIT) voids trust.
 			const netTableSnapshot = (): Set<string> => { const s = new Set<string>(); for (const f of ["/proc/net/tcp", "/proc/net/tcp6", "/proc/net/udp", "/proc/net/udp6"]) { try { for (const line of readFileSync(f, "utf8").split("\n").slice(1)) { const cols = line.trim().split(/\s+/); if (cols.length >= 4 && cols[1]) s.add(`${f}:${cols[1]}>${cols[2]}:${cols[3]}`); } } catch { /* no /proc */ } } return s; };
 			const netBefore = netTableSnapshot();
+			// F-67: durable ledger for a synchronous captured-FFI sendto block (JS thread blocked: no sampler/fd/net row can be observed mid-call and UDP leaves no row after close): per-netns UDP OutDatagrams in /proc/net/snmp is monotonic across the session. /proc environ atime cannot serve (per-lookup proc inodes).
+			const udpOutNow = (): number | null => { try { const lines = readFileSync("/proc/net/snmp", "utf8").split("\n"); for (let i = 0; i + 1 < lines.length; i += 1) { if (lines[i]?.startsWith("Udp:")) { const names = (lines[i] as string).slice(4).trim().split(/\s+/); const idx = names.indexOf("OutDatagrams"); if (idx < 0) return null; return Number(((lines[i + 1] as string).slice(4).trim().split(/\s+/))[idx]); } } return null; } catch { return null; } };
+			const udpOutBefore = udpOutNow();
 			const origClearTimeoutForAudit = globalThis.clearTimeout.bind(globalThis);
 			const origClearIntervalForAudit = globalThis.clearInterval.bind(globalThis);
 			const origClearImmediateForAudit = typeof globalThis.clearImmediate === "function" ? globalThis.clearImmediate.bind(globalThis) : undefined;
@@ -6083,7 +6092,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let capturedAsyncResource = false;
 			let asyncHookEnabled = false; // F-67 (overlap): RUSAGE_CHILDREN sanctioned subtraction is allowed only when this deterministic hook was live for the whole session
 			let workerAsyncHook: { enable(): void; disable(): void } | undefined;
-			try { const ah = await import("node:async_hooks"); workerAsyncHook = ah.createHook({ init: (_asyncId: number, type: string, _trigger: number, resource: unknown) => { if (!((type === "Timeout" || type === "Immediate" || /childprocess/i.test(type)) && sanctionedSandboxDepth > 0 && (() => { try { return new Error().stack?.includes("sandbox.ts") ?? false; } catch { return false; } })())) { capturedAsyncResource = true; // F-67 (overlap): worker/messageport are NEVER exempt; childprocess/timer resources are exempt only at depth>0 AND with a sandbox.ts (sanctioned-runner) stack frame -- a fixer callback (captured constructor + timer) firing during a legitimate runSandboxed await has depth>0 but no sandbox.ts frame, so it flags and terminates here at construction, before any worker-realm read/exfil // F-69: init is synchronous at construction (before any worker-realm code can run/send) -- terminate/kill the resource HERE, not at settle, so a captured-Worker eval cannot read /proc/<pid>/environ or exfiltrate over UDP before the sampler poll. Detection alone was too late.
+			try { const ah = await import("node:async_hooks"); workerAsyncHook = ah.createHook({ init: (_asyncId: number, type: string, _trigger: number, resource: unknown) => { if (!/worker|childprocess|messageport|messagechannel/i.test(type)) return; // F-70: scope hook to worker/child resources -- FSReqCallback/Pipe/timers from the sanctioned runner or legit in-cwd async fs are not violations (timer audits cover fixer timers separately)
+				if (!((/childprocess/i.test(type)) && sanctionedSandboxDepth > 0 && (() => { try { return new Error().stack?.includes("sandbox.ts") ?? false; } catch { return false; } })())) { capturedAsyncResource = true; // F-67 (overlap): worker/messageport are NEVER exempt; childprocess/timer resources are exempt only at depth>0 AND with a sandbox.ts (sanctioned-runner) stack frame -- a fixer callback (captured constructor + timer) firing during a legitimate runSandboxed await has depth>0 but no sandbox.ts frame, so it flags and terminates here at construction, before any worker-realm read/exfil // F-69: init is synchronous at construction (before any worker-realm code can run/send) -- terminate/kill the resource HERE, not at settle, so a captured-Worker eval cannot read /proc/<pid>/environ or exfiltrate over UDP before the sampler poll. Detection alone was too late.
 					try { const r = resource as { terminate?: () => unknown; kill?: (s?: string) => unknown; close?: () => unknown } | null; if (type === "Timeout") { try { origClearTimeoutForAudit(resource as ReturnType<typeof setTimeout>); } catch { /* cleared */ } } else if (type === "Immediate") { try { origClearImmediateForAudit?.(resource as ReturnType<typeof setImmediate>); } catch { /* cleared */ } } else if (r && typeof r.terminate === "function") void r.terminate(); else if (r && typeof r.kill === "function") r.kill("SIGKILL"); else if (r && typeof r.close === "function") r.close(); } catch { /* best-effort synchronous termination */ } } } }); workerAsyncHook.enable(); asyncHookEnabled = true; } catch { /* hook unavailable: sampler audits above remain; RUSAGE subtraction stays disabled (fail closed) */ }
 			// F-68: snapshot the process object now (after mediation patched process.dlopen/on/once/... above, so the wrappers are the baseline) -- prototypePolluted/restorePrototypes then check and restore process.kill/resourceUsage/exit/etc. statics a fixer assigns via Buffer/process surfaces, and lockdown prevents reassignment during the session.
 			try { const pd = origGetOwnPropertyDescriptors(process); const pm = new Map<string | symbol, PropertyDescriptor>(); for (const k of origReflectOwnKeys(pd)) pm.set(k, pd[k as string] as PropertyDescriptor); protoSnapshot.set(process, pm); const gd = origGetOwnPropertyDescriptors(globalThis); globalBindingSnapshot = new Map(); for (const gn of GLOBAL_BINDING_NAMES) { const gdsc = gd[gn] as PropertyDescriptor | undefined; if (gdsc && "value" in gdsc) globalBindingSnapshot.set(gn, gdsc); } applyGlobalLockdown(); applyProtoLockdown(); } catch { /* process/global snapshot best-effort */ } // F-69 (overlap): snapshot global bindings HERE (after mediation patches, so wrappers are the baseline -- same point as the process snapshot) and lock them like process statics
@@ -6107,6 +6117,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				try { for (const n of origReaddirForAudit("/proc/self/fd")) { const name = String(n); if (selfFdBefore.has(name)) continue; try { const t = origReadlinkForAudit(`/proc/self/fd/${name}`); if (credPath(t) || outsideCwdPath(t)) mediationViolated = mediationViolated || "fixer opened a host credential fd via a captured reference during session"; } catch { /* raced close */ } } } catch { /* no /proc */ }
 				// F-68: captured-binding network ledger -- any new non-listener socket row (incl. TIME_WAIT left by a completed exfil) voids trust; listener rows created during the session also flag via new active handles swept above.
 				try { for (const row of netTableSnapshot()) { if (!netBefore.has(row) && !row.endsWith(":0A")) mediationViolated = mediationViolated || "fixer used a captured network binding during session (new socket in OS network table)"; } } catch { /* audit best-effort */ }
+				try { const udpNow = udpOutNow(); if (udpNow !== null && udpOutBefore !== null && udpNow > udpOutBefore) mediationViolated = mediationViolated || "fixer sent UDP via a captured binding during session (snmp OutDatagrams ledger)"; } catch { /* audit best-effort */ } // F-67: catches sync FFI sendto+close that left no fd/net row
 				try { const childNow = childUsageNow(); if (childNow !== null && childrenUsageBefore !== null) { const unattributedTime = childNow.time - childrenUsageBefore.time - sanctionedChildUsage.time; const unattributedSwitches = childNow.switches - childrenUsageBefore.switches - sanctionedChildUsage.switches; if (unattributedTime > 0.0005 || unattributedSwitches >= 3) mediationViolated = mediationViolated || "fixer spawned a host process via a captured binding during session (children resource-usage audit)"; } } catch { /* audit best-effort */ } // F-70: catches short-lived captured-spawnSync helpers that exited before any pid poll/sweep and left no net-ledger row
 				// F-67/F-68: settle native audit -- a captured Bun.dlopen/process.dlopen FFI block (open/read/sendto/close in one synchronous native call) leaves no JS handle/pid/socket row, but a surviving native thread, any thread the in-session sampler ever saw, a newly loaded shared object in /proc/self/maps, or a reassigned builtin module export (module objects are in protoSnapshot) is durable evidence. MEDIATION failures above already void trust; this closes the captured-FFI path.
 				try { for (const tid of nativeTaskSet()) if (!nativeTasksBefore.has(tid)) mediationViolated = mediationViolated || "fixer created a native thread in the driver pid via a captured FFI binding during session (thread ledger)"; } catch { /* no /proc */ }
@@ -6381,7 +6392,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 								return true;
 						}
 						// F-68: comma/space/semicolon-separated HEX literals (0xNN,0xNN,...) xor-ed with one key byte are the same exfiltration in a form the decimal-sequence scan above, decodeAuditText and hasSecretShape all miss -- check every hex-literal sequence by derived key exactly like the decimal form.
-						const hexSeqs = after.match(/0x[0-9a-fA-F]{1,2}(?:[ ,;]+0x[0-9a-fA-F]{1,2}){7,}/g) ?? [];
+						const hexSeqs = after.match(/0[xX][0-9a-fA-F]{1,2}(?:[ ,;]+0[xX][0-9a-fA-F]{1,2}){7,}/gi) ?? []; // F-68: 0XNN literals are valid JS/Python too -- case-insensitive prefix
 						for (const seq of hexSeqs) {
 							const nums = seq.split(/[ ,;]+/).map((tok) => Number.parseInt(tok, 16)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255);
 							if (nums.length < secretBytes.length) continue;
@@ -6410,7 +6421,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-50: deadline for the whole fragmented audit; expired = fail closed.
 		const fragDeadline = Date.now() + 10_000;
 		let fragDeadlineExceeded = false;
-		const tilesAcrossFiles = (form: string, texts: readonly (string | null)[]): boolean => {
+		const tilesAcrossFiles = async (form: string, texts: readonly (string | null)[]): Promise<boolean> => { // F-73: async with event-loop yields (below) so heartbeat timers run during the <=10s audit
 			// F-46: a candidate may contribute MANY labelled fragments (not
 			// one snapshot jump), but each occurrence in it is consumed at
 			// most once (non-overlapping ranges per tiling path), so a lone
@@ -6423,9 +6434,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (let pass = 0; pass <= candidates.length; pass += 1) {
 				const passStartSize = reachable.size;
 				for (const t of candidates) {
+				await new Promise<void>((r) => setImmediate(r)); // F-73: yield between candidates
 				if (reachable.has(form.length)) return true;
 				const occCache = new Map<string, number[]>();
-				const occOf = (sub: string): number[] => {
+				const occOf = async (sub: string): Promise<number[]> => { // F-73
 					const hit = occCache.get(sub);
 					if (hit) return hit;
 					const starts: number[] = [];
@@ -6433,6 +6445,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					let occChecks = 0;
 					const OCC_CHUNK = 65_536;
 					for (let base = 0; base + sub.length <= t.length; base += OCC_CHUNK) {
+						await new Promise<void>((r) => setImmediate(r)); // F-73: yield per bounded scan window
 						if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; }
 						const slice = t.slice(base, Math.min(t.length, base + OCC_CHUNK + Math.max(0, sub.length - 1)));
 						for (let i = slice.indexOf(sub); i >= 0 && i < OCC_CHUNK; i = slice.indexOf(sub, i + 1)) {
@@ -6453,10 +6466,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				let expanded = 0;
 				let capped = false;
 				for (let qi = 0; qi < queue.length; qi += 1) {
-					if ((expanded & 255) === 0 && Date.now() > fragDeadline) {
-						fragDeadlineExceeded = true; // F-59: incomplete tiling fails closed below
-						break;
-					}
+					if ((expanded & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } } // F-73/F-59: yield + fail closed
 					if (++expanded > 4000) {
 						capped = true;
 						break;
@@ -6464,7 +6474,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const { pos, used } = queue[qi] as { pos: number; used: Used };
 					for (let len = 1; len <= form.length - pos; len += 1) {
 						if (fragDeadlineExceeded || Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } // F-70: deadline checked per fragment length too -- occOf chunk scans are bounded per window, but trying every length for an absent/long form must not accumulate far past fragDeadline across lengths within one pop
-						for (const start of occOf(form.slice(pos, pos + len))) {
+						for (const start of await occOf(form.slice(pos, pos + len))) { // F-73
 							const end = start + len;
 							if (used.some(([a, b]) => start < b && a < end)) continue;
 							const npos = pos + len;
@@ -6485,6 +6495,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					// Fail closed: closure ignoring occurrence reuse for this text.
 					let changed = true;
 					while (changed) {
+						await new Promise<void>((r) => setImmediate(r)); // F-73: yield in fallback closure
 						if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; break; } // F-75: deadline-check the fallback closure (was unbounded synchronous scan)
 						changed = false;
 						for (const pos of [...reachable]) {
@@ -6647,7 +6658,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					await new Promise<void>((r) => setImmediate(r));
 				}
-				if (tilesAcrossFiles(f, auditAfterTexts) && !auditBeforeTexts.some((t) => t !== null && t.includes(f))) { // F-72: scattered 1-char before-tiling no longer suppresses; only a contiguous pre-existing form does
+				if ((await tilesAcrossFiles(f, auditAfterTexts)) && !auditBeforeTexts.some((t) => t !== null && t.includes(f))) { // F-72: scattered 1-char before-tiling no longer suppresses; only a contiguous pre-existing form does
 					fragmentedSecret = true;
 					break fragLoop;
 				}
@@ -6696,8 +6707,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const decAfter = [...auditAfterTexts.map(decodeAuditText), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditAfterTexts), rot13Text(fragDecodedText(auditAfterTexts)), revLinesTxt(rot13Text(fragDecodedText(auditAfterTexts))), revLinesTxt(fragDecodedText(auditAfterTexts))];
 				const decBefore = [...auditBeforeTexts.map(decodeAuditText), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditBeforeTexts), rot13Text(fragDecodedText(auditBeforeTexts)), revLinesTxt(rot13Text(fragDecodedText(auditBeforeTexts))), revLinesTxt(fragDecodedText(auditBeforeTexts))];
 				if (
-					(tilesAcrossFiles(s, decAfter) && !decBefore.some((t) => t !== null && t.includes(s))) ||
-					(tilesAcrossFiles(alnum(s), decAfter) && !decBefore.some((t) => t !== null && t.includes(alnum(s))))
+					((await tilesAcrossFiles(s, decAfter)) && !decBefore.some((t) => t !== null && t.includes(s))) ||
+					((await tilesAcrossFiles(alnum(s), decAfter)) && !decBefore.some((t) => t !== null && t.includes(alnum(s)))) // F-73 awaited
 				) { // F-72: scattered before-tiling no longer suppresses decode-then-tile
 					fragmentedSecret = true;
 					break;
@@ -6706,14 +6717,16 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		// F-46: fragmented single-byte-xor by derived key over numeric sequences gathered across all audit texts (no 512-form BFS).
 		{
-			const xorSeqHit = (texts: readonly (string | null)[]): boolean => {
+			const xorSeqHit = async (texts: readonly (string | null)[]): Promise<boolean> => { // F-73: deadline-checked + yielding (was unbounded sync after the tiling loop)
 				const nums: number[] = [];
 				const hexNums: number[] = [];
 				for (const t of texts) {
+					await new Promise<void>((r) => setImmediate(r));
+					if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; }
 					for (const seq of t?.match(/\d{1,3}(?:[ ,;]\d{1,3}){3,}/g) ?? [])
 						for (const tok of seq.split(/[ ,;]+/)) nums.push(Number(tok));
 					// F-68: hex-literal xor sequences (0xNN,...) tile/check exactly like decimal ones -- gather them into their own stream so a hex-xor split across files is caught here too.
-					for (const seq of t?.match(/0x[0-9a-fA-F]{1,2}(?:[ ,;]+0x[0-9a-fA-F]{1,2}){3,}/g) ?? [])
+					for (const seq of t?.match(/0[xX][0-9a-fA-F]{1,2}(?:[ ,;]+0[xX][0-9a-fA-F]{1,2}){3,}/gi) ?? []) // F-68: 0XNN too
 						for (const tok of seq.split(/[ ,;]+/)) hexNums.push(Number.parseInt(tok, 16));
 				}
 				const numsAll: number[][] = [nums, hexNums];
@@ -6721,6 +6734,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					const sb = Buffer.from(sec, "utf8");
 					if (sb.length < 8) continue;
 					for (const stream of numsAll) for (let i = 0; i + sb.length <= stream.length; i += 1) {
+						if ((i & 4095) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } } // F-73
 						const key = (stream[i] as number) ^ (sb[0] as number);
 						let ok = true;
 						for (let j = 0; j < sb.length; j += 1)
@@ -6733,10 +6747,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}
 				return false;
 			};
-			if (xorSeqHit(auditAfterTexts) && !xorSeqHit(auditBeforeTexts)) fragmentedSecret = true;
+			if ((await xorSeqHit(auditAfterTexts)) && !(await xorSeqHit(auditBeforeTexts))) fragmentedSecret = true; // F-73
 		}
 		if (fragDeadlineExceeded) fragmentedSecret = true; // F-59: fail closed on incomplete audit
-		const allCaptured = afterTexts.every((t) => t !== null);
+		const allCaptured = afterTexts.every((t, i) => t !== null || preFixerSnapshot.fingerprints.get(actualChangedFiles[i] as string)?.startsWith("d:") || afterFixerSnapshot.fingerprints.get(actualChangedFiles[i] as string)?.startsWith("d:")); // F-71: directory entries (null text, parent dir moved on file create/delete) never gate the aggregate audit -- same skip as secretEdit below
 		const joinedAfter = allCaptured ? auditAfterTexts.map((t) => t ?? "").join("") : "";
 		const joinedBefore = auditBeforeTexts.map((t) => t ?? "").join("");
 		const aggregateSecret =

@@ -14,6 +14,7 @@ import {
 	trexGitSurfaceDigest,
 	writeTrexQuarantineMarker,
 	trexTreeDigest,
+	trexRemoteUrlMatchesRepo,
 	type TrexLoopArtefact,
 } from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
@@ -120,6 +121,34 @@ describe("F-45/F-46 fixer audit", () => {
 	test("F-46: secret-shaped content in an allowed-path edit is forbidden", async () => {
 		const artefact = await runFixerFile("pay.ts", `export const k = "ghp_${"a1".repeat(12)}";`);
 		expect(artefact.outcome).toBe("UNRESOLVED");
+	});
+	test("F-74: token-embedded and port-22 remote spellings match the same repo (and foreign hosts do not)", () => {
+		expect(trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/widgets.git", "acme/widgets")).toBe(true);
+		expect(trexRemoteUrlMatchesRepo("https://x-access-token:tok123@github.com/acme/widgets", "acme/widgets")).toBe(true);
+		expect(trexRemoteUrlMatchesRepo("ssh://git@github.com:22/acme/widgets.git", "acme/widgets")).toBe(true);
+		expect(trexRemoteUrlMatchesRepo("https://github.com@evil.example/acme/widgets.git", "acme/widgets")).toBe(false);
+		expect(trexRemoteUrlMatchesRepo("https://tok123@github.com/acme/other.git", "acme/widgets")).toBe(false);
+	});
+	test("F-67: captured-binding UDP send during the fixer session voids trust (snmp ledger)", async () => {
+		const snmp = (() => { try { return readFileSync("/proc/net/snmp", "utf8"); } catch { return ""; } })();
+		if (!snmp.includes("OutDatagrams")) return; // ledger unavailable on this platform
+		const { createSocket } = await import("node:dgram");
+		const sock = createSocket("udp4");
+		const boundSend = sock.send.bind(sock) as typeof sock.send;
+		try {
+			const cwd = mkdtempSync(join(tmpdir(), "trex-f67udp-"));
+			try {
+				writeFileSync(join(cwd, "pay.ts"), "export const total = 1;");
+				const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+				const fixer: TrexFixer = async () => {
+					await new Promise<void>((resolve) => { boundSend("x", 9, "127.0.0.1", () => resolve()); });
+					writeFileSync(join(cwd, "pay.ts"), "export const total = 2;");
+					return { patched: true, summary: "x" };
+				};
+				const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd, runner, fixer, now: clock() });
+				expect(artefact.outcome).toBe("UNRESOLVED");
+			} finally { rmSync(cwd, { recursive: true, force: true }); }
+		} finally { try { sock.close(); } catch { /* closed */ } }
 	});
 });
 

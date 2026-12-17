@@ -1431,7 +1431,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
 				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
 				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
-				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0x[0-9a-fA-F]{1,2}(?:[,\s;]+0x[0-9a-fA-F]{1,2}){3,}/g, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-68: hex-literal xor sequences decode exactly like decimal ones -- previously only decimal byte sequences were decoded, so 0xNN xor literals passed hasSecretShape and the host-secret tiling checks
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){3,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){3,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) // F-68: 0XNN too.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 4) return m; const outs: string[] = []; for (let k = 0; k < 256; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-68: hex-literal xor sequences decode exactly like decimal ones -- previously only decimal byte sequences were decoded, so 0xNN xor literals passed hasSecretShape and the host-secret tiling checks
 				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
 				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
 						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
@@ -1453,6 +1453,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					if (x.length === 0) chunks.push("");
 					else for (let off = 0; off < x.length; off += STEP) { chunks.push(x.slice(off, off + CHUNK)); if (off + CHUNK >= x.length) break; }
 					const seen = new Set<string>([x]);
+					const canonicalByChunk: string[][] = []; // F-72: per-chunk canonical decodes, concatenated below across chunks
 					const forms: string[] = [x];
 					let complete = true;
 					for (const chunk of chunks) {
@@ -1495,9 +1496,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (Date.now() > decodeDeadline) complete = false;
 						else chunkForms.push(xorDec(chunk));
 						for (const f of [...chunkForms].slice(0, 8)) { if (Date.now() > decodeDeadline) { complete = false; break; } chunkForms.push(xorDec(f)); }
+						canonicalByChunk.push([chunk, hexDec(chunk), b64Dec(chunk), chainDec(chunk), xorDec(chunk), rot13(chunk), b32dec(chunk), revLines(chunk)]); // F-72: fixed-order canonical forms per chunk (aligned across chunks)
 						for (const f of chunkForms) if (!seen.has(f)) { seen.add(f); forms.push(f); }
 						if (forms.length > 4096) { complete = false; break; }
 					}
+					if (complete && canonicalByChunk.length > 1 && Date.now() <= decodeDeadline) { for (let ci = 0; ci < 8; ci += 1) { const joined = canonicalByChunk.map((c) => c[ci] ?? "").join("\n"); if (joined && !seen.has(joined)) { seen.add(joined); forms.push(joined); } } } // F-72: cross-chunk concatenated decoded forms so fragments >100k apart in different files/commits tile together
 					return { forms: [...new Set(forms)], complete };
 				};
 				const auditSharedDeadline = Date.now() + 10_000; // F-74: single shared deadline for decode + tiling
@@ -1576,7 +1579,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-70: budget/deadline expiry is INCONCLUSIVE, never a proven leak -- a legitimate many-file fix must not be refused as a filename-fragment leak when no tiling was found. Skip transitions pass the same seen-set guard as fragment transitions (unguarded skips blew up the BFS), the queue is consumed by index (no O(n) shift), and expiry abandons only this secret's unproven check.
 				const pathFragLeak = ((): boolean => {
 					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
-					const orders = [paths, [...paths].sort()];
+					const orders = [paths, [...paths].sort(), [...paths].reverse(), [...paths].sort().reverse()]; // F-69: reverse file order too (numeric-prefix names sort fragments backwards; DP then sees secret order)
 					for (const s of hostSecrets) {
 						const sn = normAlnum(s.trim()).toLowerCase(); // F-71: tokens below are lowercased into `low`; compare in the same case or mixed-case fragments never match
 						if (sn.length < 8) continue; // F-72: path-fragment tiling only for >=8 secrets; short/common values tile coincidentally across ordinary paths
