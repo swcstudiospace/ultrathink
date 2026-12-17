@@ -2533,29 +2533,13 @@ function writeAnchorWithBootstrapKey(lexical: string, candidate: SessionsAnchor)
 	// adopt over it on this path (operator recovery removes it manually).
 	if (existing === undefined) return false;
 	const createdFresh = existing === null;
-	let rotated = false;
-	if (existing !== null) {
-		// F-9: never adopt a pre-existing key at the predictable anchor-key
-		// path as the trust root on first anchoring/reset: a planted known
-		// key would stay the root forever. Preserve only the verified-seal
-		// case (a record in this dir seals validly under that key, so it is
-		// the genuine root the reset proof relied on); otherwise rotate it
-		// via ensureAnchorKey(lexical, true) below, which now actually rotates.
-		let verifiedSeal = false;
-		try {
-			for (const name of readdirSync(lexical)) {
-				if (!name.endsWith(".json") || name === "last.json") continue;
-				const bound = readRecordNoFollowBound(join(lexical, name));
-				if (bound && verifyOriginSealWithKey(existing, bound.record, stemOfPath(name))) {
-					verifiedSeal = true;
-					break;
-				}
-			}
-		} catch {
-			verifiedSeal = false;
-		}
-		rotated = !verifiedSeal;
-	}
+	// F-4: never adopt a pre-existing key at the predictable anchor-key path
+	// as the trust root on first anchoring/reset: a planted known key plus a
+	// record sealed (or sidecar MACed) under it satisfies the reset proof
+	// just as a genuine key does, so verifiedSeal cannot distinguish them.
+	// Always rotate a pre-existing key here; genuine seals under the old key
+	// then fail closed until a host writer re-stamps under the fresh key.
+	const rotated = existing !== null;
 	if (ensureAnchorKey(lexical, rotated ? true : false) === undefined) return false;
 	if (writeAnchor(lexical, candidate, false)) return true;
 	// Roll back a fresh or rotated key with its anchor files: a rotated-away
@@ -2890,10 +2874,10 @@ function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean
 	// Prefix form allowed: an abbreviated (7-char) caller/bound head verifies against
 	// GitHub's full head; callers store GitHub's full head (see stepBind).
 	if (!status) return false;
-	// F-19: a legacy non-hex stored head cannot prefix-match a SHA; GitHub's
-	// full head for the same PR number/repo/author is the migration proof.
-	if (typeof boundHead === "string" && boundHead !== "" && !/^[0-9a-f]{7,64}$/i.test(boundHead))
-		return /^[0-9a-f]{7,64}$/i.test(status.headSha);
+	// F-7: a non-hex (legacy branch-style) bound head can never verify on
+	// GitHub's head alone - that comparison is vacuous for any hex status
+	// head, so a PR whose head moved would still verify. headsCompatible
+	// already fails closed for non-hex heads.
 	return headsCompatible(status.headSha, boundHead);
 }
 
@@ -3839,7 +3823,6 @@ async function runShipInner(
 		if (flag === "--owner-override" && value?.startsWith("--"))
 			return usageError("--owner-override needs a non-empty reason");
 		if ((flag === "--state" || flag === "--owner-override") && value !== "" && !value?.startsWith("--")) continue;
-		if (flag === "--owner-override") continue;
 		if (value === "" || value?.startsWith("--")) return usageError(`${flag} needs a value`);
 	}
 	if (command === "phase") {

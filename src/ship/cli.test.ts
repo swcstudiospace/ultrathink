@@ -4678,10 +4678,15 @@ describe("session↔PR binding commands", () => {
 				ok: false,
 			});
 			process.env.ULTRATHINK_SESSIONS_ANCHOR_RESET = "1";
-			// F-6 reuse semantics: the missing-anchor reset reuses the existing
-			// anchor key (the sidecar proves this is the same dir and its seals
-			// verify under that key), so the record verifies immediately with no
-			// rotation and no re-stamping needed.
+			// F-4 rotation semantics: the missing-anchor reset ROTATES the
+			// existing anchor key (a planted known key plus a record sealed
+			// under it is indistinguishable from a genuine key), so the
+			// record's seal under the old key no longer verifies until a host
+			// writer re-stamps it under the fresh key.
+			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
+				ok: false,
+			});
+			stampFileForTest(bindPath());
 			expect((await runShip(["bound", "--state", bindPath()], deps())).output).toMatchObject({
 				ok: true,
 				pr: { number: 7 },

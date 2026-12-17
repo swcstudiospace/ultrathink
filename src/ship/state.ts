@@ -1118,7 +1118,32 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
-			if (!isValidPrRef(pr) || (opts.expectedPr !== undefined && !isValidPrRef(opts.expectedPr)))
+			// F-8: legacy non-hex (branch-style) heads are accepted for migration,
+			// mirroring the CLI's validatedPrRef: GitHub verification already ran
+			// on the caller's snapshot, so rejecting them here would surface as
+			// state-file-missing instead of marking the verified PR merged.
+			const isLegacyPrRef = (v: unknown): boolean => {
+				if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+				const p = v as Record<string, unknown>;
+				return (
+					typeof p.number === "number" &&
+					Number.isInteger(p.number) &&
+					p.number > 0 &&
+					typeof p.url === "string" &&
+					p.url !== "" &&
+					typeof p.head === "string" &&
+					p.head !== "" &&
+					!/\s/.test(p.head) &&
+					typeof p.base === "string" &&
+					p.base !== ""
+				);
+			};
+			const prOk = isValidPrRef(pr) || isLegacyPrRef(pr);
+			const expOk =
+				opts.expectedPr === undefined ||
+				isValidPrRef(opts.expectedPr) ||
+				isLegacyPrRef(opts.expectedPr);
+			if (!prOk || !expOk)
 				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
 			// merge when the bound PR is still that verified one (number/repo/head/author/base/

@@ -498,7 +498,6 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 								// or not; baseRefName is optional in the result, so
 								// a gh rejecting only it must be able to drop it
 								// (last-resort probe below) instead of failing all.
-								n !== "author" &&
 								n !== "state" &&
 								n !== "headRefOid" &&
 								n !== "url",
@@ -529,6 +528,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
+						"author",
 						"baseRefName",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f) && !dropped.has(f));
 					let probed = false;
@@ -557,7 +557,17 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// reduced set (triedProbes cleared for the new sweep);
 					// never fail while an untried candidate remains.
 					const drop = candidates[0];
-					if (!drop) return undefined;
+					if (!drop) {
+						// F-5: every droppable field is exhausted: degrade to the
+						// legacy core set (state/headRefOid/url) instead of
+						// returning undefined, so pipeline callers that only
+						// need state/head/checks still get a status.
+						const legacy = view("state,headRefOid,url");
+						if (legacy.exitCode !== 0) return undefined;
+						fields = ["state", "headRefOid", "url"];
+						r = legacy;
+						break;
+					}
 					triedProbes.clear();
 					named.add(drop);
 				}
