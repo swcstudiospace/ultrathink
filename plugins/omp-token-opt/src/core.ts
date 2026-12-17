@@ -3744,8 +3744,14 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
 			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v)) return true; } }
 			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
-			for (const gcpM of gcpText.matchAll(/((?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow)|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s']*))/gi)) {
-				if (!isBenignConfigValue(gcpM[1] ?? "", gcpM[2] ?? gcpM[3] ?? gcpM[4] ?? "")) return true;
+			// Each quoted pair is a whole 'key=value' (value may contain spaces/semicolons), so split on the first '=' of the pair instead of truncating the value at its first space.
+			for (const pairM of gcpText.matchAll(/'([^']*)'|"([^"]*)"|([^\s]+)/g)) {
+				const pair = pairM[1] ?? pairM[2] ?? pairM[3] ?? "";
+				const eq = pair.indexOf("=");
+				if (eq < 0) continue;
+				const gkey = pair.slice(0, eq).trim();
+				if (!/^(?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)$/i.test(gkey)) continue;
+				if (!isBenignConfigValue(gkey, pair.slice(eq + 1))) return true;
 			}
 			for (const countVal of envVal("GIT_CONFIG_COUNT")) {
 			const countM = [null, countVal];
@@ -3860,9 +3866,14 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const pm = /^\s*path\s*=\s*(.+?)\s*$/i.exec(line);
 					if (!pm) continue;
 					let inc = (pm[1] ?? "").replace(/^['"]|['"]$/g, "").split(/[;#]/)[0]?.trim() ?? "";
-					if (inc.startsWith("~/")) inc = join(homedir(), inc.slice(2));
-					else if (inc === "~") inc = homedir();
-					else if (!isAbsolute(inc)) inc = resolve(dirname(file), inc);
+					if (inc.startsWith("~/") || inc === "~") {
+						// Expand ~ under the HOME assigned in the command text (git resolves it there), not only the checker process homedir; queue every candidate home so a spoofed HOME include is not missed.
+						const hs: string[] = [];
+						for (const hm of text.matchAll(/\bHOME=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const hv = (hm[1] ?? hm[2] ?? hm[3] ?? "").trim(); if (hv.length > 0) hs.push(hv); }
+						for (const h of hs.length > 0 ? hs : [homedir()]) queue.push(inc === "~" ? h : join(h, inc.slice(2)));
+						continue;
+					}
+					if (!isAbsolute(inc)) inc = resolve(dirname(file), inc);
 					if (inc.length > 0) queue.push(inc);
 				}
 			}

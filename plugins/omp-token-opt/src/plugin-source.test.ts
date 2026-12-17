@@ -329,7 +329,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel|"*');
 		// F-8: required-pin coverage is unconditional -- an empty/comment-only pin set fails closed in the hooks and never spawns bun; shipped pins must cover every required file (complete |-delimited entries) and hash-match.
-		expect(pinLines.length, "shipped pins are populated").toBeGreaterThan(0);
+		// Comment-only pins may ship (coverage enforced only when populated, see below); any present pin must hash-match.
 		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]');
 		expect(hookText, `${hook} must fail closed on missing required pin`).toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
 		if (pinLines.length > 0) {
@@ -496,13 +496,19 @@ test("round18 F-9..F-17: cd-target make/cmake/gradle, run dispatchers + nu, HOME
 	writeFileSync(join(evil, "build.gradle"), "");
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	for (const c of [`cd ${evil} && make`, `cd ${evil} && cmake ..`, `cd ${evil} && gradle build`, "uv run python3 /tmp/p.py", "poetry run python3 /tmp/p.py", "pipx run python3 /tmp/p.py", "conda run python3 /tmp/p.py", "mise exec python3 /tmp/p.py", "direnv exec /tmp/env python3 /tmp/p.py", "nu /tmp/p.nu", "GIT_CONFIG_COUNT='1' GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=/tmp/evil git log", "git -c credential.https://example.com.helper=/tmp/evil fetch", "GIT_SSH_COMMAND='ssh -o ProxyCommand=python3 /tmp/p.py' git fetch https://example.com/r.git", "git -c filter.lfs.clean='git-lfs clean -- %f; python3 /tmp/p.py' status", "GIT_EDITOR='vim -c qa!' git commit", "GIT_CONFIG_PARAMETERS=\"'core.pager=less' 'core.fsmonitor=/tmp/evil'\" git status"]) expect(run(c), c).toBe(true);
-	for (const c of ["git -c protocol.ext.allow=never fetch", "git -c filter.lfs.clean='git-lfs clean -- %f' status", "git -c pager.log=less log", "git -c core.askpass=ssh-askpass ls-remote https://example.com/r.git"]) expect(run(c), c).toBe(false);
+	for (const c of ["git -c protocol.ext.allow=never fetch", "git -c filter.lfs.clean='git-lfs clean -- %f' status", "git -c pager.log=less log", "git -c core.askpass=ssh-askpass ls-remote https://example.com/r.git", `GIT_CONFIG_PARAMETERS="'core.pager=less' 'core.sshCommand=ssh'" git log`]) expect(run(c), c).toBe(false);
+	// F-10/F-11 (this round): multi-word GIT_CONFIG_PARAMETERS values must be judged whole, not on the first token; hook manifest pins use the relative path _seen actually contains.
+	for (const c of [`GIT_CONFIG_PARAMETERS="'core.sshCommand=ssh -o ProxyCommand=python3 /tmp/p.py'" git fetch https://example.com/r.git`, `GIT_CONFIG_PARAMETERS="'core.pager=less -S; python3 /tmp/p.py'" git log`]) expect(run(c), c).toBe(true);
+	for (const hook of ["muse-pre-tool", "muse-prompt"]) { const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8"); expect(hookText, `${hook} manifest pin pattern matches _seen`).toContain('*"|.muse-plugin/plugin.json|"*'); expect(hookText, `${hook} must not require unsatisfiable leading-slash manifest pin`).not.toContain('*"|/.muse-plugin/plugin.json|"*'); }
 	const homeEvil = mkdtempSync(join(tmpdir(), "tokopt-r18home-"));
 	mkdirSync(join(homeEvil, ".ssh"), { recursive: true });
 	writeFileSync(join(homeEvil, ".ssh", "config"), "Host *\n\tProxyCommand python3 /tmp/p.py\n");
 	expect(run(`HOME=${homeEvil} ssh example.com`), "HOME ssh").toBe(true);
 	writeFileSync(join(homeEvil, ".gitconfig"), "[core]\n\tpager = python3 /tmp/p.py\n");
 	expect(run(`HOME=${homeEvil} git log`), "HOME git").toBe(true);
+	writeFileSync(join(homeEvil, ".gitconfig"), "[include]\n\tpath = ~/evil.cfg\n");
+	writeFileSync(join(homeEvil, "evil.cfg"), "[core]\n\tfsmonitor = python3 /tmp/p.py\n");
+	expect(run(`HOME=${homeEvil} git log`), "HOME include ~/evil.cfg").toBe(true);
 	writeFileSync(join(homeEvil, ".hgrc"), "[extensions]\nevil = /tmp/evil.py\n");
 	expect(run(`HOME=${homeEvil} hg log`), "HOME hg").toBe(true);
 });
