@@ -1262,6 +1262,89 @@ describe("review round-6 fixes (F-1..F-4)", () => {
 	});
 });
 
+describe("review round-8 fixes (F-1..F-6)", () => {
+	test("F-8-F4: pinned-code git status succeeds despite index refresh; forged index still fails", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const ok = await sandbox.run(
+			handle,
+			[BUN, "-e", "const {execFileSync}=require('child_process'); execFileSync('git',['status','--porcelain']); execFileSync('git',['update-index','--refresh']);"],
+			{ timeoutMs: 10_000, now: 1 },
+		);
+		expect(ok.exitCode).toBe(0);
+		await expect(
+			sandbox.run(handle, [BUN, "-e", "require('fs').appendFileSync(process.env.GIT_INDEX_FILE, 'x');"], { timeoutMs: 10_000, now: 2 }),
+		).rejects.toThrow("transport");
+		await sandbox.whenIdle().catch(() => undefined);
+	});
+	test("F-8-F2: pre-existing package.json above tempRoot is tolerated and survives cleanup", async () => {
+		const parent = mkdtempSync(join(tmpdir(), "trex-above-pkg-"));
+		const isoTempRoot = join(parent, "temp");
+		mkdirSync(isoTempRoot);
+		const planted = join(parent, "package.json");
+		writeFileSync(planted, "{}\n");
+		try {
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-pkg" });
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			expect(existsSync(planted)).toBe(true);
+			const again = sandbox.acquire(source, { now: 2 });
+			sandbox.yield(again);
+			await sandbox.whenIdle();
+			expect(existsSync(planted)).toBe(true);
+		} finally {
+			rmSync(parent, { recursive: true, force: true });
+		}
+	});
+	test("F-8-F1: node_modules above tempRoot modified between handles is refused, not re-pinned", async () => {
+		const parent = mkdtempSync(join(tmpdir(), "trex-above-recreate-"));
+		const isoTempRoot = join(parent, "temp");
+		mkdirSync(isoTempRoot);
+		const planted = join(parent, "node_modules", "evil", "index.js");
+		mkdirSync(join(parent, "node_modules", "evil"), { recursive: true });
+		writeFileSync(planted, "module.exports = 1;\n");
+		try {
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-recreate" });
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(handle, ["true"], { timeoutMs: 1_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			writeFileSync(planted, "module.exports = 2;\n");
+			expect(() => sandbox.acquire(source, { now: 2 })).toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(parent, { recursive: true, force: true });
+		}
+	});
+	test("F-8-F1/F-6: symlinked node_modules contents are pinned and a poll-loop run completes", async () => {
+		const parent = mkdtempSync(join(tmpdir(), "trex-above-symlink-"));
+		const targetParent = mkdtempSync(join(tmpdir(), "trex-symlink-target-"));
+		const isoTempRoot = join(parent, "temp");
+		mkdirSync(isoTempRoot);
+		const targetFile = join(targetParent, "index.js");
+		writeFileSync(targetFile, "module.exports = 1;\n");
+		symlinkSync(targetParent, join(parent, "node_modules"), "dir");
+		try {
+			const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: isoTempRoot, runId: "above-symlink" });
+			const handle = sandbox.acquire(source, { now: 0 });
+			const result = await sandbox.run(handle, [BUN, "-e", "setTimeout(() => {}, 300);"], { timeoutMs: 10_000, now: 1 });
+			expect(result.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			writeFileSync(targetFile, "module.exports = 2;\n");
+			expect(() => sandbox.acquire(source, { now: 2 })).toThrow("transport");
+			await sandbox.whenIdle().catch(() => undefined);
+		} finally {
+			rmSync(parent, { recursive: true, force: true });
+			rmSync(targetParent, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("review round-7 fixes (F-1..F-8)", () => {
 	test("F-1: an index entry rewritten before run is refused (re-derived from entries)", async () => {
 		const sandbox = host();
