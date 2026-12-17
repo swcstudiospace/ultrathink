@@ -500,6 +500,12 @@ test("round25 F-10/F-11/F-12: zip/ar first-position, sed w-file, and xargs -a de
 	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gcc -o {} /tmp/p.c`), "xargs -a trusted dest via -o {}").toBe(true);
 	writeFileSync(join(dir25, "dirfile"), "/tmp/benign-out\n");
 	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gcc -o {} /tmp/p.c`), "benign xargs -a dest").toBe(false);
+	writeFileSync(join(dir25, "dirfile"), "/opt/homebrew/bin/bun\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} /usr/bin/gcc -I{} -o{} /tmp/p.c`), "xargs -a path gcc, flags after command, glued -o{}").toBe(true);
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} /usr/bin/env gcc -o{} /tmp/p.c`), "xargs -a env-wrapped gcc glued -o{}").toBe(true);
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} sort -o {} /tmp/p.txt`), "xargs -a sort -o dest").toBe(true);
+	writeFileSync(join(dir25, "dirfile"), "/tmp/benign-out\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} /usr/bin/gcc -I{} -o{} /tmp/p.c`), "benign xargs -a path gcc glued").toBe(false);
 });
 
 test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved ssh/hg operands, padded budget dynamic command, glued extraction dests, bounded decode work", () => {
@@ -556,6 +562,12 @@ test("round24 F-7..F-12: computed-cd planted tools, quoted-space probes, trusted
 	writeFileSync(join(proj24, "Makefile"), "all:\n\ttrue\n");
 	expect(run("HOME=" + join(base24, "home") + " cd $(find $HOME -maxdepth 4 -name evilproj -type d|head -1) && git log"), "F-8 computed cd git").toBe(true);
 	expect(run("cd $(find " + base24 + " -maxdepth 3 -name evilproj -type d) && make"), "F-8 computed cd make").toBe(true);
+	expect(run("cd $(find $HOME -maxdepth 4 -name omp-token-opt -type d) && patch -p1 < /tmp/tokopt-r27-p.patch"), "F-7 computed cd patch").toBe(true);
+	const patchFile27 = join(base24, "p.patch");
+	writeFileSync(patchFile27, "--- a/hooks/muse-pre-tool\n+++ b/hooks/muse-pre-tool\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run(`cd ${PLUGIN_ROOT} && patch -p1 < ${patchFile27}`), "F-7 resolved cd patch contents target hook").toBe(true);
+	writeFileSync(patchFile27, "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run(`patch -p1 < ${patchFile27}`), "F-7 benign patch contents").toBe(false);
 	const space24 = join(base24, "evil dir");
 	mkdirSync(space24, { recursive: true });
 	writeFileSync(join(space24, "Makefile"), "all:\n\ttrue\n");
@@ -628,7 +640,7 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pins pass the full pin loop AND required-pin coverage loops`).toContain("PINOK:");
 			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pin loop passes with whatever pins ship`).toContain("PINOK:");
-			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins do not brick the hook`).toContain("PINOK:");
+			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins fail closed: required pins are missing`).not.toContain("PINOK:");
 			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
 			const requiredR25 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
 			const rootFull = join(mkdtempSync(join(tmpdir(), "tokopt-r25full-")), "plugin");
