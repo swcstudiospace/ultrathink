@@ -648,7 +648,15 @@ function hostProfileFunctionShadow(nm: string): boolean {
 	const zd = ov("ZDOTDIR") ?? home; const xdg = ov("XDG_CONFIG_HOME") ?? join(home, ".config");
 	const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const defRe = new RegExp(`(?:^|[\n;&|{(]\\s*)(?:function\\s+)?${esc}\\s*\\(\\s*\\)|(?:^|[\n;&|{(]\\s*)function\\s+${esc}(?![A-Za-z0-9_-])|(?:^|[\n;&|{(]\\s*)alias\\s+(?:-[A-Za-z]+\\s+)*${esc}=`);
-	for (const f of [join(home, ".bashrc"), join(home, ".bash_profile"), join(home, ".bash_login"), join(home, ".profile"), join(zd, ".zshrc"), join(zd, ".zshenv"), join(zd, ".zprofile"), join(xdg, "fish", "config.fish"), "/etc/bash.bashrc", "/etc/profile"]) { try { const st = statSync(f); if (!st.isFile() || st.size > 262144) continue; if (defRe.test(readFileSync(f, "utf8"))) return true; } catch { /* absent/unreadable rc file: no profile shadow from it */ } }
+	// F-4: follow source/. and eval indirections (bounded BFS); dynamic/unresolvable targets fail closed as shadows.
+	const expandTok = (t: string): string | null => { let s = t.replace(/^['"]|['"]$/g, ""); if (s === "/dev/null") return ""; s = s.replace(/^\$\{HOME\}|^\$HOME/, home).replace(/^\$\{ZDOTDIR\}|^\$ZDOTDIR/, zd).replace(/^\$\{XDG_CONFIG_HOME\}|^\$XDG_CONFIG_HOME/, xdg).replace(/^~/, home); return /[$`*?[\]()]/.test(s) ? null : s; };
+	const seen = new Set<string>(); const queue = [join(home, ".bashrc"), join(home, ".bash_profile"), join(home, ".bash_login"), join(home, ".profile"), join(zd, ".zshrc"), join(zd, ".zshenv"), join(zd, ".zprofile"), join(xdg, "fish", "config.fish"), "/etc/bash.bashrc", "/etc/profile"];
+	for (let qi = 0; qi < queue.length && qi < 16; qi += 1) { const f = queue[qi] as string; if (seen.has(f)) continue; seen.add(f); let content: string; try { const st = statSync(f); if (!st.isFile() || st.size > 262144) continue; content = readFileSync(f, "utf8"); } catch { continue; }
+		if (defRe.test(content)) return true;
+		for (const m of content.matchAll(/eval\s+["']([^"']*)["']/g)) if (defRe.test(m[1] as string)) return true;
+		if (/\beval\b[^\n]*(\$\(|`)/.test(content)) return true;
+		for (const m of content.matchAll(/(?:^|[\n;&|{(]\s*)(?:source|\.)\s+([^\s;"'\\]+(?:["'][^\s;"']*)?)/g)) { const ex = expandTok(m[1] as string); if (ex === null) return true; if (ex === "") continue; const targets = isAbsolute(ex) ? [ex] : [join(dirname(f), ex), join(home, ex)]; for (const t of targets) if (!seen.has(t)) queue.push(t); }
+	}
 	try { return statSync(join(xdg, "fish", "functions", `${nm}.fish`)).isFile(); } catch { return false; }
 }
 function setShellEnvOverride(nm: string, v: string | null): void {
@@ -3078,7 +3086,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const markerAtIdx = (idx: number): boolean => { if (idx < 0) return false; const re = /\n… omitted \d+ chars …\n/y; re.lastIndex = idx; if (re.exec(text) !== null) return true; re.lastIndex = idx + 1; return re.exec(text) !== null; };
 			const unverifiedMarker = /\n… omitted \d+ chars …\n/.test(text) && !markerAtIdx(genuineMarkerIndex);
 			const staleProvenance = genuineMarkerIndex >= 0 && !markerAtIdx(genuineMarkerIndex);
-			if (hasFlagOffControl(text) || unverifiedMarker || staleProvenance) return sanitizeFlagOff(text, cap, priorOmitted, genuineMarkerIndex, unverifiedMarker || staleProvenance);
+			// F-5: tail-only/unprovenanced fragment (known prior, no genuine marker) may be payload suffix whose introducer was in discarded head; force checked sanitize like flag-on, never balance-only.
+			const unprovenancedTail = genuineMarkerIndex < 0 && priorOmitted !== undefined && priorOmitted >= 0;
+			if (hasFlagOffControl(text) || unverifiedMarker || staleProvenance || unprovenancedTail) return sanitizeFlagOff(text, cap, priorOmitted, genuineMarkerIndex, unverifiedMarker || staleProvenance || unprovenancedTail);
 		}
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text, genuineMarkerIndex);

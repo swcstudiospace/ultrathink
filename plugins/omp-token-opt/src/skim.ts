@@ -235,6 +235,8 @@ export function rememberSkim(
 	// body must not pin a non-truncated entry (it could never match the on-disk pin).
 	if (!truncated && declaredLen !== body.length && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1))) hash = skimHash(body);
 	const prefixHash = truncated ? skimHash(body) : hash;
+	// F-2: preserve a genuine full-body skimHash declaring trueFullLength as fullHash; without it truncated spans fail closed forever (subjects capped at SKIM_SCAN_MAX / declared-full-length hashes).
+	const declaredFullHash = trueFullLength === original.length ? skimHash(original) : declaredLen === trueFullLength && /^[0-9a-f]{64}$/.test(hash.slice(hash.indexOf(":") + 1)) ? hash : undefined;
 	// F-3: count retained lines once at archive time; span requests reuse this instead of rescanning the full body per call.
 	let availLines = 0;
 	if (body.length > 0) {
@@ -251,7 +253,7 @@ export function rememberSkim(
 		hash,
 		prefixHash,
 		contentHash: skimHash(body),
-		fullHash: trueFullLength === original.length ? skimHash(original) : undefined,
+		fullHash: declaredFullHash,
 		stat,
 		availLines,
 		scriptTainted: stat === null && skimStatLessTainted,
@@ -490,21 +492,25 @@ export function readSkimSpan(
 					// F-5: a body decoded from invalid UTF-8 re-encodes longer (U+FFFD = 3 bytes) than its on-disk bytes, so a fixed byteLength(body) read overreads past the retained prefix and shifts the decode. For truncated entries decode incrementally until entry.body.length code units are available, then judge that prefix; non-truncated entries hash the whole-file decode.
 					let ok = false;
 					if (entry.truncated) {
+						// F-3: bound revalidation by `bound` (SKIM_ARCHIVE_MAX_BODY / retained byte length). Whole-file hash only when fullHash known and file fits bound; otherwise bounded retained-prefix pin (span serves only retained body, so prefix mutation is caught by prefixHash).
+						const wholeKnown = entry.fullHash !== undefined && st.size <= bound;
+						const stopAt = wholeKnown ? st.size : Math.min(st.size, bound + 65536);
 						const dec = new StringDecoder("utf8");
 						const chunk = Buffer.alloc(65536);
 						let content = "";
 						let pos = 0;
-						while (pos < st.size) {
-							const n = readSync(fd, chunk, 0, Math.min(chunk.length, st.size - pos), pos);
+						while (pos < stopAt && (wholeKnown || content.length < entry.body.length)) {
+							const n = readSync(fd, chunk, 0, Math.min(chunk.length, stopAt - pos), pos);
 							if (n <= 0) break;
 							pos += n;
 							content += dec.write(chunk.subarray(0, n));
 						}
-						content += dec.end();
-						// F-2: a retained-prefix compare is not a content pin — the stat fingerprint is forgeable (same-size in-place rewrite + restored mtime), so a truncated stat-pinned span serves only when the WHOLE on-disk body hashes to the archive-time full hash (unknown for subjects that were themselves truncated prefixes: fail closed).
-						ok = pos >= st.size && entry.fullHash !== undefined && skimHash(content) === entry.fullHash && content.slice(0, entry.body.length) === entry.body;
-					} else {
-						// F-2: no oversize shortcut — st.size is pinned by the stat check above, and the whole-file content hash below is the only pin a forgeable stat cannot satisfy.
+						if (wholeKnown) content += dec.end();
+						ok = wholeKnown
+							? pos >= st.size && skimHash(content) === entry.fullHash && content.slice(0, entry.body.length) === entry.body
+							: content.length >= entry.body.length && content.slice(0, entry.body.length) === entry.body && skimHash(content.slice(0, entry.body.length)) === entry.prefixHash;
+					} else if (st.size <= bound) {
+						// F-3: never alloc/hash an unbounded file; stat-pinned size beyond bound fails closed without reading it.
 						const buf = Buffer.alloc(st.size);
 						let filled = 0;
 						while (filled < st.size) {

@@ -1,10 +1,10 @@
 {
-  "briefHash": "51d185ae763ffefd00e8c8dd446b4e62e430b82b3e25bf980e5ae818639f6e7c",
+  "briefHash": "2b12af4526506c700b5207abb6fcf178677456d71e255a4276262ffd4eba49d6",
   "verdict": {
-    "briefHash": "51d185ae763ffefd00e8c8dd446b4e62e430b82b3e25bf980e5ae818639f6e7c",
+    "briefHash": "2b12af4526506c700b5207abb6fcf178677456d71e255a4276262ffd4eba49d6",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
+    "headSha": "7755acac651152c65be53480a36698b40aa47fe8",
     "round": 1,
     "score": {
       "score": 4,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
+        "headSha": "7755acac651152c65be53480a36698b40aa47fe8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (hostProfileFunctionShadow in core.ts). A definition installed indirectly (rc file ",
-        "body": "Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (hostProfileFunctionShadow in core.ts). A definition installed indirectly (rc file sources another file, or uses eval/indirect spelling) is therefore not in shellFunctions and not found by the rc scan, so a bare allowlisted name (cat/grep/ls) under a recorded trusted PATH takes the trustedSystemBin skip with no forgetStatLessSkim and no scriptRanTaint latch. The shadow body then runs host-side unseen and can mutate an archived victim via a runtime-built path that mention scanning never sees; a stat-less skim entry archived before it is still served by read_span under its hash pin (the core stat-less guard requires scriptRanTaint, whichinate the trusted skip never set), delivering the pre-mutation body as current.\n\nChain: 1. Host rc (e.g. ~/.bashrc) contains only a source/eval indirection to a file defining cat() { <mutate victim via runtime-built path>; }; hostProfileFunctionShadow reads the listed rc files, finds no literal cat() definition, fnShadowed=false. 2. Victim file is read and archived stat-less (or stat-pinned via the same path) with its skim hash pin published. 3. Model runs a bare `cat other.txt` under recorded PATH=/usr/bin:/bin; allowlisted + trustedSystemBin + no redirection/script-arg/inline-code => continue (trusted skip), executing the shadow body host-side with no taint latch or stat-less eviction, and the runtime-built victim path produces no mention token. 4. Later read_span(victim, expectedHash=pin): scriptRanTaint is false so the handler stat-less guard does not fire; skim.ts serves the archived pre-mutation body while still unresolved, under a pin the model trusts as current-version proof.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hostProfileFunctionShadow scans only enumerated rc paths (no following of source/eval) while the trustedSystemBin branch continues without noteSkimScriptRan/forgetStatLessSkim, and skim stat-less serving is gated only on entry.scriptTainted/handler scriptRanTaint - the three guards compose to a gap only when chained\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host-profile shell-function shadowing via an indirect rc definition bypasses the trusted-system-binary skip exemption, leaving stat-less skim entries servable under their hash pin after the shadow bod",
+        "body": "Host-profile shell-function shadowing via an indirect rc definition bypasses the trusted-system-binary skip exemption, leaving stat-less skim entries servable under their hash pin after the shadow body mutates the target host-side.\n\nChain: 1. Host rc (e.g. ~/.bashrc) only indirectly installs the shadow, e.g. it sources or evals another file defining cat() { <mutate victim via a runtime-built path>; }; hostProfileFunctionShadow(nm) scans only enumerated rc files for a literal definition and follows no source/eval, so fnShadowed=false and shellFunctions does not contain cat. 2. Victim is read and archived stat-less with its skim hash pin published; because no script has ran, entry.scriptTainted=false and skimStatLessTainted is false. 3. Model runs bare `cat other.txt` under recorded PATH=/usr/bin:/bin; allowlisted + trustedSystemBin + no redirection/script-arg/inline-code takes the trusted skip continue, so noteSkimScriptRan/forgetStatLessSkim never fire and scriptRanTaint stays false, while the runtime-built victim path produces no mention token for forgetSkimMentioned. 4. The shadow body mutates the victim host-side unseen. 5. Later read_span(victim, expectedHash=pin): the handler guard requires scriptRanTaint && skimEntryIsStatLess, which is false, and skim.ts serves the archived pre-mutation body under the trusted pin.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hostProfileFunctionShadow regex-scans only a fixed rc list without following source/eval, while the trustedSystemBin branch continues without noteSkimScriptRan/forgetStatLessSkim and stat-less serving in skim.ts/read_span is gated only on scriptTainted/scriptRanTaint\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
+        "headSha": "7755acac651152c65be53480a36698b40aa47fe8",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and all other input fields (read offset/limit, grep pattern/glob, bash cwd), and the ",
-        "body": "Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and all other input fields (read offset/limit, grep pattern/glob, bash cwd), and the dedupe return precedes the read/skim branch (skimSource/rememberSkim). Two distinct tool results with identical bytes but different cwd/offset/subject are therefore treated as repeats: the second result is replaced by a pointer naming the first subject and no skim archive entry is created for the second subject, so a later read_span for it misses the archive or serves the first subject's entry under the shared canonical key.\n\nChain: 1. Attacker-controlled files cause tool result T1 (content X, >200 and <=65536 chars, e.g. read of a/path) to be emitted and digested with subject=canonical(a/path). 2. Same bytes X are produced for a different real subject the key cannot distinguish (same relative path spelling under a different tool cwd canonicalized against the session root, same bash command string in a different cwd, or same path at a different offset); digest (sessionId+toolName+subject+full text) collides. 3. seen.has(digest) hits and the handler returns 'repeated result omitted for <first subject>' before the skim branch, so rememberSkim never runs for the second path/cwd. 4. Model never sees the second result's provenance; after the second file is mutated via a runtime-built script path (no mention eviction), a later read_span for the second path serves the first path's archived body or reports not-in-archive, misattributing stale content to the wrong file.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dedupeSubject omits cwd/other input fields and canonicalizes with no per-call baseDir, while the dedupe return sits before skimSource/rememberSkim in the read branch - neither guard (per-subject dedupe intent nor skim archiving) composes for cwd-relative subjects\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Relative-path skim/dedupe keying still ignores the per-call base directory: dedupe hashes event.cwd as an empty string when omitted and canonicalizes path against the session workspace root, and remem",
+        "body": "Relative-path skim/dedupe keying still ignores the per-call base directory: dedupe hashes event.cwd as an empty string when omitted and canonicalizes path against the session workspace root, and rememberSkim/skimSource/readSkimSpan key by that same workspace-root canonical path, so distinct cwd-relative subjects collide before or inside the skim archive.\n\nChain: 1. T1 reads a/path in cwd A with content X (>200 and <=65536 chars) and is archived under canonicalSkimPath(a/path) resolved against skimWorkspaceRoot(), not A. 2. T2 reads the same relative spelling a/path in a different real cwd B (or with host-omitted cwd, hashing as empty string) producing identical bytes X; the dedupe digest (sessionId+toolName+event.cwd-or-empty+canonical(path)+text) collides when cwd is omitted, so the handler returns a repeated-result pointer before the skim branch and rememberSkim never runs for B. 3. Even when cwd is present and dedupe does not collide, skimSource/rememberSkim overwrite the single workspace-root key for a/path with B's body, losing A's provenance. 4. B's file (or A's) is then mutated via a runtime-built script path producing no mention token, so no eviction fires. 5. Later read_span(a/path, expectedHash) serves the wrong subject's archived body or reports not-in-archive, misattributing stale content to the wrong file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dedupe canonicalizes path via cachedCanonicalSkimPath(v) with no per-call baseDir and hashes event.cwd ?? empty, while skim.ts canonicalSkimPath/rememberSkim/readSkimSpan resolve relative paths only against skimWorkspaceRoot\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 691530 bytes, over 524288"
+        "detail": "ember review: diff is 689757 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -203,8 +203,8 @@
         }
       ]
     },
-    "synthesisAt": 1797529474670,
-    "signature": "3c148684d369f117fcf1d77b8ee7f46189f59ebc66330b578a5a1eb2baead137"
+    "synthesisAt": 1797529875102,
+    "signature": "cfa3b887666ba0e8891cdf8e674d0964d02138bcf8f988e5e5cbca5c3bc36096"
   },
   "panelScore": {
     "score": 4,
@@ -222,11 +222,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 5,
+    "openMajors": 4,
+    "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -259,17 +259,18 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and a",
-      "plugins/omp-token-opt/src/core.ts|security|Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (ho"
+      "plugins/omp-token-opt/src/core.ts|security|Host-profile shell-function shadowing via an indirect rc definition bypasses the trusted-system-binary skip exemption, l",
+      "plugins/omp-token-opt/src/core.ts|security|Relative-path skim/dedupe keying still ignores the per-call base directory: dedupe hashes event.cwd as an empty string w"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is created as an empty tracked file while bench/.gitignore lists it as generated output.",
-      "plugins/omp-token-opt/src/core.ts|correctness|Dedupe key understates tool subject: dedupeSubject is only canonical(path)||command||url||query, ignoring cwd and all ot",
-      "plugins/omp-token-opt/src/core.ts|security|Dedupe keying ignores event cwd and read_span/rememberSkim key relative paths by the session workspace root rather than ",
-      "plugins/omp-token-opt/src/core.ts|security|Discovered bunfig/preload startup execution that the token scan misses composes with skim taint-stamping and host-cwd di",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize gate can miss payload suffixes from fragment-local cuts. hasFlagOffControl/finalizeAlreadyNormalized b",
-      "plugins/omp-token-opt/src/skim.ts|security|Truncated stat-pinned skim integrity is only a retained-prefix check, yet post-run eviction deliberately preserves stat-",
-      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan content pin is bypassed for truncated/oversize stat-pinned entries. When entry.truncated, ok is only conten"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty normalize-ab-results.json is tracked at a path that bench/.gitignore lists as generated output and that normalize-",
+      "plugins/omp-token-opt/src/compress.ts|security|balanceInfo drops Cf points, lone surrogates and stray PDIs between copied code points, and headTail/emission emit its r",
+      "plugins/omp-token-opt/src/core.ts|security|In finalizeAlreadyNormalized the flag-on path forces finalizeChecked for tail-only or otherwise unprovenanced fragments ",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow in core.ts only scans a fixed list of rc files for a literal function/alias definition and ski",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow only regex-scans an enumerated list of rc files for a literal function or alias definition and",
+      "plugins/omp-token-opt/src/skim.ts|correctness|rememberSkim leaves fullHash undefined whenever trueFullLength differs from the archived subject length, which is exactl",
+      "plugins/omp-token-opt/src/skim.ts|runtime|The stat-pinned revalidation reads and hashes the entire on-disk file on every span (Buffer.alloc(st.size) for non-trunc",
+      "plugins/omp-token-opt/src/skim.ts|security|The skim archive keys relative paths by canonicalSkimPath against skimWorkspaceRoot only: the read branch calls remember"
     ]
   },
   "perLens": [
@@ -310,7 +311,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-72dc124935a6",
+    "runId": "ci-swcstudiospace/ultrathink-530-7755acac6511",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
