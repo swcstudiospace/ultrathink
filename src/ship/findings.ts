@@ -809,8 +809,7 @@ function linesOutsideFences(body: string): string[] {
 			// through --> as raw HTML, including any text after --> on the
 			// closing line, so no marker there is visible (F-5). Inline
 			// comments mid-paragraph keep span stripping below.
-			if (!htmlProbe.slice(htmlProbe.indexOf("<!--") + 4).includes("-->"))
-				inHtmlBlock = true;
+			if (!htmlProbe.slice(htmlProbe.indexOf("<!--") + 4).includes("-->")) inHtmlBlock = true;
 			continue;
 		}
 		const line = stripHtmlComments(rawLine);
@@ -1029,10 +1028,7 @@ export function rederiveImportedDispositions(
 	} else {
 		for (const id of [...appliedIds]) {
 			const comment = input.comments.find((c) => c.id === id);
-			if (
-				!comment ||
-				!linesOutsideFences(comment.body).some((l) => MARKER_PATTERN.test(l.trim()))
-			)
+			if (!comment || !linesOutsideFences(comment.body).some((l) => MARKER_PATTERN.test(l.trim())))
 				appliedIds.delete(id);
 		}
 	}
@@ -1307,10 +1303,7 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 							...new Set(
 								ledger.appliedDispositionCommentIds.filter(
 									(id): id is number =>
-										typeof id === "number" &&
-										Number.isInteger(id) &&
-										id > 0 &&
-										cited.has(id),
+										typeof id === "number" && Number.isInteger(id) && id > 0 && cited.has(id),
 								),
 							),
 						]
