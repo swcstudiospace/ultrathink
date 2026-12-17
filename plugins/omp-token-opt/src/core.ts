@@ -679,7 +679,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 			perl: new Set(["-e", "-I", "-r", "-M", "-m"]), ruby: new Set(["-e", "-I", "-r", "-m", "-W"]),
 			php: new Set(["-d", "-c", "-r"]), lua: new Set(["-e", "-l"]),
 		};
-		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return process.env[vn] ?? _mm; })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
+		const recordPersistentShellEnv = (cmd: string): void => { for (const segRaw of cmd.split(/[;&|\n]+/)) { const seg = segRaw.trim().replace(/^\s*export\s+/, ""); if (!/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*)+$/.test(seg)) continue; for (const m of seg.matchAll(/([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|]+)/g)) { const nm = m[1] as string; if (nm !== "HOME" && nm !== "PATH") continue; const rawV = (m[2] as string).replace(/^["']|["']$/g, ""); const expV = rawV.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_mm: string, a: string | undefined, b: string | undefined) => (() => { const vn = (a ?? b) as string; if (shellEnvOverrides.has(vn)) return shellEnvOverrides.get(vn) ?? _mm; return _mm; // unrecorded $VAR (incl. HOME/PATH) stays unresolved/fail-closed, never expanded from plugin env })()); shellEnvOverrides.set(nm, expV.includes("$") ? null : expV); } } };
 outer: for (const s of strs) { recordPersistentShellEnv(s);
 			const tokRe = /(?:\\.|"[^"\n]*"|'[^'\n]*'|[^\s"'`;<>()[\]{}|&])+/g;
 			let tokMatch: RegExpExecArray | null;
@@ -819,15 +819,16 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 							if (shellPathUnresolved) { forgetStatLessSkim(); continue; }
 							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
-							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
-							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
+							const segRestAfterTok = s.slice(tokMatch.index + tok.length).replace(/\\\r?\n/g, " ").split(/[;|&\n]/)[0] ?? ""; // join backslash continuations before segment split, or a flag on the next line escapes the exclusions below
+							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(segRestAfterTok));
+							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(segRestAfterTok)) allowlisted = false;
 							// F-5: `rg --pre <script>` runs a preprocessor script (not in command position, so never inspected below); exclude rg with --pre from the allowlist like tree --output so it fails closed instead of skipping inspection/digest/post-run eviction.
-							if (scriptTok === "rg" && /(?:^|\s)--pre(?:\s|=|$)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
+							if (scriptTok === "rg" && /(?:^|\s)--pre(?:\s|=|$)/.test(segRestAfterTok)) allowlisted = false;
 							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
 							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
 							if ((shellPathVals.length > 0 || shellEnvOverrides.has("PATH")) && shellResolved === null) { forgetStatLessSkim(); continue; }
 							// F-4/F-5: an allowlisted command carrying a redirection may write its target, so it must not skip inspection via a trusted/plugin-resolved binary: fall through to the script-read block (post-run forgetStatLessSkim). Read-only allowlisted uses keep the skip.
-							const segRest = s.slice(tokMatch.index).split(/[;|&\n]/)[0] ?? "";
+							const segRest = s.slice(tokMatch.index).replace(/\\\r?\n/g, " ").split(/[;|&\n]/)[0] ?? "";
 							const segHasRedir = />/.test(segRest);
 							// F-6: an allowlisted interpreter (bash/python/node/...) carrying a script argument must fall through to the same inspection/digest/post-run eviction as other script runs, even with no redirection in the segment; a bare interpreter flag-only invocation keeps the skip.
 							const segHasScriptArg = interpBase(scriptTok) !== "" && segRest.slice(scriptTok.length).split(/[\s"'`]+/).some((t) => t.length > 0 && !t.startsWith("-") && !t.includes("="));
@@ -858,7 +859,7 @@ outer: for (const s of strs) { recordPersistentShellEnv(s);
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
-				if (!existsSync(canonTok)) { preRunScriptDigests.delete(canonTok); forgetStatLessSkim(); continue; }
+				if (!existsSync(canonTok)) { preRunScriptDigests.delete(canonTok); continue; }
 				// F-3: do NOT wipe every stat-less entry here: a script evicts only the paths its mention sets name (below, plus overflow fail-closed inside forgetSkimByMentionSets); stat-less entries for unmentioned paths survive under their expectedHash pin.
 				if (scriptTok.length > 1024) { preRunScriptDigests.delete(canonTok); forgetSkim(canonTok); forgetStatLessSkim(); continue; }
 				try {
@@ -2164,6 +2165,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
 		clearSkimArchive();
 		preRunScriptDigests.clear();
+		shellEnvOverrides.clear();
 		setSkimWorkspaceRoot(typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
 		prefixHash = null;
 		toolsHash = null;
@@ -2978,9 +2980,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			} else if (priorOmitted !== undefined && priorOmitted > 0) {
 				const exact = cleanMarkers.map((om, i) => ({ om, i })).filter(({ om }) => Number(om[1]) === priorOmitted);
 				if (exact.length === 1) { keepPos = (exact[0] as { om: RegExpExecArray; i: number }).i; keepIncludesPrior = true; }
-				// F-3: no sole exact-claim marker: the genuine marker carries a shifted claim and the true omission is genuine claim + prior, so keep it (sole marker, else the closest-to-60/40 generation split) and bump by the prior below instead of neutralizing every marker and appending a prior-only disclosure that understates omission.
-				else if (cleanMarkers.length === 1) keepPos = 0;
-				else keepPos = closestMarkerIndex(mixed);
+				// No sole exact-claim marker: never legitimize an unverified sole/closest-to-split marker by bumping its claim; keepPos stays -1 so all markers neutralize and the fail-closed disclosure below (prior+maxClaim) is appended.
 			}
 			if (keepPos < 0) { const neutralized = mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n"); if (priorOmitted !== undefined && priorOmitted > 0) { const maxClaim = cleanMarkers.reduce((mx, om) => Math.max(mx, Number(om[1])), 0); return `${neutralized}\n… omitted ${priorOmitted + maxClaim} chars …\n`; } return neutralized; } // No verified marker: fail-closed disclosure covers prior + the largest claim present, never understating a genuine shifted claim (F-3).
 			let rebuiltClean = "";
