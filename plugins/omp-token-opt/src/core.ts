@@ -293,7 +293,8 @@ function stripUnsafeHead(s: string): string {
 			(cp >= 0xe0100 && cp <= 0xe01ef) ||
 			(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
 			(cp >= 0xdc00 && cp <= 0xdfff) ||
-			(MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
+			// Synthetic balance re-openers (F-4) are generation-added, not grapheme orphans: never strip them.
+			(cp >= 0x2066 && cp <= 0x2068 ? false : MARK_CF_RE !== null && MARK_CF_RE.test(String.fromCodePoint(cp)));
 		if (!ext) break;
 		s = s.slice(cp > 0xffff ? 2 : 1);
 	}
@@ -419,13 +420,18 @@ function bumpMarkerByPrior(s: string, prior: number, genuineMarkerIndex = -1): s
 			: undefined;
 	const editTo = (target: RegExpExecArray, total: number): string =>
 		s.slice(0, target.index) + `\n… omitted ${total} chars …\n` + s.slice(target.index + target[0].length);
-	// One consistent rule (F-2): edit only a provenance hit, or (when no provenance was supplied) a sole marker whose claim does not exceed the prior total. Never edit a sole marker on stale provenance, never pick among several by closeness, and never drop the prior: every other case appends the known-prior disclosure unless that exact disclosure is already present (pre-bump then finalize must not duplicate it).
+	// One consistent rule (F-2): edit only a provenance hit, or — when threaded provenance
+	// is stale (index shifted by normalize) — the sole marker, which must be the genuine
+	// one the caller generated. Never edit any marker without provenance (a sole forged
+	// marker must not be legitimized), never pick among several by closeness, and never
+	// drop the prior: every other case appends the known-prior disclosure unless that
+	// exact disclosure is already present (pre-bump then finalize must not duplicate it).
 	if (gm) {
 		const delta = Math.max(0, prior - Number(gm[1]));
 		return delta === 0 ? s : editTo(gm, Number(gm[1]) + delta);
 	}
 	if (ms.some((m) => Number(m[1]) === prior)) return s;
-	if (genuineMarkerIndex < 0 && ms.length === 1 && Number((ms[0] as RegExpExecArray)[1]) <= prior)
+	if (genuineMarkerIndex >= 0 && ms.length === 1 && Number((ms[0] as RegExpExecArray)[1]) <= prior)
 		return editTo(ms[0] as RegExpExecArray, prior);
 	return `${s}\n… omitted ${prior} chars …\n`;
 }
@@ -522,14 +528,38 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 		// F-2: lazy tokenization (no split materializing O(command) tokens) with caps on tokens examined and on aggregate script bytes read synchronously; overflow/budget exhaustion fails closed (clears archive) and stops.
 		let tokensScanned = 0;
 		let scriptReadBudget = SKIM_SCAN_MAX;
+		const interpBase = (t: string): string => {
+			const b = t.slice(Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) + 1);
+			return /^(python|python3|node|bun|deno|sh|bash|zsh|fish|perl|ruby|php|lua)(\d+(\.\d+)*)?$/.test(b) ? b : "";
+		};
+		const cmdPrefix = new Set(["sudo", "env", "time", "nice", "command", "exec", "xargs"]);
 		outer: for (const s of strs) {
 			const tokRe = /[^\s"'`;<>()[\]{}|&]+/g;
 			let tokMatch: RegExpExecArray | null;
+			let segPrev: string | null = null;
+			let segLastNonFlag: string | null = null;
+			let prevTokEnd = -1;
 			while ((tokMatch = tokRe.exec(s)) !== null) {
 				const tok = tokMatch[0];
 				// F-3: 1024 tokens examined per bash call at most (was 4096); overflow fails closed.
 				if (++tokensScanned > 1024) { clearSkimArchive(); break outer; }
 				if (scriptTokOverflow) break outer;
+				// F-6: only a script that actually ran is inspected — command position, after an
+				// interpreter (flags may intervene), a command prefix, or an env assignment.
+				// A read-only mention (grep foo.py, ls *.sh) must not evict anything.
+				const gap = prevTokEnd >= 0 ? s.slice(prevTokEnd, tokMatch.index) : "";
+				if (prevTokEnd < 0 || /[;|&\n()]/.test(gap)) { segPrev = null; segLastNonFlag = null; }
+				const prevBase = segPrev !== null ? segPrev.slice(Math.max(segPrev.lastIndexOf("/"), segPrev.lastIndexOf("\\")) + 1) : "";
+				const ranScript =
+					segPrev === null ||
+					cmdPrefix.has(prevBase) ||
+					(segPrev !== null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segPrev)) ||
+					interpBase(segPrev ?? "") !== "" ||
+					(segPrev !== null && segPrev.startsWith("-") && segLastNonFlag !== null && interpBase(segLastNonFlag) !== "");
+				segPrev = tok;
+				if (!tok.startsWith("-")) segLastNonFlag = tok;
+				prevTokEnd = tokMatch.index + tok.length;
+				if (!ranScript) continue;
 				if (!/\.(sh|py|js|jsx|ts|tsx|mjs|cjs|rb|pl|php|lua)$/.test(tok)) continue;
 				if (tok.length > 1024) { clearSkimArchive(); continue; }
 				// Bound synchronous script reads (F-5): dedupe tokens and cap distinct script opens like forgetSkimMentioned's 1024-token bound; overflow fails closed.
@@ -539,6 +569,8 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false): 
 				if (seenScriptToks.has(canonTok)) continue;
 				if (seenScriptToks.size >= 8) { scriptTokOverflow = true; clearSkimArchive(); break; }
 				seenScriptToks.add(canonTok);
+				// F-6: a script token that does not exist cannot have run or mutated anything.
+				if (!existsSync(canonTok)) continue;
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -1006,8 +1038,9 @@ function headRetainedInput(
 	info: ReturnType<typeof graphemeSafeSliceInfo>,
 	head: string,
 ): number {
-	const retainedOutLen = Math.min(head.length, info.retainedOutLength);
-	return copiedPrefixCoverage(info.fragment, retainedOutLen);
+	// Emitted retained chars only (F-1): stray PDIs balance dropped are absent from the
+	// emitted head and count as omitted, so coverage of the fragment must not credit them.
+	return Math.min(head.length, info.retainedOutLength);
 }
 
 /** Length of `texts.join("\n")` without building it (F-3). */
@@ -1546,7 +1579,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 		const cut = headTailWithin(text, cap);
 		if (priorOmitted !== undefined && priorOmitted > 0) {
 			const cm = /\n… omitted (\d+) chars …\n/.exec(cut);
-			return bumpMarkerByPrior(cut, priorOmitted + (cm ? Number(cm[1]) : 0), -1);
+			return bumpMarkerByPrior(cut, priorOmitted + (cm ? Number(cm[1]) : 0), cm ? cm.index : -1);
 		}
 		return cut;
 	}
@@ -1611,7 +1644,7 @@ function recutMarkedOmitted(text: string, cap: number, priorOmitted?: number, ge
 				: []
 			: matches.filter(plausible);
 	// F-2/F-8: with a known prior and no provenance, several plausible markers are ambiguous — recompute (neutralize + fresh cut + prior bump below) instead of letting the closest-to-60/40 (attacker-tunable) marker govern.
-	const candidates2 = genuineMarkerIndex < 0 && priorOmitted !== undefined && priorOmitted >= 0 && candidates.length > 1 ? [] : candidates;
+	const candidates2 = genuineMarkerIndex < 0 && candidates.length > 1 ? [] : candidates;
 	if (candidates2.length === 0) {
 		// F-3: no plausible/genuine candidate (stale provenance or implausible markers) must still preserve a known prior, but never by closest-marker trust over the fresh cut (its retained slices may carry forged markers). Neutralize every marker-shaped line in the input first, so the only marker headTailWithin can emit is its own generated one; bump that marker by its known index (sole-marker provenance) and verify that specific marker, not any marker, carries the total.
 		const neutralized = text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
@@ -3249,10 +3282,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						seenResults.set(sessionId, seen);
 					}
 					const digest = createHash("sha256").update(sessionId).update("\0").update(event.toolName ?? "tool").update("\0").update(b.text).digest("hex");
-					if (!seen.has(digest)) {
-						seen.add(digest);
-						bookTelescoped(Math.ceil(b.length / 4), Math.ceil(b.length / 4), b.text);
-					}
+					seen.add(digest);
+					// F-5: book every emission — the host re-emits the full original on every
+					// repeat, so a repeat must spend like any other emission, not bypass the budget.
+					bookTelescoped(Math.ceil(b.length / 4), Math.ceil(b.length / 4), b.text);
 				} catch {
 					// fail open on bookkeeping
 				}

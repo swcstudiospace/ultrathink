@@ -126,18 +126,20 @@ describe("shrinkToolText", () => {
 		expect(omitted).toBeGreaterThanOrEqual(0);
 		expect(out.length).toBeLessThan(600);
 	});
-	test("headTail omitted does not count stray PDIs dropped by balance in retained slices (F-3)", () => {
-		// Head slice (300 of cap 500) is all stray PDIs: balance drops them, but they were
-		// retained-range chars, not cut chars - omitted is only the 300 a's between cuts.
+	test("headTail omitted counts stray PDIs dropped by balance in retained slices (F-1)", () => {
+		// Head slice (300 of cap 500) is all stray PDIs: balance drops them from the
+		// emitted output, so they count as omitted (300 PDIs + 300 a's between cuts,
+		// 200 b's retained in the tail) — the claim must match omission recomputed
+		// from the emitted segments.
 		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
 		const out = shrinkToolText(text, 500).text;
 		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted).toBe(400);
-		// One stray PDI inside the retained head after 299 copied chars is likewise not omitted.
+		expect(omitted).toBe(700);
+		// One stray PDI inside the retained head after 299 copied chars is likewise omitted.
 		const text2 = "a".repeat(299) + "\u2069".repeat(50) + "c".repeat(451);
 		const out2 = shrinkToolText(text2, 500).text;
 		const omitted2 = Number(out2.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted2).toBe(300);
+		expect(omitted2).toBe(301);
 	});
 
 	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {

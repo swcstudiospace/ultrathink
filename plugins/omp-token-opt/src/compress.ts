@@ -544,11 +544,12 @@ export function headTail(text: string, cap: number, extraOmitted = 0): string {
 			};
 		}
 	}
-	// Omitted counts original chars between the cuts and any copied suffix balance trimmed
-	// (F-3): retainedInput includes stray PDIs balance dropped from the output, so they are
-	// not counted as omitted; only chars neither retained side covered are.
-	const tailRetained = Math.max(0, tailInfo.retainedInput - tailOpeners.length);
-	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedInput - tailRetained);
+	// Omitted counts original chars not present in the emitted output (F-1): stray PDIs
+	// balance dropped from a retained slice are absent from the emitted segments, so they
+	// count as omitted; retainedOut (copied chars actually emitted, synthetic tail
+	// re-openers excluded) is the retained measure, never retainedInput coverage.
+	const tailRetained = Math.max(0, tailInfo.retainedOut.length - tailOpeners.length);
+	const omitted = Math.max(0, text.length + extraOmitted - headInfo.retainedOut.length - tailRetained);
 	return `${headInfo.text}\n… omitted ${omitted} chars …\n${tailInfo.text}`;
 }
 

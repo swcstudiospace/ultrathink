@@ -80,7 +80,8 @@ export function listFixtureFiles(): string[] {
 	if (!existsSync(TOOL_RESULT_DIR))
 		throw new Error(`missing ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);
 	const files = readdirSync(TOOL_RESULT_DIR)
-		.filter((file) => file.endsWith(".json"))
+		// F-7: generated copies are gitignored gate-external artifacts, never parity fixtures.
+		.filter((file) => file.endsWith(".json") && file !== "test-run-ansi.json")
 		.sort();
 	if (files.length === 0)
 		throw new Error(`no tool-result fixtures in ${TOOL_RESULT_DIR}; run: bun bench/record.ts`);

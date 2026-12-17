@@ -38,7 +38,7 @@ describe("all flags off parity", () => {
 
 	test("goldens and fixtures match one to one", () => {
 		const goldens = readdirSync(GOLDEN_DIR)
-			.filter((file) => file.endsWith(".json"))
+			.filter((file) => file.endsWith(".json") && file !== "test-run-ansi.json")
 			.sort();
 		expect(goldens).toEqual(fixtures);
 		expect([...replays.keys()].sort()).toEqual(fixtures);
