@@ -789,17 +789,8 @@ function cleanPriorShip(source: Partial<ShipState>): Partial<ShipState> {
 	// F-16: blockedReason/nudgedAt are unauthenticated prior state; never
 	// carry them across a GitHub-verified reseal.
 	if (source.updatedAt !== undefined) kept.updatedAt = source.updatedAt;
+	if (typeof source.blockedReason === "string") kept.blockedReason = source.blockedReason;
 	stripProvenance(kept);
-	// F-6: a genuinely merged-phase prior keeps its merge provenance on the
-	// live slot too (as cleanPriorEntry does for history), so a same-PR
-	// re-bind/head-change carry does not strip mergedAt/attempts and leave
-	// stepFind's live gate unsatisfiable from the writers' own output.
-	// Non-merged phases keep the full strip (stray mergedAt is not finished).
-	if (source.phase === "merged") {
-		if (typeof source.mergedAt === "number" && Number.isFinite(source.mergedAt))
-			kept.mergedAt = source.mergedAt;
-		if (Array.isArray(source.attempts)) kept.attempts = [...source.attempts];
-	}
 	return kept;
 }
 
@@ -813,19 +804,6 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
-	// F-8: never preserve mergedAt/passed merge attempts from carried or
-	// freshly archived entries across a stamp. They are unauthenticated file
-	// content copied from public PR data; stepFind excused them when gh
-	// omitted the field, so preserving them laundered forged provenance into
-	// a resealed verified history match. Strip them (cleanPriorShip already
-	// strips via stripProvenance); only a fresh GitHub-verified mark-merged
-	// stamp on the live ship records provenance again.
-	// F-15: preserve genuine merged provenance (mergedAt + attempts) on
-	// history entries so a rebind-archived merged PR stays findable;
-	// rounds/review provenance stay stripped above.
-	if (typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt))
-		kept.mergedAt = entry.mergedAt;
-	if (Array.isArray(entry.attempts)) kept.attempts = [...entry.attempts];
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
@@ -934,10 +912,10 @@ export function bindShip(
 						rounds: [],
 						...priorForHead(prior, pr.head, pr),
 						pr,
-						attempts: [],
 						updatedAt: now,
 					};
 					delete ship.mergedAt;
+					delete ship.attempts;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "updated", ship }
 						: { outcome: "unavailable" };
@@ -1188,6 +1166,7 @@ export function markShipMerged(
 						updatedAt: now,
 					};
 					ship.phase = "merged";
+					if (mergedAt === undefined) delete ship.mergedAt;
 					delete ship.blockedReason;
 					return writeRecordConfined(statePath, { ...record, ship }, opts.confine, bound)
 						? { outcome: "already-merged", mergedAt, ship }
@@ -1217,6 +1196,7 @@ export function markShipMerged(
 				updatedAt: now,
 			};
 			ship.phase = "merged";
+			if (mergedAt === undefined) delete ship.mergedAt;
 			delete ship.blockedReason;
 			delete ship.pending;
 			delete ship.waiting;

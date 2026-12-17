@@ -504,6 +504,8 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 						"statusCheckRollup",
 						"mergeable",
 						"mergedAt",
+						"baseRefName",
+						"author",
 					].filter((f) => fields.includes(f) && !triedProbes.has(f));
 					let probed = false;
 					for (const cand of candidates) {
@@ -527,6 +529,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					if (probed) break;
 					const drop = candidates[0];
 					if (!drop) return undefined;
+					triedProbes.clear();
 					named.add(drop);
 				}
 				fields = fields.filter((f) => !named.has(f));

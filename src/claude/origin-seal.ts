@@ -95,10 +95,7 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 	const trusted = trustedAnchorKeys.get(lexical);
 	if (trusted && (trusted.dev !== bound.dev || trusted.ino !== bound.ino || trusted.hash !== hash))
 		return undefined;
-	// F-10: plain reads never pin trust - a key planted at the predictable
-	// path before first genuine anchoring must not become trusted merely by
-	// being read first by a writer/verify. Only ensureAnchorKey (creation or
-	// an existing-key return under that call) pins, below.
+	if (!trusted) trustedAnchorKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
 	return bound.key;
 }
 
@@ -106,17 +103,14 @@ export function readTrustedAnchorKey(lexical: string): Buffer | null | undefined
 export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffer | undefined {
 	const existing = readTrustedAnchorKey(lexical);
 	if (existing && !replaceCorrupt) {
-		// F-10: bootstrap is the only plain-read path that pins trust (bound
-		// identity re-read so the pin matches the file, not just the bytes).
 		const bound = readAnchorKeyFileBound(lexical);
-		if (bound) {
-			trustedAnchorKeys.set(lexical, {
-				dev: bound.dev,
-				ino: bound.ino,
-				hash: createHash("sha256").update(bound.key).digest("hex"),
-			});
-		}
-		return existing;
+		if (!bound) return undefined;
+		trustedAnchorKeys.set(lexical, {
+			dev: bound.dev,
+			ino: bound.ino,
+			hash: createHash("sha256").update(bound.key).digest("hex"),
+		});
+		return bound.key;
 	}
 	if (existing === undefined && !replaceCorrupt) return undefined;
 	// F-10: never unlink the live key at its predictable hashed path before

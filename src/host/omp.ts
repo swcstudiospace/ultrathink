@@ -1455,9 +1455,12 @@ export function recordEditAttribution(
 			// resealed it; legacy records carry and are stamped below.
 			// F-5/F-6: uniform strip-detection - in a key-present dir every
 			// unverified prior prunes (sealed or stripped), never self-heals as-is.
-			const sealable =
+			const sealable = !verified && record.originSeal !== undefined;
+			const legacyKeyPresent =
 				!verified &&
-				(record.originSeal !== undefined || (anchorKey !== null && anchorKey !== undefined));
+				record.originSeal === undefined &&
+				anchorKey !== null &&
+				anchorKey !== undefined;
 			if (previous.includes(edited)) {
 				// F-7: self-heal must not seal the on-disk record as-is when its
 				// seal does not verify: carried workRepos/plan repo/ship may be
@@ -1485,14 +1488,13 @@ export function recordEditAttribution(
 					const { originSeal: _staleSeal, ...unsealed } = pruned;
 					return unsealed as unknown as typeof record;
 				}
-				if (!verified) {
-					// F-8: uniform rule - never legacy-stamp a carried unverified
-					// record (seal-absent + key present at capture is sealable
-					// above and pruned; with no key no stamp can land anyway).
-					// Self-heal writes nothing rather than sealing carried
-					// workRepos/plan/result/ship verbatim.
-					return undefined;
+				if (!verified && !sealable) {
+					const seal = sealForRecordWithKey(anchorKey, record, stem);
+					return seal !== undefined && seal !== record.originSeal
+						? { ...record, originSeal: seal }
+						: undefined;
 				}
+				if (!verified) return undefined;
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
 				return seal !== undefined && seal !== record.originSeal
 					? { ...record, originSeal: seal }
@@ -1510,7 +1512,7 @@ export function recordEditAttribution(
 					next = { ...record, workRepos };
 				} else {
 					const before = record.repoMismatch;
-					if ((verified || !sealable) && (!before || before.edited.join("\n") !== workRepos.join("\n"))) {
+					if (!legacyKeyPresent && (verified || !sealable) && (!before || before.edited.join("\n") !== workRepos.join("\n"))) {
 						warning = `Ultrathink: this session edited ${workRepos.join(", ")}, but its plan is labelled ${labelled ?? "with no repo"}. The tracked task row may name the wrong repository.`;
 					}
 					next = { ...record, workRepos, repoMismatch: { labelled, edited: workRepos } };

@@ -839,8 +839,6 @@ describe("markShipMerged", () => {
 				phase: "merged",
 				rounds: [],
 				pr: PR7,
-				mergedAt: 3,
-				attempts: [{ at: 1, step: "merge", headSha: PR7.head, outcome: "passed" }],
 				updatedAt: 2,
 			},
 		]);
@@ -881,11 +879,8 @@ describe("markShipMerged", () => {
 		expect(result.outcome).toBe("updated");
 		const entry = result.ship?.history?.[0] as Record<string, unknown> | undefined;
 		expect(entry?.rounds).toEqual([]);
-		// F-5: merge provenance is preserved on the head-change carry path too.
-		expect(entry?.mergedAt).toBe(9);
-		expect(entry?.attempts).toEqual([
-			{ at: 1, step: "merge", headSha: PR8.head, outcome: "passed" },
-		]);
+		expect(entry).not.toHaveProperty("mergedAt");
+		expect(entry).not.toHaveProperty("attempts");
 	});
 
 	test("F-5/F-8: a non-SHA recorded merge token is no recorded SHA, and a finished-prior archive drops forged assessment/extras", () => {

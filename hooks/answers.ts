@@ -60,8 +60,7 @@ async function main(): Promise<void> {
 			// carried into a fresh seal; only answers to live questions are.
 			const prunePrior =
 				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
-				(record.originSeal !== undefined ||
-					(anchorKey0 !== null && anchorKey0 !== undefined));
+				record.originSeal !== undefined;
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)
