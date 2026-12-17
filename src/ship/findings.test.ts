@@ -905,4 +905,49 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(gatedReplay.applied).toEqual([]);
 		expect(gated.findings[0]?.disposition.status).toBe("open");
 	});
+	test("F-3 fence: marker inside a fenced example is documentation, not a disposition; marker after the closing fence applies", () => {
+		const ledger = seeded();
+		const fenced = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 920,
+					author: "acme",
+					body: "Example:\n```\nmuse-disposition: F-1 waived accepted risk after review\n```",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(fenced.applied).toEqual([]);
+		expect(fenced.ignored).toEqual([]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		const after = applyDispositionMarkers(
+			ledger,
+			[
+				{
+					id: 921,
+					author: "acme",
+					body: "~~~\nmuse-disposition: F-1 false-positive not a defect, verified by probe\n~~~\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(after.applied).toHaveLength(1);
+		expect(ledger.findings[0]?.disposition.status).toBe("waived");
+		// An unclosed fence swallows the rest of the comment.
+		const unclosed = seeded();
+		const swallowed = applyDispositionMarkers(
+			unclosed,
+			[
+				{
+					id: 922,
+					author: "acme",
+					body: "```ts\nmuse-disposition: F-1 waived accepted risk after review",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(swallowed.applied).toEqual([]);
+		expect(unclosed.findings[0]?.disposition.status).toBe("open");
+	});
 });

@@ -471,7 +471,9 @@ export interface ReAdjudicationSnapshot {
 	/**
 	 * Confirmed deletions in the PR diff (status `removed`, excluding rename
 	 * sources). When present, §3.1 closes only a path listed here; when
-	 * absent, a path must appear in `changedFiles` to count as deleted.
+	 * absent, no path counts as confirmed deleted (there is no
+	 * `changedFiles` fallback: absence alone never supersedes, since the
+	 * path may have been renamed/moved), so §3.1 closes nothing.
 	 */
 	deletedFiles?: readonly string[];
 	/** Confirmed renames in the PR diff, old path -> new path. A renamed finding is retargeted, never superseded. */
@@ -494,8 +496,13 @@ export interface ReAdjudicationResult {
 /**
  * Re-adjudicates incumbent open findings against the current head (DESIGN §3),
  * before reconcile/score on every round. Pure function of (ledger, snapshot).
- * §3.1: anchor path absent from the head tree -> superseded.
- * §3.2: cited line range out of bounds for the shrunk file -> superseded.
+ * §3.1: anchor path absent from the head tree AND confirmed deleted in
+ * the PR diff (`deletedFiles`) -> superseded (a confirmed rename, or a
+ * delete+add relocation with exactly one same-basename added file,
+ * instead retargets the finding and leaves it open).
+ * §3.2: never closes on length alone — a cited line past EOF of a shrunk
+ * file stays open, since compaction may have shifted the defect up
+ * intact; `fileContent` is retained for callers and never closes one.
  * Disputed and already-closed findings are exempt; unlocated findings skip.
  * Every closure records evidence + headSha + roundResolved; records are never deleted.
  */
@@ -597,6 +604,42 @@ export interface IgnoredMarker {
 const MARKER_PATTERN = /^muse-disposition:\s+(F-\d+)\s+(false-positive|waived|disputed)\s*(.*)$/;
 
 /**
+ * Lines outside fenced code blocks (``` / ~~~): a marker line inside a
+ * fence is documentation (an example), not a disposition, so it is
+ * excluded. A closing fence must use the opening character and be at
+ * least as long; an unclosed fence swallows the rest of the comment.
+ */
+function linesOutsideFences(body: string): string[] {
+	const lines: string[] = [];
+	let fenceChar = "";
+	let fenceLen = 0;
+	for (const line of body.split("\n")) {
+		const fence = /^(`{3,}|~{3,})/.exec(line.trimStart());
+		if (fenceChar) {
+			if (fence && fence[1]?.startsWith(fenceChar) && fence[1].length >= fenceLen) {
+				fenceChar = "";
+				fenceLen = 0;
+			}
+			continue;
+		}
+		if (fence) {
+			const run = fence[1] as string;
+			// A backtick fence whose info string contains a backtick is
+			// inline code on a paragraph line, not a fence (CommonMark).
+			if (run.startsWith("`") && line.trimStart().slice(run.length).includes("`")) {
+				lines.push(line);
+				continue;
+			}
+			fenceChar = run[0] as string;
+			fenceLen = run.length;
+			continue;
+		}
+		lines.push(line);
+	}
+	return lines;
+}
+
+/**
  * Applies `muse-disposition:` markers from PR comments to the ledger (DESIGN §4).
  * Only allowlisted authors are honoured; waived/false-positive require a reason.
  * Latest marker wins per finding. Disputed stays scored-open until a later
@@ -640,7 +683,8 @@ export function applyDispositionMarkers(
 				ledger.appliedDispositionCommentIds?.push(comment.id);
 			}
 		};
-		const hasMarkerLine = comment.body.split("\n").some((l) => MARKER_PATTERN.test(l.trim()));
+		const visibleLines = linesOutsideFences(comment.body);
+		const hasMarkerLine = visibleLines.some((l) => MARKER_PATTERN.test(l.trim()));
 		// The bot's own verdict comments render finding text verbatim; a
 		// marker-shaped line inside one is quoted evidence, not a disposition.
 		// Anchored to a whole line (a quoted substring does not exempt a
@@ -657,7 +701,7 @@ export function applyDispositionMarkers(
 			continue;
 		}
 		const authorLower = comment.author.trim().toLowerCase();
-		for (const line of comment.body.split("\n")) {
+		for (const line of visibleLines) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
 			recordSeen();
