@@ -259,6 +259,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		throw new SandboxError("bad-limits", "expected a spawn function when one is supplied");
 	}
 	const expectedHeadSha = options.expectedHeadSha;
+	// F-1: when a caller supplies expectedHeadSha it is the external trust
+	// anchor and anchored mode (below) refuses self-pinning: source leaves
+	// must match the anchored tree and external command files must not be
+	// same-uid writable. Without it the host keeps the legacy first-acquire
+	// pinning for legitimate dirty checkouts/local use.
 	if (
 		expectedHeadSha !== undefined &&
 		(typeof expectedHeadSha !== "string" || !/^[0-9a-f]{40,64}$/.test(expectedHeadSha))
@@ -347,14 +352,27 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		oid.length === 64 ? emptyTreeSha256 : emptyTreeSha1;
 	/** Empty tree for `cwd`'s object format, from its recorded repo config (pure fs). */
 	function emptyTreeForCwd(cwd: string): string {
+		// F-5: bounded read — a planted oversized common config must fail
+		// closed with a transport error, never be buffered whole on every
+		// sanitisedEnv/hostGit path (cf. collectConfigIncludes 1MiB/file).
+		const common = commonDirFor(cwd);
+		if (common === null) return emptyTreeSha1;
+		const cfgPath = join(common, "config");
 		try {
-			const common = commonDirFor(cwd);
-			if (common !== null) {
-				const cfg = readFileSync(join(common, "config"), "utf8");
-				if (/objectformat\s*=\s*sha256/i.test(cfg)) return emptyTreeSha256;
-			}
-		} catch {
-			/* fall through to the SHA-1 tree */
+			const fd = openSync(cfgPath, "r");
+			try {
+				const size = fstatSync(fd).size;
+				if (size > 1024 * 1024)
+					throw new SandboxError("transport", "runner git configuration is too large; refusing to read it");
+				const buf = Buffer.alloc(size);
+				let off = 0;
+				while (off < size) { const n = readSync(fd, buf, off, size - off, off); if (n <= 0) break; off += n; }
+				if (/objectformat\s*=\s*sha256/i.test(buf.toString("utf8"))) return emptyTreeSha256;
+			} finally { closeSync(fd); }
+		} catch (error) {
+			if (error instanceof SandboxError) throw error;
+			if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return emptyTreeSha1;
+			/* other unreadable config: fall through to the SHA-1 tree */
 		}
 		return emptyTreeSha1;
 	}
@@ -453,12 +471,19 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	const execRealPath = realpathOrResolve(process.execPath);
 	let execPinnedAtCreation = false;
 	try {
+		// F-1: pin at creation (before any payload runs on this host) so a
+		// replacement after creation is detected; the currently-running
+		// interpreter is the anchor for later first-use decisions. A
+		// same-uid-writable interpreter that cannot even be fingerprinted
+		// at creation fails closed instead of falling back to first-use.
 		const execStamps = fingerprintPaths([...new Set([resolve(process.execPath), execRealPath])]);
 		if (execStamps !== null) {
 			for (const fp of execStamps) commandPins.set(resolve(fp.path), fp.stamp);
 			execPinnedAtCreation = true;
 		}
-	} catch { /* strict first-use writability fallback applies instead */ }
+	} catch { /* treated as unpinned below */ }
+	if (!execPinnedAtCreation && sameUidWritableFile(execRealPath))
+		throw new SandboxError("transport", "host interpreter cannot be pinned as trusted at creation; refusing to create host");
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -774,9 +799,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// or rewriting the target between runs is detected.
 		const files = new Set<string>();
 		const addFile = (p: string): void => {
-			try {
-				if (!statSync(p).isFile()) return;
-			} catch { return; }
+			let st: ReturnType<typeof statSync>;
+			try { st = statSync(p); } catch { return; }
+			if (st.isDirectory()) {
+				// F-3: a directory argument (`bun /ext/dir`) executes code
+				// from inside it — fingerprint the dir and its contents
+				// (bounded) so replacements between runs are detected.
+				files.add(resolve(p));
+				const stack: [string, number][] = [[resolve(p), 0]];
+				let count = 0;
+				while (stack.length > 0 && count <= 512) {
+					const [d, depth] = stack.pop() as [string, number];
+					if (depth > 8) continue;
+					let names: string[];
+					try { names = readdirSync(d); } catch { continue; }
+					for (const n of names) {
+						const full = join(d, n);
+						count += 1;
+						files.add(full);
+						try { if (statSync(full).isDirectory()) stack.push([full, depth + 1]); } catch { /* raced */ }
+					}
+				}
+				return;
+			}
+			if (!st.isFile()) return;
 			files.add(resolve(p));
 			try {
 				const real = realpathSync(p);
@@ -801,14 +847,25 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch { return null; }
 		addFile(exe);
 		for (const arg of cmd.slice(1)) {
-			// F-1: dash-prefixed arguments are scanned too: the value
+			// F-1/F-3: dash-prefixed arguments are scanned too: the value
 			// after the first `=` (`--flag=/path/to/script`, `--preload=…`)
 			// and flag values in the following argv slot resolve as
-			// candidate script files. Inline code simply never
-			// resolves to an existing regular file.
-			const candidates = arg.includes("=") ? [arg.slice(arg.indexOf("=") + 1), arg] : [arg];
+			// candidate script files. Embedded loads in inline code
+			// (`-e "require('/abs/external.ts')"`) are extracted from
+			// quoted substrings, path-shaped substrings, and separator
+			// tokens; script paths containing spaces resolve as whole
+			// arguments/quoted substrings (no whitespace skip). Inline
+			// code that names no existing file simply never resolves.
+			const candidates = new Set<string>([arg]);
+			if (arg.includes("=")) candidates.add(arg.slice(arg.indexOf("=") + 1));
+			for (const m of arg.matchAll(/'([^']+)'|"([^"]+)"|`([^`]+)`/g))
+				candidates.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
+			for (const m of arg.matchAll(/((?:\/|\.\/|\.\.\/)[^\s'"`;,()\[\]{}<>]+)/g))
+				candidates.add(m[1] as string);
+			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
+				if (tok.length > 0) candidates.add(tok);
 			for (const cand of candidates) {
-				if (cand.length === 0 || /\s/.test(cand)) continue;
+				if (cand.length === 0) continue;
 				addFile(resolve(cwd, cand));
 			}
 		}
@@ -1371,7 +1428,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// side effects. A file recreated over a sentinel in the gap is
 		// moved aside on restore, never restored over the original.
 		// Restamp after restore (rename moves ctime).
-		let hiddenInputs: { path: string; quarantine: string | null; sentinelIno: number }[] | null = null;
+		let hiddenInputs: { path: string; quarantine: string | null; sentinelIno: number; content: string }[] | null = null;
 		// F-2: a legitimate quarantine/restore rename moves only the
 		// restored file's ctime. Adopt the post-restore stamp as the new
 		// baseline ONLY when every other line is identical and hidden
@@ -1407,33 +1464,52 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		};
 		const restoreHostGitInputs = (): void => {
 			if (hiddenInputs) {
+				// F-4: a sentinel swapped during the spawn (incl. the
+				// update-index --refresh window) must never persist at its
+				// canonical path — later hosts would first-pin it — and must
+				// never be re-stamped as "only ctime changed" so the result
+				// passes. Delete the planted replacement outright and keep
+				// the pre-exec stamp so guardResult refuses the result.
+				let sentinelSwapped = false;
+				const deletePlanted = (p: string): void => {
+					try { rmSync(p, { recursive: true, force: true }); } catch { /* guard fails on stamp */ }
+					try { lstatSync(p); sentinelSwapped = true; } catch { /* gone */ }
+				};
 				for (const e of hiddenInputs) {
 					try {
 						const st = lstatSync(e.path);
-						if (st.ino === e.sentinelIno) rmSync(e.path, { force: true });
-						else renameSync(e.path, join(dirname(e.path), `.trex-planted-${randomUUID()}`));
+						if (st.ino === e.sentinelIno) {
+							// In-place edit of the sentinel (same inode) also
+							// counts as a swap: verify contents before removal.
+							let intact = true;
+							try { intact = readFileSync(e.path, "utf8") === e.content; } catch { intact = false; }
+							if (!intact) sentinelSwapped = true;
+							rmSync(e.path, { force: true });
+						} else { sentinelSwapped = true; deletePlanted(e.path); }
 					} catch { /* absent sentinel */ }
 					// F-10: if the destination still exists (survivor
 					// recreation, or the sentinel removal above failed),
-					// move it aside and retry so the quarantined original
+					// delete it and retry so the quarantined original
 					// is never orphaned behind a sentinel/absent path.
 					if (e.quarantine) {
 						try { renameSync(e.quarantine, e.path); } catch {
-							try { renameSync(e.path, join(dirname(e.path), `.trex-planted-${randomUUID()}`)); renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ }
+							try { deletePlanted(e.path); renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ }
 						}
 					}
 				}
-				const restamped = configGuardStamp(cwd);
-				if (
-					restamped !== null &&
-					guardStampsBefore !== null &&
-					stampDiffOnlyCtimeOnHidden(
-						guardStampsBefore,
-						restamped,
-						new Set(hiddenInputs.map((e) => resolve(e.path))),
+				if (!sentinelSwapped) {
+					const restamped = configGuardStamp(cwd);
+					if (
+						restamped !== null &&
+						guardStampsBefore !== null &&
+						stampDiffOnlyCtimeOnHidden(
+							guardStampsBefore,
+							restamped,
+							new Set(hiddenInputs.map((e) => resolve(e.path))),
+						)
 					)
-				)
-					guardStampsBefore = restamped;
+						guardStampsBefore = restamped;
+				}
 			}
 			hiddenInputs = null;
 		};
@@ -1464,7 +1540,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					// F-10: record the entry BEFORE writing the sentinel,
 					// so any later failure (or a survivor unlinking the
 					// sentinel) still restores the quarantined original.
-					const entry = { path, quarantine, sentinelIno: -1 };
+					const entry = { path, quarantine, sentinelIno: -1, content };
 					hiddenInputs.push(entry);
 					try { mkdirSync(dirname(path), { recursive: true }); } catch { /* sentinel create below fails closed */ }
 					const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o444);
@@ -1479,7 +1555,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// instead of letting the child read the recreated file.
 		const hiddenIntact = (): boolean =>
 			hiddenInputs !== null &&
-			hiddenInputs.every((e) => { try { const s = lstatSync(e.path); return s.isFile() && s.ino === e.sentinelIno; } catch { return false; } });
+			// F-4: inode alone misses an in-place edit of the sentinel —
+			// contents must still equal the sentinel bytes at exec time.
+			hiddenInputs.every((e) => { try { const s = lstatSync(e.path); return s.isFile() && !s.isSymbolicLink() && s.ino === e.sentinelIno && readFileSync(e.path, "utf8") === e.content; } catch { return false; } });
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
 			return {
@@ -3555,7 +3633,17 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			map = new Map();
 			pinnedSourceLeaves.set(key, map);
 		}
-		if (!map.has(entry.path)) map.set(entry.path, sourceLeafDescriptor(sourceRoot, entry));
+		if (!map.has(entry.path)) {
+			const desc = sourceLeafDescriptor(sourceRoot, entry);
+			// F-1: in anchored mode only a leaf already matching its anchored
+			// blob may be pinned; mismatches fall through to strict checks
+			// instead of being self-baselined. Legacy mode pins as-is.
+			if (
+				expectedHeadSha === undefined ||
+				(entry.mode !== "120000" && desc.startsWith("file:") && desc.endsWith(`:${entry.oid}`))
+			)
+				map.set(entry.path, desc);
+		}
 	}
 	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
 		// F-2: never pin on first use inside verifyPristine — that
@@ -4059,42 +4147,52 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		if (excess.size === 0) return;
 		const common = commonDirFor(record.source);
 		if (common === null) return;
-		const file = join(common, "config");
-		let st: ReturnType<typeof lstatSync>;
-		try { st = lstatSync(file); } catch { return; }
-		if (!st.isFile() || st.isSymbolicLink()) return;
-		const text = readFileSync(file, "utf8");
-		let section = "";
-		let dropping = false;
-		let changed = false;
-		const out: string[] = [];
-		for (const line of text.split("\n")) {
-			const hdr = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(line);
-			if (hdr) {
-				let sec = (hdr[1] as string).toLowerCase();
-				let sub = hdr[2] !== undefined ? (hdr[2] as string).replace(/\\(.)/g, "$1") : "";
-				if (hdr[2] === undefined && sec.includes(".")) { const i = sec.indexOf("."); sub = sec.slice(i + 1); sec = sec.slice(0, i); }
-				section = sub ? `${sec}.${sub.toLowerCase()}` : sec;
-				dropping = false;
+		// F-2: dangerousConfigSnapshot follows include.path chains, so
+		// excess entries may live in included files (or config.worktree),
+		// not only in the common config. Strip from every file git reads
+		// for this source, consuming the shared excess multiset, so no
+		// cleanup-proof planted entry survives to be re-baselined.
+		const included = collectConfigIncludes([join(common, "config")]);
+		const stripFiles = [join(common, "config"), ...(included ?? []), join(common, "config.worktree")];
+		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
+			if (excess.size === 0 || [...excess.values()].every((n) => n <= 0)) break;
+			let st: ReturnType<typeof lstatSync>;
+			try { st = lstatSync(file); } catch { continue; }
+			if (!st.isFile() || st.isSymbolicLink()) continue;
+			if (st.size > 1024 * 1024) continue;
+			const text = readFileSync(file, "utf8");
+			let section = "";
+			let dropping = false;
+			let changed = false;
+			const out: string[] = [];
+			for (const line of text.split("\n")) {
+				const hdr = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(line);
+				if (hdr) {
+					let sec = (hdr[1] as string).toLowerCase();
+					let sub = hdr[2] !== undefined ? (hdr[2] as string).replace(/\\(.)/g, "$1") : "";
+					if (hdr[2] === undefined && sec.includes(".")) { const i = sec.indexOf("."); sub = sec.slice(i + 1); sec = sec.slice(0, i); }
+					section = sub ? `${sec}.${sub.toLowerCase()}` : sec;
+					dropping = false;
+					out.push(line);
+					continue;
+				}
+				if (dropping) { changed = true; if (!/\\\s*$/.test(line)) dropping = false; continue; }
+				const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
+				const excessId = kv ? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}` : "";
+				if (kv && (excess.get(excessId) ?? 0) > 0) {
+					excess.set(excessId, (excess.get(excessId) as number) - 1);
+					changed = true;
+					dropping = /\\\s*$/.test(line);
+					continue;
+				}
 				out.push(line);
-				continue;
 			}
-			if (dropping) { changed = true; if (!/\\\s*$/.test(line)) dropping = false; continue; }
-			const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
-			const excessId = kv ? `${section}.${(kv[1] as string).toLowerCase()}\0${parseConfigValue(line)}` : "";
-			if (kv && (excess.get(excessId) ?? 0) > 0) {
-				excess.set(excessId, (excess.get(excessId) as number) - 1);
-				changed = true;
-				dropping = /\\\s*$/.test(line);
-				continue;
-			}
-			out.push(line);
+			if (!changed) continue;
+			const tmp = join(dirname(file), `.trex-config-${randomUUID()}`);
+			writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
+			try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
+			renameSync(tmp, file);
 		}
-		if (!changed) return;
-		const tmp = join(dirname(file), `.trex-config-${randomUUID()}`);
-		writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
-		try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
-		renameSync(tmp, file);
 	}
 
 	/** Removes one handle's worktree; the source checkout is never touched. */
@@ -4346,14 +4444,30 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					throw new SandboxError("transport", "runner worktree materialisation failed: cannot pin source leaves at acquire");
 				}
 				if (pinEntries !== null) {
-					pinnedSourceLeaves.set(
-						sourceRoot,
-						new Map(
-							pinEntries
-								.filter((e) => e.mode !== "160000")
-								.map((e) => [e.path, sourceLeafDescriptor(sourceRoot, e)] as [string, string]),
-						),
+					const leaves = new Map(
+						pinEntries
+							.filter((e) => e.mode !== "160000")
+							.map((e) => [e.path, sourceLeafDescriptor(sourceRoot, e)] as [string, string]),
 					);
+					// F-1 anchored mode: the expectedHeadSha tree is the external
+					// anchor — a leaf tampered before this host was created must
+					// not be adopted as pristine, so every tracked leaf must
+					// already match its anchored blob. Unanchored legacy mode
+					// keeps accepting a legitimate dirty checkout as-is.
+					if (expectedHeadSha !== undefined) {
+						for (const e of pinEntries.filter((x) => x.mode !== "160000")) {
+							const desc = leaves.get(e.path) ?? "";
+							if (e.mode === "120000") {
+								const blob = hostGit(["cat-file", "blob", e.oid], sourceRoot);
+								const txt = typeof blob.stdout === "string" ? blob.stdout : "";
+								if (blob.error || blob.status !== 0 || desc !== `link:${txt}`)
+									throw new SandboxError("transport", "runner worktree materialisation failed: source link does not match the anchored tree; refusing to pin it");
+							} else if (!desc.startsWith("file:") || !desc.endsWith(`:${e.oid}`)) {
+								throw new SandboxError("transport", "runner worktree materialisation failed: source leaf does not match the anchored tree; refusing to pin it");
+							}
+						}
+					}
+					pinnedSourceLeaves.set(sourceRoot, leaves);
 				}
 			}
 			// Cryptographically random token, and a per-acquisition
@@ -4574,7 +4688,16 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								inWorkdir ||
 								(realKey === execRealPath
 									? execPinnedAtCreation || (!sameUidWritableFile(execRealPath) && !sameUidWritableDir(dirname(execRealPath)))
-									: !writableByNonOwner(fp.path) && !writableByNonOwner(dirname(leafKey)));
+									// F-1: in anchored mode an external file trusts on
+									// first use only when neither file nor containing
+									// dir is writable by any same-uid principal (owner
+									// bit included), so a same-uid pre-positioned script
+									// cannot be adopted as pristine; unanchored legacy
+									// mode keeps the non-owner check for legitimate
+									// caller-supplied external scripts.
+									: expectedHeadSha !== undefined
+										? !sameUidWritableFile(fp.path) && !sameUidWritableDir(dirname(leafKey))
+										: !writableByNonOwner(fp.path) && !writableByNonOwner(dirname(leafKey)));
 							if (!trusted) { commandFingerprints = null; break; }
 							commandPins.set(leafKey, fp.stamp);
 						}

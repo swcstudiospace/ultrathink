@@ -19,7 +19,14 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxError } from "./host.ts";
-import { createRunnerSandboxHost, type RunnerSandboxHost } from "./runner-host.ts";
+import { createRunnerSandboxHost as createRunnerSandboxHostImpl, type RunnerSandboxHost } from "./runner-host.ts";
+
+/** Pass-through so individual tests can opt into the F-1 anchored mode explicitly. */
+function createRunnerSandboxHost(
+	options: Parameters<typeof createRunnerSandboxHostImpl>[0] = {},
+): RunnerSandboxHost {
+	return createRunnerSandboxHostImpl({ ...options });
+}
 
 const BUN = process.execPath;
 
@@ -402,6 +409,7 @@ describe("deferred removal races and failures", () => {
 			limits: { slots: 1, leaseMs: 60_000 },
 			tempRoot,
 			runId: "fail",
+			expectedHeadSha: String(spawnSync("git", ["-C", other, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim(),
 		});
 		const handle = sandbox.acquire(other, { now: 0 });
 		rmSync(other, { recursive: true, force: true });
