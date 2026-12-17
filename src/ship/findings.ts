@@ -399,10 +399,15 @@ export function reconcileRound(
 					)
 				)
 					existing.priorPaths.push(prevNorm);
-				// Re-raise at a new path confirms the location: clear any
-				// unverified-relocation deferral blocking auto-address (F-5).
-				if (existing.disposition.evidence?.includes("unverified relocation candidate"))
-					delete existing.disposition.evidence;
+				// F-6: a re-raise at a different path must NOT clear
+				// unverified-relocation evidence. Such a re-raise binds only
+				// via a priorPaths alias, and every same-basename relocation
+				// candidate is aliased - so clearing here let a benign decoy
+				// candidate (re-raised there) then silence-address the
+				// finding on a decoy-line touch while the defect lived at a
+				// differently-named path unflagged. The evidence persists
+				// (fail-closed: the finding scores open) until a human
+				// disposition or a confirmed-delete supersession resolves it.
 			}
 			if (raw.path) {
 				if (existing.priorPaths) {
@@ -782,10 +787,13 @@ function linesOutsideFences(body: string): string[] {
 	};
 	for (const rawLine of body.split("\n")) {
 		if (fenceChar) {
-			// F-6: a closing fence may be indented past 3 spaces (e.g. in a
-			// container); it must still be blank after the run.
+			// F-5: a closing fence is indented at most 3 spaces (CommonMark,
+			// after container prefixes are stripped); 4+ spaces or a tab is
+			// indented-code content, not a closing fence, so the block stays
+			// open exactly as GitHub renders it. The run must still be blank
+			// after the fence characters.
 			const closeLine = stripContainers(rawLine);
-			const close = /^\s*(`{3,}|~{3,})/.exec(closeLine);
+			const close = /^ {0,3}(`{3,}|~{3,})/.exec(closeLine);
 			const run = close?.[1];
 			if (
 				close &&
@@ -819,10 +827,11 @@ function linesOutsideFences(body: string): string[] {
 			continue;
 		}
 		const strippedLine = stripContainers(line);
-		// Any indentation opens a fence here (fail-closed, F-5): a fence
-		// indented 4+ spaces/tab is an indented code block on GitHub, so a
-		// marker after it is code, never a visible disposition.
-		const fence = /^[\t ]*(`{3,}|~{3,})/.exec(strippedLine);
+		// F-5: a fence opens at most 3 spaces of indentation (CommonMark,
+		// after container prefixes); 4+ spaces/tab is an indented code
+		// block, handled by the indented-code skip below, so a marker
+		// after that block ends is visible exactly as GitHub renders it.
+		const fence = /^ {0,3}(`{3,}|~{3,})/.exec(strippedLine);
 		if (fence) {
 			const run = fence[1] as string;
 			// A backtick fence whose info string contains a backtick is
@@ -1015,17 +1024,19 @@ export function rederiveImportedDispositions(
 	const reopened: Finding[] = [];
 	const allowed = new Set(input.allowedAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean));
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds ?? []);
-	// F-6: imported applied ids are never trusted verbatim. On a successful
-	// read, keep only ids of present comments carrying a visible marker
-	// line (genuine recorded ids always had one); forged ids - including
-	// ids of genuine owner markers never actually applied - are dropped so
-	// they cannot suppress those markers forever. On a failed read no id
-	// can be verified, so all imported one-shot history is cleared rather
-	// than re-emitted as genuine (waived closures reopen below and genuine
-	// markers re-apply on the next successful read).
-	if (input.comments === undefined) {
-		appliedIds.clear();
-	} else {
+	// F-6/F-7: imported applied ids are never trusted verbatim, and never
+	// pruned on a failed read. On a successful read, keep only ids of
+	// present comments carrying a visible marker line (genuine recorded
+	// ids always had one); forged ids - including ids of genuine owner
+	// markers never actually applied - are dropped so they cannot
+	// suppress those markers forever. On a failed read (comments
+	// undefined) no id can be verified OR refuted, so every imported id
+	// is preserved except ids cited by a waived/false-positive closure
+	// reopened below (dropped in reopen() so the genuine marker can
+	// re-apply on the next successful read); clearing all of them on a
+	// transient gh failure would forget consumed ignored markers and
+	// allow their replay.
+	if (input.comments !== undefined) {
 		for (const id of [...appliedIds]) {
 			const comment = input.comments.find((c) => c.id === id);
 			if (!comment || !linesOutsideFences(comment.body).some((l) => MARKER_PATTERN.test(l.trim())))
@@ -1066,8 +1077,11 @@ export function rederiveImportedDispositions(
 				!isVerdict &&
 				author !== undefined &&
 				allowed.has(author) &&
-				by === author &&
-				appliedIds.has(commentId)
+				by === author
+				// F-4: imported applied ids are NOT a verification input.
+				// A forged blob citing a genuine (or future) marker id in
+				// fake evidence must gain nothing from seeding that id;
+				// verification rests solely on the live comment above.
 			) {
 				verified = linesOutsideFences(comment.body).some((line) => {
 					const m = MARKER_PATTERN.exec(line.trim());
@@ -1155,6 +1169,16 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 		// recompute nextId/lastRound from the records themselves, so a
 		// forged blob cannot inflate them or smuggle malformed records.
 		if (typeof ledger.rubricVersion !== "string" || ledger.rubricVersion !== (match[1] as string))
+			return undefined;
+		// F-8: a present lastRound must be a sane round number; it is
+		// honoured below only as a floor (max with the records), so a
+		// forged inflation merely skips round numbers (fail-safe) while
+		// a genuine legacy ledger whose rounds raised nothing keeps
+		// DESIGN §5 monotonicity instead of silently resetting to 0.
+		if (
+			ledger.lastRound !== undefined &&
+			!(Number.isInteger(ledger.lastRound) && ledger.lastRound >= 0)
+		)
 			return undefined;
 		let maxId = 0;
 		let maxRound = 0;
@@ -1282,33 +1306,26 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 			pr: ledger.pr,
 			rubricVersion: ledger.rubricVersion,
 			nextId: maxId + 1,
-			// F-4: recomputed from the records only; ledger.lastRound verbatim
-			// would let a forged blob inflate the round sequence arbitrarily.
-			lastRound: maxRound,
-			// F-6: keep only ids cited by a finding's marker evidence.
-			// Uncited imported ids are unverifiable at parse time and a
-			// forged blob listing genuine (or arbitrary) comment ids would
-			// otherwise suppress those owner markers forever once adopted;
-			// rederiveImportedDispositions further prunes to live comments.
-			appliedDispositionCommentIds: (() => {
-				const cited = new Set<number>();
-				for (const f of ledger.findings as Finding[]) {
-					const m = /^disposition marker in comment (\d+) by .+$/.exec(
-						f.disposition.evidence ?? "",
-					);
-					if (m) cited.add(Number(m[1]));
-				}
-				return Array.isArray(ledger.appliedDispositionCommentIds)
-					? [
-							...new Set(
-								ledger.appliedDispositionCommentIds.filter(
-									(id): id is number =>
-										typeof id === "number" && Number.isInteger(id) && id > 0 && cited.has(id),
-								),
+			// F-8: floor at the records' max round, honouring a higher
+			// claimed lastRound (legacy rounds that raised nothing).
+			lastRound: Math.max(maxRound, ledger.lastRound ?? 0),
+			// F-4: preserve every valid imported applied id, cited or
+			// not - uncited ids are the one-shot record of ignored
+			// markers (unknown-id/author-gated cite no finding) and
+			// dropping them here invited replay. Forged seeding gains
+			// nothing: rederiveImportedDispositions prunes unproven ids
+			// on a successful read and never uses imported ids as a
+			// verification input (F-4/F-7 above).
+			appliedDispositionCommentIds: Array.isArray(ledger.appliedDispositionCommentIds)
+				? [
+						...new Set(
+							ledger.appliedDispositionCommentIds.filter(
+								(id): id is number =>
+									typeof id === "number" && Number.isInteger(id) && id > 0,
 							),
-						]
-					: [];
-			})(),
+						),
+					]
+				: [],
 			// F-7: canonicalise stored paths on import so variant
 			// spellings in a blob cannot split alias matching later.
 			findings: (ledger.findings as Finding[]).map((f) => {

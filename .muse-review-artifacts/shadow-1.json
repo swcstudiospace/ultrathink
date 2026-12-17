@@ -1,10 +1,10 @@
 {
-  "briefHash": "f144f977c2b6b86bd74d5f565c4153d4702481f726b035ef3c3bf4a100a3db7e",
+  "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
   "verdict": {
-    "briefHash": "f144f977c2b6b86bd74d5f565c4153d4702481f726b035ef3c3bf4a100a3db7e",
+    "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 538,
-    "headSha": "8974361806ca8824311dd313a3ae2ef1258b382c",
+    "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
     "round": 1,
     "score": {
       "score": 3,
@@ -25,16 +25,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "8974361806ca8824311dd313a3ae2ef1258b382c",
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 1151,
+          "side": "RIGHT"
         },
-        "title": "Imported appliedDispositionCommentIds are preserved verbatim (integer-filtered only) in parseLedgerFromComment, muse-ci never prunes them on a successful or failed comment read, and rederiveImportedDi",
-        "body": "Imported appliedDispositionCommentIds are preserved verbatim (integer-filtered only) in parseLedgerFromComment, muse-ci never prunes them on a successful or failed comment read, and rederiveImportedDispositions drops only the id cited by a reopened waived/false-positive closure. A forged repo/pr-matching ledger blob can therefore pre-seed ids of future genuine owner disposition comments; applyDispositionMarkers then skips those comments as already applied without evaluating them, and the poisoned set is re-emitted in the bot's genuine trailing ledger blob.\n\nChain: 1) An adopted ledger blob (empty or otherwise repo/pr-matching) carries appliedDispositionCommentIds containing the id of a forthcoming genuine owner corrective marker, or omits ids cited by forged closures. 2) parseLedgerFromComment accepts the ids verbatim (deduped positive integers, uncited ids deliberately preserved) and muse-ci adopts the ledger on repo/pr match alone. 3) rederiveImportedDispositions reopens unverified waived/false-positive closures but drops only their cited id, leaving all other seeded ids intact; muse-ci explicitly never prunes one-shot history on success or failure of the gh read. 4) applyDispositionMarkers skips any comment whose id is in the seeded set, so the owner's genuine waive/dispute-resolution marker is silently consumed without ever being evaluated (conversely a dropped cited id lets a planted marker re-apply cleanly). 5) buildVerdictComment re-serialises the adopted ledger as the bot's own trailing blob, making the suppression permanent across runs while scoring proceeds on the forged disposition state.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the no-prune design comment in muse-ci.ts and the uncited-id preservation comment in parseLedgerFromComment converging with the shadow panel/incumbent entries in this diff naming the same appliedDispositionCommentIds chain\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite ",
+        "body": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite a future genuine owner marker id, survive parse because that id is cited, and—once the owner posts the marker—pass rederiveImportedDispositions verification (present comment, allowlisted author, by==author, appliedIds has the cited id, same marker line via the same linesOutsideFences classifier) long before applyDispositionMarkers would legitimately record it. The bot then re-emits the forged disposition as its own genuine trailing ledger, permanently converting attacker-planted provenance into trusted history and suppressing a later corrective marker as already-applied/resolved.\n\nChain: 1) Attacker influences a finding title/body/path/summary rendered in the bot verdict (or otherwise gets a muse-findings-ledger:v2 blob placed last in the adopted verdict comment; parseLedgerFromComment trusts only the last blob and muse-ci adopts on repo/pr match). 2) Blob contains a waived/false-positive F-1 with fabricated evidence 'disposition marker in comment <N> by <owner>', sufficient reason, and appliedDispositionCommentIds=[N], where N is predicted/known as the id the owner's forthcoming corrective marker will receive (comment ids are sequential/observable) or is a genuine marker the owner has already posted but the bot has not yet applied in this run. 3) parseLedgerFromComment keeps N because it is cited by finding evidence (uncited-id filtering does not remove it), validates the reason/evidence shape, and recomputes nextId/lastRound from the forged records. 4) muse-ci reads live comments, then rederiveImportedDispositions finds comment N allowlisted, by==author, appliedIds.has(N), and a matching visible marker line—verification checks presence/match, not that the bot ever applied N—and keeps the closure waived. 5) applyDispositionMarkers later skips N as already applied, and buildVerdictComment re-serialises the adopted ledger as the bot's genuine trailing blob. 6) computeDriverScore arms on the forged-but-laundered disposition; a subsequent genuine owner disputed/corrective marker is the only recourse and must fight the permanent one-shot record.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: parse-time cited-id retention in parseLedgerFromComment converging with rederiveImportedDispositions appliedIds.has(commentId) verification and last-blob-only adoption in muse-ci.ts/SHADOW F-1 in diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +48,18 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "8974361806ca8824311dd313a3ae2ef1258b382c",
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 348,
+          "side": "RIGHT"
         },
-        "title": "An imported empty findings list passes parseLedgerFromComment vacuously (nextId/lastRound recomputed to 1/0 from zero records, appliedDispositionCommentIds preserved) and is adopted by muse-ci on repo",
-        "body": "An imported empty findings list passes parseLedgerFromComment vacuously (nextId/lastRound recomputed to 1/0 from zero records, appliedDispositionCommentIds preserved) and is adopted by muse-ci on repo/pr match alone; rederiveImportedDispositions has no records to reopen, so prior open findings in the genuine ledger are erased and the round sequence resets, leaving the score to whatever the current round's reviewer happens to raise.\n\nChain: 1) Attacker-controlled text reaching a verdict field embeds a muse-findings-ledger:v2 blob with findings=[] and matching repo/pr (the parse loop validates zero records successfully and recomputes nextId=1, lastRound=0). 2) If that blob is the last match in the adopted verdict comment, parseLedgerFromComment returns the empty ledger and muse-ci adopts it. 3) rederiveImportedDispositions reopens forged addressed/superseded/waived records but an empty list contains none, so nothing is restored. 4) This round's reviewer is silent or misses the still-live defect, so reconcileRound raises nothing and no scored-open finding exists. 5) computeDriverScore reaches 5 and the bot re-emits the empty adopted ledger as its genuine trailing blob, laundering the erasure into history and resetting lastRound/nextId for subsequent runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the recompute-from-records logic in parseLedgerFromComment (maxId/maxRound over findings only) combined with the repo/pr-only adoption check in muse-ci.ts, converging with the shadow panel F-1 entry in this diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopt",
+        "body": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopted ledger that contains only benign decoy findings (or a single finding at a candidate relocation path) passes strict validation, replaces the genuine ledger wholesale on repo/pr match, and—combined with reconcileRound's silence+changed-line addressing and readjudicateLedger's priorPaths aliasing—lets the attacker close the decoy on a benign touch while the real defect, present only in the erased genuine ledger or at a non-aliased moved path, scores nothing and the bot re-emits the replacement as genuine history.\n\nChain: 1) Genuine ledger has open major F-1 at src/old/util.ts. 2) Attacker deletes/moves it, adding benign same-basename decoys and placing the defect at a differently-named path never aliased. 3) A last-position forged blob (via any remaining unsanitised rendered field or a stale genuine verdict the attacker can get adopted) replaces the ledger with only decoy-path records or a record whose priorPaths alias the decoys; priorPaths are accepted from the blob after only string/non-empty and not-current filtering, and findings are validated individually, not against the genuine prior ledger. 4) readjudicateLedger aliases every same-basename candidate into priorPaths and sets unverified-relocation evidence; a reviewer re-raise at any decoy binds the same id via aliasByKey and reconcileRound deletes the unverified-relocation evidence because the path differs. 5) Attacker makes a benign commit touching the decoy's cited line; reviewer is silent next round; reconcileRound addresses F-1 on changed-line evidence at the decoy. 6) isOpenForScoring false, computeDriverScore reaches 5, verdict re-emits the adopted/closed ledger, and the live defect at src/z/other.ts was never in openByKey/aliasByKey, so no later round binds it to F-1.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: priorPaths accepted on import in parseLedgerFromComment plus alias binding and unverified-relocation evidence deletion in reconcileRound, converging with readjudicateLedger candidate aliasing in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +71,18 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "8974361806ca8824311dd313a3ae2ef1258b382c",
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 700,
+          "side": "RIGHT"
         },
-        "title": "linesOutsideFences still diverges from GitHub/CommonMark rendering (notably a closing fence indented past 3 spaces closes the block here but is literal content on GitHub, plus container/indented-code ",
-        "body": "linesOutsideFences still diverges from GitHub/CommonMark rendering (notably a closing fence indented past 3 spaces closes the block here but is literal content on GitHub, plus container/indented-code edge rules), and the same classifier both applies an owner disposition marker and re-verifies that imported closure in rederiveImportedDispositions. A marker GitHub renders as quoted code can be classified visible, applied one-shot, and then re-verified as genuine on every later run; terminal waived/false-positive semantics plus one-shot appliedDispositionCommentIds make a later corrective owner marker ignored as already resolved.\n\nChain: 1) Attacker-influenced finding text contains a muse-disposition example; the repo owner quotes it back in a comment whose closing fence is indented past 3 spaces (or another construction the anchored/stripContainers fence logic misclassifies), where GitHub renders the marker as code/quoted text but linesOutsideFences exits fence mode early. 2) applyDispositionMarkers sees an allowlisted author and sufficient reason, honours the line, marks the finding waived/false-positive and records the comment id one-shot. 3) On later runs rederiveImportedDispositions re-checks the imported closure against the same comment with the same linesOutsideFences classifier, so the misread marker verifies as genuine and is laundered rather than reopened. 4) Waived/false-positive is terminal and the one-shot record prevents replay, so the owner's corrective marker is ignored as already resolved. 5) The finding is not scored-open and computeDriverScore arms on a disposition the owner never intended; the inverse divergence likewise suppresses a genuine marker.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the fence tests in findings.test.ts in this diff showing fence classification alone deciding honour/ignore/swallow, converging with the shadow panel/incumbent linesOutsideFences entries\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every",
+        "body": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every later import re-verifies the closure against live comments with the same misclassifier, so the forged/misread closure is laundered instead of reopened, and the one-shot applied id plus waived/false-positive terminality blocks the owner's corrective marker.\n\nChain: 1) Attacker-influenced finding text supplies a muse-disposition example; owner quotes it in a comment using a construction linesOutsideFences misclassifies versus GitHub/CommonMark (e.g. closing fence indented past 3 spaces, container/indented-code edge), where GitHub renders the marker as code/quoted but the classifier exits fence mode early and returns it as visible. 2) applyDispositionMarkers sees allowlisted owner author and sufficient reason, marks F-1 waived/false-positive, records the comment id one-shot. 3) Bot verdict re-emits the ledger; on later runs rederiveImportedDispositions re-checks the cited comment with the same linesOutsideFences, so the misread marker matches id/status/reason and verifies as genuine—no independent rendering oracle ever reopens it. 4) Waived/false-positive is terminal for scoring and the comment id is in appliedDispositionCommentIds, so a later corrective owner marker (disputed/waived reversal) is either skipped as replay or must overcome latest-wins only if a new comment id is used, while the misattributed closure already armed computeDriverScore in intervening runs. 5) Inverse divergence likewise hides a genuine marker inside a fence the classifier thinks is still open, and one-shot recording of the ignored comment prevents its replay once the fence semantics are fixed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: single shared linesOutsideFences used by both applyDispositionMarkers and rederiveImportedDispositions verification, plus one-shot appliedDispositionCommentIds recording in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -88,16 +94,18 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 538,
-        "headSha": "8974361806ca8824311dd313a3ae2ef1258b382c",
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/findings.ts"
+          "path": "src/ship/findings.ts",
+          "lineStart": 1500,
+          "side": "RIGHT"
         },
-        "title": "Ambiguous delete+add relocation (more than one same-basename added file for a confirmed-deleted anchor) aliases every candidate path into priorPaths and blocks silence-addressing only via the unverifi",
-        "body": "Ambiguous delete+add relocation (more than one same-basename added file for a confirmed-deleted anchor) aliases every candidate path into priorPaths and blocks silence-addressing only via the unverified-relocation evidence string; a re-raise at any candidate path clears that evidence in reconcileRound. An attacker who plants same-basename decoys while moving the defect to a differently-named path can therefore get the finding confirmed at a decoy, then closed by a benign touch to the decoy's cited line, while the defect lives unflagged at the new path.\n\nChain: 1) Reviewer flags a defect at src/old/util.ts as open F-1. 2) Attacker deletes src/old/util.ts, adds two benign same-basename decoys (e.g. src/x/util.ts, src/y/util.ts) and moves the identical defect to a differently-named path src/z/other.ts. 3) readjudicateLedger sees a confirmed deletion with more than one relocation candidate: it stays open at the original path, aliases both decoy paths in priorPaths, and sets unverified-relocation evidence that blocks addressing on silence this round. 4) The reviewer re-raises the same body at a decoy path (treating it as the relocation): reconcileRound binds the same id via the priorPaths alias and, because the path differs from the stored location, deletes the unverified-relocation evidence. 5) Attacker makes a benign follow-up commit touching the decoy's cited line and the reviewer is silent next round: reconcileRound addresses F-1 on changed-line evidence at the decoy, isOpenForScoring becomes false, and no scored finding binds the defect at src/z/other.ts (its path was never an alias or candidate). 6) computeDriverScore arms at 5 with the defect live at the new, unflagged path.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the round3 F-5/F-7 regression test in findings.test.ts in this diff showing the evidence-clearing re-raise binding via alias, converging with the shadow panel/incumbent delete+add relocation entries\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), di",
+        "body": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), disputed closures are kept and score open, but waived/false-positive closures reopen while ALL applied ids are cleared—so a genuine owner marker already consumed in a prior run can be replayed, and conversely a forged ledger whose cited ids are cleared passes with its findings reopened only to be re-closed the same run by silence-addressing/readjudication on attacker-chosen changed lines, then re-emitted as genuine.\n\nChain: 1) Attacker induces or waits for a disposition-read failure (gh exit!=0/exception => comments undefined in muse-ci) on a run adopting a forged-or-stale ledger. 2) rederiveImportedDispositions clears every imported applied id and reopens waived/false-positive/superseded/addressed closures, but keeps imported disputed findings as-is. 3) In the same run, pendingDispositionComments is undefined so no marker application corrects state, yet readjudicateLedger and reconcileRound still run: a finding whose location the attacker touches (changed line between forged headSha and current head, headSha strings in the blob are only shape-validated, priorHeads fetching is gated but reconcile addressing uses changedSince on stored heads) is addressed on reviewer silence. 4) computeDriverScore arms on that same-run re-earned closure. 5) The verdict re-emits the ledger with the cleared applied-id set as genuine history. 6) Next successful read, the owner's genuine corrective marker—whose id was cleared—replays and can flip state arbitrarily late, or, if the attacker also plants a decoy marker with that id in preserved evidence, the replay overwrites the legitimate disposition; either way merge already armed on unverified state.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: comments===undefined branch in rederiveImportedDispositions (clear-all applied ids, keep disputed) converging with deferred marker application and fail-open readjudicate/reconcile in muse-ci.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -244,8 +252,8 @@
         }
       ]
     },
-    "synthesisAt": 1797502557486,
-    "signature": "51badee205262a9153922f0be1d030ca5b78f91f5ee402777aa7d7439521b9da"
+    "synthesisAt": 1797504696863,
+    "signature": "47d48ecb67fd1c5b87a4602df46a7ee27b70791661c51abbd5abf4a4127aca04"
   },
   "panelScore": {
     "score": 3,
@@ -262,10 +270,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 5,
     "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
@@ -291,23 +299,28 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Ambiguous delete+add relocation (more than one same-basename added file for a confirmed-deleted anchor) aliases every ca",
-      "src/ship/findings.ts|security|An imported empty findings list passes parseLedgerFromComment vacuously (nextId/lastRound recomputed to 1/0 from zero re",
-      "src/ship/findings.ts|security|Imported appliedDispositionCommentIds are preserved verbatim (integer-filtered only) in parseLedgerFromComment, muse-ci ",
-      "src/ship/findings.ts|security|linesOutsideFences still diverges from GitHub/CommonMark rendering (notably a closing fence indented past 3 spaces close"
+      "src/ship/findings.ts|security|Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing s",
+      "src/ship/findings.ts|security|Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genu",
+      "src/ship/findings.ts|security|Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical cl",
+      "src/ship/findings.ts|security|Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger p"
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|Delete+add relocation: readjudicateLedger defers supersession when a confirmed-deleted path has a same-basename added fi",
-      "src/ship/findings.ts|security|Imported 'addressed' closures and empty findings lists are adopted without re-derivation and re-emitted as genuine trail",
-      "src/ship/findings.ts|security|Imported addressed closures and empty ledgers are re-derived, but appliedDispositionCommentIds from the last blob are pr",
-      "src/ship/findings.ts|security|linesOutsideFences uses anchored ^ {0,3} fence regex and custom HTML-comment/blockquote handling diverging from GitHub/C",
-      "src/ship/muse-ci.ts|security|Forged appliedDispositionCommentIds imported verbatim (only integer filtering) chain with rederive dropping only the cit"
+      "src/ship/findings.ts|correctness|parseLedgerFromComment recomputes lastRound/maxRound from records only, and muse-ci rejects empty ledgers, but a legacy ",
+      "src/ship/findings.ts|correctness|rederiveImportedDispositions on failed read (comments===undefined) clears ALL imported applied ids, contradicting the mu",
+      "src/ship/findings.ts|security|Ambiguous delete+add relocation: readjudicate aliases every same-basename candidate into priorPaths and sets unverified-",
+      "src/ship/findings.ts|security|Chained disposition suppression: a forged cited appliedDispositionCommentIds entry plus linesOutsideFences divergence pl",
+      "src/ship/findings.ts|security|Imported appliedDispositionCommentIds that are uncited are dropped at parse (cited-only filter), contradicting the F-4/F",
+      "src/ship/findings.ts|security|Relocation-alias plus silence-addressing chain survives the F-4/F-5 deferral because reconcileRound clears the unverifie",
+      "src/ship/findings.ts|security|Residual forged-blob adoption chain remains when a bot verdict comment is the adoption source and attacker-controlled re",
+      "src/ship/findings.ts|security|linesOutsideFences closing-fence detection accepts any indentation (stripContainers + /^\\s*(`{3,}|~{3,})/) including >3 ",
+      "src/ship/muse-ci.ts|security|Empty imported ledger is rejected in muse-ci only when findings.length===0, but parseLedgerFromComment still accepts it ",
+      "src/ship/muse-ci.ts|security|Failed-read fail-open chain: muse-ci wraps rederiveImportedDispositions and applyDispositionMarkers in fail-open catches"
     ]
   },
   "perLens": [
@@ -348,7 +361,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-538-8974361806ca",
+    "runId": "ci-swcstudiospace/ultrathink-538-6b1b92170223",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

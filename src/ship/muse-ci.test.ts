@@ -1529,8 +1529,9 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 			}),
 		});
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
-		// F-6: a failed read clears unverifiable imported one-shot history.
-		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+		// F-7: a failed read preserves one-shot history (no prune, no
+		// replay invitation); only reopened closures' cited ids drop.
+		expect(parsed?.appliedDispositionCommentIds).toContain(910);
 	});
 
 	test("F-5: empty successful disposition read preserves one-shot applied ids (no prune)", async () => {

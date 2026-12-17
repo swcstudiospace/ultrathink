@@ -576,16 +576,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const priorVerdict = readVerdict();
 	if (priorVerdict) {
 		const prior = parseLedgerFromComment(priorVerdict);
-		// F-3: an empty findings list is never adopted - it is
-		// indistinguishable from a forged blob erasing the genuine record,
-		// and a genuine empty ledger is equivalent to a fresh one.
-		if (
-			prior &&
-			prior.repo === input.repo &&
-			prior.pr === input.prNumber &&
-			prior.findings.length > 0
-		)
-			ledger = prior;
+		// F-3/F-8: an empty findings list is never adopted as ledger
+		// state (indistinguishable from a forged blob erasing the
+		// genuine record) - but its round continuity and one-shot
+		// history are explicitly harvested into the fresh ledger, so a
+		// genuine legacy empty ledger does not silently reset rounds
+		// or forget consumed markers. Forged harvested ids gain
+		// nothing: rederive prunes them on a successful read.
+		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) {
+			if (prior.findings.length > 0) {
+				ledger = prior;
+			} else {
+				ledger.lastRound = prior.lastRound ?? 0;
+				ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
+			}
+		}
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
 	const startRound = (ledger.lastRound ?? 0) + 1;
@@ -645,7 +650,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					delete finding.roundResolved;
 				}
 			}
-			ledger.appliedDispositionCommentIds = [];
+			// F-7: preserve one-shot history even here; clearing it on a
+			// throw would invite replay of consumed ignored markers.
 		}
 		// F-8: defer application to first reconcile, where reviewedHead is
 		// known; stamping run-start `head` here mis-provenances markers when

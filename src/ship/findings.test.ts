@@ -698,9 +698,25 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 			],
 			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
 		);
-		// F-6: a closing fence indented past 3 spaces closes the block, so
-		// the marker after it is visible and honoured.
-		expect(fenceRes.applied).toHaveLength(1);
+		// F-5: a closing fence indented past 3 spaces is indented-code
+		// content on GitHub, not a closing fence - the marker after it
+		// is still fenced/quoted and must not apply.
+		expect(fenceRes.applied).toHaveLength(0);
+		expect(fenceLed.findings[0]?.disposition.status).toBe("open");
+		// A properly closed (0-3 spaces) fence exposes the marker.
+		const closedLed = seeded();
+		const closedRes = applyDispositionMarkers(
+			closedLed,
+			[
+				{
+					id: 778,
+					author: "acme",
+					body: "```\nexample\n```\nmuse-disposition: F-1 waived accepted risk here",
+				},
+			],
+			{ round: 2, headSha: HEAD_B, allowedAuthors: ["acme"] },
+		);
+		expect(closedRes.applied).toHaveLength(1);
 		const blob = (obj: unknown) =>
 			`<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")} -->`;
 		expect(
@@ -714,7 +730,7 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 					findings: [],
 				}),
 			)?.lastRound,
-		).toBe(0);
+		).toBe(7);
 		const badLoc = JSON.parse(
 			Buffer.from(serialiseLedger(seeded()), "base64").toString("utf8"),
 		) as {
@@ -920,9 +936,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 				findings: [],
 			}),
 		);
-		expect(empty?.lastRound).toBe(0);
+		// F-8: claimed lastRound is a floor (legacy rounds that raised
+		// nothing keep continuity); F-4: uncited ids are preserved.
+		expect(empty?.lastRound).toBe(99);
 		expect(empty?.nextId).toBe(1);
-		expect(empty?.appliedDispositionCommentIds).toEqual([]);
+		expect(empty?.appliedDispositionCommentIds).toEqual([4242]);
 		// F-3: addressed without evidence/headSha rejected whole; a
 		// well-formed imported addressed still reopens in rederive.
 		const forged = JSON.parse(
@@ -983,6 +1001,17 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		});
 		expect(raised.raised.map((f) => f.id)).toEqual(["F-1"]);
 		expect(amb.findings).toHaveLength(1);
+		// F-6: the alias-bound re-raise at a decoy candidate must not
+		// clear the unverified-relocation evidence, so a later benign
+		// touch + silence at the decoy cannot silence-address F-1.
+		expect(amb.findings[0]?.disposition.evidence).toContain("unverified relocation candidate");
+		const decoyTouch = reconcileRound(amb, [], {
+			round: 5,
+			headSha: "e".repeat(40),
+			changedSince: () => changed("src/y/util.ts", 12, 12),
+		});
+		expect(decoyTouch.addressed).toEqual([]);
+		expect(amb.findings[0]?.disposition.status).toBe("open");
 	});
 	test("F-3: owner markers honoured (no PR-author ban, DESIGN §4); single-word reason and bot markers ignored; resolved is terminal", () => {
 		// No PR-author self-waiver ban: on this single-operator estate the
