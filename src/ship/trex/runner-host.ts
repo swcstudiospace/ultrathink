@@ -1244,35 +1244,51 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (stampsOk && driversOk) return res;
 			return { ...res, status: null, error: new Error("git driver/configuration changed during host git operation; refusing result") } as T;
 		};
-		// F-5: hide $GIT_DIR/info/attributes (same-dir rename to a random
-		// name git never reads) immediately before exec and restore it
-		// after, so a binding planted in the check-to-exec gap cannot be
-		// read by this child at all; a file recreated in the gap is moved
-		// aside, never restored over the original. Restamp after restore
-		// (rename moves ctime) — the hidden file was never executed.
-		let infoHide: { path: string; quarantine: string | null } | null = null;
-		const hideInfoAttributes = (): boolean => {
-			try {
-				const common = commonDirFor(cwd);
-				if (common === null) return false;
-				const path = join(common, "info", "attributes");
-				try { lstatSync(path); } catch { infoHide = { path, quarantine: null }; return true; }
-				const quarantine = join(common, "info", `.trex-infoattrs-${randomUUID()}`);
-				renameSync(path, quarantine);
-				infoHide = { path, quarantine };
-				return true;
-			} catch { return false; }
-		};
-		const restoreInfoAttributes = (): void => {
-			if (infoHide?.quarantine) {
-				try {
-					if (existsSync(infoHide.path)) renameSync(infoHide.path, join(dirname(infoHide.path), `.trex-infoattrs-planted-${randomUUID()}`));
-					renameSync(infoHide.quarantine, infoHide.path);
-				} catch { /* post-exec guard fails closed on stamp mismatch */ }
+		// F-1/F-5: hide $GIT_DIR/info/attributes AND the common config
+		// (sha1 only — a hidden config defaults git to sha1, breaking
+		// sha256 repos whose objectformat lives only there; sha256
+		// keeps the enumerated-override barrier) immediately before
+		// exec, replacing each with an empty read-only sentinel, and
+		// restore after. A driver+binding planted in the check-to-exec
+		// gap (after guardUnchanged) is then not read by this child at
+		// all — unlike guardResult, which only discards the result
+		// after a planted driver may already have executed during the
+		// operation (e.g. update-index --refresh) leaving persistent
+		// side effects. A file recreated over a sentinel in the gap is
+		// moved aside on restore, never restored over the original.
+		// Restamp after restore (rename moves ctime).
+		let hiddenInputs: { path: string; quarantine: string | null; sentinelIno: number }[] | null = null;
+		const restoreHostGitInputs = (): void => {
+			if (hiddenInputs) {
+				for (const e of hiddenInputs) {
+					try {
+						const st = lstatSync(e.path);
+						if (st.ino === e.sentinelIno) rmSync(e.path, { force: true });
+						else renameSync(e.path, join(dirname(e.path), `.trex-planted-${randomUUID()}`));
+					} catch { /* absent sentinel */ }
+					if (e.quarantine) { try { renameSync(e.quarantine, e.path); } catch { /* post-exec guard fails closed on stamp mismatch */ } }
+				}
 				const restamped = configGuardStamp(cwd);
 				if (restamped !== null) guardStampsBefore = restamped;
 			}
-			infoHide = null;
+			hiddenInputs = null;
+		};
+		const hideHostGitInputs = (): boolean => {
+			try {
+				const common = commonDirFor(cwd);
+				if (common === null) return false;
+				const targets = [join(common, "info", "attributes")];
+				if (emptyTreeForCwd(cwd) === emptyTreeSha1) targets.push(join(common, "config"));
+				hiddenInputs = [];
+				for (const path of targets) {
+					let quarantine: string | null = null;
+					try { lstatSync(path); quarantine = join(dirname(path), `.trex-hidden-${randomUUID()}`); renameSync(path, quarantine); } catch { quarantine = null; }
+					try { mkdirSync(dirname(path), { recursive: true }); } catch { /* sentinel write below fails closed */ }
+					writeFileSync(path, "", { mode: 0o444 });
+					hiddenInputs.push({ path, quarantine, sentinelIno: lstatSync(path).ino });
+				}
+				return true;
+			} catch { restoreHostGitInputs(); return false; }
 		};
 		const resolvedGit = resolveTrustedGit();
 		if (resolvedGit === null) {
@@ -1369,7 +1385,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// inside this child, so refuse instead of running.
 			const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 			if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
-			if (!hideInfoAttributes()) return refused("git driver/configuration unreadable before host git operation; refusing");
+			if (!hideHostGitInputs()) return refused("git driver/configuration unreadable before host git operation; refusing");
 			const spawned = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
 				env: preEnv,
@@ -1377,7 +1393,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				maxBuffer: hostOptions.maxBufferBytes ?? 10 * 1024 * 1024,
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
 			});
-			restoreInfoAttributes();
+			restoreHostGitInputs();
 			return guardResult(spawned);
 		}
 		let outFd: number | undefined;
@@ -1410,14 +1426,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// the pure-fs info/attributes binding check (see above).
 				const preEnv = sanitisedEnv(hostOptions.attrSource ?? emptyTreeForCwd(cwd));
 				if (!guardUnchanged() || infoAttrDriverBindingPresent(cwd)) return refused("git driver/configuration changed before host git operation; refusing");
-				if (!hideInfoAttributes()) return refused("git driver/configuration unreadable before host git operation; refusing");
+				if (!hideHostGitInputs()) return refused("git driver/configuration unreadable before host git operation; refusing");
 				result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 					env: preEnv,
 					timeout: hostGitTimeoutMs,
 					maxBuffer: 10 * 1024 * 1024,
 					stdio: [inFd ?? devNullInFd, outFd ?? devNullOutFd, "pipe"],
 				});
-				restoreInfoAttributes();
+				restoreHostGitInputs();
 			} finally {
 				if (devNullInFd !== undefined) closeSync(devNullInFd);
 				if (devNullOutFd !== undefined) closeSync(devNullOutFd);
@@ -1563,13 +1579,22 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			if (commitObj === null) return null;
 			let treeOid: string | null = null;
 			try {
-				const headLen = Math.min(commitObj.size, 8192);
-				const head = Buffer.alloc(headLen);
-				let off = 0;
-				while (off < headLen) { const n = readSync(commitObj.fd, head, off, headLen - off, off); if (n <= 0) break; off += n; }
-				const nl = head.indexOf(0x0a);
-				const firstLine = head.subarray(0, nl < 0 ? off : nl).toString("ascii");
-				const m = /^tree ([0-9a-f]{40,64})$/.exec(firstLine);
+				// F-5: extract ONLY the first-line (`tree <oid>`) bytes.
+				// Author/message bytes (non-UTF-8, or a message over any
+				// text limit) are never decoded or read: a legitimate
+				// commit whose every tree path is ASCII must not fail
+				// listing because its header/message is not text.
+				const lineBuf: number[] = [];
+				const one = Buffer.alloc(1);
+				let sawLf = false;
+				while (lineBuf.length <= 128) {
+					const n = readSync(commitObj.fd, one, 0, 1, lineBuf.length);
+					if (n <= 0) break;
+					if (one[0] === 0x0a) { sawLf = true; break; }
+					lineBuf.push(one[0] as number);
+				}
+				const firstLine = Buffer.from(lineBuf).toString("ascii");
+				const m = sawLf ? /^tree ([0-9a-f]{40,64})$/.exec(firstLine) : null;
 				treeOid = m ? (m[1] as string) : null;
 			} finally {
 				closeSync(commitObj.fd);
@@ -2260,8 +2285,15 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const rest = slashIdx < 0 ? "" : value.slice(slashIdx + 1);
 					let pwHome: string | null = null;
 					try { for (const l of readFileSync("/etc/passwd", "utf8").split("\n")) { const f = l.split(":"); if (f[0] === user && f[5]) { pwHome = f[5] as string; break; } } } catch { /* no passwd db */ }
-					if (pwHome === null) continue;
-					target = rest ? join(pwHome, rest) : pwHome;
+					// F-3: an unknown ~user must neither return null
+					// (run() then never captures tamper fingerprints,
+					// burns the handle, and every later run bricks on
+					// the persisted include) nor be silently dropped
+					// (configGuardStamp's guard set would miss a file
+					// git may read). Mirror git's unexpandable-user
+					// fallback: the literal path relative to the
+					// including file, fingerprinted as absentOk.
+					target = pwHome === null ? resolve(dirname(key), value) : rest ? join(pwHome, rest) : pwHome;
 				}
 				else target = resolve(dirname(key), value);
 				found.push(target);
@@ -2423,10 +2455,12 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// acquire is not excluded forever: it is denied below (or
 		// deleted inside host-owned dirs) and recoverable once gone,
 		// since plantedAncestor prunes denied entries for absent plants.
+		// F-2: exclude is plantsAtAcquire — every plant present before
+		// THIS handle is never deleted, baseline or not. Filtering to
+		// baselinePlants only deleted a plant created between handles
+		// by an unrelated process (pre-dating this handle) on removal.
 		const skip = new Set<string>(
-			[...(exclude ?? new Set<string>())]
-				.map((p) => canonPlantPath(p))
-				.filter((c) => baselinePlants === null || baselinePlants.has(c)),
+			[...(exclude ?? new Set<string>())].map((p) => canonPlantPath(p)),
 		);
 		// F-1: deletion mirrors detection's full walk to the
 		// filesystem root, so a plant at `dirname(tempRoot)` (or
@@ -3760,6 +3794,76 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		}
 	}
 
+	/**
+	 * F-3: strip dangerous common-config entries planted during a
+	 * handle (current dangerous snapshot minus the acquire baseline).
+	 * Without this, a planted include.path/driver key persists in the
+	 * shared config after the tampered handle is burned and every
+	 * later run on this host keeps refusing (cleanPlantedAncestors
+	 * only removes plant file names). Baseline entries — legitimate
+	 * repo config present at acquire — are never touched. Per-worktree
+	 * config needs no stripping: it dies with the admin dir removal.
+	 */
+	function cleanPlantedConfig(record: LiveHandle): void {
+		const parseSnap = (s: string | null | undefined): [string, string][] => {
+			if (typeof s !== "string") return [];
+			try {
+				const v = JSON.parse(s);
+				return Array.isArray(v) ? v.filter((e) => Array.isArray(e) && typeof e[0] === "string") as [string, string][] : [];
+			} catch { return []; }
+		};
+		const plantedKeysOf = (cur: [string, string][], base: [string, string][]): Set<string> => {
+			const counts = new Map<string, number>();
+			for (const [k, v] of base) { const id = `${k}\0${v}`; counts.set(id, (counts.get(id) ?? 0) + 1); }
+			const keys = new Set<string>();
+			for (const [k, v] of cur) {
+				const id = `${k}\0${v}`; const c = counts.get(id) ?? 0;
+				if (c > 0) counts.set(id, c - 1); else keys.add(k);
+			}
+			return keys;
+		};
+		let baseline: unknown[] = [];
+		try { const outer = JSON.parse(record.configFingerprint); if (Array.isArray(outer)) baseline = outer; } catch { /* no baseline: strip nothing */ }
+		const keys = plantedKeysOf(parseSnap(dangerousConfigSnapshot(record.source)), parseSnap(baseline[0] as string | undefined));
+		if (keys.size === 0) return;
+		const common = commonDirFor(record.source);
+		if (common === null) return;
+		const file = join(common, "config");
+		let st: ReturnType<typeof lstatSync>;
+		try { st = lstatSync(file); } catch { return; }
+		if (!st.isFile() || st.isSymbolicLink()) return;
+		const text = readFileSync(file, "utf8");
+		let section = "";
+		let dropping = false;
+		let changed = false;
+		const out: string[] = [];
+		for (const line of text.split("\n")) {
+			const hdr = /^\s*\[\s*([^\]\s"]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(line);
+			if (hdr) {
+				let sec = (hdr[1] as string).toLowerCase();
+				let sub = hdr[2] !== undefined ? (hdr[2] as string).replace(/\\(.)/g, "$1") : "";
+				if (hdr[2] === undefined && sec.includes(".")) { const i = sec.indexOf("."); sub = sec.slice(i + 1); sec = sec.slice(0, i); }
+				section = sub ? `${sec}.${sub.toLowerCase()}` : sec;
+				dropping = false;
+				out.push(line);
+				continue;
+			}
+			if (dropping) { changed = true; if (!/\\\s*$/.test(line)) dropping = false; continue; }
+			const kv = /^\s*([A-Za-z0-9-]+)\s*(=|$|;|#)/.exec(line);
+			if (kv && keys.has(`${section}.${(kv[1] as string).toLowerCase()}`)) {
+				changed = true;
+				dropping = /\\\s*$/.test(line);
+				continue;
+			}
+			out.push(line);
+		}
+		if (!changed) return;
+		const tmp = join(dirname(file), `.trex-config-${randomUUID()}`);
+		writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
+		try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
+		renameSync(tmp, file);
+	}
+
 	/** Removes one handle's worktree; the source checkout is never touched. */
 	function removeWorktree(record: LiveHandle): void {
 		const dir = record.workdir;
@@ -3815,6 +3919,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// parent itself was removed above; this covers tempRoot
 		// and its ancestors up to the filesystem root.
 		cleanPlantedAncestors(dirname(resolve(record.workdirParent)), tempRoot, record.plantsAtAcquire);
+		// F-3: strip dangerous config keys planted during this handle
+		// from the shared common config, or they brick every later run.
+		try { cleanPlantedConfig(record); } catch (error) { failures.push(error instanceof Error ? error.message : String(error)); }
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
@@ -4381,6 +4488,32 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const sourceFiles = tamperEntries
 						.filter((entry) => entry.mode !== "160000")
 						.map((entry) => join(record.source, entry.path));
+					// F-4: fingerprint gitlink directory CONTENTS (workdir
+					// and source) recursively, not only the gitlink dir
+					// itself: a transient file created inside a gitlink
+					// during the run and removed before post-run checks
+					// (which only recheck emptiness) must still move a
+					// stamp, since pinned git could read submodule
+					// content in that window.
+					const sourceGitlinkDirs = tamperEntries
+						.filter((entry) => entry.mode === "160000")
+						.map((entry) => join(record.source, entry.path));
+					const gitlinkContents: string[] = [];
+					for (const root0 of [...gitlinkDirs, ...sourceGitlinkDirs]) {
+						const stack0: [string, number][] = [[root0, 0]];
+						while (stack0.length > 0) {
+							const [d0, dep0] = stack0.pop() as [string, number];
+							if (dep0 > 64) continue;
+							let names0: string[];
+							try { names0 = readdirSync(d0); } catch { continue; }
+							for (const n0 of names0) {
+								const full0 = join(d0, n0);
+								gitlinkContents.push(full0);
+								try { const s0 = lstatSync(full0); if (s0.isDirectory() && !s0.isSymbolicLink()) stack0.push([full0, dep0 + 1]); } catch { /* raced: parent stamps catch */ }
+							}
+						}
+					}
+					for (const p of [...sourceGitlinkDirs, ...gitlinkContents]) optSet.add(p);
 					for (const p of sourceFiles) optSet.add(p);
 					// F-1: absentOk must cover pinned source leaves' parent
 					// dirs too — a deleted tracked file in a deleted subdir
@@ -4543,6 +4676,8 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						...[...optSet].filter((p) => !optional.includes(p)),
 						...workdirFiles,
 						...gitlinkDirs,
+						...sourceGitlinkDirs,
+						...gitlinkContents,
 						...sourceFiles,
 						...gitMeta,
 						...homePlants,

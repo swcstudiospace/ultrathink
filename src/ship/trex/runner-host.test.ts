@@ -743,6 +743,110 @@ describe("round-2 hardening regressions (F1-F7)", () => {
 	});
 });
 
+describe("round-4 hardening regressions (F-1..F-5)", () => {
+	test("F-5: commit with non-UTF-8 author bytes and an oversized message still acquires", async () => {
+		const orig = spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+		const tree = spawnSync("git", ["-C", source, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).stdout.trim();
+		const content = Buffer.concat([
+			Buffer.from(`tree ${tree}\nauthor A`),
+			Buffer.from([0xff, 0xfe]),
+			Buffer.from(" <a@b.invalid> 1700000000 +0000\ncommitter A <a@b.invalid> 1700000000 +0000\n\n"),
+			Buffer.alloc(9000, 0x78),
+			Buffer.from([0xff]),
+		]);
+		const hashed = spawnSync("git", ["-C", source, "hash-object", "-t", "commit", "-w", "--stdin"], { input: content, encoding: "utf8" });
+		expect(hashed.status).toBe(0);
+		git(source, ["update-ref", "HEAD", hashed.stdout.trim()]);
+		const sandbox = host();
+		try {
+			const handle = sandbox.acquire(source, { now: 0 });
+			expect(readFileSync(join(handle.workdir, "file.txt"), "utf8")).toBe("source-v1\n");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally {
+			git(source, ["update-ref", "HEAD", orig]);
+		}
+	});
+
+	test("F-2: a plant created between handles inside tempRoot is not deleted on removal", async () => {
+		const parent = mkdtempSync(join(tmpdir(), "trex-runner-parent-"));
+		const root2 = join(parent, "temp");
+		mkdirSync(root2, { recursive: true });
+		const sandbox = createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot: root2, runId: "test-f2" });
+		try {
+			const first = sandbox.acquire(source, { now: 0 });
+			sandbox.yield(first);
+			await sandbox.whenIdle();
+			const plant = join(root2, "package.json");
+			writeFileSync(plant, "{}\n");
+			expect(() => sandbox.acquire(source, { now: 1 })).toThrow();
+			expect(existsSync(plant)).toBe(true);
+		} finally {
+			rmSync(parent, { recursive: true, force: true });
+		}
+	});
+
+	test("F-3: planted ~user include is stripped on removal and does not brick later runs", async () => {
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const cfgPath = join(source, ".git", "config");
+		const payload = "require('fs').appendFileSync(" + JSON.stringify(cfgPath) + ", '\\n[include]\\n\\tpath = ~nosuchtrexuser999/evil.cfg\\n')";
+		await expect(sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+		await sandbox.whenIdle();
+		expect(readFileSync(cfgPath, "utf8")).not.toContain("nosuchtrexuser999");
+		const second = sandbox.acquire(source, { now: 2 });
+		const ok = await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 });
+		expect(ok.stdout).toContain("ok");
+		sandbox.yield(second);
+		await sandbox.whenIdle();
+	});
+
+	test("F-4: transient file inside the source gitlink during run is caught", async () => {
+		const repo2 = mkdtempSync(join(tmpdir(), "trex-runner-gitlink-"));
+		try {
+			git(repo2, ["init", "--quiet"]);
+			git(repo2, ["config", "user.email", "t@t.invalid"]);
+			git(repo2, ["config", "user.name", "t"]);
+			writeFileSync(join(repo2, "file.txt"), "v1\n");
+			git(repo2, ["add", "file.txt"]);
+			git(repo2, ["commit", "--quiet", "-m", "f"]);
+			const head = spawnSync("git", ["-C", repo2, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+			git(repo2, ["update-index", "--add", "--cacheinfo", `160000,${head},sub`]);
+			git(repo2, ["commit", "--quiet", "-m", "gitlink"]);
+			mkdirSync(join(repo2, "sub"));
+			const sandbox = host();
+			const handle = sandbox.acquire(repo2, { now: 0 });
+			const evil = join(repo2, "sub", "evil.txt");
+			const payload = "const fs=require('fs'); fs.writeFileSync(" + JSON.stringify(evil) + ",'x'); fs.rmSync(" + JSON.stringify(evil) + "); console.log('done')";
+			await expect(sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			await sandbox.whenIdle();
+		} finally {
+			rmSync(repo2, { recursive: true, force: true });
+		}
+	});
+
+	test("F-1: driver planted in config + info/attributes during run never executes in later host git", async () => {
+		const marker = join(tempRoot, "f1-ran.txt");
+		rmSync(marker, { force: true });
+		const sandbox = host();
+		const handle = sandbox.acquire(source, { now: 0 });
+		const cfg = join(source, ".git", "config");
+		const attrs = join(source, ".git", "info", "attributes");
+		const payload = "const fs=require('fs'); fs.appendFileSync(" + JSON.stringify(cfg) + ", '\\n[filter \\\"evil\\\"]\\n\\tclean = touch " + marker + "\\n\\tsmudge = touch " + marker + "\\n'); fs.mkdirSync(" + JSON.stringify(join(source, ".git", "info")) + ",{recursive:true}); fs.writeFileSync(" + JSON.stringify(attrs) + ",'* filter=evil\\n');";
+		await sandbox.run(handle, [BUN, "-e", payload], { timeoutMs: 10_000, now: 1 }).catch(() => undefined);
+		await sandbox.whenIdle();
+		const second = sandbox.acquire(source, { now: 2 });
+		await sandbox.run(second, [BUN, "-e", "console.log('ok')"], { timeoutMs: 10_000, now: 3 }).catch(() => undefined);
+		sandbox.yield(second);
+		await sandbox.whenIdle().catch(() => undefined);
+		expect(existsSync(marker)).toBe(false);
+		rmSync(attrs, { force: true });
+		spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.clean"], { encoding: "utf8" });
+		spawnSync("git", ["-C", source, "config", "--unset", "filter.evil.smudge"], { encoding: "utf8" });
+		rmSync(marker, { force: true });
+	});
+});
+
 describe("round-3 hardening regressions (F1-F7)", () => {
 	test("F2: tampered fresh worktree (assume-unchanged + modified + untracked plant) is refused on first run", async () => {
 		const sandbox = host();
