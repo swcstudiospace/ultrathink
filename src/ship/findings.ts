@@ -552,7 +552,7 @@ export function readjudicateLedger(
 			)
 		: undefined;
 	// No basename retarget: a same-basename added file is name evidence
-	// only — an attacker can plant a benign decoy there while the defect
+	// only - an attacker can plant a benign decoy there while the defect
 	// moves to a differently-named path. Any added file therefore defers
 	// a deletion closure below instead of retargeting or superseding.
 	for (const finding of ledger.findings) {
@@ -570,7 +570,7 @@ export function readjudicateLedger(
 			const renameTarget = renamesByLower?.get(path.toLowerCase());
 			if (renameTarget) {
 				// Confirmed rename (similarity-detected by the PR API): retarget,
-				// stay open, and record the move — prior path alias + evidence —
+				// stay open, and record the move - prior path alias + evidence -
 				// so the audit trail survives and reconcile still matches a
 				// re-raise at either path. Stamping this head also stops this
 				// round's reconcile from addressing it on silence alone.
