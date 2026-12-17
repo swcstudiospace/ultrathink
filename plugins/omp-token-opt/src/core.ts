@@ -1077,7 +1077,6 @@ export function targetsPluginSource(
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
 	const RUNTIME_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
 		bun: new Set([
-			"test",
 			"install",
 			"add",
 			"remove",
@@ -1125,7 +1124,6 @@ export function targetsPluginSource(
 		go: new Set([
 			"run",
 			"build",
-			"test",
 			"install",
 			"version",
 			"vet",
@@ -1592,11 +1590,19 @@ export function targetsPluginSource(
 			}
 		}
 		// git -c alias.NAME=<value> NAME: a `!`-prefixed alias value is a shell command git runs on invocation (`git -c alias.pwn='!python3 setup' pwn`); unwrapping it here is required or the payload executes unchecked on a cannot-ask host.
+		const GIT_EXEC_KEYS: ReadonlySet<string> = new Set([
+			"core.fsmonitor", "core.pager", "core.hookspath", "core.sshcommand",
+			"diff.external", "protocol.ext.allow", "credential.helper", "merge.tool", "diff.tool",
+		]);
 		for (let k = 0; k < toks.length; k++) {
 			if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
 			for (let j = k + 1; j < toks.length; j++) {
 				const rawTok = toks[j] ?? "";
 				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
+				const cfgTok = attached ? rawTok.slice(2).replace(/^=/, "") : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
+				const cfgEq = cfgTok.indexOf("=");
+				if (cfgEq > 0 && GIT_EXEC_KEYS.has(cfgTok.slice(0, cfgEq).trim().toLowerCase()) && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
+				if (/^pager\./i.test(cfgTok) && cfgEq > 0 && cfgTok.slice(cfgEq + 1).trim().length > 0) return true;
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -1771,8 +1777,9 @@ export function targetsPluginSource(
 					hasTarget = true;
 				}
 				if (hasDir) return true;
-				if (!hasTarget && !restLow.some((l) => l === "--version" || l === "--help" || l === "-v"))
-					return true;
+				const makeProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h");
+				if (hasTarget && !makeProbe) return true;
+				if (!hasTarget && !makeProbe) return true;
 			} else if (dispBase === "sqlite3") {
 				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
 				for (let k = dispIdx + 1; k < toks.length; k++) {
@@ -2055,6 +2062,26 @@ export function targetsPluginSource(
 				});
 				if (runAt >= 0 && rest.slice(runAt + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")))
 					return true;
+				// Implicit script shortcuts (`npm test/start`, `pnpm test`, `yarn test`) and bare pnpm/yarn script names (`pnpm build`, `yarn build`) execute package scripts exactly like `run <name>`; unknown positionals are scripts for pnpm/yarn but not npm (npm requires `run`). Known PM builtins and `--version` probes stay benign.
+				{
+					const PM_ARG_FLAGS = new Set(["--prefix", "--registry", "--workspace", "--dir", "-C", "--chdir", "--use-config-dir", "--global-dir", "--store-dir", "--modules-dir"]);
+					let pmSub = "";
+					for (let j = 0; j < rest.length; j++) {
+						const t = rest[j] ?? "";
+						if (t.length > 1 && t.startsWith("-")) {
+							const eq = t.indexOf("=");
+							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
+							if (eq < 0 && PM_ARG_FLAGS.has(fl)) j++;
+							continue;
+						}
+						if (t.length > 0) { pmSub = t.toLowerCase(); break; }
+					}
+					if (pmSub === "test" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
+					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
+						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
+						if (!PM_BUILTINS.has(pmSub)) return true;
+					}
+				}
 				if (subAt >= 0) {
 					let s = subAt + 1;
 					while (s < rest.length) {
@@ -2076,6 +2103,7 @@ export function targetsPluginSource(
 				}
 			} else if (dispBase === "rsync") {
 				// rsync -e/--rsh=<command> (F-11): rsync launches <command> locally as its remote-shell transport, so the payload is an option value after an ordinary command word, never the first token. Unwrap the value plus following operands and recurse (tar/ssh-proxy pattern); an interpreter-first value flags even with no following operand.
+				let rsyncTransport = false;
 				for (let k = dispIdx + 1; k < toks.length; k++) {
 					const raw = toks[k] ?? "";
 					const low = raw.toLowerCase();
@@ -2094,12 +2122,28 @@ export function targetsPluginSource(
 						val = raw.slice(2).replace(/^=/, "");
 						valAt = k + 1;
 					} else continue;
+					rsyncTransport = true;
 					const cleanVal = val.replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
 					if (cleanVal.length === 0) continue;
 					const firstWord = tokenBase((cleanVal.split(/\s+/)[0] ?? "").toLowerCase());
 					if (firstWord.length > 0 && isInterpreterBase(firstWord)) return true;
 					const cand = [cleanVal, ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
+					// A plain ssh transport (`-e ssh`) reads the default ~/.ssh/config ProxyCommand like bare ssh; recurse already covers operands, but a bare `-e ssh` with only flags still defaults.
+					if (tokenBase(cleanVal.split(/\s+/)[0]?.toLowerCase() ?? "") === "ssh" && !/yet/.test(cleanVal) && !cleanVal.toLowerCase().includes("-f none") && !/-[a-z]*fnone/.test(cleanVal.toLowerCase())) {
+						const after = toks.slice(valAt).map((t) => (t ?? "").toLowerCase());
+						if (!after.some((l) => l === "--version" || l === "-V")) return true;
+					}
+				}
+				// F-9: remote rsync without -e/--rsh uses ssh default transport reading ~/.ssh/config ProxyCommand; flag remote operands and daemon mode like bare ssh. Local-only copies stay benign.
+				if (!rsyncTransport) {
+					const rrest = toks.slice(dispIdx + 1);
+					if (rrest.some((t) => (t ?? "").toLowerCase() === "--daemon")) return true;
+					for (const t of rrest) {
+						const tok = (t ?? "").replace(/^['"]+|['"]+$/g, "");
+						if (tok.startsWith("rsync://") || tok.includes("::")) return true;
+						if (/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+:/.test(tok) && !tok.startsWith("-") && !tok.startsWith("/") && !tok.startsWith(".")) return true;
+					}
 				}
 			} else if (
 				dispBase === "just" ||
@@ -2122,21 +2166,18 @@ export function targetsPluginSource(
 										restLow[idx + 1] ?? "",
 									),
 							)
-						: restLow.some(
-								(l) =>
-									l === "--list" ||
-									l === "--list-all" ||
-									l === "--summary" ||
-									l === "--dump" ||
-									l === "--show" ||
-									l === "-s" ||
-									l === "--variables" ||
-									l === "--init" ||
-									l === "-i" ||
-									l === "-l" ||
-									l === "--fmt" ||
-									l === "--format",
-							);
+						: dispBase === "just"
+							? restLow.some(
+									(l) =>
+										l === "--list" || l === "--list-all" || l === "--summary" || l === "--dump" ||
+										l === "--show" || l === "-s" || l === "--variables" || l === "--init" ||
+										l === "-l" || l === "--fmt" || l === "--format" || l === "--evaluate",
+								)
+							: restLow.some(
+									(l) =>
+										l === "--list" || l === "--list-all" || l === "--summary" ||
+										l === "--show" || l === "--dry" || l === "--init" && false,
+								);
 				if (!probe && !listOnly) return true;
 			} else if (dispBase === "dotnet" || dispBase === "cargo" || dispBase === "cargo-script") {
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
@@ -3270,6 +3311,7 @@ export function targetsPluginSource(
 					}
 				}
 				if (isScriptExecution(text)) return true;
+				if (gitPlantedConfigExecution(text, base)) return true;
 			}
 		}
 	}
@@ -3277,6 +3319,57 @@ export function targetsPluginSource(
 }
 
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
+function gitPlantedConfigExecution(text: string, cwd: string): boolean {
+	try {
+		const toks = text.split(/\s+/).map((t) => t.replace(/^['"]+|['"]+$/g, "")).filter(Boolean);
+		const gi = toks.findIndex((t) => (t.split("/").pop() ?? "").toLowerCase() === "git");
+		if (gi < 0) return false;
+		let sub = "";
+		for (let j = gi + 1; j < toks.length; j++) {
+			const t = (toks[j] ?? "").toLowerCase();
+			if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree") { j++; continue; }
+			if (t.startsWith("-")) continue;
+			sub = t.split("/").pop() ?? "";
+			break;
+		}
+		if (!sub || sub === "version" || sub === "help" || sub === "config") return false;
+		const files: string[] = [];
+		let dir = cwd;
+		for (let d = 0; d < 24; d++) {
+			const dot = join(dir, ".git");
+			try {
+				if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
+				else if (existsSync(dot)) {
+					const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, "utf8"));
+					if (m) files.push(join(resolve(dir, (m[1] ?? "").trim()), "config"));
+				}
+			} catch { /* keep walking */ }
+			const parent = dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+		try { const homeCfg = join(homedir(), ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } catch { /* no home */ }
+		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
+		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index"]);
+		const hooky = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "checkout", "switch", "pull", "push"]);
+		const remote = new Set(["clone", "fetch", "pull", "push", "ls-remote", "submodule"]);
+		for (const file of files) {
+			let content = "";
+			try { content = readFileSync(file, "utf8"); } catch { continue; }
+			const has = (re: RegExp): boolean => re.test(content);
+			if (has(/\bfsmonitor\s*=/i) && /\[core\]/i.test(content)) return true;
+			if (paging.has(sub) && (has(/\bpager\s*=/i) || has(new RegExp(`\\[${sub}\\]|\\bpager\\.${sub}\\s*=`, "i")) && has(/\bpager\b/i))) return true;
+			if (diffy.has(sub) && has(/\[diff\]/i) && has(/\bexternal\s*=/i)) return true;
+			if (hooky.has(sub) && has(/\bhookspath\s*=/i)) return true;
+			if (remote.has(sub) && text.includes("ext::") && has(/\[protocol[^\]]*\][\s\S]*?\bext\s*=/i)) return true;
+			if (remote.has(sub) && has(/\bsshcommand\s*=/i)) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
 export function isLikelyShellCall(
 	name: string | undefined,
 	input: Record<string, unknown>,

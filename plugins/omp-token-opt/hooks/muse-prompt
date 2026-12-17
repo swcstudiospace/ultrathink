@@ -249,7 +249,17 @@ while read -r _h _p _r; do
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p"
 done < "$root/hooks/integrity.sha256"
-# Pins are defence-in-depth only (see hooks/integrity.sha256): every entry present above has been hash-validated, but an absent pin must never disable the hooks as shipped -- ownership/mode validation, the structural manifest parse, and targetsPluginSource remain the anchors. Requiring every executed module to be pinned fails closed on a comment-only pin file and leaves muse-prompt injecting nothing.
+# Required pins (F-12): every executed module, both hooks, and the manifest must be pinned in integrity.sha256 and hash-match above (_seen accumulates validated entries, _ok counts them); an unpinned executed file fails closed.
+_ok=0
+case "$_seen" in *"|hooks/muse-pre-tool"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
+case "$_seen" in *"|hooks/muse-prompt"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
+case "$_seen" in *"|/.muse-plugin/plugin.json"|*".muse-plugin/plugin.json"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
+for _r in "$root"/src/*.ts "$root"/src/host/*.ts; do
+	case "$_r" in *.test.ts|*/index-test-helpers.ts|*/host/contract.ts|*/host/fake-host.ts) continue ;; esac
+	_rel=${_r#$root/}
+	case "$_seen" in *"|$_rel"*) _ok=$((_ok+1)) ;; *) exit 0 ;; esac
+done
+[ "$_ok" -gt 3 ] || exit 0
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

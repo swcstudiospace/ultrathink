@@ -275,7 +275,10 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	for (const command of ["bun run evil", "deno task evil", "deno run evil", "npm run evil", "pnpm run evil", "yarn run evil"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	for (const command of ["bun test src", "deno test", "bun --version", "npm --version"]) {
+	for (const command of ["bun test src", "go test ./...", "npm test", "pnpm test", "yarn test", "npm start"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of ["deno test", "bun --version", "npm --version", "go version", "pnpm install", "yarn install", "npm install"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	const blob = Buffer.from("open('/opt/homebrew/bin/bun','wb')").toString("base64");
@@ -312,9 +315,8 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText, `${hook} must not require pins unconditionally`).not.toContain(
-			"for _f in \"$root/src\"/*.ts \"$root/src/host\"/*.ts; do case \"$_f\" in *.test.ts|*index-test-helpers.ts|*host/contract.ts",
-		);
+		expect(hookText, `${hook} must require every executed module pinned`).toContain("_ok=$((_ok+1))");
+		expect(hookText, `${hook} must check _seen for executed modules`).toContain('case "$_seen" in *"|$_rel"*)');
 	}
 });
 
@@ -343,6 +345,11 @@ test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/t
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
 	expect(targetsPluginSource("bash", { command: "rsync -av src/ dst/" }, "/tmp")).toBe(false);
+	for (const command of ["rsync -av src/ example.com:/dst/", "rsync -av user@example.com:src/ dst/", "rsync --daemon", "task -s evil", "go-task -s evil", "task --silent evil", "git -c core.pager='less -S' log", "git -c core.fsmonitor=/tmp/evil status", "git -c diff.external=/tmp/evil diff", "git -c core.hooksPath=/tmp/hooks commit"]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	expect(targetsPluginSource("bash", { command: "just -s build" }, "/tmp")).toBe(false);
+	expect(targetsPluginSource("bash", { command: "just --show build" }, "/tmp")).toBe(false);
 });
 
 test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pass; populated pins require every executed module", () => {
@@ -365,7 +372,8 @@ test("round7 F-7..F-12: parameter-expansion/ANSI-C targets flag; benign globs pa
 		expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 			"$_any",
 		);
-		expect(hookText).toContain("ok++");
+		expect(hookText).toContain("_ok=$((_ok+1))");
+		expect(hookText).toContain('case "$_seen" in *"|hooks/muse-pre-tool"*)');
 	}
 });
 
@@ -719,7 +727,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		expect(targetsPluginSource("bash", { command: `awk 'BEGIN{system("echo hi")}'` }, "/tmp")).toBe(
 			false,
 		);
-		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "make test" }, "/tmp")).toBe(true);
 		expect(targetsPluginSource("bash", { command: "sed -n 's/x/y/p' /tmp/x" }, "/tmp")).toBe(false);
 	});
 

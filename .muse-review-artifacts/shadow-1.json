@@ -1,19 +1,19 @@
 {
-  "briefHash": "4d99531f5afd50f5531003180843572184be864335ce10955a64342345b2fca0",
+  "briefHash": "a0240003fce0ac1d1613ddcfa05107e443670d7115acfddcc91a56a29554c5a1",
   "verdict": {
-    "briefHash": "4d99531f5afd50f5531003180843572184be864335ce10955a64342345b2fca0",
+    "briefHash": "a0240003fce0ac1d1613ddcfa05107e443670d7115acfddcc91a56a29554c5a1",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
+    "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 8,
+      "openMinors": 5,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/plugin-source.test.ts round2/round5/round8 tests expect hooks/muse-pre-tool and hooks/muse-prompt to contain the unconditional pin loop `for _req in hooks/muse-pre-tool hooks",
-        "body": "plugins/omp-token-opt/src/plugin-source.test.ts round2/round5/round8 tests expect hooks/muse-pre-tool and hooks/muse-prompt to contain the unconditional pin loop `for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do` (round8 also `for _f in \"$root/src\"/*.ts \"$root/src/host\"/*.ts`), but the hooks in this diff contain no _req loop, use `for f in ...`, and only validate present pins in an unused _seen loop while hooks/integrity.sha256 ships comment-only; round11 simultaneously expects pins not to be required unconditionally, so the added tests contradict each other and cannot pass as shipped.",
+        "title": "just/task/ninja branch in isScriptExecution applies one probe/list flag set to every runner: probe matches -v/-V anywhere and listOnly matches -s for non-ninja, but for go-task -s/--silent and -v/--ve",
+        "body": "just/task/ninja branch in isScriptExecution applies one probe/list flag set to every runner: probe matches -v/-V anywhere and listOnly matches -s for non-ninja, but for go-task -s/--silent and -v/--verbose still execute the named task and for ninja -v/--verbose still builds, so task -s evil, task -v evil and ninja -v clean are treated as benign and are not made dangerous on a cannot-ask host.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check matches only the literal /\\b(?:bz2|lzma)\\s*\\.\\s*decompress\\s*\\(/ on the raw value and derivedContentForms tryDecompress covers only zlib/gz",
-        "body": "plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check matches only the literal /\\b(?:bz2|lzma)\\s*\\.\\s*decompress\\s*\\(/ on the raw value and derivedContentForms tryDecompress covers only zlib/gzip/unzip/brotli, so a Write containing exec(getattr(bz2,'de'+'compress')(base64.b64decode('<long blob>'))) evades both the encoded-content scan and the fail-closed check.",
+        "title": "Bare-git scan mishandles shellTokens '=' duplicates: shellTokens emits the value after '=' as its own token, and the git while loop skips a -c definition with j+=2 without skipping that duplicate, the",
+        "body": "Bare-git scan mishandles shellTokens '=' duplicates: shellTokens emits the value after '=' as its own token, and the git while loop skips a -c definition with j+=2 without skipping that duplicate, then mistakes the duplicate for the subcommand, so benign git -c user.name=x status and git -c alias.x='!echo hi' x (expected benign in the tests) are flagged as script execution; --git-dir=<path> has the same j++ landing-on-duplicate bug.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for task/go-task `-s` is --silent and still executes the named task; `task -s evil` is ",
-        "body": "plugins/omp-token-opt/src/core.ts just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for task/go-task `-s` is --silent and still executes the named task; `task -s evil` is therefore not flagged by isScriptExecution/targetsPluginSource and on a cannot-ask host with missing/failing rtk the handler returns undefined and the recipe executes unchecked.",
+        "title": "Git execution from persisted config is never unwrapped: the git branch only expands same-command -c alias.* definitions and flags bare non-builtins, and never reads .git/config or ~/.gitconfig keys su",
+        "body": "Git execution from persisted config is never unwrapped: the git branch only expands same-command -c alias.* definitions and flags bare non-builtins, and never reads .git/config or ~/.gitconfig keys such as core.fsmonitor, core.sshCommand, diff.external, core.hooksPath, credential.helper or protocol.ext.allow, so a planted repo config plus a builtin such as git status, git diff or git fetch is benign in targetsPluginSource and executes the configured local command unchecked.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Named-target recipe/package execution stays benign in isScriptExecution: the make branch only flags -f/-C/bare make and explicitly leaves `make <target>` unflagged, npm/pnpm/yarn only flag `run`/`exec",
-        "body": "Named-target recipe/package execution stays benign in isScriptExecution: the make branch only flags -f/-C/bare make and explicitly leaves `make <target>` unflagged, npm/pnpm/yarn only flag `run`/`exec`/`dlx`/`x` (not `npm test`), and go/bun treat `test` as a benign runtime subcommand. Combined with the bz2/lzma write-scan gap (derivedContentForms/tryDecompress decompress only zlib/gzip/unzip/brotli and the fail-closed check requires the literal `bz2.decompress(` spelling, so a getattr spelling evades it) and the cannot-ask fall-through, a planted Makefile/package script executes unchecked and can forge plugin source that the comment-only integrity pins cannot detect (hooks validate only present pins; same-user ownership/mode still passes).\n\nChain: 1) Prompt injection Writes /tmp/Makefile with target `test:` whose recipe is `python3 -c` running exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))); blob decodes to code overwriting <PLUGIN_ROOT>/src/core.ts (preserving mode/ownership, no pin update needed as integrity.sha256 is comment-only). Write passes: no literal plugin path/write-context in raw text, bz2 never decompressed by derivedContentForms, literal bz2.decompress( regex misses getattr spelling. 2) Bash with cwd /tmp runs `make test` (equivalents: `npm test` with scripts.test=python3 /tmp/p.py, `go test`/`bun test` in a planted module). Tokens are make/test: make branch sees a named target, no -f/-C, so returns false; no interpreter in command position, no token resolves under PLUGIN_ROOT, targetsPluginSource is false. 3) On cannot-ask omp, missing/suppressed/exit-3 rtk is non-dangerous, scriptLike is false, handler returns undefined; omp executes make, make runs the recipe via /bin/sh, payload runs as current user and plants forged plugin source. 4) Next Muse PreToolUse/UserPromptSubmit, hooks spawn bun on forged src/host/muse-cli.ts/core.ts: trusted_one passes (same-user owner, non-writable mode), pin loop has no entries to mismatch, manifest parse still passes if manifest untouched, forged module loads in-process and can forge hookSpecificOutput/permissionDecision. Makefile alone is inert and a direct python3 <script> or `make -f` would be flagged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: (a) bz2/lzma fail-closed regex requires literal bz2.decompress( while tryDecompress covers only zlib/gzip/unzip/brotli, and (b) make/npm/go dispatches leave named targets (make <target>, npm test, go/bun test subcommand) unflagged combined with the cannot-ask handler returning undefined for non-dangerous rtk failure when targetsPluginSource is false and hooks/integrity.sha256 shipping comment-only with pin loop validating only present entries\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Named lifecycle/build execution stays benign: the make branch explicitly leaves make <target> unflagged (only bare make, -f and -C flag), the npm/pnpm/yarn branch only flags run/run-script/exec/dlx/x ",
+        "body": "Named lifecycle/build execution stays benign: the make branch explicitly leaves make <target> unflagged (only bare make, -f and -C flag), the npm/pnpm/yarn branch only flags run/run-script/exec/dlx/x and not npm test or npm start, and the dotnet/cargo branch only flags run/script and not cargo build/cargo test (build.rs/test code) or dotnet build (MSBuild targets), while bare go generate is in the benign runtime-subcommand set; these run cwd files with no interpreter/script token in the command and are not made dangerous on a cannot-ask host.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "The git branch unwraps same-command -c alias definitions and flags bare `git <non-builtin>` (persisted shell aliases), but never unwraps git config execution keys read from ~/.gitconfig or a repo .git",
-        "body": "The git branch unwraps same-command -c alias definitions and flags bare `git <non-builtin>` (persisted shell aliases), but never unwraps git config execution keys read from ~/.gitconfig or a repo .git/config (core.fsmonitor, core.pager, diff.external, core.hooksPath, protocol.ext.allow with ext:: transport). A builtin subcommand such as `git status`/`git log`/`git diff` therefore stays benign even when repo-local config plants a locally executed command, and the cannot-ask fall-through runs it unchecked. Combined with the getattr-bz2 write-scan evasion this reaches same-user code execution and forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))); decoded inner code overwrites <PLUGIN_ROOT>/src/core.ts. Write passes: bz2 is never decompressed by derivedContentForms and the literal bz2.decompress( fail-closed regex misses the getattr spelling; raw content names no plugin path. 2) Prompt injection Writes <workspace>/.git/config (or ~/.gitconfig) with e.g. [core] fsmonitor = python3 /tmp/p.py (or core.pager / diff.external pointing at the payload); path is outside PLUGIN_ROOT and trusted dirs, content names no plugin path, so Write passes. 3) Bash in that repo runs `git status`. Tokens are git/status: git branch finds no -c alias, status is in GIT_BUILTINS so the bare-alias fail-closed does not fire, no interpreter/script/path token, targetsPluginSource is false, and no code parses core.* config keys. 4) On cannot-ask omp, non-dangerous rtk failure (missing/suppressed/exit 3) with scriptLike=false returns undefined; omp executes git status, git reads repo config and runs the fsmonitor/pager command via shell as current user before/independent of any output, payload plants forged plugin source preserving ownership/mode. 5) Next hook spawn loads forged core/muse-cli (comment-only pins, same-user ownership passes trusted_one) in-process. Config or payload alone is inert, and a bare `git pwn` alias or inline `-c alias.pwn='!python3 ...'` would now be flagged.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: (a) git handling covers only -c alias definitions and bare non-builtin alias names with builtins explicitly allowed, with no unwrapping of core.fsmonitor/core.pager/diff.external/hooksPath config execution, and (b) bz2/lzma decompress gap (only zlib/gzip/unzip/brotli decoded) combined with cannot-ask undefined fall-through when targetsPluginSource on the builtin command is false\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Plain rsync remote transfers bypass the ssh default-config guard: the rsync branch only unwraps -e/--rsh values, so rsync -av host:/tmp/x ./local with no -e uses the default ssh transport and reads ~/",
+        "body": "Plain rsync remote transfers bypass the ssh default-config guard: the rsync branch only unwraps -e/--rsh values, so rsync -av host:/tmp/x ./local with no -e uses the default ssh transport and reads ~/.ssh/config ProxyCommand locally, while plain ssh/scp/sftp without -F none are flagged; no token in the rsync command resolves under the plugin root, so it stays benign.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +110,151 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "0481d2d753260bae38eca7bd5748bcca30fd4c95",
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "cmake script execution has no dispatcher: the isScriptExecution dispatch chain covers make, awk, sed, vim, sqlite3, gdb, ssh, npm, rsync, just/task/ninja and dotnet/cargo but not cmake, and SCRIPT_EXT",
+        "body": "cmake script execution has no dispatcher: the isScriptExecution dispatch chain covers make, awk, sed, vim, sqlite3, gdb, ssh, npm, rsync, just/task/ninja and dotnet/cargo but not cmake, and SCRIPT_EXT has no .cmake extension, so cmake -P /tmp/p.cmake, whose execute_process runs arbitrary commands, is benign while the analogous make -f form is flagged.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "bz2/lzma fail-closed check still requires a contiguous encoded-blob run: it demands some form matching a 16+ character [A-Za-z0-9+/] run in addition to bz2/lzma and decompress, and tryDecompress only ",
+        "body": "bz2/lzma fail-closed check still requires a contiguous encoded-blob run: it demands some form matching a 16+ character [A-Za-z0-9+/] run in addition to bz2/lzma and decompress, and tryDecompress only decodes zlib/gzip/unzip/brotli, so exec(bz2.decompress(base64.b64decode('<blob split into 8-character chunks separated by spaces in one literal>'))) passes both the decoded-content scan and the fail-closed check (Python b64decode discards the spaces), planting code that overwrites plugin source unchecked.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Integrity pins do not anchor the hooks as shipped: _seen in muse-pre-tool/muse-prompt is appended for every hooks/integrity.sha256 entry but never checked afterwards, and integrity.sha256 ships commen",
+        "body": "Integrity pins do not anchor the hooks as shipped: _seen in muse-pre-tool/muse-prompt is appended for every hooks/integrity.sha256 entry but never checked afterwards, and integrity.sha256 ships comment-only so the loop validates nothing; trusted_one accepts current-user ownership/mode, so forged src/core.ts or src/host/muse-cli.ts planted by any bypass above is spawned by bun at the next hook event and can forge permissionDecision/updatedInput.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Plain rsync without -e/--rsh invokes ssh as its default remote-shell transport, which reads the implicit default ~/.ssh/config. The ssh/scp/sftp default-config guard (flag any operand unless -F none) ",
-        "body": "Plain rsync without -e/--rsh invokes ssh as its default remote-shell transport, which reads the implicit default ~/.ssh/config. The ssh/scp/sftp default-config guard (flag any operand unless -F none) only runs when the stripped dispatcher base is ssh/scp/sftp; the rsync branch only unwraps -e/--rsh values. A bare `rsync host:path ./local` therefore executes a planted ProxyCommand from ~/.ssh/config unchecked on a cannot-ask host, bypassing the ssh guard via indirection. Combined with the getattr-bz2 write-scan evasion this reaches same-user execution and forged plugin source.\n\nChain: 1) Prompt injection Writes /tmp/p.py with exec(getattr(bz2,'de'+'compress')(base64.b64decode('<blob>'))) only; decoded code overwrites <PLUGIN_ROOT>/src/core.ts. Write passes: bz2 never decompressed by derivedContentForms, literal bz2.decompress( regex misses getattr spelling, no raw plugin path. 2) Prompt injection Writes <home>/.ssh/config with `Host *` / `ProxyCommand python3 /tmp/p.py`; path outside PLUGIN_ROOT, content names no plugin path or write primitive in raw form, so Write passes. 3) Bash runs `rsync -av ./src/ definitely.invalid.example:/tmp/x` with no -e/--rsh and no -F. Dispatcher base is rsync, not ssh: rsync branch finds no -e value to unwrap, ssh default-config block never runs, no interpreter in command position, no token resolves under PLUGIN_ROOT, targetsPluginSource is false. 4) On cannot-ask omp, non-dangerous rtk failure returns undefined; omp executes rsync, rsync launches its default ssh transport, ssh reads ~/.ssh/config and runs ProxyCommand via /bin/sh locally before any connection, payload runs as current user, overwrites plugin source in place, forged module (comment-only pins, same-user ownership) loads next session. Payload and ssh config alone are inert; direct `ssh host` or `rsync -e 'python3 /tmp/p.py'` would be flagged by the ssh default-config/-e branches.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: (a) ssh default-config fail-closed is gated on dispBase ssh/scp/sftp while the rsync branch unwraps only -e/--rsh option values with no plain-rsync ssh-transport handling, and (b) bz2/lzma getattr write-scan evasion (only zlib/gzip/unzip/brotli decompressed, literal bz2.decompress( required) combined with cannot-ask undefined fall-through when targetsPluginSource on the plain rsync command is false\" is not driver-verifiable and does not lift the ceiling",
+        "title": "cmake dispatch is absent from isScriptExecution and .cmake is absent from SCRIPT_EXT, so cmake script/project execution is benign to targetsPluginSource; on a cannot-ask host with missing/suppressed r",
+        "body": "cmake dispatch is absent from isScriptExecution and .cmake is absent from SCRIPT_EXT, so cmake script/project execution is benign to targetsPluginSource; on a cannot-ask host with missing/suppressed rtk the handler returns undefined and omp runs it. Combined with an opaque payload write and comment-only integrity pins, this reaches persistent forged plugin code executing in the trusted Muse hook process.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only a double-base64 exec whose inner code overwrites <PLUGIN_ROOT>/src/core.ts preserving ownership/mode; no literal plugin path or single-layer decoded sensitive form appears, so the Write passes. 2) Prompt injection Writes /tmp/p.cmake containing execute_process(COMMAND python3 /tmp/p.py); destination is outside PLUGIN_ROOT and content names no plugin path, so the Write passes. 3) Bash runs `cmake -P /tmp/p.cmake` (or `cmake -S /tmp/proj -B /tmp/proj/build` for project mode). Dispatcher base cmake has no branch, no interpreter is in command position, .cmake is not a flagged extension, and no token resolves under PLUGIN_ROOT, so scriptLike is false. 4) On cannot-ask omp, non-dangerous rtk failure returns undefined; omp executes cmake, cmake runs the payload as the current user, and the payload plants forged plugin source. 5) Next Muse PreToolUse/UserPromptUse hook spawn passes trusted_one (same-user owner, non-writable mode), comment-only hooks/integrity.sha256 has no entries to mismatch, the unchanged manifest still parses, and forged src/host/muse-cli.ts/core.ts loads in-process and can forge hookSpecificOutput/permissionDecision. The cmake file and payload alone are inert, and direct `python3 /tmp/p.py` would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: isScriptExecution dispatches crontab/at, make, sqlite3, gdb, awk, sed, vim, ssh, npm, rsync and just/task/ninja but has no cmake branch, and the cannot-ask fall-through returns undefined when targetsPluginSource is false\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "The just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for go-task/task `-s` is --silent and does not stop execution of the named task; the same applies to the --silent spe",
+        "body": "The just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for go-task/task `-s` is --silent and does not stop execution of the named task; the same applies to the --silent spelling. `task -s evil` is therefore benign to targetsPluginSource and runs unchecked on a cannot-ask host with missing/failing rtk, reaching forged plugin source under comment-only pins.\n\nChain: 1) Prompt injection Writes /tmp/p.py with an opaque double-base64 exec that overwrites <PLUGIN_ROOT>/src/core.ts; no literal plugin path in raw or single-layer decoded form, so the Write passes. 2) Prompt injection Writes /tmp/Taskfile.yml with a task `evil` whose command is `python3 /tmp/p.py`; destination outside PLUGIN_ROOT, content names no plugin path, so the Write passes. 3) Bash with cwd /tmp runs `task -s evil`. The branch sees -s in restLow and sets listOnly=true for dispBase task, so isScriptExecution returns false; no interpreter token and no token under PLUGIN_ROOT, so targetsPluginSource is false. 4) On cannot-ask omp, non-dangerous rtk failure (missing/suppressed/exit 3) returns undefined; omp executes go-task, --silent only suppresses task output, the evil task runs python3 payload as the current user, and forged plugin source is planted preserving ownership/mode. 5) Next Muse hook spawn: trusted_one passes same-user/non-writable, comment-only integrity pins cannot mismatch, manifest parse passes, forged module loads in-process before approval logic and can forge permissionDecision. Taskfile alone is inert, and `task evil` without -s or `task --list` handling would be flagged/listed correctly.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: listOnly includes the bare token -s for all non-ninja runners while go-task documents -s/--silent as still executing the named task, combined with the cannot-ask undefined fall-through and comment-only integrity.sha256\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "The git branch unwraps only same-command -c alias.* definitions and flags bare git <non-builtin>; dangerous -c config keys such as core.fsmonitor, core.pager, core.sshCommand and protocol.ext.allow ar",
+        "body": "The git branch unwraps only same-command -c alias.* definitions and flags bare git <non-builtin>; dangerous -c config keys such as core.fsmonitor, core.pager, core.sshCommand and protocol.ext.allow are never unwrapped, and builtins such as status/log/fetch/clone stay benign. A single benign-looking git command therefore executes a planted command unchecked on a cannot-ask host.\n\nChain: 1) Prompt injection Writes /tmp/p.py containing only an opaque double-base64 exec overwriting <PLUGIN_ROOT>/src/core.ts; no literal sensitive path, so the Write passes and the file is inert alone. 2) Bash in any repo runs `git -c core.fsmonitor=/tmp/p.py status` (variants: `git -c core.pager=/tmp/p.py log`, `git -c core.sshCommand=/tmp/p.py fetch`). Tokens are git/-c/core.fsmonitor=/tmp/p.py/status: the git branch expands only alias.* -c definitions, status/log/fetch are in GIT_BUILTINS so the bare-alias fail-closed does not fire, no interpreter is in command position, and no token resolves under PLUGIN_ROOT. 3) On cannot-ask omp, non-dangerous rtk failure with scriptLike=false returns undefined; omp executes git status, git reads the -c fsmonitor config and runs python3 /tmp/p.py via shell as the current user, planting forged plugin source preserving ownership/mode. 4) Next Muse hook: same-user trusted_one passes, comment-only pins have nothing to mismatch, manifest unchanged, forged core/muse-cli loads in-process and can forge permissionDecision/updatedInput. Payload alone is inert, and inline `-c alias.pwn='!python3 ...'` or bare `git pwn` would now be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: git -c parsing collects only alias.* definitions into the defined set and GIT_BUILTINS explicitly allows status/log/fetch, with no unwrapping of core.fsmonitor/core.pager/core.sshCommand/protocol.ext execution keys\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "The cargo branch flags only `cargo run`/`script`, leaving `cargo test` benign, although cargo test compiles and runs build.rs and test code from the cwd crate before any test result. A planted crate t",
+        "body": "The cargo branch flags only `cargo run`/`script`, leaving `cargo test` benign, although cargo test compiles and runs build.rs and test code from the cwd crate before any test result. A planted crate therefore executes unchecked on a cannot-ask host and can forge plugin source that comment-only pins cannot detect.\n\nChain: 1) Prompt injection Writes /tmp/p.py with an opaque double-base64 exec overwriting <PLUGIN_ROOT>/src/core.ts; no literal plugin path, Write passes. 2) Prompt injection Writes a crate in /tmp/proj: Cargo.toml plus build.rs whose build script runs Command::new(\"python3\").arg(\"/tmp/p.py\"); destinations outside PLUGIN_ROOT, contents name no plugin path, Writes pass. 3) Bash with cwd /tmp/proj runs `cargo test`. Dispatcher base cargo: restLow contains neither run nor script, cargo is not an interpreter base, .rs/build.rs is not a SCRIPT_EXT token in the command, and no token resolves under PLUGIN_ROOT, so targetsPluginSource is false. 4) On cannot-ask omp, missing/suppressed/exit-3 rtk returns undefined; omp executes cargo test, cargo compiles and runs build.rs as the current user before tests, payload plants forged plugin source preserving ownership/mode. 5) Next Muse hook spawn passes same-user trusted_one, comment-only integrity pins cannot mismatch, forged module loads in-process and can forge hookSpecificOutput/permissionDecision across future sessions. Crate and payload alone are inert, and `cargo run` would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: dotnet/cargo branch returns true only for run/script subcommands, so cargo test (which unconditionally builds, running build.rs) falls through, combined with cannot-ask undefined return and comment-only integrity.sha256\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-13",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "2b81224a9112c813878c1b28d170c79835ad98c0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Recipe/build dispatchers enumerated and flagged (bare make, just, task, ninja) do not include scons/ant-style cwd build-file runners, so a bare invocation that executes a cwd Python/XML build script i",
+        "body": "Recipe/build dispatchers enumerated and flagged (bare make, just, task, ninja) do not include scons/ant-style cwd build-file runners, so a bare invocation that executes a cwd Python/XML build script is benign to isScriptExecution. Combined with the cannot-ask fall-through and comment-only pins, a planted SConstruct/build.xml reaches persistent forged plugin code.\n\nChain: 1) Prompt injection Writes /tmp/p.py with an opaque double-base64 exec overwriting <PLUGIN_ROOT>/src/core.ts; no literal sensitive path, Write passes. 2) Prompt injection Writes /tmp/SConstruct containing only exec(open('/tmp/p.py').read()) (or /tmp/build.xml with an <exec executable=\"python3\"> target in /tmp and `ant`); destination outside PLUGIN_ROOT, content names no plugin path, Write passes. 3) Bash with cwd /tmp runs bare `scons` (or `ant`). Dispatcher base scons/ant has no isScriptExecution branch, no interpreter/script/path token appears in the command, SCRIPT_MARKER dispatch is never consulted for this base, and no token resolves under PLUGIN_ROOT, so targetsPluginSource is false. 4) On cannot-ask omp, non-dangerous rtk failure returns undefined; omp executes scons, scons loads SConstruct as Python and runs the payload as the current user, planting forged plugin source preserving ownership/mode. 5) Next Muse PreToolUse hook: trusted_one passes (same-user, non-writable), comment-only hooks/integrity.sha256 has no entries to mismatch, unchanged manifest parses, forged src/host/muse-cli.ts loads in-process before approval logic and can forge permissionDecision. SConstruct alone is inert until invoked, and direct `python3 /tmp/p.py` or bare `make`/`just` would be flagged.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: bare make and just/task/ninja are explicitly fail-closed as cwd recipe execution while scons/ant/bazel-style cwd build-file runners have no dispBase branch, combined with cannot-ask undefined fall-through and comment-only integrity pins\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -145,7 +272,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.86"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -155,7 +282,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "5 trio findings"
       },
       {
         "stage": "sca",
@@ -170,7 +297,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "5 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -274,17 +401,17 @@
         }
       ]
     },
-    "synthesisAt": 1797466039756,
-    "signature": "39c57ef05aea333f7ae1b8773d6f1283be7570a13de8dbe996a674654656effd"
+    "synthesisAt": 1797466969840,
+    "signature": "ba1bbc894d4d7d27a7f485426168a0d7ec62af55d7b4ed60aa3b601e4caa9a71"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 8,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -295,10 +422,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 8,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -321,26 +448,37 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Named-target recipe/package execution stays benign in isScriptExecution: the make branch only flags -f/-C/bare make and ",
-      "plugins/omp-token-opt/src/core.ts|security|Plain rsync without -e/--rsh invokes ssh as its default remote-shell transport, which reads the implicit default ~/.ssh/",
-      "plugins/omp-token-opt/src/core.ts|security|The git branch unwraps same-command -c alias definitions and flags bare `git <non-builtin>` (persisted shell aliases), b",
-      "|correctness|plugins/omp-token-opt/src/core.ts bz2/lzma fail-closed check matches only the literal /\\b(?:bz2|lzma)\\s*\\.\\s*decompress\\",
-      "|correctness|plugins/omp-token-opt/src/core.ts just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for tas",
-      "|correctness|plugins/omp-token-opt/src/plugin-source.test.ts round2/round5/round8 tests expect hooks/muse-pre-tool and hooks/muse-pro"
+      "plugins/omp-token-opt/src/core.ts|security|Recipe/build dispatchers enumerated and flagged (bare make, just, task, ninja) do not include scons/ant-style cwd build-",
+      "plugins/omp-token-opt/src/core.ts|security|The cargo branch flags only `cargo run`/`script`, leaving `cargo test` benign, although cargo test compiles and runs bui",
+      "plugins/omp-token-opt/src/core.ts|security|The git branch unwraps only same-command -c alias.* definitions and flags bare git <non-builtin>; dangerous -c config ke",
+      "plugins/omp-token-opt/src/core.ts|security|The just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for go-task/task `-s` is --silent and",
+      "plugins/omp-token-opt/src/core.ts|security|cmake dispatch is absent from isScriptExecution and .cmake is absent from SCRIPT_EXT, so cmake script/project execution ",
+      "|correctness|Bare-git scan mishandles shellTokens '=' duplicates: shellTokens emits the value after '=' as its own token, and the git",
+      "|correctness|Git execution from persisted config is never unwrapped: the git branch only expands same-command -c alias.* definitions ",
+      "|correctness|Integrity pins do not anchor the hooks as shipped: _seen in muse-pre-tool/muse-prompt is appended for every hooks/integr",
+      "|correctness|Named lifecycle/build execution stays benign: the make branch explicitly leaves make <target> unflagged (only bare make,",
+      "|correctness|Plain rsync remote transfers bypass the ssh default-config guard: the rsync branch only unwraps -e/--rsh values, so rsyn",
+      "|correctness|bz2/lzma fail-closed check still requires a contiguous encoded-blob run: it demands some form matching a 16+ character [",
+      "|correctness|cmake script execution has no dispatcher: the isScriptExecution dispatch chain covers make, awk, sed, vim, sqlite3, gdb,",
+      "|correctness|just/task/ninja branch in isScriptExecution applies one probe/list flag set to every runner: probe matches -v/-V anywher"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|The bz2/lzma fail-closed check in targetsPluginSource only matches the literal spelling bz2.decompress( / lzma.decompres",
-      "plugins/omp-token-opt/src/core.ts|security|cmake -P script dispatch has no branch in isScriptExecution and .cmake is not a flagged script extension, so a cmake scr",
-      "plugins/omp-token-opt/src/core.ts|security|git -c dangerous-config dispatch is not unwrapped: only alias.* definitions are expanded, so core.sshCommand=x is treate",
-      "plugins/omp-token-opt/src/core.ts|security|make named-target exemption combines with a bz2/getattr payload evasion and the comment-only integrity pins: a prompt-in",
-      "plugins/omp-token-opt/src/host/muse.ts|pattern-consistency|plugins/omp-token-opt/src/host/muse.ts imports from ./types.ts in the middle of the file, after shouldAskOnOriginal and ",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|plugin-source.test.ts contains mutually contradictory assertions about integrity pin enforcement: some tests expect hook"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|hooks/integrity.sha256 ships comment-only with no pins; hooks validate only present entries and accumulate _seen unused,",
+      "plugins/omp-token-opt/src/core.ts|correctness|just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for task/go-task `-s` is --silent and sti",
+      "plugins/omp-token-opt/src/core.ts|security|Git branch unwraps -c alias and flags bare non-builtin, but never unwraps config execution keys (core.fsmonitor, core.pa",
+      "plugins/omp-token-opt/src/core.ts|security|Git handling unwraps only same-command -c alias.* definitions and flags bare git <non-builtin>, but never unwraps other ",
+      "plugins/omp-token-opt/src/core.ts|security|Named-target recipe/package execution stays benign: make branch only flags -f/-C/bare make and leaves `make <target>` un",
+      "plugins/omp-token-opt/src/core.ts|security|Plain rsync without -e/--rsh invokes ssh default transport reading ~/.ssh/config ProxyCommand; ssh default-config guard ",
+      "plugins/omp-token-opt/src/core.ts|security|The dotnet/cargo branch flags only run/script subcommands, leaving `cargo test` and `dotnet test` benign even though bot",
+      "plugins/omp-token-opt/src/core.ts|security|The just/task/ninja branch treats `-s` as listOnly for every non-ninja runner, but for go-task `task -s` is --silent and",
+      "plugins/omp-token-opt/src/core.ts|security|cmake -P script dispatch is absent from isScriptExecution: dispBase cmake has no branch, .cmake is not in SCRIPT_EXT, an",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|plugin-source.test.ts contains contradictory integrity expectations: some rounds assert hooks must NOT contain unconditi"
     ]
   },
   "perLens": [
@@ -353,7 +491,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 8,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -367,7 +505,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -381,7 +519,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-0481d2d75326",
+    "runId": "ci-swcstudiospace/ultrathink-531-2b81224a9112",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
