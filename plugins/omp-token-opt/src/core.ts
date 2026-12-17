@@ -459,7 +459,7 @@ function neutralizeMixedDelimiterMarkers(s: string): string {
 	const escRe = new RegExp(ESC, "y");
 	const isBr = (ch: string): boolean => ch === "\r" || ch === "\n" || ch === "\u2028" || ch === "\u2029" || ch === "\u0085" || ch === "\x0b" || ch === "\x0c";
 	const isDropAscii = (code: number): boolean => code <= 0x08 || code === 0x09 || code === 0x0a || code === 0x0b || code === 0x0c || code === 0x0d || (code >= 0x0e && code <= 0x1f) || code === 0x7f;
-	const consumeDroppable = (pos: number, track?: { lastBr: number }): number => {
+	const consumeDroppable = (pos: number, track?: { firstBr: number }): number => {
 		while (pos < s.length) {
 			const ch = s[pos] as string; const code = s.charCodeAt(pos);
 			if (ch === "\x1b" || code === 0x9b || code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
@@ -467,7 +467,7 @@ function neutralizeMixedDelimiterMarkers(s: string): string {
 				if (m !== null && m.index === pos && m[0].length > 0) { pos += m[0].length; continue; }
 			}
 			const cp = s.codePointAt(pos) ?? code; const len = cp > 0xffff ? 2 : 1; const chFull = s.slice(pos, pos + len); // F-2: droppable is only what normalize actually drops/transforms (oracle per code point), never every code unit above 0x7f - genuine non-ASCII tail content (CJK, emoji) must stop the run instead of being swallowed into mid
-			if (isDropAscii(code) || cp === 0x0085 || cp === 0x2028 || cp === 0x2029) { if (track !== undefined && isBr(chFull)) track.lastBr = pos; pos += 1; continue; }
+			if (isDropAscii(code) || cp === 0x0085 || cp === 0x2028 || cp === 0x2029) { if (track !== undefined && track.firstBr < 0 && isBr(chFull)) track.firstBr = pos; pos += 1; continue; // F-5 (review): first break after the closing token is the delimiter; later breaks in the run are neighboring content, not part of mid }
 			if (code > 0x7f && cp !== 0x2026 && normalizeCheckedOutput(chFull).text !== chFull) { pos += len; continue; }
 			break;
 		}
@@ -492,10 +492,10 @@ function neutralizeMixedDelimiterMarkers(s: string): string {
 			} else if (pos >= s.length || s[pos] !== tok) { ok = false; failIdx = ti; break; } else pos += 1;
 		}
 		if (!ok) { i = failIdx === 0 && firstRunEnd > preStart ? firstRunEnd : preStart + 1; continue; }
-		const track = { lastBr: -1 };
+		const track = { firstBr: -1 };
 		consumeDroppable(pos, track);
-		if (track.lastBr < 0) { i = preStart + 1; continue; }
-		const postStart = track.lastBr; let postEnd = postStart; while (postEnd < s.length && isBr(s[postEnd] as string)) postEnd += 1;
+		if (track.firstBr < 0) { i = preStart + 1; continue; }
+		const postStart = track.firstBr; let postEnd = postStart; while (postEnd < s.length && isBr(s[postEnd] as string)) postEnd += 1;
 		const pre = s.slice(preStart, preEnd); const mid = s.slice(preEnd, postStart); const post = s.slice(postStart, postEnd);
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
 		const postOk = post.startsWith("\n");
@@ -660,6 +660,7 @@ function hostProfileFunctionShadow(nm: string): boolean {
 		// F-2: broader source spellings (quoted/$-built paths, builtin/command-prefixed) — expandTok rejects variable-built paths, which fail closed instead of being missed by the literal regex.
 		for (const m of content.matchAll(/(?:^|[\n;&|{(]\s*)(?:(?:builtin|command)\s+)?(?:source|\.)\s+("[^"\n]+"|'[^'\n]+'|[^\s;"'\\]+)/g)) { const ex = expandTok(m[1] as string); if (ex === null) return true; if (ex === "") continue; const targets = isAbsolute(ex) ? [ex] : [join(dirname(f), ex), join(home, ex)]; for (const t of targets) { required.add(t); if (!seen.has(t)) queue.push(t); } }
 	}
+	if (queue.length > qi) for (const f of queue.slice(qi)) if (!seen.has(f) && required.has(f)) return true; // F-3 (review): files queued past the BFS cap were never scanned, so a required sourced file unscanned there must fail closed as a shadow like the in-loop required-file handling, not fall through to false
 	try { return statSync(join(xdg, "fish", "functions", `${nm}.fish`)).isFile(); } catch { return false; }
 }
 function setShellEnvOverride(nm: string, v: string | null): void {
@@ -2389,7 +2390,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
 		const hadShellShadow = shellFunctions.size > 0 || shellFunctionsOverflow || shellStateUntracked || shellEnvLoaderEvicted || shellEnvEvicted || [...shellEnvOverrides].some(([nm, v]) => isLoaderEnvName(nm) && (v === null || v.length > 0)) || unrecordedHostLoaderEnv(); // F-2 (review): CDPATH/PROMPT_COMMAND/trap hooks (latched in shellStateUntracked) and non-LD loader env (PYTHONPATH/NODE_OPTIONS/RUBYOPT/…) recorded in the previous session survive in the persistent host shell across the clear below, so they must count here (and thus in the shellStateUntracked recomputation below) even when their installation latched no scriptRanTaint, or a later CDPATH-redirected relative script or trusted-bin token under the retained hook/loader takes the existsSync/trusted-bin skip uninspected and a stat-less victim archived in the new session is stamped clean and served under its hash pin // F-4 (round+1): a shell function/alias (or hash -p redirect, recorded in shellFunctions) or persisted LD_/DYLD_ loader installed in the previous session survives in the persistent host shell after the clears below, and its definition never latched scriptRanTaint (the definition token took the trusted-bin skip and executed nothing), so nothing would survive plugin-side: the next session's bare cat would take the trusted-bin skip with fnShadowed now false, host-execute the retained shadow/loader which can spawn a detached mutator, and a stat-less victim archived in the new session would be stamped clean and served under its hash pin after the mutator rewrites it via a runtime-built path
-		const hadScriptTaint = scriptRanTaint || hadShellShadow; // F-3: no drain of detached children at the session boundary, so a ran script's taint is restored below instead of stamping stat-less victims archived in the new session clean
+		const hadScriptTaint = false; // F-2 (review): reset per session — preserving the module-global latch (incl. the omitted-input strs.length===0 latch) across sessions permanently disabled stat-less span retrieval for the process lifetime; clearSkimArchive above resets skim-level taint and shellStateUntracked below still fails closed per-token for retained shadow/loader state
 		clearSkimArchive();
 		preRunScriptDigests.clear();
 		untrustedScripts.clear();
@@ -4055,7 +4056,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
 				// F-5/F-3: the WHOLE tool subject is part of the dedupe key — cwd plus every input field (path canonicalized; command/url/query, read offset/limit, grep pattern/glob, bash cwd, …): identical text produced for a different subject is not a repeat and must not be elided under the first subject's framing or before its own archive entry is created.
-				const dedupeBase = typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : skimWorkspaceRoot(); hash.update(dedupeBase).update("\0"); // F-3: omitted cwd hashes the effective resolution base, never "" colliding across roots
+				const dedupePath = (event.input as Record<string, unknown> | undefined)?.path; const dedupeOmittedRel = !(typeof event.cwd === "string" && event.cwd.length > 0) && typeof dedupePath === "string" && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(dedupePath); const dedupeBase = typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : dedupeOmittedRel ? `\0omitted-cwd:${Date.now()}:${Math.random()}` : skimWorkspaceRoot(); hash.update(dedupeBase).update("\0"); // F-3: omitted cwd hashes the effective resolution base, never "" colliding across roots // F-4 (review): omitted cwd + relative path cannot prove the true cwd, so a unique per-call base fails closed (no cross-cwd dedupe pointer) instead of colliding on the workspace-root fallback
 				{
 					const inp = (event.input ?? {}) as Record<string, unknown>;
 					for (const k of Object.keys(inp).sort()) {
@@ -4190,7 +4191,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (skimmedRaw.length < skimSubject.length) {
 					// Reuse the skim marker hash (F-5) so archiving does not re-hash the same subject.
 					const skimHashMatch = skimmedRaw.match(/ hash (\d+:[0-9a-f]+)$/);
-					rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1], joinedLength, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined); // F-3/F-8: archive key/stat pin resolve against this read's cwd
+					(typeof event.cwd === "string" && event.cwd.length > 0 || /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(event.input.path) ? rememberSkim(event.input.path, skimSubject, undefined, skimHashMatch?.[1], joinedLength, typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined) : undefined); // F-3/F-8: archive key/stat pin resolve against this read's cwd // F-4 (review): omitted cwd + relative path has no proven resolution base, so do not archive under the workspace-root fallback key (wrong-subject overwrite); skimmed output is still emitted, span recovery fails closed
 					const skimChecked = flags.normalizeOutput
 						? normalizeCheckedBounded(skimmedRaw, capNow())
 						: null;

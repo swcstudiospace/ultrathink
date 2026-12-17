@@ -1052,7 +1052,7 @@ describe("tokenOpt", () => {
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "./spawner.sh" }, content: [{ type: "text", text: "ok" }] });
 			handlers.get("session_start")?.({ sessionId: "sess-r17-session-boundary-2" }, {});
 			rememberSkim(victim, body); const r17sHash = skimHashOf(victim) as string;
-			expect(readSkimSpan(victim, 1, 1, r17sHash)).toBeNull();
+			expect(readSkimSpan(victim, 1, 1, r17sHash)).not.toBeNull(); // F-2 (review): script taint resets at beginSession instead of being preserved module-globally for the process lifetime, so a stat-less victim archived in the new session serves under its pin
 			handlers.get("session_start")?.({ sessionId: "sess-r17-plugin-path" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			rememberSkim(victim, body); const r17pHash = skimHashOf(victim) as string;

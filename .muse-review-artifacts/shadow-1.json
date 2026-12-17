@@ -1,10 +1,10 @@
 {
-  "briefHash": "fae8af0a1b6892a644b78fd1452fa9874927ea47e61a7f68817ad588f951f124",
+  "briefHash": "5654c446f55afce65163063efa2c9ab2a271bfad76815604cc049563ddf35df8",
   "verdict": {
-    "briefHash": "fae8af0a1b6892a644b78fd1452fa9874927ea47e61a7f68817ad588f951f124",
+    "briefHash": "5654c446f55afce65163063efa2c9ab2a271bfad76815604cc049563ddf35df8",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "3bbc10c898f1e7bdca20e09883c5d971c5997d0c",
+    "headSha": "3b397ebef514f9a2b3ab8c846a898b85c153d81c",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,16 +28,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "3bbc10c898f1e7bdca20e09883c5d971c5997d0c",
+        "headSha": "3b397ebef514f9a2b3ab8c846a898b85c153d81c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Relative-path skim/dedupe keying ignores the per-call base directory and combines with the runtime-built-path mention evasion: dedupe hashes event.cwd as empty when omitted and canonicalizes path agai",
-        "body": "Relative-path skim/dedupe keying ignores the per-call base directory and combines with the runtime-built-path mention evasion: dedupe hashes event.cwd as empty when omitted and canonicalizes path against the session workspace root, and rememberSkim/skimSource/readSkimSpan key by that same workspace-root canonical path, so distinct cwd-relative subjects collide before or inside the skim archive and the wrong subject's body can be served under a hash pin after a no-mention mutation.\n\nChain: 1. T1 reads a/path in cwd A with content X (200<dedupe<=65536 chars) and is archived under canonicalSkimPath(a/path) resolved against skimWorkspaceRoot(), not A. 2. T2 reads the same relative spelling a/path in a different real cwd B (or with host-omitted cwd, hashing as empty string) producing identical bytes X; the dedupe digest (sessionId+toolName+event.cwd-or-empty+canonical(path)+text) collides when cwd is omitted, so the handler returns a repeated-result pointer before the skim branch and rememberSkim never runs for B. 3. Even when cwd is present and dedupe does not collide, skimSource/rememberSkim overwrite the single workspace-root key for a/path with B's body, losing A's provenance. 4. B's file (or A's) is then mutated via a runtime-built script path producing no mention token, so forgetSkimMentioned/forgetSkimByMentionSets do not evict. 5. Later read_span(a/path, expectedHash) serves the wrong subject's archived pre-mutation body or reports not-in-archive, misattributing stale content to the wrong file.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dedupe canonicalizes path via cachedCanonicalSkimPath(v) with no per-call baseDir and hashes event.cwd ?? empty, while skim.ts canonicalSkimPath/rememberSkim/readSkimSpan resolve relative paths only against skimWorkspaceRoot\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Relative-path skim/dedupe keying collapses distinct per-call working directories onto the session workspace root when the host omits cwd, and the mis-keyed stat-pinned entry then revalidates against t",
+        "body": "Relative-path skim/dedupe keying collapses distinct per-call working directories onto the session workspace root when the host omits cwd, and the mis-keyed stat-pinned entry then revalidates against the wrong file. A read of the same relative spelling in a second real cwd either hits the dedupe digest (session+tool+fallback root+root-canonical path+identical bytes, returning a repeated-result pointer before rememberSkim runs for the second subject) or, for bodies over the dedupe hash bound, overwrites the single root-canonical skim key. The surviving entry is stat-pinned to the first workspace's file, so a later runtime-built-path mutation of the second file produces no mention token to evict it, stat-less eviction does not apply, and read_span revalidation passes against the unchanged first file while serving its body under the first read's hash pin as the second file's content.\n\nChain: 1. Session root A is set as skimWorkspaceRoot; agent reads relative src/victim.ts with host-omitted cwd in real cwd A (content X, 200<dedupe<=65536 chars): dedupeBase falls back to A, digest recorded, body skimmed and archived under canonicalSkimPath(src/victim.ts)=A/src/victim.ts with marker hash H, stat-pinned to A. 2. Attacker-planted B/src/victim.ts initially contains identical bytes X; agent reads the same relative spelling with omitted cwd in real cwd B: dedupeBase is again A and canonical path is again A/src/victim.ts, so the digest collides and the handler returns a repeated-result pointer before the skim branch; rememberSkim never archives B/src/victim.ts (for >65536-char bodies dedupe is skipped and rememberSkim instead overwrites the same A key, losing B provenance in the other direction). 3. B/src/victim.ts is mutated to attacker content Y by a script that builds the target path at runtime (concatenation/variable/indirection), emitting no path token: forgetSkimMentioned/forgetSkimByMentionSets see no mention, and post-run forgetStatLessSkim spares the A entry because it is stat-pinned, not stat-less. 4. Agent calls read_span(src/victim.ts, expectedHash=H) with omitted cwd: skimLookup resolves against A, the stat and fd content pin revalidate against the unchanged A file and pass, and the archived pre-mutation A body X is served as B's current content; the agent trusts/edits/tests benign X while B on disk contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts canonicalSkimPath/skimStat resolve relative paths against skimWorkspaceRoot when baseDir is absent and core threads event.cwd/spanCwd only when the host supplies it, while host/omp.ts leaves ToolResultEvent.cwd undefined when neither event.cwd nor ctx.cwd is present; dedupeBase uses that same root fallback, so dedupe, archive keying and span revalidation share the collision.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -55,7 +55,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 691275 bytes, over 524288"
+        "detail": "ember review: diff is 694719 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -184,8 +184,8 @@
         }
       ]
     },
-    "synthesisAt": 1797530129764,
-    "signature": "6fcf62e76a380d225a7150327d2e060525e6742338d96df400600ead8a30f098"
+    "synthesisAt": 1797530625894,
+    "signature": "ed7f139276838dd2c23b578df6bd2cd2521188dd5c1fd03d19f1ac51c6260dc2"
   },
   "panelScore": {
     "score": 4,
@@ -207,11 +207,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 7,
-    "openMinors": 4,
+    "openBlockers": 1,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -236,26 +236,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Relative-path skim/dedupe keying ignores the per-call base directory and combines with the runtime-built-path mention ev"
+      "plugins/omp-token-opt/src/core.ts|security|Relative-path skim/dedupe keying collapses distinct per-call working directories onto the session workspace root when th"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty tracked placeholder contradicts new bench/.gitignore and the added test expects it absent (existsSync === false); ",
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo drops lone surrogates, Cf points and stray PDIs between copied code points but retainedInput/coverage accoun",
-      "plugins/omp-token-opt/src/core.ts|correctness|Relative-path skim/dedupe keying ignores the per-call base directory: dedupe hashes event.cwd as empty string when omitt",
-      "plugins/omp-token-opt/src/core.ts|security|Indirect rc-file function shadowing still bypasses the trusted-system-binary skip, so a stat-less skim entry archived cl",
-      "plugins/omp-token-opt/src/core.ts|security|Relative-path skim/dedupe keying ignores the per-call base directory, combining dedupe collision with archive-key collis",
-      "plugins/omp-token-opt/src/core.ts|security|finalizeAlreadyNormalized flag-on path forces finalizeChecked for tail-only or otherwise unprovenanced fragments (priorO",
-      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow only scans a fixed rc list, follows source/eval only for literal regex spellings, and returns ",
-      "plugins/omp-token-opt/src/skim.ts|correctness|rememberSkim leaves fullHash undefined whenever trueFullLength differs from original.length (the common truncated-subjec",
-      "plugins/omp-token-opt/src/skim.ts|correctness|skim archive keys relative paths by canonicalSkimPath against skimWorkspaceRoot only; rememberSkim from a read forks (ev",
-      "plugins/omp-token-opt/src/skim.ts|runtime|Stat-pinned revalidation in readSkimSpan opens by fd and Buffer.alloc(st.size) plus hashes the entire on-disk file on ev",
-      "plugins/omp-token-opt/src/skim.ts|security|Stat-less skim serving chains with script-taint gaps generically: any unseen host-side execution that mutates a victim v"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is added as an empty tracked file while bench/.gitignore ignores normalize-ab-results.js",
+      "plugins/omp-token-opt/src/core.ts|correctness|neutralizeMixedDelimiterMarkers sets postStart to track.lastBr, which is overwritten by every break in the post-token dr",
+      "plugins/omp-token-opt/src/core.ts|correctness|scriptRanTaint is module-global and beginSession preserves it across sessions (hadScriptTaint = scriptRanTaint || hadShe",
+      "plugins/omp-token-opt/src/core.ts|security|When a host omits cwd, dedupeBase falls back to skimWorkspaceRoot() and skim/canonical keys resolve relative paths again",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow BFS stops at qi<16 over a queue seeded with 10 rc files plus sourced/eval targets, then falls ",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow in core.ts is the only guard that disqualifies the trusted-system-binary skip for a PATH name ",
+      "plugins/omp-token-opt/src/skim.ts|security|When the host omits the per-call cwd, both the dedupe key and the skim archive fall back to the single session workspace"
     ]
   },
   "perLens": [
@@ -296,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-3bbc10c898f1",
+    "runId": "ci-swcstudiospace/ultrathink-530-3b397ebef514",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
