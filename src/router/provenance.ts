@@ -23,6 +23,16 @@
  * Returning a freshly constructed outcome (a literal `status:` field)
  * is independent construction, not delegation.
  */
+// F-1: the Jev envelope exemption is bound to the genuine adapter's
+// classify identity, marked only by createJevTierClassifier at build
+// time (internal, never barrel-exported) — never to the syntactic
+// callee name `decide` plus argument substrings any local function
+// can mimic with a fabricated envelope over a shared backend.
+const genuineJevClassify = new WeakSet<object>();
+export const markGenuineJevClassify = (fn: Function): void => {
+	genuineJevClassify.add(fn);
+};
+
 const isPureDelegatingFunction = (fn: Function): boolean => {
 	try {
 		// Own `toString` is attacker-controlled: read the real source via
@@ -93,6 +103,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// envelope request shape (state + questions.tier) qualifies, which
 		// is exactly what the genuine adapter sends.
 		const isJevLikeRhs = (rhs: string): boolean =>
+			genuineJevClassify.has(fn) &&
 			!decideBoundLocally &&
 			/^(?:withTimeout\s*\(\s*)?decide\s*\(/.test(stripOuter(rhs)) &&
 			/\bstate\s*:/.test(rhs) &&
@@ -218,6 +229,24 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			}
 			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*\(?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\)?\s*(?:[;\n]|$)/g)) {
 				addPair(decl[1] as string, decl[2] as string);
+			}
+			// F-2: container-routed alias — `const b=[a][0]`, `const b={arr:a}.arr`,
+			// `const o={arr:a}`, `const b=o.arr`: lhs aliases the sole value
+			// identifier (property keys/access names excluded), so mutating
+			// lhs derives that identifier too.
+			const containerAlias = (rhs: string): string | undefined => {
+				const s = stripOuter(rhs.trim());
+				const valueIds = [...s.matchAll(/[A-Za-z_$][\w$]*/g)].filter((m) => s[(m.index ?? 0) + m[0].length] !== ":" && s[(m.index ?? 0) - 1] !== ".").map((m) => m[0] as string);
+				if (/^\s*[\[{]/.test(s) && !callRe.test(s)) {
+					const uniq = [...new Set(valueIds)];
+					return uniq.length === 1 ? uniq[0] : undefined;
+				}
+				if (pureChain(s) && !callRe.test(s)) return valueIds[0];
+				return undefined;
+			};
+			for (const decl of body.matchAll(/(?:(?:const|let|var)\s+|(?<![\w$]))([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^\n;]+)/g)) {
+				const aliased = containerAlias(decl[2] as string);
+				if (aliased) addPair(decl[1] as string, aliased);
 			}
 		}
 		for (let iter = 0; iter < 25; iter++) {

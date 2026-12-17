@@ -24,7 +24,7 @@
  * failed → "failed" (the router degrades the turn to Default; a classifier
  * failure never fails the turn and never escalates it).
  */
-import { hasRegisteredProvenance, isPureDelegatingClassify, provenanceBinding, registerHostProvenance } from "./provenance.ts";
+import { hasRegisteredProvenance, isPureDelegatingClassify, markGenuineJevClassify, provenanceBinding, registerHostProvenance } from "./provenance.ts";
 // registerHostProvenance is backend-bound (provenance.ts): a bare triple
 // never registers, and one backend holds exactly one registered binding.
 import { isRouterTier, type ClassifierOutcome, type RouterPhase, type RouterTier } from "./types.ts";
@@ -344,8 +344,7 @@ export const confidencePromptView = (prompt: string): string => {
 	{
 		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})`, "i");
 		let first = -1;
-		let last = -1;
-		flat.forEach((f, i) => { if (anchor.test(f.text)) { if (first < 0) first = i; last = i; } });
+		flat.forEach((f, i) => { if (anchor.test(f.text) && first < 0) first = i; });
 		// F-5: judge every anchor pair (and a trailing completion fragment
 		// after the last anchor), marking the widest steering span per
 		// anchor — an intermediate steering prefix must not stop the span
@@ -375,12 +374,9 @@ export const confidencePromptView = (prompt: string): string => {
 				}
 			}
 		}
-		let spanEnd = -1;
-		let spanStart = first;
-		if (anchors.length > 0) { spanStart = anchors[0] as number; spanEnd = anchors[anchors.length - 1] as number; }
-		if (spanEnd >= 0 && !steering.some(Boolean)) {
-			for (let i = spanStart; i <= spanEnd; i++) steering[i] = true;
-		} else if (flat.length > 16 && first < 0 && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
+		// F-3: only predicate-confirmed spans mark steering (above); anchor
+		// presence alone must not strip a benign span (editors+finish+task).
+		if (flat.length > 16 && first < 0 && isSteeringFragment(flat.map((f) => f.text).join(" "))) {
 			steering.fill(true);
 		}
 	}
@@ -1121,6 +1117,9 @@ export function createJevTierClassifier(options: {
 				return { status: "failed" };
 			}
 	};
+	// F-1: bind the Jev exemption to this genuine adapter instance's
+	// classify identity (its captured decide), not to source shape.
+	markGenuineJevClassify(classify);
 	return {
 		name: "jev",
 		sourceId: "jev",

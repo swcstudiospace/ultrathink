@@ -103,6 +103,12 @@ export class RouterAccounting {
 	constructor(
 		options?: RouterAccountingOptions | Pick<RouterConfig, "adverseConfidenceAt"> | number,
 	) {
+		// F-4: #config (incl. wonderTraceKey) is stored independently of the
+		// tiers precedence below, so guardrail() verifies MACs under the
+		// routing config even when tiers were passed explicitly.
+		if (typeof options !== "number" && options && "config" in options && options.config) {
+			this.#config = options.config;
+		}
 		if (typeof options !== "number" && options && "tiers" in options && options.tiers) {
 			this.#wonderTierModel = options.tiers.high;
 		} else if (typeof options !== "number" && options && "config" in options && options.config) {
