@@ -1,10 +1,10 @@
 {
-  "briefHash": "b48c774ebac4217860a87ee153a216b6f2f344a170131384e71cca41f3b53c33",
+  "briefHash": "8e828dce2833b8f2d06b2bbfaae923fca2d9165df772ac94fbf18e4d79e6d134",
   "verdict": {
-    "briefHash": "b48c774ebac4217860a87ee153a216b6f2f344a170131384e71cca41f3b53c33",
+    "briefHash": "8e828dce2833b8f2d06b2bbfaae923fca2d9165df772ac94fbf18e4d79e6d134",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "512fba6a319078cd253caab63accc472046952f0",
+    "headSha": "8939b2504680d2111fb2eb6d022481744fb0885e",
     "round": 1,
     "score": {
       "score": 4,
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "512fba6a319078cd253caab63accc472046952f0",
+        "headSha": "8939b2504680d2111fb2eb6d022481744fb0885e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in core.ts), but tree parses long options with getopt_long, which accepts unambiguo",
-        "body": "Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in core.ts), but tree parses long options with getopt_long, which accepts unambiguous abbreviations. `tree --out <glob>` therefore writes host-side while the tree token takes the trusted-system-bin skip with no script-taint latch, and a glob victim spelling evades the mention scan, so a stat-less skim entry is later served under its hash pin after its on-disk body was overwritten.\n\nChain: 1. Precondition: victim /ws/src/victim.ts was read host-side and skim-archived stat-less in the plugin (host-only absolute path it cannot stat), its expectedHash pin published, scriptTainted=false; a standalone `PATH=/usr/bin:/bin` assignment records a trusted PATH with no latch (assignment token existsSync-skips clean). 2. Attacker runs `tree --out ./src/vict*.ts src` (single glob match = victim). The tree-output exclusion regex in core.ts matches only exact --output or a -o cluster, so --out leaves tree allowlisted; with recorded PATH, shellResolved=/usr/bin/tree is a trusted system bin, segHasRedir=false (no >), segHasScriptArg=false and segHasInlineCode=false (tree is not an interpreter), so the token loop takes the trusted-bin skip: no forgetStatLessSkim, no scriptRanTaint/noteSkimScriptRan latch. The --out flag token continues on tok.startsWith(\"-\"); the glob argument is !ranScript (prev is a flag, segLastNonFlag=tree is neither interpreter nor cmdPrefix, segPrevWasFlagArg=false) and continues clean. 3. Mention scan at handler top canonicalizes ./src/vict*.ts literally (basename vict*.ts), which matches neither the victim canonical key nor basename victim.ts, so nothing is evicted. 4. Host bash expands the glob and GNU tree getopt_long abbreviates --out to --output, truncating and overwriting victim.ts with a directory listing. 5. read_span with expectedHash: handler scriptRanTaint gate is false, entry was never evicted or stamped scriptTainted, and skimStat on the host-only absolute path is still null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the tree-specific exclusion in core.ts regex-tests segRestAfterTok only for exact --output or -[A-Za-z]*o, while the trusted-skip branch (trustedSystemBin && !segHasRedir && !segHasScriptArg) is exactly what an allowlisted non-interpreter token with an abbreviated writing flag reaches with no latch\" is not driver-verifiable and does not lift the ceiling",
+        "title": "GNU env parses long options with getopt_long, so an unambiguous abbreviation of --split-string executes its attached payload host-side. core.ts latches env -S/--split-string only on the exact spelling",
+        "body": "GNU env parses long options with getopt_long, so an unambiguous abbreviation of --split-string executes its attached payload host-side. core.ts latches env -S/--split-string only on the exact spellings (handler-top inlineHit regex and the token-loop attached check both require --split-string), and env itself is a cmdPrefix allowlisted token whose trusted-bin skip needs only trustedSystemBin && !segHasRedir && !segHasScriptArg, so env --spl=<payload> never reads the payload, never evicts by mention, and sets no script-taint latch for a stat-less skim victim archived before or after it.\n\nChain: 1. Precondition: a standalone PATH=/usr/bin:/bin assignment records a trusted PATH cleanly (assignment token existsSync-skips, no latch), and victim /ws/src/victim.ts was skim-archived stat-less (host-only path the plugin cannot stat, expectedHash pin published, scriptTainted=false). 2. Attacker runs env --spl=./payload.sh. The env token resolves to /usr/bin/env, is allowlisted via cmdPrefix, and segHasScriptArg/segHasInlineCode are both false (env is not an interpreter), so it takes the trusted-bin skip with no forgetStatLessSkim and no noteSkimScriptRan/scriptRanTaint latch. 3. The --spl=./payload.sh token is a dash token: the attached split-string latch requires exact --split-string= (and the handler-top inlineHit regex requires exact --split-string), so it misses; the flag token is then skipped by tok.startsWith('-') and the payload file is never read or mention-scanned. 4. Mention scan canonicalizes --spl=./payload.sh literally, matching neither the victim key nor its basename, so nothing is evicted. 5. Host GNU env abbreviates --spl to --split-string, splits and executes ./payload.sh, which overwrites the victim via a runtime-built path naming no inspected token (or spawns a detached child that does so after a later archive). 6. read_span with expectedHash: scriptRanTaint is still false, the entry was never evicted or stamped scriptTainted, and skimStat on the host-only path is still null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: both the handler-top inlineHit env regex (requires --split-string(?:=|\\s|$)) and the token-loop attached latch (bareTok.startsWith('--split-string=')) key on the exact spelling, while the trusted-bin skip reached by the env token itself has no split-string condition at all\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,16 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "512fba6a319078cd253caab63accc472046952f0",
+        "headSha": "8939b2504680d2111fb2eb6d022481744fb0885e",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/--import= spellings, only latches separated flag arguments for enumerated exact ",
-        "body": "Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/--import= spellings, only latches separated flag arguments for enumerated exact flags, and skips every -- token as a flag. An attached abbreviated `ruby --requir=./payload.rb` with no main script therefore loads attacker code host-side while the ruby token itself trusted-skips (no script argument token, no inline-code flag), the payload inside the flag token is never read, and no taint latch is set for a stat-less victim archived afterwards.\n\nChain: 1. Precondition: standalone `PATH=/usr/bin:/bin` records a trusted PATH cleanly (assignment token existsSync-skips, no latch); victim is skim-archived stat-less (host-only absolute path, pin published, scriptTainted=false) either before attack; attacker plants ./payload.rb in the working directory, which mutates the victim via a runtime-built path naming no inspected token and exits.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: attached-loader latch in core.ts requires exact /^--(?:import|require)=/ (ruby --require=) and the short-cluster attached block explicitly skips tokens starting with --, while segHasScriptArg/segHasInlineCode trusted-skip guards both evaluate false when no main token follows the interpreter\" is not driver-verifiable and does not lift the ceiling",
+        "title": "GNU xargs parses long options with getopt_long, so an unambiguous abbreviation of --arg-file reads and executes its command file host-side. core.ts latches xargs arg-file execution only on exact spell",
+        "body": "GNU xargs parses long options with getopt_long, so an unambiguous abbreviation of --arg-file reads and executes its command file host-side. core.ts latches xargs arg-file execution only on exact spellings (--arg-file separated, --arg-file=/--arg= attached, -a forms), and xargs itself is a cmdPrefix allowlisted token whose trusted-bin skip needs only trustedSystemBin && !segHasRedir && !segHasScriptArg, so xargs --arg-f=<commands> never reads the commands file, never evicts by mention, and sets no script-taint latch for a stat-less skim victim archived before or after it.\n\nChain: 1. Precondition: a standalone PATH=/usr/bin:/bin assignment records a trusted PATH cleanly, victim /ws/src/victim.ts was skim-archived stat-less (host-only path, expectedHash pin published, scriptTainted=false), and attacker plants ./commands.txt whose lines build and mutate the victim path at runtime. 2. Attacker runs xargs --arg-f=./commands.txt. The xargs token resolves to /usr/bin/xargs, is allowlisted via cmdPrefix, and segHasScriptArg/segHasInlineCode are both false (xargs is not an interpreter), so it takes the trusted-bin skip with no forgetStatLessSkim and no scriptRanTaint latch. 3. The --arg-f=./commands.txt token contains '=', so wrapFlagPending is never set, and the attached arg-file latch requires /^--arg(?:-file)?=/ which --arg-f= fails; the dash token is then skipped by tok.startsWith('-') and commands.txt is never read. 4. Mention scan canonicalizes --arg-f=./commands.txt literally (basename commands.txt), matching neither the victim key nor basename victim.ts, so nothing is evicted. 5. Host GNU xargs abbreviates --arg-f to --arg-file, reads ./commands.txt and executes each line host-side, overwriting the victim via a runtime-built path (or via a detached child after a later archive). 6. read_span with expectedHash: scriptRanTaint is still false, the entry was never evicted or stamped scriptTainted, and skimStat on the host-only path is still null in the stat-less branch, so the pre-mutation archived body is served as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the separated arg-file latch keys on segPrev === '-a'/'--arg-file'/cluster spellings and the attached latch on /^--arg(?:-file)?=/, while the trusted-bin skip reached by the xargs token itself has no arg-file condition at all\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -74,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 628873 bytes, over 524288"
+        "detail": "ember review: diff is 634634 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -203,8 +203,8 @@
         }
       ]
     },
-    "synthesisAt": 1797519542194,
-    "signature": "3324f73caaac66d7cd2f389bdf04cd23ed8436bfd3d5a4febc63a5301bde191e"
+    "synthesisAt": 1797520094350,
+    "signature": "2c04ba78a1af49a1ba4b0de16b3e5bcd06799397bd8d1e225a778bbdea30628f"
   },
   "panelScore": {
     "score": 4,
@@ -224,7 +224,7 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 4,
     "openMinors": 2,
     "openNits": 0,
@@ -253,22 +253,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Ruby long options are prefix-matched by ruby.c, but core.ts latches attached loaders only on exact --require=/--loader=/",
-      "plugins/omp-token-opt/src/core.ts|security|Tree's writing option is excluded from the trusted-bin skip only under its exact spellings (--output and -o clusters in "
+      "plugins/omp-token-opt/src/core.ts|security|GNU env parses long options with getopt_long, so an unambiguous abbreviation of --split-string executes its attached pay",
+      "plugins/omp-token-opt/src/core.ts|security|GNU xargs parses long options with getopt_long, so an unambiguous abbreviation of --arg-file reads and executes its comm"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|The tracked empty plugins/omp-token-opt/bench/normalize-ab-results.json sits at the exact path bench/.gitignore adds in ",
-      "plugins/omp-token-opt/src/compress.ts|correctness|balanceInfo drops lone surrogates and Cf/other format points from retained output (copied=false) but counts them via lon",
-      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded's sentinel probe uses randomBytes(16) but retries only 8 times and checks `bounded.includes(sent",
-      "plugins/omp-token-opt/src/core.ts|security|Named-coproc execution combined with backslash-spliced eval sourcing launders persistent shell state and runs a detached",
-      "plugins/omp-token-opt/src/core.ts|security|Spliced eval still evades persistent-state recording when the payload is a sourced file: the inline-hit regex now matche",
-      "plugins/omp-token-opt/src/core.ts|security|coproc is a command-position prefix but is absent from recordPersistentShellEnv's anchored rewrites and from cmdPrefix h"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|test-quality|Empty normalize-ab-results.json is tracked at the exact path bench/.gitignore lists, defeating the ignore (tracked files",
+      "plugins/omp-token-opt/src/core.ts|correctness|isAbsolute is used in cd and env -C handling (cdpathSensitive and the cd/chdir acceptance checks) but the node:path impo",
+      "plugins/omp-token-opt/src/core.ts|security|A direct script as the first word inside backticks in argument position (e.g. echo `\\u0060./mutate.sh\\u0060`) executes h",
+      "plugins/omp-token-opt/src/core.ts|security|GNU env accepts unambiguous getopt_long abbreviations of --split-string, but core.ts only latches the exact --split-stri",
+      "plugins/omp-token-opt/src/core.ts|security|PHP's php_getopt_long prefix-matches long options, but core.ts latches attached --define=/--php-ini= only on exact spell",
+      "plugins/omp-token-opt/src/core.ts|security|Ruby attached-loader latch requires exact ^--require= (and exact --require for the separated form), but ruby prefix-matc",
+      "plugins/omp-token-opt/src/core.ts|security|Tree allowlist exclusion only matches exact --output (or an -o cluster); GNU tree parses long options with getopt_long, "
     ]
   },
   "perLens": [
@@ -309,7 +310,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-512fba6a3190",
+    "runId": "ci-swcstudiospace/ultrathink-530-8939b2504680",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
