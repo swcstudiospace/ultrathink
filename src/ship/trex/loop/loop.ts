@@ -3151,7 +3151,7 @@ async function hashFileNoFollowYielding(src: string): Promise<string> {
 	}
 }
 
-function writeFileNoFollow(dest: string, content: Buffer, mode = 0o600): void {
+export function writeFileNoFollow(dest: string, content: Buffer, mode = 0o600): void {
 	// F-48: open with the target mode so a 022-umask host cannot create
 	// secret copies 0644 (which validators requiring exactly 0600 then
 	// reject, letting trexQuarantineSecret rotate the primary / marker
@@ -3177,6 +3177,18 @@ function writeFileNoFollow(dest: string, content: Buffer, mode = 0o600): void {
 	} finally {
 		closeSync(fd);
 	}
+}
+
+export function readFileNoFollow(dest: string): Buffer {
+	const fd = openSync(dest, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile()) throw new Error("not a regular file");
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < buf.length) { const n = readSync(fd, buf, off, buf.length - off, off); if (n <= 0) break; off += n; }
+		return buf.subarray(0, off);
+	} finally { closeSync(fd); }
 }
 
 /** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
@@ -4978,7 +4990,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					unrestoredTrexCwds.add(input.cwd);
 					writeTrexQuarantineMarker(input.cwd);
 				}
-			} else if ((finishAuditFingerprints || !firstFixerPidsBefore) && planted.length === 0) {
+			} else if ((finishAuditFingerprints || (!firstFixerPidsBefore && !unrestoredTrexCwds.has(input.cwd) && !trexQuarantineMarkerExists(input.cwd))) && planted.length === 0) { // F-69: a no-fixer quarantine-refusal finish must never mint a trusted digest for the unrestored tree (trexRevalidateQuarantine would clear the quarantine against it and re-baseline the pollution); fall through to digest-unavailable instead
 				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
 					const h = createHash("sha256");
@@ -5674,6 +5686,26 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const origImmediateForDrain = globalThis.setImmediate.bind(globalThis) as typeof setImmediate;
 			const origQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
 			const trackedTimers = new Set<unknown>();
+			// F-72: pending-timer audit for captured references -- a setTimeout/setInterval/setImmediate reference captured before mediation bypasses the wrappers above, but its pending Timeout/Immediate handle is still visible via process._getActiveHandles(); sweep new handles, clear them, and void trust (the timer equivalent of the fd/atime audits).
+			const getActiveHandlesForAudit = (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles;
+			let activeHandlesBefore = new Set<unknown>();
+			try { if (getActiveHandlesForAudit) activeHandlesBefore = new Set<unknown>(getActiveHandlesForAudit.call(process)); } catch { /* best-effort */ }
+			const origClearTimeoutForAudit = globalThis.clearTimeout.bind(globalThis);
+			const origClearIntervalForAudit = globalThis.clearInterval.bind(globalThis);
+			const origClearImmediateForAudit = typeof globalThis.clearImmediate === "function" ? globalThis.clearImmediate.bind(globalThis) : undefined;
+			const sweepUntrackedTimers = (): void => {
+				if (!getActiveHandlesForAudit) return;
+				try {
+					for (const h of getActiveHandlesForAudit.call(process)) {
+						if (!h || activeHandlesBefore.has(h) || trackedTimers.has(h)) continue;
+						const ctorName = (h as { constructor?: { name?: string } }).constructor?.name;
+						const onTimeout = (h as { _onTimeout?: unknown })._onTimeout;
+						if (ctorName !== "Timeout" && ctorName !== "Immediate" && onTimeout === undefined) continue;
+						deferredScheduled = true;
+						trackedTimers.add(h);
+					}
+				} catch { /* best-effort */ }
+			};
 			let deferredScheduled = false;
 			const wrapTimer = (orig: unknown): AnyFn =>
 				function (this: unknown, ...targs: unknown[]): unknown {
@@ -5693,7 +5725,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: runner });
 				// F-72: drain queued microtasks/immediates while mediation is still installed, so deferred callbacks run under the guards (and are included in the diff audit below) instead of after restore.
-				await new Promise<void>((r) => { origImmediateForDrain(() => r(undefined)); });
+				await new Promise<void>((r) => { trackedTimers.add(origImmediateForDrain(() => r(undefined)) as unknown); }); sweepUntrackedTimers();
 				// F-71: captured-reference/pre-opened-fd audit -- credential atime changes or new own fds pointing at credential/outside-cwd files void trust.
 				for (const [cf, at] of credTimesBefore) { try { if (origStatSyncForAudit(cf).atimeMs !== at) mediationViolated = mediationViolated || "fixer read host credential files via a captured reference during session"; } catch { /* absent */ } }
 				try { for (const n of origReaddirForAudit("/proc/self/fd")) { const name = String(n); if (selfFdBefore.has(name)) continue; try { const t = origReadlinkForAudit(`/proc/self/fd/${name}`); if (credPath(t) || outsideCwdPath(t)) mediationViolated = mediationViolated || "fixer opened a host credential fd via a captured reference during session"; } catch { /* raced close */ } } } catch { /* no /proc */ }
@@ -5701,7 +5733,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
 				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
-				for (const h of trackedTimers) { try { clearTimeout(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { clearInterval(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { clearImmediate(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
+				sweepUntrackedTimers();
+				for (const h of trackedTimers) { try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
 				if (deferredScheduled) mediationViolated = mediationViolated || "fixer scheduled deferred timer/microtask work during session";
 				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;

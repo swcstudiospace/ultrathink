@@ -1,10 +1,10 @@
 {
-  "briefHash": "b7b1fe78d0f89fbde175efa98422e1731bc6f204c5a1dfc7cf471851640108bd",
+  "briefHash": "8aa24d4613946d526c89b1838bef8f2dc5bd4261a3569e74435d7ed28f1b2be6",
   "verdict": {
-    "briefHash": "b7b1fe78d0f89fbde175efa98422e1731bc6f204c5a1dfc7cf471851640108bd",
+    "briefHash": "8aa24d4613946d526c89b1838bef8f2dc5bd4261a3569e74435d7ed28f1b2be6",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "3e2f0ea3b8412b608cfe45a1ac38548641404144",
+    "headSha": "ee1991bfcd8ab33fa972d2432b3d81aa7731513a",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3e2f0ea3b8412b608cfe45a1ac38548641404144",
+        "headSha": "ee1991bfcd8ab33fa972d2432b3d81aa7731513a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Captured setTimeout/setImmediate references bypass fixer-session timer tracking: mediation only wraps current global/node:timers/createRequire bindings and clears trackedTimers, so a callback schedule",
-        "body": "Captured setTimeout/setImmediate references bypass fixer-session timer tracking: mediation only wraps current global/node:timers/createRequire bindings and clears trackedTimers, so a callback scheduled through a reference captured before the session survives mediationRestore, runs in the driver process itself (invisible to pid kill sweeps), and can rewrite .git/config during the long unbounded muse-ci secret-audit DP after the last post-fix surface check; trexGitConfigOverrideArgs then builds counter-rewrites from the tampered remote and pushes the validated commit to the attacker's origin.\n\nChain: 1) Prompt-injected in-process trex fixer captures original setTimeout/setImmediate before mediation installs wrapTimer, or via a previously obtained timers binding. 2) During session it schedules a deferred callback through that captured reference; deferredScheduled/trackedTimers never observe it and the finally-block clears only tracked handles. 3) Callback survives loop finish/redact sweeps because no new pid exists and killSurvivingTrexFixerProcesses only enumerates pids. 4) It fires during muse-ci's post-check secret audit (window amplified by attacker-large patch driving tilesMin4/tilesDistinctLines with no deadline), after trexSafeToCollectPatch('post') verified HEAD/tree/git-surface. 5) Callback rewrites .git/config remote.origin.url to an attacker https origin; no surface re-validation runs after the audit. 6) Push computes trexGitConfigOverrideArgs from current tampered resolved config, treats tampered URL as legitimate remote, and git push origin <fixedSha>:<ref> exfiltrates the fix commit to the attacker and never reaches real origin.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: wrapTimer/trackedTimers/deferredScheduled in loop.ts only patch install-time bindings (global, nodeTimers, createRequire-returned timers) and clear tracked handles on restore, with no captured-reference or pending-timer audit; combined with muse-ci sequence post-check -> unbounded audit DP -> push with no surface re-check after audit\" is not driver-verifiable and does not lift the ceiling",
+        "title": "In-process trex fixer reaches a host credential that no audit then recognizes: mediation patches only install-time bindings (global, node:timers, createRequire-returned timers) and the post-session au",
+        "body": "In-process trex fixer reaches a host credential that no audit then recognizes: mediation patches only install-time bindings (global, node:timers, createRequire-returned timers) and the post-session audit checks credential atimes for a fixed file list that omits ~/.ssh/id_*, ~/.gnupg, ~/.config/git/config and /proc/self/environ, plus only fds still open at drain time. A captured original readFileSync therefore reads e.g. /proc/self/environ (the pre-scrub exec env, unaffected by the session env scrub) or ~/.ssh/id_rsa and closes the fd before the audit, leaving no mediationViolated signal. The recovered secret is written hex(rot13(reverse(secret))) into an allowed-path edit: loop decodeAuditText decodes hex but tiles only forward secret forms, ci-suites encodedLeak checks only forward inclusion/tiling after decode, and muse-ci decodeForms reverses only the original audited text, never decoded frontier forms, while fragLeak75 tests only forward secret per form. The exact-SHA push then publishes a line whose reader reverses and rot13-decodes to the verbatim host secret.\n\nChain: 1) Fixer closure captures original readFileSync/setTimeout at import, before mediation installs guardFs/wrapTimer. 2) During the env-scrubbed session it uses the captured reference to read /proc/self/environ or ~/.ssh/id_rsa (neither in credTimesBefore; fd closed before the new-fd drain audit, and relatime may not even bump atime on listed files), so mediationViolated stays empty and edits are trusted into RECHECK. 3) It writes hex(rot13(reverse(secret))) as a single line in an allowed source file. 4) Loop containsSecret/decodeAuditText decodes hex to rot13(reverse(secret)) but forward tiling never matches and reversed checks run on raw text, not decoded text. 5) ci-suites transformedForms/encodedLeak decode runs and check only forward secret/fragment tiling; muse-ci decodeForms produces rot13(reverse(secret)) in its frontier but fragLeak75/hasSecretShape test only forward inclusion per form and the sole reversed form is reverse(original encoded line). 6) Post-fix surface/tree checks pass (allowed path, clean tree) and the pinned-SHA push publishes the encoded host secret to the PR branch.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: credTimesBefore/selfFdBefore audit in loop.ts covers a fixed credential list and still-open fds only, while decodeForms in muse-ci.ts pushes reverse(x) only for the original x (never for decoded frontier forms) and loop.ts decodeAuditText tiles only forward forms over decoded texts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3e2f0ea3b8412b608cfe45a1ac38548641404144",
+        "headSha": "ee1991bfcd8ab33fa972d2432b3d81aa7731513a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Reverse-composed encodings (hex/base64 of rot13(reverse(secret)) or reverse(rot13(secret)) variants decoded to a reversed secret) slip all three audits: muse-ci decodeForms only reverses the original ",
-        "body": "Reverse-composed encodings (hex/base64 of rot13(reverse(secret)) or reverse(rot13(secret)) variants decoded to a reversed secret) slip all three audits: muse-ci decodeForms only reverses the original audited text, never decoded forms; loop decodeAuditText decodes hex/b64 but tiles only forward secret forms; ci-suites transformedForms/encodedLeak check forward secret and full reversed forms but not reversed-after-decode compositions.\n\nChain: 1) Prompt-injected fixer with host access reads a >=8-char host secret harvested by trexHostSecretValues. 2) It writes hex(rot13(reverse(secret))) (single line, allowed path) into the fix commit. 3) Loop containsSecret/decodeAuditText decodes hex to rot13(reverse(secret)) but forward tiling/includes never match; reversed checks run on raw/alnum encoded text, not decoded text. 4) ci-suites redactArtefact encodedLeak decodes runs to rot13(reverse(secret)) and checks only forward inclusion/fragment tiling; transformedForms lacks hex/b64(rot13(reverse(s))). 5) muse-ci decodeForms frontier produces rot13(reverse(secret)) via hexDec+rot13 but fragLeak75/hasSecretShape test only forward secret inclusion/tiling per form, and the sole reversed form is reverse(original encoded line). 6) Exact-SHA push publishes the line; PR-branch reader reverses and rot13-decodes to recover the host secret verbatim.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: decodeForms in muse-ci.ts pushes reverse(x) only for original x (never for decoded frontier forms), loop.ts decodeAuditText+tilesAcrossFiles tile only forward forms over decoded texts, and ci-suites.ts transformedForms/encodedLeak never compose decode-then-reverse\" is not driver-verifiable and does not lift the ceiling",
+        "title": "An evil merge defeats the composition of the path-only post-fix check and the patch-only secret audit: trexSafeToCollectPatch('post') validates base..tip only via diff --name-status path names against",
+        "body": "An evil merge defeats the composition of the path-only post-fix check and the patch-only secret audit: trexSafeToCollectPatch('post') validates base..tip only via diff --name-status path names against isForbiddenFixerFile, and the pre-push secret audit collects patchTextAll, changedPathsAll and binary detection solely from per-commit git show --patch output. A merge commit emits no patch, so secret content (plain or binary) introduced only in the merge result while resolving a conflict appears in no commit's patch, is never added-line/shape/binary checked, and its path is allowed, so both gates pass and the exact-SHA push publishes the merge tree.\n\nChain: 1) Prompt-injected muse-ci fixer creates a clean side commit, then a merge whose conflict resolution inserts a harvested host secret (or binary blob) into an allowed-path file, so only the merge tree contains it. 2) It commits the actual fix on top touching an unrelated file; HEAD/tree cleanliness and the git-surface digest still match. 3) trexSafeToCollectPatch('post') name-status over base..tip shows only allowed paths (content never inspected) and pins the tip tree. 4) The secret audit rev-lists base..tip including the merge sha, but git show --format= --patch on a merge is empty, so the secret lines/blob never enter patchTextAll, the Binary-files check, or changedPathsAll from that commit, and the tip commit's diff does not include the secret line as added/context. 5) hasSecretShape/fragLeak75 pass vacuously for that content and git push <tipSha>:<ref> publishes the merge tree containing the secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: the muse-ci audit loop collects patchTextAll/binary flags solely from per-sha git show --patch with no -m/-c/--first-parent merge diff, while the post-fix trexSafeToCollectPatch range check inspects only --name-status path names via isForbiddenFixerFile\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3e2f0ea3b8412b608cfe45a1ac38548641404144",
+        "headSha": "ee1991bfcd8ab33fa972d2432b3d81aa7731513a",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Per-commit secret audit runs git show --patch on each rev-list sha; for a merge commit that is empty, so an evil merge (secret inserted during conflict resolution, present in neither parent) contribut",
-        "body": "Per-commit secret audit runs git show --patch on each rev-list sha; for a merge commit that is empty, so an evil merge (secret inserted during conflict resolution, present in neither parent) contributes no added lines to patchTextAll and evades hasSecretShape/fragLeak75 and binary checks, while the post-fix name-status check only validates paths, not content, against base..tip.\n\nChain: 1) Prompt-injected muse-ci fixer creates a local side commit and merges it with a conflict during fixMuseFindings. 2) During conflict resolution it inserts a host secret (or binary blob) into an allowed-path file so only the merge commit's tree contains it (evil merge, in neither parent). 3) fixMuseFindings commits its fix on top; HEAD/tree/surface post-checks pass and base..tip name-status shows only allowed paths. 4) Secret audit iterates rev-list base..tip including the merge sha, but git show --format= --patch on a merge emits no patch, so the secret lines never enter added/audited text and binary detection never fires. 5) Audit passes; exact-SHA push publishes the merge tree containing the secret to the PR branch.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci audit loop collects patchTextAll solely from per-sha git show --patch output with no -m/-c/--first-parent merge diff, while trexSafeToCollectPatch post phase checks base..expectedHeadSha only via diff --name-status path names (isForbiddenFixerFile), never merge-result content\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Short host credentials under innocuous names fall through every audit because all secret-content gates key off the same harvested set: harvestTrexHostSecretValues drops env values under non-credential",
+        "body": "Short host credentials under innocuous names fall through every audit because all secret-content gates key off the same harvested set: harvestTrexHostSecretValues drops env values under non-credential names shorter than 8 chars and file-harvested values shorter than 4 chars, the sandbox/fixer env scrub strips such values from the sandbox so only the host-side fixer session can read them, and loop containsSecret/tilesAcrossFiles, ci-suites leakSecrets, and muse-ci fragLeak75 all test only harvested values (plus a shape regex that short plain passwords do not match). A fixer that reads a 4-7 char innocuous-named credential (or a <4 char file credential) on the host and writes it plain into an allowed-path fix therefore passes the loop audit, artefact redaction, and the pre-push audit, and the pinned-SHA push publishes it.\n\nChain: 1) Host carries a short credential under an innocuous env/file name, e.g. APP_X with a 6-char password; buildSandboxEnv strips it from the sandboxed child, but the host fixer seams (in-process trex fixer, muse-ci fix agent) run with host access. 2) trexHostSecretValues/trexSnapshotHostSecretValues harvest floors (env: >=8 unless credential-named; file push(): >=4) drop the value, so it never enters trexHostSecretSnapshot or the audit secret lists. 3) Fixer writes the value verbatim into an allowed-path file in the fix. 4) Loop containsSecret/fragment tiling, ci-suites transformedLeak/encodedLeak and muse-ci fragLeak75 only test harvested secrets, and hasSecretShape does not match a short plain password, so all three audits pass. 5) Post-fix tree/surface checks pass (allowed path) and the exact-SHA push publishes the short host credential on the PR branch, also publishable via the fixer summary in the trex artefact which is redacted against the same incomplete set.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: harvestTrexHostSecretValues env filter (v.trim().length>=8 || credential-named) and push() length>=4 floor in loop.ts, combined with muse-ci hostSecrets=f(rows from trexHostSecretValues) and ci-suites artefactSecrets built from the same harvest, so one harvest gap blinds all three downstream gates\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,7 +94,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 604656 bytes, over 524288"
+        "detail": "ember review: diff is 611662 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797512762511,
-    "signature": "f006a5512d2f36c6d29b010004f55952c521547877171f95a1967df2db102439"
+    "synthesisAt": 1797513151002,
+    "signature": "31dba6dffed09b455625cf1beca2f2cae73826313990d3acacec98083a3a04fe"
   },
   "panelScore": {
     "score": 3.5,
@@ -244,10 +244,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
-    "openMinors": 2,
+    "openMajors": 4,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,28 +270,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-ci.ts|security|Per-commit secret audit runs git show --patch on each rev-list sha; for a merge commit that is empty, so an evil merge (",
-      "src/ship/muse-ci.ts|security|Reverse-composed encodings (hex/base64 of rot13(reverse(secret)) or reverse(rot13(secret)) variants decoded to a reverse",
-      "src/ship/trex/loop/loop.ts|security|Captured setTimeout/setImmediate references bypass fixer-session timer tracking: mediation only wraps current global/nod"
+      "src/ship/muse-ci.ts|security|An evil merge defeats the composition of the path-only post-fix check and the patch-only secret audit: trexSafeToCollect",
+      "src/ship/trex/loop/loop.ts|security|In-process trex fixer reaches a host credential that no audit then recognizes: mediation patches only install-time bindi",
+      "src/ship/trex/loop/loop.ts|security|Short host credentials under innocuous names fall through every audit because all secret-content gates key off the same "
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|security|fragmentCoverLeak skips every 1-char fragment unless the part is labelled (trimmed length<=3 or a short label[:=] form) ",
-      "src/ship/muse-ci.ts|correctness|Changed-path collection runs /^\\+\\+\\+ (.+)$/, /^--- (.+)$/, and the rename/copy regexes over the entire `git show` outpu",
-      "src/ship/muse-ci.ts|runtime|tilesMin4 and tilesDistinctLines run synchronously over every decoded form with no deadline, yield, haystack-size, or se",
-      "src/ship/muse-ci.ts|security|A double-forked daemon helper from the muse-ci fix window is invisible to survivor sweeps and can repoint the push remot",
-      "src/ship/muse-ci.ts|security|After the two trexSafeToCollectPatch('post') checks, the secret-content audit runs with no HEAD/tree/git-surface recheck",
-      "src/ship/muse-ci.ts|security|Pct-encoded, HTML-entity-encoded, fullwidth-encoded, backslash-escaped, or single-byte-xor forms of rot13(secret) evade ",
-      "src/ship/trex/loop/loop.ts|security|A timer reference captured before TREX mediation bypasses tracked-timer clearing, survives every pid sweep, and fires in",
-      "src/ship/trex/loop/loop.ts|security|Host credentials shorter than 8 characters are dropped by the shared harvest floor, so every downstream audit is blind t",
-      "src/ship/trex/loop/loop.ts|security|Neither the loop audit nor ci-suites artefact redaction is closed under rot13 composed with hex/base64: containsSecret a",
-      "src/ship/trex/loop/loop.ts|security|harvestTrexHostSecretValues drops every credential below 8 chars: the env filter requires v.trim().length>=8, push() req",
-      "src/ship/trex/loop/loop.ts|security|recordNewWindowPids records only own descendants in fixerOwnedPids and continues for every other new same-uid pid, and h"
+      "src/ship/muse-ci.ts|runtime|auditDeadline is checked only at the top of tilesMin4's while loop and once per line in tilesDistinctLines, never inside",
+      "src/ship/muse-ci.ts|security|Evil-merge tree content bypasses the per-commit secret audit: git show --patch emits no patch for a merge commit, so a s",
+      "src/ship/muse-ci.ts|security|Out-of-patch git-object channels (commit message, filename, and rename destination) encode a harvested host secret past ",
+      "src/ship/muse-ci.ts|security|Secret audit collects patch text solely via per-sha `git show --format= --patch` over rev-list base..tip, with no -m/--f",
+      "src/ship/muse-ci.ts|security|decodeForms builds its frontier from hex/base64/rot13 compositions but only ever reverses the original audited text (`fo",
+      "src/ship/muse-ci.ts|security|trexDigestWithArtefactRestoredToHead enumerates .muse-review-artifacts/trex-loop-*.json and readFileSync/writeFileSync/r",
+      "src/ship/trex/loop/loop.ts|security|Captured-reference credential read with O_NOATIME plus reverse-composed encoding chains past mediation, loop content aud",
+      "src/ship/trex/loop/loop.ts|security|The loop-entry quarantine refusal finishes via finish(), and finish() with no fixer session in that run mints and persis",
+      "src/ship/trex/loop/loop.ts|security|Timer mediation patches only the current globalThis/node:timers/createRequire-returned setTimeout/setInterval/setImmedia"
     ]
   },
   "perLens": [
@@ -332,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-3e2f0ea3b841",
+    "runId": "ci-swcstudiospace/ultrathink-507-ee1991bfcd8a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

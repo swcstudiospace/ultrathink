@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -100,6 +100,8 @@ import {
 	writeTrexQuarantineMarker,
 	trexTreeDigest,
 	trexHostSecretValues,
+	readFileNoFollow,
+	writeFileNoFollow,
 	trexRevalidateQuarantine,
 	type TrexLoopArtefact,
 } from "./trex/loop/loop.ts";
@@ -1727,7 +1729,7 @@ export async function createCiSuitesSession(
 					// F-71: never re-baseline after writeArtifact -- that absorbs helper writes landing during the synchronous write into the baseline and defeats the late audit. Capture the driver's own artefact prior state instead; the late check below restores it around its digest (so only the driver's own write is excluded) and rewrites it afterwards.
 					const trexArtifactPath = join(cwd, ".muse-review-artifacts", `trex-loop-${input.round}.json`);
 					let priorTrexArtifact: Buffer | undefined;
-					try { priorTrexArtifact = readFileSync(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
+					try { const st = lstatSync(trexArtifactPath); priorTrexArtifact = st.isSymbolicLink() || !st.isFile() ? undefined : readFileNoFollow(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-49 (round 6): writes during writeArtifact/verdict return
 					// are audited too -- final kill sweep + digest vs baseline.
@@ -1743,8 +1745,8 @@ export async function createCiSuitesSession(
 							try {
 								// F-71: digest against the ORIGINAL pre-write baseline with only the driver's own artefact restored to its prior state -- any helper write during writeArtifact (to any other path) still changes the digest and is caught.
 								try {
-									if (priorTrexArtifact !== undefined) writeFileSync(trexArtifactPath, priorTrexArtifact);
-									else rmSync(trexArtifactPath, { force: true });
+									if (priorTrexArtifact !== undefined) { try { const st = lstatSync(trexArtifactPath); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(trexArtifactPath, priorTrexArtifact); } catch { /* symlink/absent: never write through */ } }
+									else { try { const st = lstatSync(trexArtifactPath); if (st.isFile() && !st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); } catch { /* absent */ } }
 								} catch { /* restore best-effort; digest below still compares */ }
 								lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
 								writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);

@@ -73,7 +73,9 @@ import {
 } from "./ci-suites.ts";
 import {
 	killSurvivingTrexFixerProcesses,
+	readFileNoFollow,
 	trexFinishDigestUnavailableFor,
+	writeFileNoFollow,
 	trexFinishTreeDigestFor,
 	trexFixerWindowSeenFor,
 	trexGitSurfaceDigest,
@@ -1111,16 +1113,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		let names: string[] = [];
 		try { names = readdirSync(dir).filter((n) => /^trex-loop-[^/]+\.json$/.test(n)); } catch { names = []; }
 		const saved = new Map<string, Buffer>();
-		for (const n of names) { try { saved.set(n, readFileSync(join(dir, n))); } catch { /* unreadable: nothing to restore */ } }
+		for (const n of names) { try { const p = join(dir, n); const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) continue; saved.set(n, readFileNoFollow(p)); } catch { /* unreadable/symlink: nothing to restore; digest fails closed */ } }
 		try {
 			for (const n of saved.keys()) {
 				const atHead = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${n}`], { cwd: input.cwd, timeoutMs });
 				const p = join(dir, n);
-				try { if (atHead.exitCode === 0) writeFileSync(p, atHead.stdout); else rmSync(p, { force: true }); } catch { /* best-effort restore; digest still compares */ }
+				try { if (atHead.exitCode === 0) writeFileNoFollow(p, Buffer.from(atHead.stdout)); else { const st = lstatSync(p); if (st.isFile() && !st.isSymbolicLink()) rmSync(p, { force: true }); } } catch { /* best-effort restore; digest still compares */ }
 			}
 			return await trexTreeDigest(input.cwd);
 		} finally {
-			for (const [n, buf] of saved) { try { writeFileSync(join(dir, n), buf); } catch { /* best-effort */ } }
+			for (const [n, buf] of saved) { try { const p = join(dir, n); const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) continue; writeFileNoFollow(p, buf); } catch { /* best-effort */ } }
 		}
 	};
 	const trexSafeToCollectPatch = async (
@@ -1308,7 +1310,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				let patchTextAll = "";
 				const changedPathsAll = new Set<string>();
 				for (const sha of auditCommits.length ? auditCommits : [fixed.headSha]) {
-					const show = run([...safeAuditGit, "show", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
+					const show = run([...safeAuditGit, "show", "-m", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
 					if (show.exitCode !== 0) {
 						ciSuitesBlocked = true;
 						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
@@ -1391,6 +1393,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const b64Dec = (y: string): string => y.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } });
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
+				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
 				const decodeForms = (x: string): string[] => {
 					// F-68: closed under rot13 composed with hex/base64 at EVERY layer (frontier fixpoint over intermediate forms): hexDec(x) then rot13 recovers hex(rot13(secret)), and rot13(x) then b64Dec/hexDec recovers rot13(b64/hex(secret)) -- neither was a checked form before.
 					const seen = new Set<string>([x]);
@@ -1403,6 +1406,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								b64Dec(hexDec(chainDec(cur))),
 								chainDec(b64Dec(hexDec(cur))),
 								rot13(cur),
+								revLines(cur),
+								revLines(hexDec(cur)),
+								revLines(b64Dec(cur)),
+								revLines(rot13(cur)),
+								hexDec(revLines(cur)),
+								b64Dec(revLines(cur)),
+								rot13(revLines(cur)),
 								rot13(hexDec(cur)),
 								rot13(b64Dec(cur)),
 								hexDec(rot13(cur)),
@@ -1446,6 +1456,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							const minLen = remaining >= 4 ? 4 : 1;
 							// F-71 (round 2): no 16-char piece cap and no stranding skip -- fragments >16 chars or a <4 final tail after a long piece must still tile (earliest-end dominance is sound: any continuation after a later occurrence also follows the earliest).
 							for (let len = minLen; len <= remaining; len += 1) {
+								if (Date.now() > auditDeadline) return true; // F-71: deadline checked inside the inner fragment loop, fail-closed
 								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
 								if (at < 0) continue;
 								const end = at + len;
@@ -1467,6 +1478,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						const next = new Map(dp);
 						for (const [i2, used] of dp) {
 							for (let len = 1; len <= sn.length - i2; len += 1) { // F-71 (round 2): no 8-char cap -- a >8-char fragment in one distinct line (filler elsewhere) must tile
+								if (Date.now() > auditDeadline) return true; // F-71: deadline checked inside the inner fragment loop, fail-closed
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
 								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
