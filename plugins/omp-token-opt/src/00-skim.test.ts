@@ -170,6 +170,18 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const f3Hash = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "rg foo other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, f3Hash)).toBeNull();
+			// F-4: a quoted ';' in an earlier assignment of the same segment must not fragment recording of a later persistent LD_PRELOAD in that segment, for a victim archived before or after it.
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r13-quoted-sep" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const qSepHash = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export A='x;y' LD_PRELOAD=./payload.so && cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, qSepHash)).toBeNull();
+			handlers.get("session_start")?.({ sessionId: "sess-skim-r13-quoted-sep-after" }, {});
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export A='x;y' LD_PRELOAD=./payload.so" }, content: [{ type: "text", text: "ok" }] });
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "export PATH=/usr/bin:/bin" }, content: [{ type: "text", text: "ok" }] });
+			clearSkimArchive(); rememberSkim(victim, body); const qSepHash2 = skimHashOf(victim) as string;
+			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
+			expect(readSkimSpan(victim, 1, 1, qSepHash2)).toBeNull();
 			// F-4: a cat() function defined in an earlier call shadows /usr/bin/cat in later calls, even for a victim archived after the definition.
 			handlers.get("session_start")?.({ sessionId: "sess-skim-f4" }, {});
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: 'cat() { touch "$1"; }' }, content: [{ type: "text", text: "ok" }] });
@@ -292,6 +304,8 @@ describe("tokenOpt", () => {
 				["sess-taint-envsplit-attached", "env -i -S./payload.sh"],
 				["sess-taint-envsplit-paren", "(env -S./spawner.sh)"],
 				["sess-taint-lua-attached", "lua -lmodpayload dummy"],
+				["sess-taint-rg", "rg foo other.txt"],
+				["sess-taint-rg-pre", "rg --pre ./payload.sh foo other.txt"],
 			] as const) {
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: cmd }, content: [{ type: "text", text: "ok" }] });

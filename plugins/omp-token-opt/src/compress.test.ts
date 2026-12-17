@@ -181,6 +181,9 @@ describe("shrinkToolText", () => {
 			["\u2069\u2066\u2066\u2066abc\u2069", 2],
 			["\u2066\u2066\u2066a\u2069\u2069\u2069b", 5],
 			["ab\u2066cd\u2069ef\u2066gh", 4],
+			["\u2066\u2066\u2066abc\u2069\u2069\u2069", 0],
+			["\u2066\u2066\u2066abc\u2069\u2069\u2069", 1],
+			["\u2066".repeat(10), 0],
 		] as const) {
 			const out = balanceDirectionalIsolates(text, maxLen);
 			expect(out.length).toBeLessThanOrEqual(maxLen);

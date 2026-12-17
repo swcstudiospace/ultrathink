@@ -203,6 +203,7 @@ export function balanceInfo(text: string, maxLen?: number): BalanceInfo {
 			}
 			bestDepth = keptCps > 0 && keptCps <= metaDepth.length ? (metaDepth[keptCps - 1] as number) : 0;
 		}
+		{ let guard = 0; while (kept.length + bestDepth > maxLen && guard < metaCp.length + 2) { guard += 1; const target = Math.max(0, maxLen - bestDepth); kept = kept.slice(0, target); const last = kept.charCodeAt(kept.length - 1); if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1); let cps = 0; while (cps < metaOutEnd.length && (metaOutEnd[cps] as number) <= kept.length) cps += 1; bestInput = (boundInput[cps] ?? kept.length) - (boundLone[cps] ?? 0); bestDepth = kept.length === 0 || cps === 0 ? 0 : (metaDepth[cps - 1] as number); } if (kept.length + bestDepth > maxLen) { kept = ""; bestDepth = 0; bestInput = 0; } } // F-3: final guarantee after clamp/escape-trim depth recomputation (whose depth at a shortened prefix can exceed the pre-trim depth): kept+closers must fit maxLen, incl. the no-prefix-fits case (empty kept, zero closers, never a lone PDI past maxLen)
 		const brokenKept = breakRecombinedMarkers(kept);
 		return {
 			text: brokenKept + "\u2069".repeat(bestDepth),
