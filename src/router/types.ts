@@ -156,6 +156,14 @@ export interface RoutingDecision {
 	 * Absent on non-Wonder decisions.
 	 */
 	wonderTraceMac?: string;
+	/**
+	 * MAC over every decision's fingerprint (router.ts), stamped on ALL
+	 * tiers at issuance. Binds a downgrade: a Wonder record scrubbed to a
+	 * plausible medium carries no valid decision MAC for its rewritten
+	 * fields, so accounting buckets/flags it as relabelled Wonder (F-4).
+	 * Absent/invalid on a non-high record fails closed in accounting.
+	 */
+	decisionTraceMac?: string;
 }
 
 /** What kind of request a turn is: ordinary primary work, or a delegated spawn that can never reach Wonder. */

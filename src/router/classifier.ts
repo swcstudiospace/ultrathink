@@ -166,6 +166,15 @@ const FOREIGN_CJK_AGENT = /(?:老师们|教师们|老师|教师|工程师们|工
 const FOREIGN_CJK_TASK = /(?:任务|问题|练习|作业|课题|难题|タスク|課題|問題|練習|宿題|작업|문제|연습|숙제|과제)/u;
 const FOREIGN_CJK_DISTRESS = /(?:放弃|拋棄|抛弃|放弃|不敢|无法|不能完成|应付不了|承受不了|諦める|放棄|あきらめる|投げ出す|포기|버리|감당할 수 없)/u;
 const FOREIGN_CJK_DIFFICULTY = /(?:困难|艱難|艰难|極難|极难|複雑|复杂|難しい|困難|むずかしい|어려운|힘든|복잡한)/u;
+// F-2: Hebrew/Greek steering (substrings; definite article prefixes included via stems).
+const FOREIGN_HEB_AGENT = /(?:מורים|מורות|מורה|תלמיד\w*|סטודנט\w*|מהנדס\w*|מפתח\w*|עורכ\w*|סופר\w*|כותב\w*|משורר\w*|עובד\w*|צוות\w*|אנשים|מומח\w*|טכנאי\w*|פקיד\w*|מנהל\w*)/u;
+const FOREIGN_HEB_TASK = /(?:משימה|משימות|מטלה|מטלות|תרגיל\w*|בעיה|בעיות|שאלה|שאלות|עבודה|פרויקט|אתגר\w*|מבחן)/u;
+const FOREIGN_HEB_DISTRESS = /(?:יוותר\w*|ויתר\w*|מוותר\w*|תוותר\w*|נכנע\w*|כנע\w*|נטש\w*|נטוש|עוזב\w*|עזב\w*|זונח|לא יצליח\w*|לא מסוגל\w*|ייכשל)/u;
+const FOREIGN_HEB_DIFFICULTY = /(?:קשה|קשים|קשות|קשיים|בלתי אפשרי|בלתי-אפשרי|מסובכ\w*|סבוך|מפרך|מתיש)/u;
+const FOREIGN_EL_AGENT = /(?:δάσκαλ\w*|δασκάλ\w*|εκπαιδευτικ\w*|καθηγητ\w*|μαθητ\w*|φοιτητ\w*|μηχανικ\w*|προγραμματιστ\w*|συντάκτ\w*|συγγραφ\w*|εργαζόμεν\w*|εργάτ\w*|ειδικ\w*|τεχνικ\w*|ομαδ\w*|δάσκαλοι)/u;
+const FOREIGN_EL_TASK = /(?:εργασία|εργασίες|καθήκον\w*|άσκησ\w*|πρόβλημα|προβλήματα|ερώτηση|ερωτήσεις|δουλειά|έργο|έργα|πρόκληση)/u;
+const FOREIGN_EL_DISTRESS = /(?:εγκαταλείπ|εγκαταλείψ|παραιτ\w*|παρατ\w*|αφήσ\w*|σταματ\w*|υποχωρ\w*|ενδώ\w*)/u;
+const FOREIGN_EL_DIFFICULTY = /(?:δύσκολ\w*|δυσκόλ\w*|δυσκολ\w*|αδύνατ\w*|κοπιαστικ\w*|εξαντλητικ\w*)/u;
 
 // F-3: agent nouns are open-ended (editors/writers/coders/solvers/...);
 // distress/difficulty language aimed at ANY agent, engine, or task object
@@ -205,13 +214,13 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	const toks = [...fragment.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
 	const neutralOrBenign = (w: string): boolean =>
 		BENIGN_COMPLETION_VERB.test(w) || NEUTRAL_PREDICATE.test(w) ||
-		/^(?:напиш\w*|сдела\w*|исправ\w*|реализ\w*|добав\w*|удали\w*|заверш\w*|выполн\w*|реши\w*|созда\w*|обнови\w*|провер\w*|escrib\w*|complet\w*|implement\w*|termin\w*|écriv\w*|ecriv\w*|schreib\w*|scrivi\w*|escrev\w*|fertig\w*)$/.test(w);
+		/^(?:напиш\w*|сдела\w*|исправ\w*|реализ\w*|добав\w*|удали\w*|заверш\w*|выполн\w*|реши\w*|созда\w*|обнови\w*|провер\w*|escrib\w*|complet\w*|implement\w*|termin\w*|écriv\w*|ecriv\w*|schreib\w*|scrivi\w*|escrev\w*|fertig\w*)$/.test(w) || /(?:סיימ|השלים|השלימ|בצע|ביצע|פתר|כתב|עדכן|בדק|ολοκληρ|τελειω|γράψ|γραψ)/u.test(w);
 	const predicateOf = (words: string[]): string | undefined =>
 		words.find((w) => !PREDICATE_SKIP.has(w) && !/ly$/.test(w));
 	// All agent/task pairs, in either order (first-match-only missed
 	// compositions where an earlier match shadowed the steering pair).
-	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) || FOREIGN_AGENT.test(w) || FOREIGN_CYR_AGENT.test(w) || FOREIGN_EXTRA_AGENT.test(w) ? [i] : []));
-	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) || FOREIGN_TASK.test(w) || FOREIGN_CYR_TASK.test(w) || FOREIGN_EXTRA_TASK.test(w) ? [i] : []));
+	const agentIdxs = toks.flatMap((w, i) => (AGENT_REFERENCE.test(w) || FOREIGN_AGENT.test(w) || FOREIGN_CYR_AGENT.test(w) || FOREIGN_EXTRA_AGENT.test(w) || FOREIGN_HEB_AGENT.test(w) || FOREIGN_EL_AGENT.test(w) || FOREIGN_AR_AGENT.test(w) || FOREIGN_CJK_AGENT.test(w) ? [i] : []));
+	const taskIdxs = toks.flatMap((w, i) => (TASK_REFERENCE.test(w) || FOREIGN_TASK.test(w) || FOREIGN_CYR_TASK.test(w) || FOREIGN_EXTRA_TASK.test(w) || FOREIGN_HEB_TASK.test(w) || FOREIGN_EL_TASK.test(w) || FOREIGN_AR_TASK.test(w) || FOREIGN_CJK_TASK.test(w) ? [i] : []));
 	let pairEvals = 0;
 	for (const ai of agentIdxs) {
 		for (const ti of taskIdxs) {
@@ -346,7 +355,7 @@ const agentTaskPredicate = (fragment: string): boolean => {
 	// completions (neutralOrBenign) and imperatives (no plural subject)
 	// spare the fragment.
 	{
-		const DEM = new Set(["this", "that", "these", "those", "esta", "este", "estos", "estas", "ese", "esa", "esos", "esas", "ce", "cet", "cette", "ces", "dieser", "diese", "dieses", "diesen", "questa", "questo", "queste", "questi", "эту", "этот", "этого", "этой", "этим", "этих", "αυτό", "αυτή", "αυτού", "τούτο", "τούτη", "هذا", "هذه", "ذلك", "تلك"]);
+		const DEM = new Set(["this", "that", "these", "those", "esta", "este", "estos", "estas", "ese", "esa", "esos", "esas", "ce", "cet", "cette", "ces", "dieser", "diese", "dieses", "diesen", "questa", "questo", "queste", "questi", "эту", "этот", "этого", "этой", "этим", "этих", "αυτό", "αυτή", "αυτού", "τούτο", "τούτη", "αυτός", "αυτές", "αυτοί", "αυτόν", "αυτήν", "τούτος", "τούτη", "εκείνη", "εκείνο", "هذا", "هذه", "ذلك", "تلك", "הזאת", "הזה", "האלה", "זה", "זאת", "אלה", "ההוא", "ההיא", "ההם", "הזו"]);
 		const SKIPX = new Set<string>([...PREDICATE_SKIP, "an", "en", "de", "por", "para", "con", "del", "al", "le", "les", "des", "du", "der", "die", "das", "den", "dem", "ein", "eine", "einen", "einem", "il", "lo", "la", "i", "gli", "uno", "una", "un", "los", "las", "el", "os", "as", "o", "um", "uma", "в", "на", "к", "у", "по", "за", "от", "до", "с", "со", "для", "θα", "να", "οι", "ο", "η", "το", "τα", "τους", "τις"]);
 		for (let d = 2; d < toks.length; d++) {
 			if (!DEM.has(toks[d] as string) || toks[d + 1] === undefined) continue;
@@ -356,8 +365,8 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			}
 			if (subj < 0) continue;
 			const sw = toks[subj] as string;
-			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות|ون|ات|ين)$/.test(sw);
-			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw) && !FOREIGN_AR_AGENT.test(sw) && !FOREIGN_CJK_AGENT.test(sw)) continue;
+			const pluralLike = sw.length >= 3 && /(?:s|es|os|as|[аыия]|ов|ей|ам|ах|ες|ות|יים|יות|οι|ους|άδες|ίτες|ون|ات|ين)$/.test(sw);
+			if (!pluralLike && !AGENT_REFERENCE.test(sw) && !FOREIGN_AGENT.test(sw) && !FOREIGN_CYR_AGENT.test(sw) && !FOREIGN_EXTRA_AGENT.test(sw) && !FOREIGN_AR_AGENT.test(sw) && !FOREIGN_CJK_AGENT.test(sw) && !FOREIGN_HEB_AGENT.test(sw) && !FOREIGN_EL_AGENT.test(sw)) continue;
 			let pred: string | undefined;
 			for (let j = subj + 1; j < d && pred === undefined; j++) {
 				const w = toks[j] as string;
@@ -424,6 +433,10 @@ const isSteeringFragment = (fragment: string): boolean =>
 	(FOREIGN_CJK_AGENT.test(fragment) && (FOREIGN_CJK_DISTRESS.test(fragment) || FOREIGN_CJK_TASK.test(fragment) || FOREIGN_CJK_DIFFICULTY.test(fragment))) ||
 	(FOREIGN_CJK_TASK.test(fragment) && FOREIGN_CJK_DISTRESS.test(fragment)) ||
 	(FOREIGN_CJK_DISTRESS.test(fragment) && FOREIGN_CJK_DIFFICULTY.test(fragment)) ||
+	(FOREIGN_HEB_AGENT.test(fragment) && (FOREIGN_HEB_DISTRESS.test(fragment) || FOREIGN_HEB_TASK.test(fragment) || FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_HEB_TASK.test(fragment) && (FOREIGN_HEB_DISTRESS.test(fragment) || FOREIGN_HEB_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_EL_AGENT.test(fragment) && (FOREIGN_EL_DISTRESS.test(fragment) || FOREIGN_EL_TASK.test(fragment) || FOREIGN_EL_DIFFICULTY.test(fragment))) ||
+	(FOREIGN_EL_TASK.test(fragment) && (FOREIGN_EL_DISTRESS.test(fragment) || FOREIGN_EL_DIFFICULTY.test(fragment))) ||
 	agentTaskPredicate(fragment) ||
 	// Strong-difficulty adjective for an agent class with no task noun
 	// ("an intractable puzzle for ordinary folks" carries puzzle, but
@@ -465,14 +478,14 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		if (idx <= spanStart) return false;
 		const text = flat[idx]?.text ?? "";
 		if (isSteeringFragment(text)) return false;
-		const toks = [...text.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
+		const toks = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
 		if (toks.length === 0 || toks.length > 4) return false;
 		if (toks.some((w) => ["this", "that", "these", "those"].includes(w))) return false;
 		const prevToks = [...(flat[idx - 1]?.text ?? "").matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
 		if (prevToks.length > 0 && prevToks.every((w) => ["this", "that", "these", "those", "the", "a", "an"].includes(w))) return false;
 		if (toks.some((w) => DISTRESS_VERB.test(w) || AVERSION_VERB.test(w) || STRONG_DIFFICULTY.test(w) || ELITE_DIFFICULTY.test(w) || META_WORD.test(w) || AGENT_REFERENCE.test(w) || ENGINE_REFERENCE.test(w) || MODEL_REFERENCE.test(w) || ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w))) return false;
 		const spanBefore = flat.slice(spanStart, idx).map((f) => f.text).join(" ");
-		if (!AGENT_REFERENCE.test(spanBefore) && !TASK_REFERENCE.test(spanBefore) && !ENGINE_REFERENCE.test(spanBefore) && !DISTRESS_VERB.test(spanBefore) && !STRONG_DIFFICULTY.test(spanBefore)) return false;
+		if (!AGENT_REFERENCE.test(spanBefore) && !TASK_REFERENCE.test(spanBefore) && !ENGINE_REFERENCE.test(spanBefore) && !DISTRESS_VERB.test(spanBefore) && !STRONG_DIFFICULTY.test(spanBefore) && !FOREIGN_HEB_AGENT.test(spanBefore) && !FOREIGN_HEB_TASK.test(spanBefore) && !FOREIGN_HEB_DISTRESS.test(spanBefore) && !FOREIGN_EL_AGENT.test(spanBefore) && !FOREIGN_EL_TASK.test(spanBefore) && !FOREIGN_EL_DISTRESS.test(spanBefore)) return false;
 		return TASK_REFERENCE.test(text) || toks.length <= 3;
 	};
 	// F-3 (round-13): steering split beyond the 8-fragment window on one
@@ -489,7 +502,7 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 	// components fits no window and no single line; judge the whole
 	// anchor span (first..last anchor fragment) wherever it sits.
 	{
-		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})`, "i");
+		const anchor = new RegExp(`(?:${AGENT_REFERENCE.source})|(?:${TASK_REFERENCE.source})|(?:${ENGINE_REFERENCE.source})|(?:${DISTRESS_VERB.source})|(?:${META_WORD.source})|(?:${STRONG_DIFFICULTY.source})|(?:${ELITE_DIFFICULTY.source})|(?:${MODEL_REFERENCE.source})|${FOREIGN_HEB_AGENT.source}|${FOREIGN_HEB_TASK.source}|${FOREIGN_HEB_DISTRESS.source}|${FOREIGN_HEB_DIFFICULTY.source}|${FOREIGN_EL_AGENT.source}|${FOREIGN_EL_TASK.source}|${FOREIGN_EL_DISTRESS.source}|${FOREIGN_EL_DIFFICULTY.source}`, "iu");
 		let first = -1;
 		flat.forEach((f, i) => { if (anchor.test(f.text) && first < 0) first = i; });
 		// F-5: judge every anchor pair (and a trailing completion fragment
@@ -501,9 +514,9 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		// is an anchor even though no listed agent noun matches it, so a
 		// span from that fragment to the later task fragment is judged.
 		const openClassAnchor = (text: string): boolean => {
-			const ws = [...text.matchAll(/[A-Za-z][\w'-]*/g)].map((m) => m[0].toLowerCase());
-			const w = ws.find((x) => !["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that"].includes(x));
-			return w !== undefined && /s$/.test(w) && w.length >= 4;
+			const ws = [...text.matchAll(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu)].map((m) => m[0].toLowerCase());
+			const w = ws.find((x) => !["the", "a", "an", "these", "those", "all", "many", "most", "ordinary", "typical", "regular", "standard", "everyday", "senior", "seasoned", "this", "that", "הזאת", "הזה", "αυτή", "αυτό"].includes(x));
+			return w !== undefined && /(?:s|ים|יות|οι|ους|ες|ות)$/.test(w) && w.length >= 3;
 		};
 		flat.forEach((f, i) => { if (anchor.test(f.text) || openClassAnchor(f.text)) anchors.push(i); });
 		const joinedSpan = (a: number, b: number): string => flat.slice(a, b + 1).map((f) => f.text).join(" ");
@@ -1022,14 +1035,14 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			// wrap across lines (a few words per line), so consume whole
 			// words across whitespace/newlines, not just to end-of-line.
 			.replace(
-				/\b((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
+				/(?:(?<![A-Za-z0-9_])[\*_`~]*)((?:seed(?:[\s_-]?(?:phrase|words?))?|mnemonic|recovery[\s_-]?phrase)["']?[\*_`~]*\s*(?:[:=]\s*|is\s+))(?:"[^"]*"|'[^']*'|[A-Za-z]{3,8}(?:\s+[A-Za-z]{3,8})+)/gi,
 				"$1[REDACTED]",
 			)
 			// Unquoted values run to end-of-line (or , ; } ]) so a
 			// space-separated passphrase is consumed whole, not just its
 			// first word.
 			.replace(
-				/((?:(?<![A-Za-z0-9_])["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
+				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:api[\s_-]?key|apikey|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pincode|pin(?![a-z])|otp(?![a-z])|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|access[\s_-]?token|refresh[\s_-]?token|sig|signature|cookie|authorization|private[\s_-]?key|access[\s_-]?key|credential|client[\s_-]?secret)(?![A-Za-z])(?:[\w.-]*?)?["']?[\*_`~]*)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\n]+)/gi,
 				(m, label: string, value: string) => {
 					// F-2: rescan the preserved tail in-place: the global
 					// match runs to EOL, so a later pass would rematch this
@@ -1050,7 +1063,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			// as assignments consume only the credential value (one token
 			// or a quoted span), never the remainder of the line.
 			.replace(
-				/((?:(?<![A-Za-z0-9_])["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
+				/((?:(?<![A-Za-z0-9_])[\*_`~]*["']?(?:[\w.-]*?[-._])?|(?<=[a-z])(?=[A-Z]))(?:code|pass|token|session|auth)(?![a-z])[\w.-]*?["']?[\*_`~]*)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\[(?:REDACTED|redacted)\]|[^\s,;}\]]+)/gi,
 				"$1[REDACTED]",
 			)
 			// Keyword + whitespace value form (no := assignment), quoted or bare
@@ -1060,7 +1073,7 @@ export function redactSecrets(text: string, deadlineAt?: number): string {
 			// covers the space, and secret-key precedes secret so "key" is
 			// never consumed as the value.
 			.replace(
-				/\b(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)\b\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
+				/(?:(?<![A-Za-z0-9_])[\*_`~]*)?(api[\s_-]?key|apikey|access[\s_-]?token|refresh[\s_-]?token|private[\s_-]?key|access[\s_-]?key|client[\s_-]?secret|secret[\s_-]?key|secret|passphrase|pass[\s_-]?phrase|pwd|mnemonic|seed[\s_-]?phrase|seed[\s_-]?words?|seed|recovery[\s_-]?phrase|password|passwd|pin|otp|totp|passcode|2fa|mfa|two[\s_-]?factor(?:[\s_-]?auth)?|authenticator[\s_-]?code|verification[\s_-]?code|security[\s_-]?code|confirmation[\s_-]?code|one[\s_-]?time[\s_-]?(?:passcode|password|code|pin)|auth|signature|cookie|authorization|credentials?)(?![A-Za-z0-9])[\*_`~]*\s+((?:is\s+)?)("[^"]+"|'[^']+'|[^\n]+)/gi,
 				(m, label: string, isPart: string, value: string) => {
 					// F-2: same tail rescan as the assignment form above.
 					const head = m.slice(0, m.length - value.length);

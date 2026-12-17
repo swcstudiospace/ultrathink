@@ -11,7 +11,7 @@
  * is a guardrail violation, whatever tier the run reported for it.
  */
 import { DEFAULT_ROUTER_CONFIG } from "./config.ts";
-import { MAX_WONDER_INHERITANCE_HOPS, verifyWonderTraceMac, wasIssuedWonderId } from "./router.ts";
+import { MAX_WONDER_INHERITANCE_HOPS, verifyDecisionTraceMac, verifyWonderTraceMac, wasIssuedWonderId } from "./router.ts";
 import {
 	isRouterTier,
 	type RouteUsage,
@@ -89,7 +89,7 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 		d.signals?.heuristicTier ?? null, d.signals?.heuristicRule ?? null,
 		d.signals?.classifierTier ?? null, d.signals?.classifierStatus ?? null, d.signals?.confidenceScore ?? null,
 		d.escalation?.id ?? null, d.escalation?.decisionId ?? null, d.escalation?.classifierTier ?? null,
-		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null, d.wonderTraceMac ?? null,
+		d.escalation?.confidenceScore ?? null, d.escalation?.at ?? null, d.wonderTraceMac ?? null, d.decisionTraceMac ?? null,
 	]);
 
 // F-6: a persisted Wonder record relabelled to medium/low with the Ember
@@ -101,8 +101,11 @@ const decisionDivergenceKey = (d: RoutingDecision): string =>
 // without a budget-forced downgrade. Genuine non-high records satisfy
 // none of these (build() derives phase/model from the tier; pin/rule
 // mediums keep their deciders; budget downgrades set isBudgetForced).
-const relabelledWonder = (d: RoutingDecision, adverseAt: number): boolean => {
+const relabelledWonder = (d: RoutingDecision, adverseAt: number, config: RouterConfig = DEFAULT_ROUTER_CONFIG): boolean => {
 	if (!isRouterTier(d.tier) || d.tier === "high") return false;
+	// F-4: no valid decision MAC (absent on a scrubbed copy, invalid after
+	// any field rewrite) — a genuine non-high record is stamped at issuance.
+	if (!verifyDecisionTraceMac(d, config)) return true;
 	// F-4: an id this process issued as Wonder, now presented as non-high,
 	// is relabelled whatever (attacker-controlled) fields were rewritten.
 	try { if (wasIssuedWonderId(d.id)) return true; } catch { /* ledger probe is best-effort */ }
@@ -221,7 +224,7 @@ export class RouterAccounting {
 			totals.outputTokens += usage?.outputTokens ?? 0;
 			// F-6: a relabelled Wonder record's spend counts as Wonder, not
 			// by the tier/model it was rewritten to.
-			const relabelled = relabelledWonder(decision, this.adverseConfidenceAt);
+			const relabelled = relabelledWonder(decision, this.adverseConfidenceAt, this.#config ?? DEFAULT_ROUTER_CONFIG);
 			if (isRouterTier(decision.tier)) {
 				add(totals.byTier[relabelled ? "high" : decision.tier], usage);
 			}
@@ -394,7 +397,7 @@ export class RouterAccounting {
 			// F-6: tier+model both relabelled — the record itself is
 			// inconsistent (phase/decider/signals/reasoning/MAC), so it is
 			// an untraceable Wonder turn whatever tier it now reports.
-			if (relabelledWonder(decision, this.adverseConfidenceAt)) {
+			if (relabelledWonder(decision, this.adverseConfidenceAt, effectiveConfig)) {
 				if (!onWonderModel) {
 					wonderTurns += 1;
 					wonderTokens += tokensOf(decision);

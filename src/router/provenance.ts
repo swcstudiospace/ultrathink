@@ -328,6 +328,13 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 		// destructuring/for bindings) — the blanket alias fallback below
 		// derives these when a tainted mutation targets any one of them,
 		// since any could be the aliased container the return reads.
+		// F-1: setter parameters: a tainted store through a setter
+		// (`holder.v = await backend(x)` where holder's literal setter
+		// pushes its param into a captured array) taints the param, so
+		// the setter body's mutation derives the captured receiver.
+		const setterParams = new Set<string>();
+		for (const m of body.matchAll(/\bset\s+(?:[A-Za-z_$][\w$]*|['"`][^'"`]+['"`]|\[[^\]]+\])\s*\(\s*([A-Za-z_$][\w$]*)/g)) setterParams.add(m[1] as string);
+		for (const m of body.matchAll(/\bset\s*:\s*(?:async\s+)?(?:function\s*)?\(?\s*([A-Za-z_$][\w$]*)/g)) setterParams.add(m[1] as string);
 		const boundLocals = new Set<string>();
 		for (const decl of body.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) boundLocals.add(decl[1] as string);
 		for (const decl of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)(?:\s*(?:\.[\w$]+|\[[^\]]+\]))*\s*=(?![=>])/g)) boundLocals.add(decl[1] as string);
@@ -407,7 +414,11 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			const rhs = extractRhs(body, (decl.index ?? 0) + decl[0].length).trim();
 			if (isAnswersPick(rhs)) answersPicked.add(decl[1] as string);
 			else if (rhsTainted(rhs) && !answersPicked.has(decl[1] as string)) derived.add(decl[1] as string);
+			// F-1 setter-mediated: member store through a literal setter
+			// taints the setter param, deriving the captured receiver.
+			if (setterParams.size > 0 && /(?:\.[\w$]+|\[[^\]]+\])\s*=(?![=>])/.test(decl[0]) && rhsTainted(rhs)) for (const p of setterParams) derived.add(p);
 		}
+		if (setterParams.size > 0 && /\bReflect\s*\.\s*set\s*\(/.test(body) && rhsTainted(body)) for (const p of setterParams) derived.add(p);
 		// F-1: mutation stores derive the receiver base:
 		// `const a=[]; a.push(await backend(x)); return a[0]`, including
 		// computed-member `a['push'](await backend(x))` and a mutator
@@ -630,7 +641,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 			// outside this body), computed calls on such receivers, and
 			// block-initial extracted-mutator calls (`{ p(...) }`).
 			const enumM = stmt.match(new RegExp(`([A-Za-z_$][\\w$]*)(?:\\s*(?:\\?\\.)?\\s*(?:\\.[\\w$]+|\\[[^\\]]+\\]))*?\\s*(?:(?:\\?\\.\\s*|\\.\\s*)${MUT}|(?:\\?\\.\\s*)?\\[\\s*['"\`]\\s*${MUT}\\s*['"\`]\\s*\\])\\s*(?:\\?\\.\\s*)?\\(([\\s\\S]*)$`));
-			if (enumM && mutTainted(enumM[2] as string) && mut[1] !== enumM[1]) { derived.add(enumM[1] as string); taintedMutation = true; }
+			if (enumM && mutTainted(enumM[2] as string) && mut?.[1] !== enumM[1]) { derived.add(enumM[1] as string); taintedMutation = true; }
 			const methM = stmt.match(/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*(?:\?\.\s*|\.\s*)([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(([\s\S]*)$/);
 			if (methM && (freeOrAlias(methM[1] as string) || paramRoots.has(methM[1] as string) || boundLocals.has(methM[1] as string)) && !["then", "catch", "finally", "slice", "substring", "substr", "charAt", "charCodeAt", "toString", "valueOf", "toLowerCase", "toUpperCase", "trim", "trimStart", "trimEnd", "indexOf", "lastIndexOf", "includes", "startsWith", "endsWith", "padStart", "padEnd", "repeat", "at", "bind", "call", "apply"].includes(methM[2] as string) && mutTainted(methM[3] as string)) { derived.add(methM[1] as string); taintedMutation = true; }
 			const compM = stmt.match(/([A-Za-z_$][\w$]*)(?:\s*(?:\?\.)?\s*(?:\.[\w$]+|\[[^\]]+\]))*?\s*\[\s*[^\]]+\]\s*(?:\?\.\s*)?\(([\s\S]*)$/);

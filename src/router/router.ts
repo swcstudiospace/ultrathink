@@ -161,6 +161,12 @@ export function verifyWonderTraceMac(
 		return false;
 	}
 }
+/** F-4: MAC over every decision (all tiers) binding its downgrade. */
+const computeDecisionTraceMac = (d: RoutingDecision, config: RouterConfig): string =>
+	createHmac("sha256", traceMacKey(config)).update(`decision:${traceFingerprint(d)}`).digest("hex");
+export function verifyDecisionTraceMac(d: RoutingDecision, config: RouterConfig = DEFAULT_ROUTER_CONFIG): boolean {
+	try { return typeof d.decisionTraceMac === "string" && d.decisionTraceMac !== "" && d.decisionTraceMac === computeDecisionTraceMac(d, config); } catch { return false; }
+}
 const evictIssuedWonderTraces = (): void => {
 	while (issuedWonderTraces.size > MAX_ISSUED_WONDER_TRACES) {
 		const oldest = issuedWonderTraces.keys().next().value;
@@ -416,6 +422,7 @@ export function routeTurn(
 		decision.signals = signals;
 		decision.timestamp = now;
 		registerIssuedWonderTrace(decision, config);
+		decision.decisionTraceMac = computeDecisionTraceMac(decision, config);
 		return decision;
 	};
 
