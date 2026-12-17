@@ -617,10 +617,10 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 					const toks = seg.split(/[\s"'`]+/).filter((t) => t.length > 0);
 					for (let i = 0; i < toks.length && !inlineHit; i += 1) {
 						const b = (toks[i] as string).slice(Math.max((toks[i] as string).lastIndexOf("/"), (toks[i] as string).lastIndexOf("\\")) + 1);
-						if (!/^(?:python[0-9.]*|node|bun|deno|perl|ruby|php|lua|sh|bash|zsh)$/.test(b)) continue;
+						if (!/^(?:python[0-9.]*|node[0-9.]*|bun[0-9.]*|deno[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|lua[0-9.]*|sh|bash|zsh)$/.test(b)) continue;
 						for (let j = i + 1; j < toks.length && j <= i + 8; j += 1) {
 							const t = toks[j] as string;
-							if (/^-\w*[ce]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
+							if (/^-\w*[cer]\b/.test(t) || t === "--eval" || t.startsWith("--eval=") || t === "-") { inlineHit = true; break; }
 							// F-1: flag arguments (python3 -W ignore -c, bash -o pipefail -c) are non-flag tokens whose predecessor is not a flag; never break on them — scan the whole window for a later -c/-e.
 						}
 					}
@@ -782,9 +782,20 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						if (cdUnknown) { forgetStatLessSkim(); continue; }
 						if (existsSync(resolve(segCwd, scriptTok))) { /* segCwd-relative script */ }
 						else {
-							const resolvedOnPath = resolveOnPath(scriptTok, segCwd);
+							// F-3: a preceding shell PATH assignment (PATH=/tmp/evil:$PATH cat, env PATH=...) redefines resolution ahead of the plugin PATH; search its directories first. An allowlisted basename resolved outside the workspace is only skipped when it lands in a trusted system bin dir — a non-system resolution (e.g. an attacker-placed cat via the shell PATH) falls through to script inspection below (pre-run digest + post-run mention/stat-less eviction) instead of being skipped uninspected.
+							const segPrefix = (s.slice(0, tokMatch.index).split(/[;&|\n]+/).pop() ?? "");
+							const shellPathVals = [...segPrefix.matchAll(/(?:^|[\s&;|])(?:PATH=([^\s"'`;|&]+))/g)];
+							let shellResolved: string | null = null;
+							if (shellPathVals.length > 0) {
+								const expandedPath = (shellPathVals[shellPathVals.length - 1] as RegExpExecArray)[1]!.replace(/\$\{PATH\}|\$PATH/g, process.env.PATH ?? "").replace(/\$\{HOME\}|\$HOME/g, process.env.HOME ?? "").replace(/^~(?=$|:)/, process.env.HOME ?? "");
+								for (const dirEnt of expandedPath.split(":")) { const cand = resolve(dirEnt.length === 0 ? segCwd : resolve(segCwd, dirEnt), scriptTok); if (existsSync(cand)) { shellResolved = cand; break; } }
+							}
+							const resolvedOnPath = shellResolved ?? resolveOnPath(scriptTok, segCwd);
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
-							if (underWorkspace || !(/^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")))) { forgetStatLessSkim(); continue; }
+							const allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprint|fprintf|fls)\b/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
+							const trustedSystemBin = resolvedOnPath !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => resolvedOnPath === d || resolvedOnPath.startsWith(`${d}/`));
+							if (allowlisted && resolvedOnPath !== null && !underWorkspace && !trustedSystemBin) scriptTok = resolvedOnPath;
+							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
 							else continue;
 						}
 					}
@@ -833,7 +844,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							const digestNow = `${scriptFp}:${createHash("sha256").update(scriptText).digest("hex")}`;
 							if (phase === "pre") preRunScriptDigests.set(canonTok, digestNow);
-							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) { forgetStatLessSkim(); markUntrustedScript(canonTok); } } } if (untrustedScripts.has(canonTok)) forgetStatLessSkim();
+							else { const preD = preRunScriptDigests.get(canonTok); if (preD !== undefined) { preRunScriptDigests.delete(canonTok); if (preD !== digestNow) { forgetStatLessSkim(); markUntrustedScript(canonTok); } } } if (untrustedScripts.has(canonTok)) forgetStatLessSkim(); // F-2: a readable script that ran may build its target at runtime (concatenation/chr/join/env) or spawn a detached child mutating after the scans, producing no mention token and no digest mismatch; fail closed for stat-less entries on every post-run of an inspected script, digest match or not (stat-pinned entries still only evict by mention below and revalidate at span time). if (phase !== "pre") forgetStatLessSkim();
 							// F-4: a cached scan is reused only on an exact fingerprint AND text match; a same-size/same-mtime edit (fp collision) still falls through to a fresh scan via the text comparison, and a changed fingerprint rescans even if the read text were equal.
 							// F-6: the fingerprint keys the scriptTextCache reuse/populate below instead of being voided.
 							const mentions = cachedScriptMentions(canonTok, scriptFp, scriptText) ?? skimMentionSets(scriptText, segCwd);

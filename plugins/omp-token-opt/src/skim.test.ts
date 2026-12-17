@@ -109,7 +109,7 @@ describe("skimSource", () => {
 			rememberSkim(p, "export const a = 1;\nbody\n");
 			const hash = skimHashOf(p);
 			expect(hash).not.toBeNull();
-			expect(rawReadSkimSpan(p, 1, 1)).toBe("export const a = 1;");
+			expect(rawReadSkimSpan(p, 1, 1)).toBeNull();
 			expect(rawReadSkimSpan(p, 1, 1, hash as string)).toBe("export const a = 1;");
 			writeFileSync(p, "export const changed = 2;\n");
 			expect(rawReadSkimSpan(p, 1, 1, hash as string)).toBeNull();
@@ -133,7 +133,7 @@ describe("skimSource", () => {
 		rememberSkim(abs, "export const a = 1;\nbody\n");
 		const hash = skimHashOf(abs);
 		expect(hash).not.toBeNull();
-		expect(rawReadSkimSpan(abs, 1, 1)).toBe("export const a = 1;");
+		expect(rawReadSkimSpan(abs, 1, 1)).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, "35:other")).toBeNull();
 		expect(rawReadSkimSpan(abs, 1, 1, hash as string)).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
@@ -319,7 +319,7 @@ describe("readSkimSpan bounds", () => {
 		clearSkimArchive();
 		const vp = join(tmpdir(), "token-opt-virtual-kept-9f3.ts");
 		rawRememberSkim(vp, "export const a = 1;\nbody\n");
-		expect(rawReadSkimSpan(vp, 1, 1)).toBe("export const a = 1;");
+		expect(rawReadSkimSpan(vp, 1, 1)).toBeNull();
 		expect(rawReadSkimSpan(vp, 1, 1, skimHashOf(vp) as string)).toBe("export const a = 1;");
 		expect(skimArchiveSize()).toBe(1);
 		clearSkimArchive();
