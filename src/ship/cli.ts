@@ -2562,7 +2562,11 @@ function sessionsDirResetProven(
 		// candidate. Requiring it to name the candidate made sequential recovery
 		// unreachable (absent a crash split between the two writes). Accept the
 		// sidecar naming the anchored dir instead, tied to that deletion proof.
-		const anchoredId = anchored ?? external;
+		// F-78: never default anchoredId to the external sidecar itself on
+		// the missing-anchor path (anchored undefined): sidecarNamesAnchored
+		// would be tautological and deletionReplace would admit any new-inode
+		// mirror holding one copied sealed record.
+		const anchoredId = anchored;
 		const sidecarNamesAnchored =
 			external !== null &&
 			anchoredId != null &&
@@ -2594,12 +2598,13 @@ function sessionsDirResetProven(
 				candidate.real !== anchoredId.real ||
 				candidate.pdev !== anchoredId.pdev ||
 				candidate.pino !== anchoredId.pino);
-		const deletionReplace =
-			sidecarNamesAnchored &&
-			candidateIsNew &&
-			unsealed === 0 &&
-			(allowSidecarShortcut || recreatedDeletionProven);
-		if (external !== null && !sidecarNamesCandidate && !deletionReplace) return false;
+		// F-78/F-80: deletionReplace admitted a mirror (copied seals bind
+		// stem+content, not dev/ino; boundary proof is attacker-creatable
+		// via a retained pin fd). Only a sidecar exactly naming THIS
+		// candidate binds dev/ino identity, so no deletion shortcut admits.
+		void sidecarNamesAnchored;
+		void candidateIsNew;
+		if (external !== null && !sidecarNamesCandidate) return false;
 		// F-7/F-8: EVERY key-present return requires recreated deletion
 		// proof (or an in-process pin this process proved deleted for the
 		// sidecar/anchored identity) AND zero unsealed records. Seals bind
@@ -2645,7 +2650,10 @@ function sessionsDirResetProven(
 		// seals verified, unsealed===0 enforced above); requiring in-memory
 		// deletionOk made anchor-deleted genuine dirs unrecoverable fresh.
 		// F-71: a candidate-naming sidecar (incl. inode-reused mirror) requires deletionOk.
-		if (allowSidecarShortcut) return (sidecarNamesCandidate && deletionOk) || deletionReplace;
+		// F-77: on the missing-anchor path a MACed sidecar exactly naming
+		// this candidate is the cross-process proof (fresh processes have
+		// no in-memory deletion pin), so deletionOk must not gate it.
+		if (allowSidecarShortcut) return sidecarNamesCandidate;
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2653,7 +2661,9 @@ function sessionsDirResetProven(
 		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
 		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
 		// so it must not re-anchor a replacement dir under the genuine key.
-		return (sidecarNamesCandidate && deletionOk) || deletionReplace;
+		void deletionOk;
+		void recreatedDeletionProven;
+		return sidecarNamesCandidate;
 	} catch {
 		return false;
 	}
@@ -2762,14 +2772,12 @@ function trustedEstablishedMarkerKey(lexical: string): Buffer | undefined {
 	// here, or hasEstablishedMarker is false on every fresh invocation and
 	// sessionsPin rotates the genuine anchor key. A later replacement
 	// (dev/ino or content differs from the pin) still fails closed.
-	// F-69: never adopt/pin a marker key merely present at the predictable
-	// path on first read in a fresh process: a coherently pre-planted
-	// marker key+marker would verify and become the permanent trust root.
-	// Only a key this process generated at establishment (pinned by
-	// ensureEstablishedMarkerKey, or re-pinned on rollback) counts; every
-	// other key is unestablished and sessionsPin rotates it away.
-	if (!pin) return undefined;
-	if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
+	// F-76: pin on first bound read in a fresh process (like the anchor
+	// key), or hasEstablishedMarker is false on every fresh invocation
+	// and sessionsPin rotates the genuine key, invalidating all seals.
+	if (!pin)
+		productionEstablishedMarkerKeys.set(lexical, { dev: bound.dev, ino: bound.ino, hash });
+	else if (pin.dev !== bound.dev || pin.ino !== bound.ino || pin.hash !== hash)
 		return undefined;
 	return bound.key;
 }
@@ -3290,11 +3298,11 @@ function sessionsPin(): SessionsPin | undefined {
 				// the established trust root by a proven reset re-anchor.
 				if (
 					!mayReplace ||
-					!writeAnchorWithBootstrapKey(
-						lexical,
-						candidate,
-						readTrustedAnchorKey(lexical) !== null && !hasEstablishedMarker(lexical, candidate),
-					)
+					// F-79: never rotate on a reset path: the proof verified
+					// genuine seals under the existing key, and the marker
+					// names the old anchored dir, so rotating would
+					// invalidate the very seals that proved this dir.
+					!writeAnchorWithBootstrapKey(lexical, candidate, false)
 				) {
 					sessionsPinFailure = ANCHOR_RECOVERY;
 					closeSync(fd);
@@ -3389,11 +3397,8 @@ function sessionsPin(): SessionsPin | undefined {
 			// anchoring. Rotate it (like the matching-anchor path) unless
 			// production already established it (valid marker); an absent
 			// key is created fresh by ensureAnchorKey regardless.
-			!writeAnchorWithBootstrapKey(
-				lexical,
-				candidate,
-				readTrustedAnchorKey(lexical) !== null && !hasEstablishedMarker(lexical, candidate),
-			)
+			// F-79: never rotate on a reset path (see mismatched path above).
+			!writeAnchorWithBootstrapKey(lexical, candidate, false)
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
 			sessionsPinFailure = ANCHOR_RECOVERY;

@@ -1494,12 +1494,14 @@ export function recordEditAttribution(
 					return unsealed as unknown as typeof record;
 				}
 				if (!verified && !sealable) {
-					// F-9: no key and no seal: nothing can be stamped and
-					// the record is already unsealed - leave it untouched.
-					const migratedSeal = sealForRecordWithKey(anchorKey, record, stem);
-					return migratedSeal !== undefined && migratedSeal !== record.originSeal
-						? { ...record, originSeal: migratedSeal }
-						: undefined;
+					// F-81: sealable is false here only with anchorKey === null,
+					// where sealForRecordWithKey always returns undefined, so
+					// the old self-heal was dead and left stale seals. Strip a
+					// present-but-invalid seal honestly unsealed; a seal-absent
+					// record is already unsealed, leave it untouched.
+					if (record.originSeal === undefined) return undefined;
+					const { originSeal: _staleSeal, ...rest } = record;
+					return rest as unknown as typeof record;
 				}
 				if (!verified) return undefined;
 				const seal = sealForRecordWithKey(anchorKey, record, stem);
