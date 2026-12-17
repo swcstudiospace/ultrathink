@@ -333,12 +333,13 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		// F-7 dropped coverage: hooks must not require every executed module pinned, and an empty/comment-only pin set must not brick them; any pin present must hash-match (checked below).
-		expect(hookText, `${hook} must not use the dropped _ok counter`).not.toContain("_ok=$((_ok+1))");
-		expect(hookText, `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
-		expect(hookText, `${hook} shipped _req loop must be gated on non-empty _seen`).toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not require pins to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
+		// F-10/F-13: pin coverage is unconditional and enforced on the exact shipped strings: empty _seen fails closed, every executed module must be pinned, and any pin present must hash-match (checked below).
+		expect(hookText, `${hook} coverage must not be gated on non-empty _seen`).not.toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} empty pin set must fail closed`).toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
+		expect(hookText, `${hook} src coverage loop`).toContain('for _f in "$root"/src/*.ts; do');
+		expect(hookText, `${hook} src/host coverage loop`).toContain('for _f in "$root"/src/host/*.ts; do');
 		expect(hookText, `${hook} bun hash pin is enforced only inside the non-root/pin-set gate`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
@@ -425,10 +426,12 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-		expect(hookText, `${hook} coverage is gated on a non-empty _seen (empty pins do not brick)`).toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not fail closed on a missing pin`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
-		expect(hookText, `${hook} must not claim required-pin coverage`).not.toContain("Required-pin coverage:");
+		expect(hookText, `${hook} coverage is unconditional (not gated on non-empty _seen)`).not.toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} empty pin set fails closed`).toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} missing pin fails closed`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do');
+		expect(hookText, `${hook} src coverage loop`).toContain('for _f in "$root"/src/*.ts; do');
+		expect(hookText, `${hook} src/host coverage loop`).toContain('for _f in "$root"/src/host/*.ts; do');
+		expect(hookText, `${hook} claims unconditional required-pin coverage`).toContain("Required-pin coverage is unconditional:");
 	}
 	const plantBase = mkdtempSync(join(tmpdir(), "tokopt-r20-"));
 	const evil = join(plantBase, "evil");
