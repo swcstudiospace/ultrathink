@@ -407,19 +407,21 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("shipped integrity pins are optional defence-in-depth: present pins hash-match, empty set does not brick hooks (F-7 dropped coverage)", () => {
+	test("shipped integrity pins cover every required executed file and hash-match; hooks fail closed on missing pins", () => {
 	const root = fileURLToPath(new URL("../..", import.meta.url));
 	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
 	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
 	// F-7 dropped coverage: hooks must not require pins to ship or cover every executed file; any pin present must hash-match.
-	expect(pinLines.length, "shipped integrity.sha256 pins are optional (F-7 dropped coverage)").toBeGreaterThanOrEqual(0);
+	const requiredPins = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(root, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(root, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
+	expect(pinLines.length, "shipped pins must cover every required executed file").toBeGreaterThanOrEqual(requiredPins.length);
+	for (const req of requiredPins) expect(pinned.has(req), `required pin present: ${req}`).toBe(true);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} coverage must not be gated on a populated pin set`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not require pins (F-7 dropped coverage)`).not.toContain('case "$_seen" in *"|hooks/muse-pre-tool|"*');
-		expect(hookText, `${hook} dropped-coverage comment`).toContain("required-pin coverage dropped");
+		expect(hookText, `${hook} must fail closed on a missing required pin`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
+		expect(hookText, `${hook} must fail closed when _seen lacks a required pin`).toContain('case "$_seen" in *"|$_req|"*)');
+		expect(hookText, `${hook} must cover every executed module`).toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
 	}
 	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });

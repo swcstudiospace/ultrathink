@@ -3,13 +3,12 @@
 # ownership/mode, the manifest-launcher parse, and targetsPluginSource
 # remain additional anchors.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Required-pin coverage is dropped in both hooks: every entry present
-# must hash-match its file (a mismatch fails closed), but an
-# empty/comment-only pin set disables pinning instead of failing closed,
-# so the hooks work as shipped with no pins populated. Populate pins
-# (hooks/muse-pre-tool, hooks/muse-prompt, .muse-plugin/plugin.json, and
-# the executed TypeScript modules under src/*.ts and src/host/*.ts except
-# *.test.ts, index-test-helpers.ts, host/contract.ts and host/fake-host.ts)
-# regenerated with sha256sum after any pinned-file change for the
-# defence-in-depth check; a populated pin that no longer matches fails
-# closed until regenerated.
+# Required-pin coverage is enforced in both hooks: every entry present
+# must hash-match its file, and hooks/muse-pre-tool, hooks/muse-prompt,
+# .muse-plugin/plugin.json and every executed TypeScript module under
+# src/*.ts and src/host/*.ts (except *.test.ts, index-test-helpers.ts,
+# host/contract.ts and host/fake-host.ts) must be pinned or the hooks
+# fail closed; an empty/comment-only pin set therefore fails closed.
+# Regenerate after any pinned-file change with:
+#   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
+# and prepend this header as comments.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, unzipSync } from "node:zlib";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -318,9 +318,10 @@ function evaluateEchoPrintf(inner: string, whole: string): string {
 		// `cat` concatenates every operand in order (head prints per-file headers for multiple files, so multi-operand head stays literal/fail-closed).
 		const files = args.filter((a) => !/^-/.test(a ?? "") && a !== "--").map((a) => stripQ(a));
 		if (files.length > 0 && files.every((f) => f.length > 0 && f !== "-" && !/[$`;|&<>]/.test(f)) && args.every((a) => !/^-/.test(a ?? "") || /^-(n\s*1|1|--)$/.test(a ?? "") || a === "--")) {
+			const readBounded = (f: string): string => { if (!statSync(f).isFile()) throw new Error("not-regular"); const fd = openSync(f, "r"); try { const buf = Buffer.alloc(4096); const n = readSync(fd, buf, 0, 4096, 0); return buf.subarray(0, n).toString("utf8"); } finally { closeSync(fd); } };
 			try {
-				if (cmd === "cat") return files.map((f) => readFileSync(f, "utf8").slice(0, 4096)).join("").replace(/[\r\n]+$/, "");
-				if (files.length === 1) return readFileSync(files[0] ?? "", "utf8").slice(0, 4096).split("\n")[0] ?? "";
+				if (cmd === "cat") return files.map((f) => readBounded(f)).join("").replace(/[\r\n]+$/, "");
+				if (files.length === 1) return readBounded(files[0] ?? "").split("\n")[0] ?? "";
 				return whole;
 			} catch { return whole; }
 		}
@@ -396,6 +397,10 @@ function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: 
 	if (out === "~") out = home;
 	else if (out.startsWith("~/")) out = join(home, out.slice(2));
 	return out;
+}
+/** True when a value still carries an unexpanded shell expansion (a prior-session variable absent from this process's env, or an unresolved substitution) after `expandShellValue`: the real path is unknowable here, so probe operands carrying one fail closed instead of probing a nonsense literal path. */
+function hasUnresolvedShellExpansion(v: string): boolean {
+	return /\$(?:[A-Za-z_][A-Za-z0-9_]*|\d+|\{|\()/.test(v) || /`[^`]*`/.test(v);
 }
 /** Assignments (`D=/tmp/evil`, `export D=...`) anywhere in `text`, in order, expanded against prior assignments, so operands through same-command variables resolve to the path the shell would use. */
 function shellVarAssignments(text: string, pwd: string, homeOverride?: string): Map<string, string> {
@@ -1161,7 +1166,32 @@ function shellWordsQuoteAware(text: string): string[] {
 /** Raw path fragments carrying a command substitution (`/opt/homebrew/bin/$(echo bu[n])`, backtick form): shellTokens splits these at the parentheses, losing the trusted-dir prefix, so the destination scans additionally test each intact fragment. */
 function substitutionFragments(text: string): string[] {
 	const out: string[] = [];
-	for (const m of text.matchAll(/[^\s;|&<>()'"]*(?:\$\([^()]*\)|`[^`]*`)[^\s;|&<>()'"]*/g)) out.push(m[0]);
+	for (let i = 0; i < text.length; i++) {
+		const isSub = text.startsWith("$(", i) || text[i] === "`";
+		if (!isSub) continue;
+		let start = i;
+		while (start > 0 && !/[\s;|&<>()'"]/.test(text[start - 1] ?? "")) start--;
+		let end: number;
+		if (text[i] === "`") {
+			const close = text.indexOf("`", i + 1);
+			if (close < 0) continue;
+			end = close + 1;
+		} else {
+			let depth = 0;
+			let j = i + 1;
+			for (; j < text.length; j++) {
+				const c = text[j] ?? "";
+				if (c === "(") depth++;
+				else if (c === ")") { depth--; if (depth === 0) { j++; break; } }
+			}
+			if (depth !== 0) continue;
+			end = j;
+		}
+		while (end < text.length && !/[\s;|&<>()'"]/.test(text[end] ?? "")) end++;
+		const frag = text.slice(start, end);
+		if (frag.length > 0 && !out.includes(frag)) out.push(frag);
+		i = end - 1;
+	}
 	return out;
 }
 
@@ -1596,7 +1626,7 @@ export function targetsPluginSource(
 			p++;
 		}
 		if (inners.some((s) => isScriptExecution(s, depth + 1, budget))) return true;
-		{ const qaAll = shellWordsQuoteAware(text); const qaLow = qaAll.map((t) => t.toLowerCase()); const toolAt = qaLow.findIndex((t) => ["make", "gmake", "cmake", "npm", "pnpm", "yarn"].includes(tokenBase(t))); if (toolAt >= 0) { const toolB = tokenBase(qaLow[toolAt] ?? ""); const afterTool = qaLow.slice(toolAt + 1); const versOnly = afterTool.length > 0 && afterTool.every((t) => t.startsWith("-")); if (!versOnly) { const probeDirs: string[] = []; const base0 = effCwd.length > 0 ? effCwd : process.cwd(); for (let qi = 0; qi < qaAll.length; qi++) { const qt = qaAll[qi] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory|--prefix|--dir|-s)(?:=(.*))?$/i.exec(ql); const isOperandFlag = toolB === "make" || toolB === "gmake" ? (ql === "-c" || ql.startsWith("--directory")) : toolB === "cmake" ? ql === "-s" : (ql === "--prefix" || ql === "--dir"); if (qm && isOperandFlag) { const qv = qm[1] ?? qaAll[qi + 1] ?? ""; if (qv.length > 0) probeDirs.push(resolve(base0, expandShellValue(qv, base0))); } else if (toolB === "cmake" && /^-s.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "make" || toolB === "gmake") && /^-c.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "npm" || toolB === "pnpm" || toolB === "yarn") && ql.startsWith("--prefix")) probeDirs.push(resolve(base0, expandShellValue(qt.slice("--prefix".length).replace(/^=/, ""), base0))); } const plantedFiles = toolB === "make" || toolB === "gmake" ? ["Makefile", "makefile", "GNUmakefile"] : toolB === "cmake" ? ["CMakeLists.txt"] : ["package.json"]; if (probeDirs.some((d) => plantedFiles.some((n) => existsSync(join(d, n))))) return true; } } }
+		{ const qaAll = shellWordsQuoteAware(text); const qaLow = qaAll.map((t) => t.toLowerCase()); const toolAt = qaLow.findIndex((t) => ["make", "gmake", "cmake", "npm", "pnpm", "yarn"].includes(tokenBase(t))); if (toolAt >= 0) { const toolB = tokenBase(qaLow[toolAt] ?? ""); const afterTool = qaLow.slice(toolAt + 1); const versOnly = afterTool.length > 0 && afterTool.every((t) => t.startsWith("-")); if (!versOnly) { const probeDirs: string[] = []; const base0 = effCwd.length > 0 ? effCwd : process.cwd(); for (let qi = 0; qi < qaAll.length; qi++) { const qt = qaAll[qi] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory|--prefix|--dir|-s)(?:=(.*))?$/i.exec(ql); const isOperandFlag = toolB === "make" || toolB === "gmake" ? (ql === "-c" || ql.startsWith("--directory")) : toolB === "cmake" ? ql === "-s" : (ql === "--prefix" || ql === "--dir"); if (qm && isOperandFlag) { const qv = qm[1] ?? qaAll[qi + 1] ?? ""; if (qv.length > 0) probeDirs.push(resolve(base0, expandShellValue(qv, base0))); } else if (toolB === "cmake" && /^-s.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "make" || toolB === "gmake") && /^-c.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "npm" || toolB === "pnpm" || toolB === "yarn") && ql.startsWith("--prefix")) probeDirs.push(resolve(base0, expandShellValue(qt.slice("--prefix".length).replace(/^=/, ""), base0))); } const plantedFiles = toolB === "make" || toolB === "gmake" ? ["Makefile", "makefile", "GNUmakefile"] : toolB === "cmake" ? ["CMakeLists.txt"] : ["package.json"]; if (probeDirs.some((d) => hasUnresolvedShellExpansion(d))) return true; if (probeDirs.some((d) => plantedFiles.some((n) => existsSync(join(d, n))))) return true; } } }
 		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
 		if (segments.length > 1) {
@@ -2042,7 +2072,7 @@ export function targetsPluginSource(
 					if (t.length > 1 && t.startsWith("-")) continue;
 					if (isAssignment(t)) continue;
 				}
-				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; const qaDirs: string[] = []; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) qaDirs.push(resolve(makeBase0, expandShellValue(qv, makeBase0))); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) qaDirs.push(resolve(makeBase0, expandShellValue(qt.slice(2).replace(/^=/, ""), makeBase0))); } } return [...mkDirs, ...qaDirs].some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
+				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; const qaDirs: string[] = []; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) qaDirs.push(resolve(makeBase0, expandShellValue(qv, makeBase0))); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) qaDirs.push(resolve(makeBase0, expandShellValue(qt.slice(2).replace(/^=/, ""), makeBase0))); } } if ([...mkDirs, ...qaDirs].some((d) => hasUnresolvedShellExpansion(d))) return true; return [...mkDirs, ...qaDirs].some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
 															} else if (dispBase === "sqlite3") {
 				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
 				for (let k = dispIdx + 1; k < toks.length; k++) {
@@ -2411,7 +2441,7 @@ export function targetsPluginSource(
 						if (t.startsWith("=")) continue;
 						if (t.length > 0 && pmSub.length === 0) pmSub = t.toLowerCase();
 					}
-					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); const pmDirs: string[] = [pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."]; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:--prefix|--dir|--chdir|-c)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) pmDirs.push(expandShellValue(qv, pmBase)); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) pmDirs.push(expandShellValue(qt.slice(2).replace(/^=/, ""), pmBase)); } } if (pmDirs.some((pd) => existsSync(join(resolve(pmBase, pd), "package.json")))) return true; }
+					if (pmSub === "install" || pmSub === "i" || pmSub === "ci") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); const pmDirs: string[] = [pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."]; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:--prefix|--dir|--chdir|-c)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) pmDirs.push(expandShellValue(qv, pmBase)); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) pmDirs.push(expandShellValue(qt.slice(2).replace(/^=/, ""), pmBase)); } } if (pmDirs.some((pd) => hasUnresolvedShellExpansion(pd))) return true; if (pmDirs.some((pd) => existsSync(join(resolve(pmBase, pd), "package.json")))) return true; }
 					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
 						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
@@ -2600,7 +2630,7 @@ export function targetsPluginSource(
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt")))) return true; }
+				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && hasUnresolvedShellExpansion(expandShellValue(t ?? "", cmakeBase)))) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt")))) return true; }
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
@@ -2882,7 +2912,7 @@ export function targetsPluginSource(
 						if (push(decoded)) next.push(decoded);
 						for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
 							try {
-								const inflated = fn(buf).toString("utf8");
+								const inflated = fn(buf, { maxOutputLength: 2 * 1024 * 1024 }).toString("utf8");
 								if (push(inflated)) next.push(inflated);
 							} catch { /* not that format */ }
 						}
@@ -3070,7 +3100,7 @@ export function targetsPluginSource(
 			const tryDecompress = (buf: Buffer, depth: number): void => {
 				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
 					try {
-						const decoded = fn(buf).toString("utf8");
+						const decoded = fn(buf, { maxOutputLength: 2 * 1024 * 1024 }).toString("utf8");
 						if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) {
 							forms.push(decoded);
 							// A decompressed layer may itself be base64 (or code naming a further base64 blob): re-decode iteratively, bounded by depth and b64Seen.
@@ -3877,6 +3907,7 @@ export function targetsPluginSource(
 					if (destCtx && /\$\(|`|\$(?:[A-Za-z_]|\{)/.test(token)) { const expTok = expandShellValue(token, base, undefined, shellVarAssignments(text, base)); if (/\$\(|`|\$(?:[A-Za-z_]|\{)/.test(expTok)) { const lastT = (expTok.replace(/\\/g, "/").split("/").pop() ?? "").toLowerCase(); const afterVar = expTok.slice(expTok.search(/\$(?:[A-Za-z_]|\{|\()/)).replace(/^\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[^}]*\}|\([^)]*\))?/, ""); if (lastT === "bun" || lastT === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(lastT) || isPluginSensitiveRelativePath(afterVar) || isPluginSensitiveRelativePath(afterVar.split("/").slice(1).join("/")) || destToksF9.has(token) || destToksF9.has(token.replace(/^['"]|['"]$/g, ""))) return true; } }
 				} }
 				for (const frag of substitutionFragments(text)) { if (resolvesUnderPluginRoot(frag, base, text) || resolvesToTrustedBinary(frag, base, text)) return true; }
+				{ const destCtxI = /(?:\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\s+-[a-z]*i\b|>>?|\bopen\s*\()/i.test(text); if (destCtxI) { for (const segI of text.split(/&&|\|\||[;\n|]+/)) { for (const fragI of substitutionFragments(segI)) { const atI = segI.indexOf(fragI); if (atI < 0) continue; const beforeI = segI.slice(0, atI); const afterI = segI.slice(atI + fragI.length); const isExtractDestI = /\b(?:tar|bsdtar|gtar|star|unzip|7z|jar|cpio|pax)\b/.test(beforeI) && /(?:-C|--directory|--xdir|-d)=?\s*$/.test(beforeI); const isDestEndI = /(?:^|[\s;|&])(?:cp|mv|install|ln|tee|dd|rsync|scp|wget|curl)\b/.test(beforeI) && afterI.trim() === ""; const isRedirectDestI = />>?\s*$/.test(beforeI); if ((isExtractDestI || isDestEndI || isRedirectDestI) && hasUnresolvedShellExpansion(expandShellValue(fragI, base, undefined, shellVarAssignments(text, base)))) return true; } } } }
 				// Encoded destinations: `cp /tmp/evilbun $(echo <base64-of-trusted-bun>|base64 -d)` has no literal trusted/plugin token. Decode base64/hex runs in the command text and check resolved forms.
 				for (const dec of derivedDecodedForms(text)) {
 					if (resolvesUnderPluginRoot(dec, base) || resolvesToTrustedBinary(dec, base)) return true;
@@ -4171,7 +4202,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			}
 		}
 		const webHelp = allSubs.has("help") && (toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) || /\b(?:help|web)\.browser\s*=/i.test(text));
-		if (computedCdUnresolved && computedCdRoots.length === 0 && allSubs.size > 0 && ![...allSubs].every((s) => s.length === 0 || s === "version" || s === "help") && !forcePaginate) return true;
+		{ const _unresolvedGitRoot = toks.some((_t, _i) => { const _tl = (_t ?? "").toLowerCase(); const _v = _tl.startsWith("--git-dir=") ? (_t ?? "").slice("--git-dir=".length) : _tl.startsWith("--work-tree=") ? (_t ?? "").slice("--work-tree=".length) : (_tl === "-C" || _tl === "--git-dir" || _tl === "--work-tree") ? (toks[_i + 1] ?? "") : (_tl.startsWith("-C") && _tl.length > 2 && !_tl.startsWith("--")) ? (_t ?? "").slice(2).replace(/^=/, "") : ""; return _v.length > 0 && hasUnresolvedShellExpansion(expandShellValue(_v, cwd)); }) || capturedEnvValues(text, "HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))) || capturedEnvValues(text, "XDG_CONFIG_HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))); if (_unresolvedGitRoot && allSubs.size > 0 && ![...allSubs].every((s) => s.length === 0 || s === "version" || s === "help") && !forcePaginate) return true; } if (computedCdUnresolved && computedCdRoots.length === 0 && allSubs.size > 0 && ![...allSubs].every((s) => s.length === 0 || s === "version" || s === "help") && !forcePaginate) return true;
 		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0 && !webHelp) return false;
 		const files: string[] = [...envFiles];
 		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }
