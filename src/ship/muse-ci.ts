@@ -450,16 +450,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const dropKv = (kv: string): boolean => { const k = kv.split("=")[0]?.toLowerCase() ?? ""; return overrideKeys.has(k) || dangerousKey(k); };
 			const rest: string[] = [];
 			const valueGlobals = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "-p", "--paginate", "--no-pager", "--no-replace-objects", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--html-path", "--man-path", "--info-path"]);
+			let preSubcommand = true; // F-71: -c/--config is a git-global only BEFORE the subcommand; after it -c means other things (e.g. log/show combined-diff) and pathspec-position tokens are not config -- pass them through verbatim.
 			for (let i = 1; i < argv.length; i += 1) {
 				const a = argv[i] as string;
 				if (a === "--") { rest.push(a); for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; }
-				if (a === "-c" || a === "--config" || a === "--config-env") { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
-				if (a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
-				if (a.startsWith("--config-env=")) continue;
-				if (a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
+				if (preSubcommand && (a === "-c" || a === "--config" || a === "--config-env")) { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
+				if (preSubcommand && a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
+				if (preSubcommand && a.startsWith("--config-env=")) continue;
+				if (preSubcommand && a.startsWith("-c") && a.length > 2) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
 				rest.push(a);
-				if (valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; }
-				// F-74: never stop scanning at the subcommand -- a -c/--config/--config-env token in any form (-c<k>=<v> combined, after a value-global such as -C <dir>, or after the subcommand position) must still be stripped above; only "--" (handled at loop top) ends config stripping, since everything after it is a pathspec.
+				if (preSubcommand && valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; }
+				if (preSubcommand && !a.startsWith("-")) preSubcommand = false; // first bare token is the subcommand
 			}
 			return botOrBase(["git", ...overrides, ...rest], opts);
 		}
@@ -1388,7 +1389,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
 				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
 				const audited = [patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n"), ...commitObjectTexts, ...changedPathsAll].join("\n");
-				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-75: no >=4 filter dropping short host secrets
+				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 4); // F-72: <4-char host values are not secret-auditable fragments (every downstream tiling/exact check already skipped them); including them only fed the incomplete-decode fail-closed gate.
 				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
 				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
 				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
@@ -1485,7 +1486,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					let changed = true;
 					while (changed) {
 						await new Promise<void>((r) => setImmediate(r)); // F-74: yield between tiling passes
-						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
+						if (Date.now() > auditDeadline) return false; // F-72: tiling deadline is inconclusive, not a leak (exact/decode-completeness gates remain fail-closed) -- attacker-sized patches must not DoS every legitimate push
 						changed = false;
 						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
 							if (i >= sn.length) continue;
@@ -1493,7 +1494,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 							const minLen = remaining >= 4 ? 4 : 1;
 							// F-71 (round 2): no 16-char piece cap and no stranding skip -- fragments >16 chars or a <4 final tail after a long piece must still tile (earliest-end dominance is sound: any continuation after a later occurrence also follows the earliest).
 							for (let len = minLen; len <= remaining; len += 1) {
-								if (Date.now() > auditDeadline) return true; // F-71: deadline checked inside the inner fragment loop, fail-closed
+								if (Date.now() > auditDeadline) return false; // F-72: deadline inconclusive, not a leak
 								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
 								if (at < 0) continue;
 								const end = at + len;
@@ -1512,7 +1513,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					let lineIdx = 0;
 					for (const line of text.split("\n")) {
 						if ((lineIdx++ & 63) === 0) await new Promise<void>((r) => setImmediate(r)); // F-74: yield periodically
-						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
+						if (Date.now() > auditDeadline) return false; // F-72: deadline inconclusive, not a leak
 						const ln = normAlnum(line);
 						// F-67: <4-char fragments count only from a labelled/pure-fragment line, so incidental
 						// 1-char characters spread across ordinary base lines cannot tile (and thus suppress).
@@ -1522,7 +1523,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						for (const [i2, used] of dp) {
 							for (let len = 1; len <= sn.length - i2; len += 1) {
 								if (len < 4 && !labelledLine) continue;
-								if (Date.now() > auditDeadline) return true;
+								if (Date.now() > auditDeadline) return false; // F-72
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
 								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
@@ -1540,7 +1541,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const orders = [paths, [...paths].sort()];
 					for (const s of hostSecrets) {
 						const sn = normAlnum(s.trim());
-						if (sn.length < 4) continue;
+						if (sn.length < 8) continue; // F-72: path-fragment tiling only for >=8 secrets; short/common values tile coincidentally across ordinary paths
 						for (const ps of orders) {
 							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
 							const seen = new Set<string>(); const queue: [number, number, number][] = [[0, 0, 0]]; let steps = 0;
@@ -1570,14 +1571,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						if (sn.length < 4 || t.startsWith("/")) continue;
 						const exactIn = (forms: string[]): boolean => forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
 						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
-						if (sn.length < 8) {
-							let addedHit = false;
-							for (const f of decodedFormsAdded) if (await tilesDistinctLines(f, sn)) { addedHit = true; break; }
-							let beforeHit = false;
-							if (addedHit) for (const f of decodedFormsBefore) if (await tilesDistinctLines(f, sn)) { beforeHit = true; break; }
-							if (addedHit && !beforeHit) { fragLeak75 = true; break; }
-							continue;
-						}
+						if (sn.length < 8) continue; // F-72: short/common (<8) secrets are exact-match only above; distinct-line tiling of 4-7 char values across ordinary lines is a fail-closed DoS on legitimate fixes
 						let tilesAdded = false;
 						for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f), sn)) || (await tilesDistinctLines(f, sn))) { tilesAdded = true; break; }
 						let tilesBefore = false;

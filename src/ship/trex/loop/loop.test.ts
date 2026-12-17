@@ -1164,6 +1164,23 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
+	test("F-69: trexTreeDigest changes when a file inside an outside-root dir symlink target is written", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f69-"));
+		const outside = mkdtempSync(join(tmpdir(), "trex-outside-f69-"));
+		try {
+			const { symlinkSync, writeFileSync: wf } = await import("node:fs");
+			wf(join(outside, "keep.txt"), "original");
+			symlinkSync(outside, join(dir, "keep"));
+			const before = await trexTreeDigest(dir);
+			wf(join(outside, "keep.txt"), "tampered"); // same length class change inside the dir target
+			const after = await trexTreeDigest(dir);
+			expect(after).not.toBe(before);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
 	test("F-71: quarantine clear does not change trexTreeDigest (driver .git anchors excluded)", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f71-"));
 		try {

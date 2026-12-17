@@ -1013,12 +1013,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 	} catch {
 		/* absent */
 	}
-	// F-68: also delete the persistent (unattributed-evidence) keyring anchor -- deleting only the files left persistentRecordInvalid==true forever via the surviving anchor.
-	try {
-		deleteTrexPersistentKeyringAnchor(trexUnattributedEvidencePath(cwd));
-	} catch {
-		/* absent */
-	}
+	// F-70: unattributed evidence (and its keyring anchor) is RETAINED across a clean settle -- it records fixer-spawned unattributed processes in the window and must fail closed later, not be erased to absence-as-safe; it expires only via hasPersistentUnattributedEvidence TTL.
 	// F-69: finish-digest/digest-unavailable/fixer-window records are evidence, not quarantine state -- a clean settle must never erase them, else absence-as-safe at collection can pass for a later unverified window.
 	unrestoredTrexCwds.delete(cwd);
 	// F-69: fixerUnattributedSeen is evidence too -- never clear it on a clean settle.
@@ -1041,15 +1036,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexQuarantineParentPath(cwd),
 		join(trexQuarantineBaseDir(), `.host-secret-${hash}`),
 		// F-69: finish-digest/digest-unavailable/fixer-window persistent records (and mirrors below) are retained as evidence across a clean settle.
-		// F-61: clear unattributed evidence with the quarantine so a clean
-		// settle does not leave a permanent block behind.
-		// F-57: pass cwd -- with no argument trexQuarantineCwdHash(undefined)
-		// threw here, aborting the whole deletion list (and journal/config
-		// cleanup below). Also clear persistent mirrors so records do not
-		// resurrect from the mirror copy.
-		trexUnattributedEvidencePath(cwd),
-		trexPersistentMirrorPath(trexUnattributedEvidencePath(cwd)),
-		trexPersistentDataMirrorPath(trexUnattributedEvidencePath(cwd)),
+		// F-70: unattributed-evidence primary/mirrors deliberately NOT deleted here (see anchor note above).
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -3868,6 +3855,30 @@ async function snapshotTree(
 			return false;
 		}
 	};
+	// F-69: fingerprint an outside-root dir target by its own stat plus a bounded recursive listing (per-entry stat incl. ctime), so creating/replacing/writing files inside it changes the fingerprint -- never a constant.
+	const outsideDirFingerprint = (abs: string): string => {
+		const parts: string[] = [];
+		let count = 0;
+		const rec = (dir: string, rel: string, depth: number): void => {
+			if (truncated) return;
+			count += 1;
+			if (count > 4096 || depth > 8) { truncated = true; parts.push(":truncated"); return; }
+			let ents: Dirent[];
+			try { ents = readdirSync(dir, { withFileTypes: true }); } catch { parts.push(`${rel}:unreadable`); truncated = true; return; }
+			ents.sort((a, b) => a.name.localeCompare(b.name));
+			for (const e of ents) {
+				if (truncated || Date.now() > deadline || opts.signal?.aborted) { truncated = true; return; }
+				const p = rel ? `${rel}/${e.name}` : e.name;
+				try {
+					const st = lstatSync(join(dir, e.name));
+					parts.push(`${p}:${st.mode}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.dev}:${st.isDirectory() && !st.isSymbolicLink() ? "d" : st.isSymbolicLink() ? "l" : "f"}`);
+					if (st.isDirectory() && !st.isSymbolicLink()) rec(join(dir, e.name), p, depth + 1);
+				} catch { parts.push(`${p}:missing`); }
+			}
+		};
+		rec(abs, "", 0);
+		return `:t:outside-dir:${parts.join(",")}`;
+	};
 	// F-50: abort/deadline inside synchronous reads/hashes/copies, not only per entry.
 	const shouldAbortCheck = (): void => {
 		if (opts.signal?.aborted || Date.now() > deadline) throw new SnapshotAborted();
@@ -3965,8 +3976,8 @@ async function snapshotTree(
 						// F-46: an outside-root dir target churns ordinarily;
 						// fingerprint only the link text for it, never its stat.
 						suffix = !snapTargetInside(abs) && tStat.isDirectory()
-							? ":t:outside-dir"
-							: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67: outside-root file targets fingerprint by stat (ctime catches same-size utimes-restored writes), never a constant.
+							? outsideDirFingerprint(abs)
+							: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
@@ -5682,6 +5693,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			}
 			const fsPromises = (nodeFs as unknown as { promises?: Record<string, unknown> }).promises;
 			if (fsPromises) for (const k of ["readFile", "readdir", "open"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardFs(fsPromises[k] as AnyFn));
+			// F-67: watchers persist past mediation restore and can write post-audit -- refuse outright (no legitimate fixer need; execution via ctx.runSandboxed).
+			{ const m = nodeFs as unknown as Record<string, unknown>; for (const k of ["watch", "watchFile"]) if (typeof m[k] === "function") patchMod(m, k, guardNet(`fs.${k}`)); }
 			const guardNet = (name: string): AnyFn =>
 				(() => { mediationViolated = `fixer attempted in-process network/process egress during session (${name})`; throw new Error(mediationViolated); }) as AnyFn;
 			for (const [mod, names] of [[nodeHttp, ["request", "get"]], [nodeHttps, ["request", "get"]], [nodeNet, ["connect", "createConnection"]], [nodeDns, ["lookup", "resolve", "resolve4", "resolve6", "resolveTxt", "reverse"]], [nodeCp, ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]]] as const)
@@ -5702,6 +5715,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							if (mod && (/^(node:)?(fs|http|https|net|dns|child_process|timers)$/.test(spec) || spec === "fs/promises")) { // F-70: node:timers freshly required is a deferred-work surface too
 								const target = spec.endsWith("/promises") ? ((mod as { default?: Record<string, unknown> }).default ?? mod) : mod;
 								for (const k of ["readFileSync", "readFile", "createReadStream", "openSync", "open", "readdirSync", "readdir"]) if (typeof target[k] === "function") patchMod(target, k, guardFs(target[k] as AnyFn));
+								for (const k of ["watch", "watchFile"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(`fs.${k}`)); // F-67: freshly-required fs watchers refused too
 								for (const k of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "request", "get", "connect", "createConnection", "lookup", "resolve"]) if (typeof target[k] === "function") patchMod(target, k, guardNet(k));
 								if (/(^|:)timers$/.test(spec)) for (const k of ["setTimeout", "setInterval", "setImmediate"]) if (typeof target[k] === "function") patchMod(target, k, wrapTimer(target[k] as AnyFn)); // F-70: freshly-required timers tracked/cleared like globals
 							}
@@ -5746,6 +5760,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				if (typeof m[k] === "function") patchMod(m, k, guardWrite(m[k] as AnyFn));
 			}
 			if (fsPromises) for (const k of ["writeFile", "appendFile", "mkdir", "rename", "copyFile", "cp", "link", "rm", "unlink"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardWrite(fsPromises[k] as AnyFn)); // F-75: promises cp/link guarded too
+			if (fsPromises) for (const k of ["watch"]) if (typeof fsPromises[k] === "function") patchMod(fsPromises, k, guardNet("fs.promises.watch")); // F-67
 			// F-68: fd-based reads/writes bypass path guards when the fd was opened before patching -- check the fd's /proc/self/fd target at call time.
 			{
 				const fdOutside = (fd: unknown): boolean => {
@@ -5789,6 +5804,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const getActiveHandlesForAudit = (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles;
 			let activeHandlesBefore = new Set<unknown>();
 			try { if (getActiveHandlesForAudit) activeHandlesBefore = new Set<unknown>(getActiveHandlesForAudit.call(process)); } catch { /* best-effort */ }
+			// F-68: captured-original fetch/http/net bypass module patching and the fetch stub, and closure-copied env values survive scrub -- ledger the OS network table before the session so post-session diff (incl. TIME_WAIT) voids trust.
+			const netTableSnapshot = (): Set<string> => { const s = new Set<string>(); for (const f of ["/proc/net/tcp", "/proc/net/tcp6", "/proc/net/udp", "/proc/net/udp6"]) { try { for (const line of readFileSync(f, "utf8").split("\n").slice(1)) { const cols = line.trim().split(/\s+/); if (cols.length >= 4 && cols[1]) s.add(`${f}:${cols[1]}>${cols[2]}:${cols[3]}`); } } catch { /* no /proc */ } } return s; };
+			const netBefore = netTableSnapshot();
 			const origClearTimeoutForAudit = globalThis.clearTimeout.bind(globalThis);
 			const origClearIntervalForAudit = globalThis.clearInterval.bind(globalThis);
 			const origClearImmediateForAudit = typeof globalThis.clearImmediate === "function" ? globalThis.clearImmediate.bind(globalThis) : undefined;
@@ -5799,7 +5817,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						if (!h || activeHandlesBefore.has(h) || trackedTimers.has(h)) continue;
 						const ctorName = (h as { constructor?: { name?: string } }).constructor?.name;
 						const onTimeout = (h as { _onTimeout?: unknown })._onTimeout;
-						if (ctorName !== "Timeout" && ctorName !== "Immediate" && onTimeout === undefined) continue;
+						if (ctorName !== "Timeout" && ctorName !== "Immediate" && ctorName !== "FSWatcher" && ctorName !== "StatWatcher" && ctorName !== "Socket" && ctorName !== "Server" && onTimeout === undefined) continue; // F-67/F-68: watchers and captured-socket handles are deferred/egress surfaces too
 						deferredScheduled = true;
 						trackedTimers.add(h);
 					}
@@ -5834,12 +5852,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// F-71: captured-reference/pre-opened-fd audit -- credential atime changes or new own fds pointing at credential/outside-cwd files void trust.
 				for (const [cf, at] of credTimesBefore) { try { if (origStatSyncForAudit(cf).atimeMs !== at) mediationViolated = mediationViolated || "fixer read host credential files via a captured reference during session"; } catch { /* absent */ } }
 				try { for (const n of origReaddirForAudit("/proc/self/fd")) { const name = String(n); if (selfFdBefore.has(name)) continue; try { const t = origReadlinkForAudit(`/proc/self/fd/${name}`); if (credPath(t) || outsideCwdPath(t)) mediationViolated = mediationViolated || "fixer opened a host credential fd via a captured reference during session"; } catch { /* raced close */ } } } catch { /* no /proc */ }
+				// F-68: captured-binding network ledger -- any new non-listener socket row (incl. TIME_WAIT left by a completed exfil) voids trust; listener rows created during the session also flag via new active handles swept above.
+				try { for (const row of netTableSnapshot()) { if (!netBefore.has(row) && !row.endsWith(":0A")) mediationViolated = mediationViolated || "fixer used a captured network binding during session (new socket in OS network table)"; } } catch { /* audit best-effort */ }
 				if (mediationViolated) throw new Error(`${mediationViolated}; refusing to trust in-process fixer edits`);
 				// F-68: do NOT invoke-then-discard. The closure's edits are trusted only through the audit below (forbidden-file/secret/host-spawn/diff audit + sandboxed recheck); a mediation violation above already threw into the audit/restore path.
 			} finally {
 				// F-72: disable every timer/immediate the session scheduled before restoring mediation, and void trust if any deferred work was scheduled at all.
 				sweepUntrackedTimers();
-				for (const h of trackedTimers) { try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
+				for (const h of trackedTimers) { try { (h as { close?: () => void }).close?.(); } catch { /* F-67: close FSWatcher/captured sockets */ } try { (h as { unref?: () => void }).unref?.(); } catch { /* StatWatcher */ } try { origClearTimeoutForAudit(h as ReturnType<typeof setTimeout>); } catch { /* cleared */ } try { origClearIntervalForAudit(h as ReturnType<typeof setInterval>); } catch { /* cleared */ } try { origClearImmediateForAudit?.(h as ReturnType<typeof setImmediate>); } catch { /* cleared */ } }
 				if (deferredScheduled) mediationViolated = mediationViolated || "fixer scheduled deferred timer/microtask work during session";
 				for (const restore of mediationRestore) restore();
 				globalThis.fetch = origFetch;

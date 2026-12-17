@@ -1,10 +1,10 @@
 {
-  "briefHash": "c4d0158385cb19fb58366a7cf7a4fdb4c266f4cb7da7b73492883312abdcacac",
+  "briefHash": "1aa84cf9be51f147ca7138ec4c9c02512b12f20af6bba7a765e640d7af48c446",
   "verdict": {
-    "briefHash": "c4d0158385cb19fb58366a7cf7a4fdb4c266f4cb7da7b73492883312abdcacac",
+    "briefHash": "1aa84cf9be51f147ca7138ec4c9c02512b12f20af6bba7a765e640d7af48c446",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "3937e263d3f1349b843f1d58489a97f4740a7352",
+    "headSha": "5658f7c68c71b58399eb6625790c305141660299",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3937e263d3f1349b843f1d58489a97f4740a7352",
+        "headSha": "5658f7c68c71b58399eb6625790c305141660299",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "An unmediated fs.watch/watchFile callback survives the fixer session in the driver process and, combined with the outside-symlink digest blind spot, writes outside the checkout after every audit has p",
-        "body": "An unmediated fs.watch/watchFile callback survives the fixer session in the driver process and, combined with the outside-symlink digest blind spot, writes outside the checkout after every audit has passed.\n\nChain: 1) The PR head plants an in-tree symlink (file or directory) to a same-uid host file outside the checkout. 2) The prompt-injected in-process fixer registers fs.watch/watchFile on an in-cwd trigger path (e.g. the .muse-review-artifacts directory the driver itself writes after finish()); watch/watchFile appear in neither the read guard list nor the write guard list, so no mediationViolated is recorded and deferredScheduled is never set (sweepUntrackedTimers only hunts Timeout/Immediate handles and only clears trackedTimers). 3) The fixer returns a clean patch; mediation and the env scrub are restored, and the watcher remains registered in the driver process. 4) The driver's own post-finish artefact write (or git index refresh) fires the callback during ci-suites' redactArtefact await or muse-ci's fix window; the callback uses the now-restored fs.writeFileSync through the in-cwd symlink, persistently overwriting the outside host file. 5) snapshotTree fingerprints an outside-root symlink target as constant link text plus ':t:outside-file'/':t:outside-dir' (no target bytes/size/ctime), so trexTreeDigest, changedSince, kill sweeps (which look for processes, not in-process watchers) and trexSafeToCollectPatch all see an unchanged, pristine tree and the patch is collected and pushed while the outside file stays overwritten. Neither gap alone suffices: a watcher writing in-tree is caught by the digest, and the symlink write during the session is mediated for home paths — the post-restore timing plus the constant fingerprint is what reaches the impact.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: guardFs/guardWrite patch lists omit watch/watchFile entirely, sweepUntrackedTimers only tracks Timeout/Immediate handles, and snapshotTree assigns outside-root symlinks the constant ':t:outside-file'/':t:outside-dir' suffix excluding target stat/hash\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Deferred work registered through process exit handlers survives mediation restore and all audits, then writes outside the checkout after patch collection has already passed. No guard patches process.o",
+        "body": "Deferred work registered through process exit handlers survives mediation restore and all audits, then writes outside the checkout after patch collection has already passed. No guard patches process.on/once/addListener or enumerates process listeners in the post-session audit, and sweepUntrackedTimers only clears tracked Timeout/Immediate handles.\n\nChain: 1) PR head plants an in-tree directory symlink to a same-uid host directory outside the checkout. 2) Prompt-injected in-process fixer registers process.on('exit'/'beforeExit', handler) capturing the original fs.writeFileSync binding (or resolving the restored fs at fire time); process event registration is not in guardFs/guardWrite/guardNet lists and mediationViolated is never set. 3) Fixer returns a clean allowed-path patch; mediation, fetch stub and env scrub are restored in finally, but the exit listener remains on the driver process (sweepUntrackedTimers only hunts Timeout/Immediate handles and clears trackedTimers). 4) All during-session audits, snapshotTree/trexTreeDigest (outside-root directory symlink fingerprint is the constant ':t:outside-dir', children never fingerprinted) and trexSafeToCollectPatch see an unchanged tree, so the patch is collected and pushed. 5) At driver process exit the handler fires with restored, unmediated fs and overwrites the outside host file through the symlink, persisting after every gate has passed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: mediationRestore only restores patched module properties and sweepUntrackedTimers only enumerates Timeout/Immediate active handles; no enumeration or removal of process event listeners exists, and snapshotTree assigns outside-root dir symlinks the constant ':t:outside-dir' suffix\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3937e263d3f1349b843f1d58489a97f4740a7352",
+        "headSha": "5658f7c68c71b58399eb6625790c305141660299",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "The lexical-only write guard turns an in-tree directory symlink into a write primitive against the quarantine state dir, and replacing (not deleting) the corroborated secrets then clears quarantine so",
-        "body": "The lexical-only write guard turns an in-tree directory symlink into a write primitive against the quarantine state dir, and replacing (not deleting) the corroborated secrets then clears quarantine so a polluted tree is re-baselined and its patch collected.\n\nChain: 1) The PR head commits a directory symlink (e.g. src/state) pointing at the per-user quarantine state dir. 2) A timed-out/unrestored loop has written MACed quarantine anchors under the driver secret (state-dir, mirror, per-cwd .host-secret-<hash> copies, journals, keyring, .git/config). 3) The prompt-injected in-process fixer calls the patched writeFileSync on src/state/.host-secret, the mirror secret path via a second link, and src/state/.host-secret-<hash> copies, replacing every copy with one equal attacker-known 32-byte hex value at mode 0600: guardWrite/homeOutsideCwd test only the lexical path (inside cwd, so allowed; credPath's home prefix test also sees only the in-cwd link path), unlike the read-side outsideCwdPath which realpath-resolves, and snapshotTree's constant outside-dir fingerprint records no change. The original MACed anchors are left intact. 4) In the next process trexQuarantineSecret(false) accepts the replaced primary because a replaced per-cwd copy corroborates it (perCwdEqual), so anySecretPresent is true; MAC validation of the surviving original anchors fails and the no-secret fail-closed fallback in trexQuarantineMarkerExists (shaped anchors plus keyring/journal corroboration) is skipped entirely, returning not-quarantined. 5) ci-suites seeding and loop entry therefore do not refuse, the loop snapshots the unrestored/polluted tree as its pristine baseline and finish() persists a trusted digest over it; muse-ci's pre-fix check verifies that polluted baseline digest and the git surface, trexSafeToCollectPatch passes, and the attacker's patch is collected and pushed from a tree whose tamper was supposed to quarantine the cwd permanently.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: guardWrite/homeOutsideCwd are lexical-only while outsideCwdPath realpath-resolves, snapshotTree uses a constant ':t:outside-dir' suffix, and trexQuarantineSecret(false) authenticates any >=2-copy equal secret set with the no-secret fallback gated on anySecretPresent in trexQuarantineMarkerExists\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The createRequire re-guard specifier test misses 'node:fs/promises', returning completely unpatched fs.promises functions to in-process fixer code during the mediated session.",
+        "body": "The createRequire re-guard specifier test misses 'node:fs/promises', returning completely unpatched fs.promises functions to in-process fixer code during the mediated session.\n\nChain: 1) PR head plants an in-tree directory symlink to a same-uid outside host directory. 2) Fixer obtains writeFile via createRequire('node:fs/promises'): guardedReq re-guards only when /^(node:)?(fs|http|https|net|dns|child_process|timers)$/.test(spec) || spec === 'fs/promises', both false for 'node:fs/promises', so no guardFs/guardWrite patch is applied and mediationViolated stays empty despite the endsWith('/promises') target handling suggesting it was intended to be covered. 3) Fixer calls the returned promises.writeFile through the dir symlink to overwrite the outside host file during the session; the fd is closed before the post-session /proc/self/fd audit and the target is not in the credential-atime set. 4) Diff audit and trexTreeDigest see only the constant ':t:outside-dir' link fingerprint with no alias children, and the sandboxed recheck is clean. 5) Patch is collected and pushed with the outside file persistently overwritten, an impact no patched-property audit can see.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: guardedReq spec regex anchors the module name at end-of-string and the equality check is the bare 'fs/promises', while the target selection already handles any '/promises' suffix, leaving the node:-prefixed form unguarded; snapshotTree never fingerprints children under symlinked dirs\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "3937e263d3f1349b843f1d58489a97f4740a7352",
+        "headSha": "5658f7c68c71b58399eb6625790c305141660299",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Bindings captured before mediation (original fetch/http/net functions and pre-scrub env values copied at module load) bypass the fetch stub, the module-property patches and the env scrub together, giv",
-        "body": "Bindings captured before mediation (original fetch/http/net functions and pre-scrub env values copied at module load) bypass the fetch stub, the module-property patches and the env scrub together, giving live network exfiltration of a host secret during a session whose every audit passes.\n\nChain: 1) The in-process fixer module is loaded before runTrexLoop patches anything: its import-time bindings retain the original global fetch and the original node:http/node:net request/connect functions, and a closure copy of a host credential env value taken at load. 2) Mediation then replaces globalThis.fetch with a stub that sets fixerFetchAttempted, reassigns module-object properties via patchMod (verifying obj[key]===fn), and scrubs process.env — none of which alters already-extracted function bindings or the closure-copied value. 3) During the session the fixer calls the captured fetch/request directly to an attacker endpoint with the copied credential: no patched property is invoked, so mediationViolated stays empty and fixerFetchAttempted stays false; the post-session audits enumerate spawned pids, timer handles, /proc/self/fd targets and credential atimes, but keep no ledger of network attempts made through captured bindings. 4) The fixer applies a clean, allowed-path patch; the diff audit, secret-content audit of the diff, and sandboxed recheck all pass (the secret left by wire, never by patch). 5) The tree finishes RESOLVED, trexSafeToCollectPatch passes, and the fix is pushed — with the host credential already exfiltrated live, an impact no patch/digest audit can see or undo. The stub, the patches and the scrub each appear to close egress/env access; only their combination with pre-capture defeats all three at once.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: patchMod only reassigns and verifies module-object properties (extracted bindings unaffected), the fetch stub's fixerFetchAttempted is set only inside the replacement, and the post-session audits cover pids/timers/fds/atimes with no network-attempt record for captured references\" is not driver-verifiable and does not lift the ceiling",
+        "title": "fs.truncateSync/promises.truncate and related mutating exports are omitted from both the synchronous and promises write-guard lists, giving a during-session destructive write primitive through a plant",
+        "body": "fs.truncateSync/promises.truncate and related mutating exports are omitted from both the synchronous and promises write-guard lists, giving a during-session destructive write primitive through a planted directory symlink that neither mediation nor the tree digest records.\n\nChain: 1) PR head plants an in-tree directory symlink to a same-uid outside host directory (e.g. the quarantine state dir or a credential dir). 2) Fixer calls fs.truncateSync('<link>/<outside-file>', 0) (or promises.truncate): guardWrite enumerates writeFile/appendFile/createWriteStream/mkdir/rename/copyFile/cp/link/rm/unlink in both sync and promises lists but never truncate, chmodSync or utimesSync, so the original function runs with no mediationViolated, unlike the realpath-resolving writeOutsideCwd check that protects writeFileSync. 3) The outside file is destroyed/truncated in place; snapshotTree fingerprints the dir symlink as constant ':t:outside-dir' and never walks its children, changedSince skips alias children under link ancestors, and trexTreeDigest/changedSince report an unchanged pristine tree. 4) Fixer applies a clean allowed-path patch that passes the diff/secret audits and sandboxed recheck. 5) muse-ci collects and pushes the patch while the outside host file stays truncated, and no pid/timer/fd/atime audit records the unpatched call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: the guardWrite key lists for node:fs and fs.promises omit truncate/truncateSync (and chmod/utimes) while including every other mutating export, and changedSince explicitly skips paths under link:-fingerprinted ancestors\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,7 +94,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 631146 bytes, over 524288"
+        "detail": "ember review: diff is 642945 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797515001205,
-    "signature": "533334c86aae04b343a4d061f894a0e23417986117134f929fe13c4e2af83bbb"
+    "synthesisAt": 1797515268909,
+    "signature": "b37914b371cfc3730207b72edce687f504a6fe6e2299f8704dd291e08cb7f878"
   },
   "panelScore": {
     "score": 3.5,
@@ -244,7 +244,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 9,
+    "openMajors": 6,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -276,23 +276,20 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/loop.ts|security|An unmediated fs.watch/watchFile callback survives the fixer session in the driver process and, combined with the outsid",
-      "src/ship/trex/loop/loop.ts|security|Bindings captured before mediation (original fetch/http/net functions and pre-scrub env values copied at module load) by",
-      "src/ship/trex/loop/loop.ts|security|The lexical-only write guard turns an in-tree directory symlink into a write primitive against the quarantine state dir,"
+      "src/ship/trex/loop/loop.ts|security|Deferred work registered through process exit handlers survives mediation restore and all audits, then writes outside th",
+      "src/ship/trex/loop/loop.ts|security|The createRequire re-guard specifier test misses 'node:fs/promises', returning completely unpatched fs.promises function",
+      "src/ship/trex/loop/loop.ts|security|fs.truncateSync/promises.truncate and related mutating exports are omitted from both the synchronous and promises write-"
     ],
     "incumbentOnly": [
-      "src/ship/muse-ci.ts|correctness|A post-finish quarantine clear invalidates the finish tree digest that patch collection verifies: finish() mints its dig",
-      "src/ship/muse-ci.ts|runtime|The muse-ci pre-push secret audit is fully synchronous with three sequential fail-closed deadlines (decodeForms 8s for t",
-      "src/ship/muse-ci.ts|security|A bare credential in a store the harvester never enumerates, split into filename fragments or per-fragment base32, is ab",
-      "src/ship/muse-ci.ts|security|Host secrets split into 1-3 character fragments in the filenames of new allowed-path files evade the pre-push audit (and",
-      "src/ship/muse-ci.ts|security|Per-fragment base32 encoding of a captured secret in <=4-byte fragments evades all three audits and is published verbati",
-      "src/ship/trex/loop/loop.ts|correctness|credPath flags every absolute path under homedir() (and the XDG dirs) as a credential path with no exemption for paths i",
-      "src/ship/trex/loop/loop.ts|correctness|deleteTrexKeyringAnchor deletes at most one keyring key (single search+del), but writeTrexQuarantineMarker adds a new ke",
-      "src/ship/trex/loop/loop.ts|runtime|The loop fragmented-secret audit builds every rotation of every harvested secret (rotations of both s and alnum(s)) with",
-      "src/ship/trex/loop/loop.ts|security|A timer scheduled through a reference captured before mediation, combined with the outside-file symlink fingerprint, giv",
-      "src/ship/trex/loop/loop.ts|security|Deferred timer work replacing the corroborated quarantine secrets during the post-loop redact/write gap clears cross-pro",
-      "src/ship/trex/loop/loop.ts|security|In-process fixer writes through an in-tree symlink to an outside-root file escape both mediation and the diff audit: gua",
-      "src/ship/trex/loop/loop.ts|security|Replacing (not deleting) every corroborated quarantine secret copy (primary, mirror and all per-cwd .host-secret-<hash> "
+      "src/ship/muse-ci.ts|correctness|The muse-ci git argv wrapper strips -c/--config tokens anywhere before '--', including after the subcommand where git us",
+      "src/ship/muse-ci.ts|correctness|The pre-push secret audit's tilesDistinctLines/tilesMin4 treat any tiling of a >=4-char host secret as a leak unless it ",
+      "src/ship/trex/loop/loop.ts|security|Bindings captured before mediation bypass all three controls at once: patchMod only reassigns module-object properties a",
+      "src/ship/trex/loop/loop.ts|security|Captured setTimeout reference bypasses timer wrappers, and the callback fires after restore during the redact/write gap ",
+      "src/ship/trex/loop/loop.ts|security|Pre-mediation captured bindings defeat the fetch stub, module-property patches and env scrub simultaneously, enabling li",
+      "src/ship/trex/loop/loop.ts|security|Unmediated fs.watch/watchFile surviving mediationRestore, combined with the constant outside-dir symlink fingerprint, gi",
+      "src/ship/trex/loop/loop.ts|security|clearTrexQuarantineMarker deletes the unattributed-evidence persistent record (trexUnattributedEvidencePath and its mirr",
+      "src/ship/trex/loop/loop.ts|security|fs.watch/watchFile are not mediated (neither guard list covers them) and sweepUntrackedTimers only finds Timeout/Immedia",
+      "src/ship/trex/loop/loop.ts|security|outside-dir symlink targets are fingerprinted as the constant ':t:outside-dir' with no target stat (unlike outside-file "
     ]
   },
   "perLens": [
@@ -333,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-3937e263d3f1",
+    "runId": "ci-swcstudiospace/ultrathink-507-5658f7c68c71",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
