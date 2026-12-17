@@ -495,26 +495,40 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// run cannot be first-pinned as trusted. `execRealPath` is the
 	// canonical interpreter identity for later first-use decisions.
 	const execRealPath = realpathOrResolve(process.execPath);
-	let execPinnedAtCreation = false;
-	try {
-		// F-1: pin at creation (before any payload runs on this host) so a
-		// replacement after creation is detected; the currently-running
-		// interpreter is the anchor for later first-use decisions. A
-		// same-uid-writable interpreter that cannot even be fingerprinted
-		// at creation fails closed instead of falling back to first-use.
+	// F-1/F-2: writability is checked BEFORE pinning, never on fingerprint
+	// success alone. Anchored mode refuses a same-uid-writable interpreter
+	// (file or containing dir, owner bit included) outright — a forged
+	// user-local binary renamed in and chmodded read-only is indistinguishable
+	// from a legit one by stamp alone. Unanchored mode refuses group/world
+	// writability (a normal user-installed interpreter is owner-only writable
+	// and is the running process's own binary, pinned as-is at creation).
+	const interpreterWritable = expectedHeadSha !== undefined
+		? sameUidWritableFile(execRealPath) || sameUidWritableDir(dirname(execRealPath))
+		: writableByNonOwner(execRealPath) || writableByNonOwner(dirname(execRealPath));
+	if (interpreterWritable)
+		throw new SandboxError("transport", "host interpreter is writable by an untrusted principal; refusing to create host");
+	// F-2: a prior-pin mismatch must refuse creation (never be swallowed by
+	// our own catch), stamps written by this attempt must be rolled back,
+	// and an unfingerprintable interpreter fails closed instead of falling
+	// back to first-use pinning when it happens not to be writable.
+	{
 		const execStamps = fingerprintPaths([...new Set([resolve(process.execPath), execRealPath])]);
-		if (execStamps !== null) {
+		if (execStamps === null)
+			throw new SandboxError("transport", "host interpreter cannot be pinned as trusted at creation; refusing to create host");
+		const written: string[] = [];
+		try {
 			for (const fp of execStamps) {
-				const prior = commandPins.get(resolve(fp.path));
+				const key = resolve(fp.path);
+				const prior = commandPins.get(key);
 				if (prior !== undefined && prior !== fp.stamp)
 					throw new SandboxError("transport", "host interpreter changed since it was first pinned; refusing to create host");
-				commandPins.set(resolve(fp.path), fp.stamp);
+				if (prior === undefined) { commandPins.set(key, fp.stamp); written.push(key); }
 			}
-			execPinnedAtCreation = true;
+		} catch (error) {
+			for (const key of written) commandPins.delete(key);
+			throw error;
 		}
-	} catch { /* treated as unpinned below */ }
-	if (!execPinnedAtCreation && sameUidWritableFile(execRealPath))
-		throw new SandboxError("transport", "host interpreter cannot be pinned as trusted at creation; refusing to create host");
+	}
 	/** Typed filter-refusal marker (F-11): callers must not regex-match messages. */
 	class FilterAttrError extends Error {
 		readonly code = "filter-driver";
@@ -921,6 +935,90 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// helpers beside each script (package.json/bunfig.toml/tsconfig
 		// and node_modules). Directory walks above fail closed (null)
 		// on overflow instead of silently truncating.
+		// F-7: package.json main/exports, tsconfig paths, bunfig preloads.
+		const stripJsonComments = (t: string): string => {
+			let out = ""; let inStr = false;
+			for (let i = 0; i < t.length; i += 1) {
+				const ch = t[i] as string;
+				if (inStr) { out += ch; if (ch === "\\") out += t[++i] ?? ""; else if (ch === '"') inStr = false; continue; }
+				if (ch === '"') { inStr = true; out += ch; continue; }
+				if (ch === "/" && t[i + 1] === "/") { while (i < t.length && t[i] !== "\n") i += 1; out += "\n"; continue; }
+				if (ch === "/" && t[i + 1] === "*") { i += 2; while (i + 1 < t.length && !(t[i] === "*" && t[i + 1] === "/")) i += 1; i += 1; continue; }
+				out += ch;
+			}
+			return out.replace(/,(\s*[}\]])/g, "$1");
+		};
+		const readJsonLoose = (p: string): unknown => {
+			try { if (statSync(p).size > 10 * 1024 * 1024) return null; return JSON.parse(stripJsonComments(readFileSync(p, "utf8"))); }
+			catch { return null; }
+		};
+		const collectStrings = (v: unknown, acc: string[]): void => {
+			if (typeof v === "string") { if (v.startsWith(".")) acc.push(v); return; }
+			if (Array.isArray(v)) { for (const x of v) collectStrings(x, acc); return; }
+			if (v !== null && typeof v === "object") for (const x of Object.values(v)) collectStrings(x, acc);
+		};
+		const pkgTargetStrings = (base: string): string[] => {
+			const pkg = readJsonLoose(join(base, "package.json")) as Record<string, unknown> | null;
+			if (pkg === null || typeof pkg !== "object") return [];
+			const acc: string[] = [];
+			for (const k of ["main", "module", "exports"]) if (k in pkg) collectStrings(pkg[k], acc);
+			return [...new Set(acc)];
+		};
+		const tsconfigPathsFor = (startDir: string): { dirs: string[]; paths: [string, string[]][] } => {
+			const dirs: string[] = [];
+			for (let d = startDir, n = 0; n < 32; n += 1) {
+				const tc = join(d, "tsconfig.json");
+				try { if (statSync(tc).isFile()) { dirs.push(d); break; } } catch { /* up */ }
+				const parent = dirname(d); if (parent === d) break; d = parent;
+			}
+			const load = (dir: string, depth: number): [string, string[]][] => {
+				const cfg = readJsonLoose(join(dir, "tsconfig.json")) as Record<string, unknown> | null;
+				if (cfg === null || depth > 8) return [];
+				let out: [string, string[]][] = [];
+				const ext = cfg["extends"];
+				if (typeof ext === "string" && (ext.startsWith(".") || ext.startsWith("/"))) {
+					let extPath = resolve(dir, ext); if (!extPath.endsWith(".json")) extPath += ".json";
+					out = load(dirname(extPath), depth + 1).map(([k, v]) => [k, v.map((t) => t)] );
+					// rebased relative targets are approximated against the extending dir below via baseDir handling in caller for own paths; extended paths keep their own dir by storing absolute targets:
+					out = out.map(([k, v]) => [k, v.map((t) => (t.startsWith("/") ? t : resolve(dirname(extPath), t)))]);
+				}
+				const co = cfg["compilerOptions"] as Record<string, unknown> | undefined;
+				const rawPaths = co?.["paths"] as Record<string, string[]> | undefined;
+				if (rawPaths && typeof rawPaths === "object") {
+					const baseUrl = typeof co?.["baseUrl"] === "string" ? String(co["baseUrl"]) : ".";
+					const baseDir = resolve(dir, baseUrl);
+					for (const [k, v] of Object.entries(rawPaths)) if (Array.isArray(v)) out.push([k, v.map((t) => resolve(baseDir, String(t)))]);
+				}
+				return out;
+			};
+			const paths: [string, string[]][] = [];
+			for (const d of dirs) paths.push(...load(d, 0));
+			return { dirs, paths };
+		};
+		const bunfigSeen = new Set<string>();
+		const addBunfigPreloads = (startDir: string): void => {
+			for (let d = startDir, n = 0; n < 32; n += 1) {
+				if (!bunfigSeen.has(d)) {
+					bunfigSeen.add(d);
+					for (const name of ["bunfig.toml", ".bunfig.toml"]) {
+						const p = join(d, name);
+						try {
+							if (statSync(p).size > 10 * 1024 * 1024) continue;
+							addFile(p);
+							const txt = readFileSync(p, "utf8");
+							for (const m of txt.matchAll(/preload\s*=\s*\[([^\]]*)\]/gs))
+								for (const q of (m[1] as string).matchAll(/['"]([^'"]+)['"]/g)) addFile(resolve(d, q[1] as string));
+						} catch { /* absent */ }
+					}
+				}
+				const parent = dirname(d); if (parent === d) break; d = parent;
+			}
+		};
+		const tryExpand = (base: string): boolean => {
+			const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
+			for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); return true; } } catch { /* next */ } }
+			return false;
+		};
 		const processScripts = (): void => {
 			while (scriptQueue.length > 0 && !overflow) {
 				const script = scriptQueue.pop() as string;
@@ -939,6 +1037,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				const specs = new Set<string>();
 				for (const m of text.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g))
 					specs.add((m[1] ?? m[2] ?? m[3] ?? "") as string);
+				// F-7: non-literal require/import — fingerprint every resolvable
+				// literal fragment/prefix, and fail closed (overflow -> null ->
+				// run refused) on the unpinnable dynamic remainder.
+				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
+					const expr = ((m[1] ?? "") as string).trim();
+					if (expr.length === 0) continue;
+					if (/^(['"])[^'"]*\1$/.test(expr) || /^`[^`$]*`$/.test(expr)) continue;
+					for (const q of expr.matchAll(/['"`]([^'"`$]+)['"`]/g)) {
+						const s = q[1] ?? "";
+						if (s.startsWith(".") || s.startsWith("/") || s.includes("/")) specs.add(s);
+					}
+					const tpl = expr.match(/`([^`$]*)\$\{/);
+					if (tpl?.[1]) specs.add(tpl[1]);
+					overflow = true;
+					break;
+				}
+				if (overflow) break;
 				for (const spec of specs) {
 					if (spec.length === 0) continue;
 					// Bare specifiers walk every ancestor's node_modules
@@ -954,10 +1069,38 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						bareBases.push(resolve(cwd, "node_modules", spec));
 					}
 					const bases = spec.startsWith("/") ? [spec] : spec.startsWith(".") ? [resolve(dirname(scriptReal), spec)] : bareBases;
+					// F-7: bunfig preloads from the script's dir and every ancestor, plus tsconfig path aliases.
+					addBunfigPreloads(dirname(scriptReal));
+					if (!spec.startsWith(".") && !spec.startsWith("/")) {
+						const { paths } = tsconfigPathsFor(dirname(scriptReal));
+						let best: [string, string[]] | null = null;
+						for (const entry of paths) {
+							const pat = entry[0];
+							const star = pat.indexOf("*");
+							const ok = star < 0 ? pat === spec : spec.startsWith(pat.slice(0, star)) && spec.endsWith(pat.slice(star + 1));
+							if (ok && (best === null || pat.slice(0, star < 0 ? pat.length : star).length > (best[0].slice(0, best[0].indexOf("*") < 0 ? best[0].length : best[0].indexOf("*")).length))) best = entry;
+						}
+						if (best !== null) {
+							const star = best[0].indexOf("*");
+							const mid = star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
+							for (const t of best[1]) tryExpand(t.includes("*") ? t.replace("*", mid) : t);
+						}
+					}
 					for (const base of bases) {
 						const cands = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => base + e), ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"].map((e) => join(base, `index${e}`))];
 						let found = false;
 						for (const cand of cands) { try { if (statSync(cand).isFile()) { addFile(cand); found = true; break; } } catch { /* try next */ } }
+						// F-7: package.json main/module/exports targets (incl. conditional leaves) when literal candidates miss.
+						if (!found) {
+							for (const t of pkgTargetStrings(base)) {
+								const resolvedTarget = t.includes("*") ? resolve(base, t.replace(/\*.*$/, "")) : resolve(base, t);
+								if (tryExpand(resolvedTarget)) { found = true; break; }
+								for (const sub of [spec.split("/").slice(spec.startsWith("@") ? 2 : 1).join("/"), spec.split("/").pop() ?? ""]) {
+									if (sub.length > 0 && t.includes("*") && tryExpand(resolve(base, t.replace("*", sub)))) { found = true; break; }
+								}
+								if (found) break;
+							}
+						}
 						if (found || spec.startsWith(".") || spec.startsWith("/")) break;
 					}
 				}
@@ -2449,7 +2592,11 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				const rel = relative(root, canon).split("\\").join("/");
 				const shaHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], root);
 				const sha = typeof shaHost.stdout === "string" ? shaHost.stdout.trim() : "";
-				if (!shaHost.error && shaHost.status === 0 && /^[0-9a-f]{40,64}$/.test(sha)) {
+				// F-8: only the pinned source repo itself exempts a plant;
+				// a planter git-init+commit rooted at the plant dir never does.
+				const knownRoots = new Set([...pinnedHeads.keys()].map((p) => realpathOrResolve(p)));
+				const shaPinned = expectedHeadSha !== undefined ? sha === expectedHeadSha : [...pinnedHeads.values()].includes(sha);
+				if (!shaHost.error && shaHost.status === 0 && /^[0-9a-f]{40,64}$/.test(sha) && knownRoots.has(realpathOrResolve(root)) && shaPinned) {
 					const staged = listTree(root, sha);
 					const entry = staged?.find((e) => e.path === rel);
 					if (staged !== null && entry && entry.mode !== "160000") {
@@ -2473,7 +2620,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 								rmSync(scratch, { recursive: true, force: true });
 							}
 						} else {
+							// F-9: accept CRLF/LF-converted forms whose LF- or
+							// CRLF-normalised digest equals the blob OID.
 							exempt = sourceLeafIntact(root, entry, entry.oid);
+							if (!exempt) {
+								try {
+									const raw = readFileSync(canon);
+									if (raw.length <= 10 * 1024 * 1024) {
+										const algo = entry.oid.length === 64 ? "sha256" : "sha1";
+										const txt = raw.toString("utf8");
+										const lf = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+										const crlf = lf.replace(/\n/g, "\r\n");
+										exempt = createHash(algo).update(lf).digest("hex") === entry.oid || createHash(algo).update(crlf).digest("hex") === entry.oid;
+									}
+								} catch { /* stays false */ }
+							}
 						}
 					}
 				}
@@ -2576,7 +2737,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	// per git-config semantics), following nested includes from any
 	// included file. includeIf conditions are over-approximated (all
 	// collected). Returns null when depth/count bounds are exceeded.
-	function collectConfigIncludes(seeds: string[], homeOverride?: string): string[] | null {
+	function collectConfigIncludes(seeds: string[], homeOverride?: string, tolerant = false): string[] | null {
 		// F-5: bounded reads — a planted oversized included config must
 		// fail closed, never OOM/hang the host fingerprinting it.
 		const MAX_INCLUDE_FILE_BYTES = 1024 * 1024;
@@ -2599,7 +2760,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try {
 					const sz = fstatSync(fd).size;
 					includeTotalBytes += sz;
-					if (sz > MAX_INCLUDE_FILE_BYTES || includeTotalBytes > MAX_INCLUDE_TOTAL_BYTES) return null;
+					if (sz > MAX_INCLUDE_FILE_BYTES || includeTotalBytes > MAX_INCLUDE_TOTAL_BYTES) { if (!tolerant) return null; continue; }
 					const buf = Buffer.alloc(sz);
 					let off = 0;
 					while (off < sz) { const n = readSync(fd, buf, off, sz - off, off); if (n <= 0) break; off += n; }
@@ -2714,7 +2875,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				try { real = realpathSync(p); } catch { /* keep p */ }
 				if (depth > 0 && stack.has(real)) return `${base}:cycle`;
 				const next = new Set<string>([...stack, real]);
-				if (false) { // fast now uses the recursive walk below: a transient create+delete anywhere moves a subdir ctime
+				if (fast) { // F-6: fast stamp = root + immediate entries only (incl. subdir stamps, so create+delete inside a subdir moves it); full walk is post-run only
 					try {
 						const parts = readdirSync(p).sort().map((n) => {
 							try {
@@ -4269,21 +4430,35 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		// not only in the common config. Strip from every file git reads
 		// for this source, consuming the shared excess multiset, so no
 		// cleanup-proof planted entry survives to be re-baselined.
-		const included = collectConfigIncludes([join(common, "config")]);
-		// F-4: unenumerable includes (~user/oversized) fail closed rather
-		// than masking excess entries living in included files.
-		if (included === null)
-			throw new SandboxError("transport", "runner config cleanup failed: included config files cannot be enumerated; refusing incomplete cleanup");
-		const stripFiles = [join(common, "config"), ...included, join(common, "config.worktree")];
+		// F-4: seed from config.worktree too (common + per-worktree admin
+		// dirs), not only the common config, so entries in files included
+		// via a config.worktree include.path are enumerated and stripped.
+		const worktreeConfigs: string[] = [];
+		try {
+			for (const wt of readdirSync(join(common, "worktrees"))) {
+				const cw = join(common, "worktrees", wt, "config.worktree");
+				try { lstatSync(cw); worktreeConfigs.push(cw); } catch { /* absent */ }
+			}
+		} catch { /* no worktrees dir */ }
+		const included = collectConfigIncludes([join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs], undefined, true)
+			?? [join(common, "config"), join(common, "config.worktree"), ...worktreeConfigs];
+		const stripFiles = [join(common, "config"), ...included, join(common, "config.worktree"), ...worktreeConfigs];
 		for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
 			if (excess.size === 0 || [...excess.values()].every((n) => n <= 0)) break;
 			let st: ReturnType<typeof lstatSync>;
 			try { st = lstatSync(file); } catch { continue; }
-			// F-4: symlinked/oversized included files fail closed instead
-			// of silently skipping excess entries that would persist.
-			if (!st.isFile() || st.isSymbolicLink() || st.size > 1024 * 1024)
-				throw new SandboxError("transport", "runner config cleanup failed: included config file is a symlink or too large; refusing incomplete cleanup");
-			const text = readFileSync(file, "utf8");
+			// F-5: never abort cleanup before checking whether this file
+			// even holds excess entries. Symlinks are stripped through
+			// their real target; oversized files are read (bounded)
+			// instead of throwing. Only a file that still holds excess
+			// after this pass fails closed at the end check below.
+			let stripTarget = file;
+			if (st.isSymbolicLink()) {
+				try { stripTarget = realpathSync(file); } catch { continue; }
+				try { st = lstatSync(stripTarget); } catch { continue; }
+				if (!st.isFile() || st.size > 64 * 1024 * 1024) continue;
+			} else if (!st.isFile() || st.size > 64 * 1024 * 1024) continue;
+			const text = readFileSync(stripTarget, "utf8");
 			let section = "";
 			let dropping = false;
 			let changed = false;
@@ -4311,10 +4486,10 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				out.push(line);
 			}
 			if (!changed) continue;
-			const tmp = join(dirname(file), `.trex-config-${randomUUID()}`);
+			const tmp = join(dirname(stripTarget), `.trex-config-${randomUUID()}`);
 			writeFileSync(tmp, out.join("\n"), { mode: 0o600, flag: "wx" });
 			try { chmodSync(tmp, st.mode & 0o7777); } catch { /* keep 0600 */ }
-			renameSync(tmp, file);
+			renameSync(tmp, stripTarget);
 		}
 		// F-4: any excess not stripped from an enumerated file fails
 		// closed instead of persisting to be re-baselined next host.
@@ -4801,7 +4976,9 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// New pins stay pending until the pre-spawn tamper gate passes;
 			// a refused run must never baseline its captures as trusted.
 			const pendingCommandPins = new Map<string, string>();
-			if (options.spawn === undefined) {
+			// F-10: a custom spawn seam must never silently disable pinning:
+			// resolve/fingerprint/pin command files on every run regardless.
+			{
 				const cmdFiles = resolveCommandFiles(cmd, record.workdir);
 				commandFingerprints = cmdFiles === null ? null : fingerprintPaths([...new Set(cmdFiles)]);
 				if (commandFingerprints !== null) {
@@ -4814,7 +4991,14 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 						// even when pinned at creation: a now group/world-writable
 						// interpreter (or its directory) is refused, not trusted
 						// on the creation-time pin alone.
-						if (pin !== undefined && realKey === execRealPath && (writableByNonOwner(fp.path) || writableByNonOwner(dirname(leafKey)))) { commandFingerprints = null; break; }
+						// F-1/F-3: pin-present revalidation. Interpreter: same-uid
+						// writability in anchored mode (owner bit included), else
+						// non-owner. F-3: in anchored mode EVERY pin inherited from
+						// an earlier unanchored host must pass the anchored
+						// same-uid-writability check (file + containing dir), never
+						// be adopted on stamp match alone.
+						if (pin !== undefined && realKey === execRealPath && (expectedHeadSha !== undefined ? (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey))) : (writableByNonOwner(fp.path) || writableByNonOwner(dirname(leafKey))))) { commandFingerprints = null; break; }
+						if (pin !== undefined && expectedHeadSha !== undefined && realKey !== execRealPath && (sameUidWritableFile(fp.path) || sameUidWritableDir(dirname(leafKey)))) { commandFingerprints = null; break; }
 						if (pin === undefined) {
 							// F-2/F-3: the interpreter is pinned at host
 							// creation (no first-use self-baselining of
@@ -5336,21 +5520,21 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 					const doFullPoll = pollSlice % fullEvery === 0;
 					let pollTampered = false;
 					try {
+						// F-6: cheap checks every slice; the expensive full checks
+						// (all tamper fingerprints, two git-config spawns in
+						// configSnapshot, ancestor walks) only on doFullPoll, so
+						// pollMs scaling actually bounds sync work per slice.
 						pollTampered =
 							(commandFingerprints !== null && commandFingerprints.length > 0 && !fingerprintsUnchanged(commandFingerprints)) ||
 							(indexStampAtSpawn !== null && indexStampFor(record.workdir) !== indexStampAtSpawn) ||
 							(indexDigestAtSpawn !== null &&
 								pinnedGitFinal !== null &&
 								indexDigest(join(pinnedGitFinal.GIT_DIR, "index"), record.pinnedSha.length) !== indexDigestAtSpawn) ||
-							// F-9: full tamper/config checks run on EVERY poll
-							// slice (doFullPoll retained only as a cadence
-							// marker), so a driver planted in config plus
-							// info/attributes is caught within one slice
-							// instead of after up to pollMs of spawn.
-							(!fingerprintsUnchanged(tamperFingerprints) ||
-								configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
-								plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
-								sourcePlantsViolated(record.source, trackedPaths));
+							(doFullPoll &&
+								(!fingerprintsUnchanged(tamperFingerprints) ||
+									configSnapshot(record.workdir, record.source) !== record.configFingerprint ||
+									plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire, true) ||
+									sourcePlantsViolated(record.source, trackedPaths)));
 					} catch {
 						pollTampered = true; // a throwing check must never bypass the tamper judgement below
 					}
