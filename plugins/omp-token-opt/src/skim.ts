@@ -140,9 +140,8 @@ export function rememberSkim(
 		const lastUnit = body.charCodeAt(body.length - 1);
 		if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) body = body.slice(0, -1);
 	}
-	// F-1: a body whose path does not stat to a real file from this process is never archived stat-less, absolute or relative: readSkimSpan could only serve it blind under its expectedHash pin while the path stayed unresolved, and eviction scans (input walk caps, script mention sets, erroring runs) cannot prove no mutating script rewrote the workspace file it may name. No on-disk pin, no archive.
+	// F-1: a path that does not stat to a real file from this process (relative host-workspace path, virtual path) is archived stat-less under its canonical resolved key, so the same spelling in readSkimSpan hits the same entry; readSkimSpan serves such entries only under their expectedHash pin and only while still unresolved.
 	const stat = skimStat(path);
-	if (stat === null) return;
 	const key = canonicalSkimPath(path);
 	if (skimArchive.has(key)) skimArchive.delete(key);
 	// Reuse the caller's already-computed skim hash (F-5) instead of re-hashing the same subject.
@@ -424,8 +423,8 @@ export function readSkimSpan(
 				return null;
 			}
 		}
-	} else {
-		// F-1: stat-less entries are never served blind under expectedHash alone: rememberSkim no longer archives them, and any legacy entry still in the map fails closed here (a hash pin proves which body was archived, not that the workspace file it names was not since mutated past every eviction scan's caps).
+	} else if (expectedHash === undefined || skimStat(key) !== null) {
+		// F-1: stat-less entries serve only under the exact expectedHash pin (checked above) and only while the canonical path still does not resolve to a real file from this process; once it appears on disk the archived body cannot be validated against it, so fail closed (forgetStatLessSkim evictions in core.ts cover mutating-script cases meanwhile).
 		return null;
 	}
 	const body = entry.body;
