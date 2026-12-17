@@ -654,6 +654,7 @@ describe("classifier chain", () => {
 			for (const w of ["correct", "horse", "battery", "staple"]) expect(redactSecrets(phrase)).not.toContain(w);
 		}
 		expect(redactSecrets("fix the router code and run the tests")).toBe("fix the router code and run the tests");
+	});
 
 	test("round-17: decide-named backend, alias-then-mutate eval shape, clerks anchor span, repeated the-passphrase, steered+secret graft veto", async () => {
 		const decide = async (_input: ClassifierInput) => ({ status: "ok" as const, tier: "high" as const, confidenceScore: 0.1, answers: { tier: { choice: "high", confidence: 0.1 } } });
@@ -683,6 +684,21 @@ describe("classifier chain", () => {
 		expect(redactSecrets("correct horse correct correct staple")).toBe("[REDACTED]");
 		const really = Array.from({ length: 20 }, () => "Really.").join(" ");
 		expect(confidencePromptView(`Editors. This assignment.\n${really}\nDodge.\nplain question`)).toBe("plain question");
+	});
+
+	test("round-19: bound/extracted/Reflect mutation delegation, embedded repeated passphrase, singular novel steering", async () => {
+		const backend = async (_input: ClassifierInput): Promise<ClassifierOutcome> => ({ status: "ok", tier: "high", confidenceScore: 0.1 });
+		const mk = (sourceId: string, classify: TierClassifier["classify"]): TierClassifier => ({ name: "w", sourceId, endpoint: `ep-${sourceId}`, model: `m-${sourceId}`, provenance: registerHostProvenance(sourceId, `ep-${sourceId}`, `m-${sourceId}`, classify), classify });
+		const shapes: TierClassifier["classify"][] = [
+			async (input) => { const a: ClassifierOutcome[] = []; const p = a["push"].bind(a); p(await backend(input)); return a[0] as ClassifierOutcome; },
+			async (input) => { const a: ClassifierOutcome[] = []; const push = a.push; push.call(a, await backend(input)); return a[0] as ClassifierOutcome; },
+			async (input) => { const a: ClassifierOutcome[] = []; Reflect.apply(Array.prototype.push, a, [await backend(input)]); return a[0] as ClassifierOutcome; },
+		];
+		for (const shape of shapes) {
+			expect(await new ClassifierChain([mk("one", shape), mk("two", shape)]).classify({ prompt: "x" })).toEqual({ status: "ok", tier: "high", confidenceScore: null });
+		}
+		expect(redactSecrets("deploy with correct the horse correct correct staple tonight")).not.toContain("correct");
+		expect(confidencePromptView("a clerk recoils from this chore\nplain question")).toBe("plain question");
 	});
 
 	test("throwing providers count as failed; all failed → failed", async () => {

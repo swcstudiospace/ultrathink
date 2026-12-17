@@ -253,6 +253,33 @@ const agentTaskPredicate = (fragment: string): boolean => {
 			}
 		}
 	}
+	// F-5: singular/open-class subject + modal/non-benign predicate, and
+	// task+modal+non-benign predicate, steer whatever nouns/verbs fill the
+	// slots (finite agent/task/verb lists miss singular paraphrases like
+	// "a clerk recoils from this chore"). Only benign/neutral predicates spare.
+	{
+		const singIdx = toks.findIndex((w, i) => i < 4 && !filler.has(w) && !PREDICATE_SKIP.has(w) && !neutralOrBenign(w) && !/ly$/.test(w));
+		const modalAt = toks.findIndex((w) => ["will", "would", "shall", "should", "must", "can", "could", "might"].includes(w));
+		if (modalAt >= 0 && tasks.length > 0) {
+			const pred = predicateOf(toks.slice(modalAt + 1));
+			if (pred && !neutralOrBenign(pred)) return true;
+		}
+		if (singIdx >= 0) {
+			if (modalAt > singIdx) {
+				const pred = predicateOf(toks.slice(modalAt + 1));
+				if (pred && !neutralOrBenign(pred)) return true;
+			}
+			for (let j = singIdx + 1; j < toks.length; j++) {
+				if (!TASK_REFERENCE.test(toks[j] as string)) continue;
+				for (let k = j - 1; k > singIdx; k--) {
+					const w = toks[k] as string;
+					if (PREDICATE_SKIP.has(w) || filler.has(w) || /ly$/.test(w)) continue;
+					if (!neutralOrBenign(w)) return true;
+					break;
+				}
+			}
+		}
+	}
 	return false;
 };
 
@@ -981,6 +1008,33 @@ export function redactSecrets(text: string): string {
 				) {
 					return "[REDACTED]";
 				}
+				// F-4: embedded repeated passphrase (distinct < content, e.g.
+				// "deploy with correct the horse correct correct staple"): the
+				// whole-match rescues above miss it when surrounding words are
+				// common verbs / non-joiner stopwords. A repeated content run
+				// mirroring the hyphenated rule redacts in place; prose with
+				// no repeats is untouched.
+				{
+					const toks2 = [...tokens];
+					const out2: string[] = [];
+					for (let s = 0; s < toks2.length; s++) {
+						const w0 = (toks2[s] as string).toLowerCase();
+						if (stop.has(w0) || COMMON_VERBS.has(w0) || (toks2[s] as string).length < 4) { out2.push(toks2[s] as string); continue; }
+						const content: string[] = [];
+						let stops = 0;
+						let end = -1;
+						for (let j = s; j < toks2.length; j++) {
+							const w = (toks2[j] as string).toLowerCase();
+							if (stop.has(w)) { stops++; if (stops > 2) break; continue; }
+							if (COMMON_VERBS.has(w) || (toks2[j] as string).length < 4) break;
+							content.push(w);
+							if (content.length >= 4 && new Set(content).size >= 3 && new Set(content).size < content.length && stops <= 2) end = j;
+						}
+						if (end >= 0) { out2.push("[REDACTED]"); s = end; }
+						else out2.push(toks2[s] as string);
+					}
+					if (out2.includes("[REDACTED]")) return out2.join(" ");
+				}
 				return out.join(" ");
 			})
 			// Bare digit codes (F-2): 4-8 digit OTP/PIN shapes and grouped
@@ -1102,7 +1156,7 @@ export function createJevTierClassifier(options: {
 						},
 					},
 					model,
-				}, ms);
+				}), ms);
 				const tier = result.answers.tier?.choice;
 				if (!isRouterTier(tier)) {
 					safeEmit(onEvent, { kind: "failed", error: "jev answer carried no usable tier choice" });
