@@ -28,6 +28,7 @@ import {
 	closeSync,
 	constants,
 	fstatSync,
+	lstatSync,
 	fsyncSync,
 	linkSync,
 	openSync,
@@ -57,11 +58,21 @@ const trustedAnchorKeys = new Map<string, { dev: number; ino: number; hash: stri
 export function readAnchorKeyFileBound(
 	lexical: string,
 ): { key: Buffer; dev: number; ino: number } | null | undefined {
-	if (constants.O_NOFOLLOW === undefined) return undefined;
 	let fd: number | undefined;
 	try {
-		fd = openSync(anchorKeyPath(lexical), (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		const keyPath = anchorKeyPath(lexical);
+		fd = openSync(keyPath, (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
 		const st = fstatSync(fd);
+		if (constants.O_NOFOLLOW === undefined) {
+			// F-8 fallback (e.g. Windows): bind the plain open to its lstat
+			// inode instead of failing closed permanently.
+			try {
+				const lst = lstatSync(keyPath);
+				if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) return undefined;
+			} catch {
+				return undefined;
+			}
+		}
 		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 		if (
 			!st.isFile() ||

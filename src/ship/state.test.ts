@@ -947,7 +947,7 @@ describe("markShipMerged", () => {
 		expect(readShip(statePath)?.updatedAt).toBe(200);
 	});
 
-	test("F-5: a call omitting mergedAt/mergeSha repairs a forged prior mergedAt/token to absent", () => {
+	test("F-6: a call omitting mergedAt/mergeSha preserves prior mergedAt/token (gh omission is not a mismatch)", () => {
 		seed({
 			ship: {
 				phase: "merged",
@@ -968,11 +968,18 @@ describe("markShipMerged", () => {
 		});
 		const repaired = markShipMerged(statePath, {}, 300);
 		expect(repaired.outcome).toBe("already-merged");
-		expect(repaired.mergedAt).toBeUndefined();
+		expect(repaired.mergedAt).toBe(999);
 		const ship = readShip(statePath);
-		expect(ship).not.toHaveProperty("mergedAt");
+		expect(ship?.mergedAt).toBe(999);
+		expect(ship?.updatedAt).toBe(5);
 		expect(ship?.attempts).toEqual([
-			{ at: 300, step: "merge", headSha: PR7.head, outcome: "passed" },
+			{
+				at: 9,
+				step: "merge",
+				headSha: PR7.head,
+				outcome: "passed",
+				detail: `merge ${"e".repeat(40)}`,
+			},
 		]);
 	});
 });

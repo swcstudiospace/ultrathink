@@ -62,9 +62,10 @@ async function main(): Promise<void> {
 			// record is a legitimate legacy pre-seal record (in a key-less
 			// or key-present dir): its clarifications/result carry and it
 			// migrates to a fresh seal below instead of being destroyed.
+			const keyPresent0 = anchorKey0 !== null && anchorKey0 !== undefined;
 			const prunePrior =
-				record.originSeal !== undefined &&
-				!verifyOriginSealWithKey(anchorKey0, record, stem0);
+				!verifyOriginSealWithKey(anchorKey0, record, stem0) &&
+				(record.originSeal !== undefined || keyPresent0);
 			const existing: Clarification[] = prunePrior
 				? []
 				: Array.isArray(record.clarifications)

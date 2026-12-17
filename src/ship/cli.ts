@@ -2247,11 +2247,19 @@ function externalAnchorPath(lexical: string): string {
 }
 /** Persistent anchor (F-7): null = absent, undefined = corrupt/unreadable (fail closed, never overwrite). */
 function readAnchorAt(path: string, lexical: string): SessionsAnchor | null | undefined {
-	if (constants.O_NOFOLLOW === undefined) return undefined;
 	let fd: number | undefined;
 	try {
-		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		fd = openSync(path, (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
 		const st = fstatSync(fd);
+		if (constants.O_NOFOLLOW === undefined) {
+			// F-8 fallback (e.g. Windows): bind the plain open to its lstat inode.
+			try {
+				const lst = lstatSync(path);
+				if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) return undefined;
+			} catch {
+				return undefined;
+			}
+		}
 		if (!st.isFile() || st.size > 4096) return undefined;
 		const buf = Buffer.alloc(st.size);
 		let off = 0;
@@ -2292,10 +2300,10 @@ function writeAnchorFile(
 	anchor: SessionsAnchor,
 	replace: boolean,
 ): boolean {
-	// F-11: never write the anchor without O_NOFOLLOW (a pathname atomic write could follow a swapped-in symlink).
+	// F-8: without O_NOFOLLOW (e.g. Windows) fall back to the O_EXCL temp
+	// below (a fresh unique name, never a pre-existing symlink).
 	// F-7: atomic temp+rename/link with full-write verification - never ftruncate the live anchor,
 	// so a partial write or crash cannot leave a truncated anchor and concurrent readers never see one.
-	if (constants.O_NOFOLLOW === undefined) return false;
 	const dir = dirname(target);
 	const tmp = join(dir, `.sessions-anchor.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
 	let fd: number | undefined;
@@ -3089,16 +3097,20 @@ function validatedPrRef(value: unknown): PrRef | null {
 function readRecordNoFollowBound(
 	path: string,
 ): { record: ShipRecord; dev: number; ino: number; hash: string } | undefined {
-	if (constants.O_NOFOLLOW === undefined) {
-		// Fail closed (F-8): a plain pathname read cannot be bound to the lstat
-		// inode (swap between read and lstat, or a symlink's own inode), so no
-		// record may be attributed to an inode on degraded platforms.
-		return undefined;
-	}
 	let fd: number | undefined;
 	try {
-		fd = openSync(path, (constants.O_RDONLY ?? 0) | constants.O_NOFOLLOW);
+		fd = openSync(path, (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
 		const st = fstatSync(fd);
+		if (constants.O_NOFOLLOW === undefined) {
+			// F-8 fallback (e.g. Windows): bind the plain open to its lstat
+			// inode; the stability re-reads below still apply.
+			try {
+				const lst = lstatSync(path);
+				if (lst.isSymbolicLink() || lst.dev !== st.dev || lst.ino !== st.ino) return undefined;
+			} catch {
+				return undefined;
+			}
+		}
 		if (!st.isFile()) return undefined;
 		const size = st.size;
 		const buf = Buffer.alloc(size);
@@ -3375,7 +3387,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// silently vanishing from find. Author continuity below still required.
 			const verifyEntry = (entry: PrRef) =>
 				status !== undefined &&
-				headsCompatible(entry.head, status.headSha) &&
+				headVerified(status, entry.head) &&
 				status.author !== undefined &&
 				authorOk(status.author, entry.author, authUser) &&
 				// F-8: a legacy author-less entry has no bind-time author to continue;
@@ -3420,7 +3432,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 					liveOk = false;
 				if (liveOk)
 					for (const a of liveMergeAttempts) {
-						if (!validatedLive || !headsCompatible(a.headSha, validatedLive.head)) {
+						if (
+							!validatedLive ||
+							!(sameHead(a.headSha, validatedLive.head) || headsCompatible(a.headSha, validatedLive.head))
+						) {
 							liveOk = false;
 							break;
 						}
@@ -3499,7 +3514,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				const ghSha = status?.mergeSha ?? status?.mergeCommitSha;
 				for (const a of mergeAttempts) {
 					if (!a || typeof a !== "object") return false;
-					if (!headsCompatible(a.headSha, h.pr.head)) return false;
+					if (!(sameHead(a.headSha, h.pr.head) || headsCompatible(a.headSha, h.pr.head)))
+						return false;
 					const tok =
 						typeof a.detail === "string" ? a.detail.match(/^merge\s+(\S+)/)?.[1] : undefined;
 					if (tok !== undefined) {

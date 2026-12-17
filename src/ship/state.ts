@@ -61,7 +61,11 @@ function stampRecord(
 	// time is tampered, exactly as a present-but-invalid seal is: never
 	// legacy-stamp carried provenance (workRepos/plan/result/ship) under a
 	// fresh seal. Write honestly unsealed instead.
-	if (priorVerified === false && record.originSeal !== undefined) {
+	if (
+		priorVerified === false &&
+		anchorKey !== null &&
+		anchorKey !== undefined
+	) {
 		const { originSeal: _dropped, ...rest } = record;
 		return rest;
 	}
@@ -164,10 +168,9 @@ interface BoundRecord {
 function readRecordBound(statePath: string): BoundRecord | undefined {
 	try {
 		if (constants.O_NOFOLLOW === undefined) {
-			// Fail closed (F-8): without O_NOFOLLOW a pathname read cannot be bound to
-			// the lstat inode - a swap between lstat and read (or a symlink, whose
-			// lstat inode is the link's) would attribute another file's bytes to it.
-			return undefined;
+			// F-8 fallback: bind by matching lstat (non-symlink) dev/ino to the
+			// opened fd below, plus the same stability checks, instead of
+			// failing closed permanently on platforms without O_NOFOLLOW.
 		}
 		// Parent dir identity (F-4): captured non-symlink so the confined write can reject a parent swap.
 		let dirDev: number | undefined;
@@ -819,19 +822,14 @@ function cleanPriorEntry(entry: ShipHistoryEntry): ShipHistoryEntry {
 	if (!entry || typeof entry !== "object" || Array.isArray(entry))
 		return { phase: "not-done", rounds: [], updatedAt: 0 };
 	const kept = cleanPriorShip(entry);
-	// F-11: history archival PRESERVES genuine merged provenance
-	// (rounds/attempts/mergedAt) - unlike the live ship, which is stripped
-	// on every GitHub-verified stamp - so a later GitHub omission can
-	// still be told apart from a forged entry. One policy per surface.
+	// F-5: history entries are stripped exactly like the live ship on every
+	// GitHub-verified stamp: carried rounds/attempts/mergedAt are
+	// unauthenticated prior content and must never be re-added here.
 	return {
 		...kept,
 		phase: kept.phase ?? entry.phase,
 		updatedAt: kept.updatedAt ?? entry.updatedAt,
-		rounds: Array.isArray(entry.rounds) ? entry.rounds : [],
-		...(typeof entry.mergedAt === "number" && Number.isFinite(entry.mergedAt)
-			? { mergedAt: entry.mergedAt }
-			: {}),
-		...(Array.isArray(entry.attempts) ? { attempts: entry.attempts } : {}),
+		rounds: [],
 	};
 }
 
@@ -1142,13 +1140,10 @@ export function markShipMerged(
 					const shaMismatch =
 						opts.mergeSha !== undefined &&
 						(recordedSha?.toLowerCase() ?? undefined) !== opts.mergeSha.toLowerCase();
-					const bothOmitted = opts.mergedAt === undefined && opts.mergeSha === undefined;
-					void bothOmitted;
 					const needsRepair =
 						(opts.mergedAt !== undefined && opts.mergedAt !== priorMergedAt) ||
-						(opts.mergedAt === undefined && priorMergedAt !== undefined) ||
 						shaMismatch ||
-						(opts.mergeSha === undefined && recordedToken !== undefined);
+						(recordedToken !== undefined && recordedSha === undefined);
 					if (!needsRepair) {
 						// Already merged, no write - even when mergedAt is missing/non-numeric
 						// from a partial write (then mergedAt stays undefined).
@@ -1157,14 +1152,14 @@ export function markShipMerged(
 					// F-5/F-6: persist the GitHub-named value when present; when gh
 					// omitted it (opts undefined), keep the prior recorded mergedAt
 					// instead of erasing genuine provenance with a tokenless stamp.
-					const mergedAt = opts.mergedAt;
+					const mergedAt = opts.mergedAt ?? priorMergedAt;
 					// F-7: a corrective stamp records only the fresh single merge attempt,
 					// exactly like the non-corrective path: preserving prior attempts would
 					// carry attacker-invented passed review/merge attempts (and, via
 					// priorForHead, history) under the GitHub-verified merged stamp.
 					// F-5/F-6: persist the GitHub-named SHA when present; when gh
 					// omitted it, keep the prior recorded SHA rather than erasing it.
-					const effectiveSha = opts.mergeSha;
+					const effectiveSha = opts.mergeSha ?? recordedSha;
 					const attempts: ShipAttempt[] = [
 						{
 							at: now,

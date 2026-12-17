@@ -1,19 +1,19 @@
 {
-  "briefHash": "a83094e59a25204a289a182ba38961f49a28150acd003bb70b01b910eb420955",
+  "briefHash": "b527a0202070ca7128027ca290753202b56441754277fc39e8e33a174c0575e4",
   "verdict": {
-    "briefHash": "a83094e59a25204a289a182ba38961f49a28150acd003bb70b01b910eb420955",
+    "briefHash": "b527a0202070ca7128027ca290753202b56441754277fc39e8e33a174c0575e4",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+    "headSha": "433da753be2540a985816c289c508cad5adbe794",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/mergeSha are undefined (gh omitted them) and the corrective stamp sets mergedAt=opts.mergedAt and effectiveSha=opts.mergeSha, ",
-        "body": "src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/mergeSha are undefined (gh omitted them) and the corrective stamp sets mergedAt=opts.mergedAt and effectiveSha=opts.mergeSha, deleting priorMergedAt and the recorded merge-SHA token. This contradicts the adjacent F-5/F-6 comments stating a repair never erases priorMergedAt/recordedSha and keeps prior values when gh omits them; a repeat mark-merged after gh drops mergedAt/mergeCommit permanently loses genuine provenance instead of returning already-merged unchanged.",
+        "title": "src/ship/state.ts stampRecord: the strip condition requires record.originSeal !== undefined, so a seal-stripped unverified prior in a key-present directory is resealed by updateShip/writeShip/appendAt",
+        "body": "src/ship/state.ts stampRecord: the strip condition requires record.originSeal !== undefined, so a seal-stripped unverified prior in a key-present directory is resealed by updateShip/writeShip/appendAttempts via writeRecord over carried ship/workRepos/plan/result provenance; deleting the seal launders planted provenance instead of failing closed.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires a 7-64 char hex head via isValidHead in src/ship/state.ts, while validatedPrRef and headVerified d",
-        "body": "src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires a 7-64 char hex head via isValidHead in src/ship/state.ts, while validatedPrRef and headVerified deliberately accept legacy non-hex heads via GitHub full-head migration proof. Legacy branch-style heads therefore verify in bound/mark-merged but can never match in find.",
+        "title": "hooks/answers.ts: prunePrior requires originSeal !== undefined, so a seal-absent tampered record in a key-present directory is not pruned; its result.xml, clarifications, workRepos and plan are carrie",
+        "body": "hooks/answers.ts: prunePrior requires originSeal !== undefined, so a seal-absent tampered record in a key-present directory is not pruned; its result.xml, clarifications, workRepos and plan are carried into next and sealForRecordWithKey stamps them, converting a stripped-seal planted record into a verified origin seal.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts runShipInner value-flag validation skips the needs-a-value error when --owner-override's value starts with '--', so '--owner alice --owner-override --approve' consumes --approve as the",
-        "body": "src/ship/cli.ts runShipInner value-flag validation skips the needs-a-value error when --owner-override's value starts with '--', so '--owner alice --owner-override --approve' consumes --approve as the override reason and passes the non-empty-reason check instead of producing the F-9 swallowed-flag usage error.",
+        "title": "src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/opts.mergeSha are undefined but prior values exist, and the repair sets mergedAt = opts.mergedAt and effectiveSha = opts.merge",
+        "body": "src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/opts.mergeSha are undefined but prior values exist, and the repair sets mergedAt = opts.mergedAt and effectiveSha = opts.mergeSha, deleting mergedAt and the recorded merge-SHA token; a repeat mark-merged after gh omits those fields erases genuine provenance instead of keeping prior values.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/claude/origin-seal.ts readAnchorKeyFileBound and src/ship/cli.ts readAnchorAt/writeAnchorFile fail closed when constants.O_NOFOLLOW is undefined (Windows, acknowledged in src/ship/state.ts readRec",
-        "body": "src/claude/origin-seal.ts readAnchorKeyFileBound and src/ship/cli.ts readAnchorAt/writeAnchorFile fail closed when constants.O_NOFOLLOW is undefined (Windows, acknowledged in src/ship/state.ts readRecord), so sessionsPin always reports a corrupt anchor and the ANCHOR_RECOVERY reset can never re-anchor there; bind/bound/find/mark-merged are permanently unavailable on such platforms.",
+        "title": "src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires 7-64 hex heads, while stepBound/stepMarkMerged use headVerified and validatedPrRef preserves legac",
+        "body": "src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires 7-64 hex heads, while stepBound/stepMarkMerged use headVerified and validatedPrRef preserves legacy non-hex heads; a legacy branch-style head can verify in bound/mark-merged but never matches in find.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": ".muse-review-artifacts/shadow-1.json is replaced with {}, deleting the previous signed verdict, panel score, stage runs and signature evidence; any consumer expecting those fields now reads an empty o",
-        "body": ".muse-review-artifacts/shadow-1.json is replaced with {}, deleting the previous signed verdict, panel score, stage runs and signature evidence; any consumer expecting those fields now reads an empty object.",
+        "title": "src/ship/github.ts prStatus unnamed-field fallback: the named filter and probe candidates exclude author/baseRefName, so a gh rejecting only baseRefName can never succeed; probes and cumulative drops ",
+        "body": "src/ship/github.ts prStatus unnamed-field fallback: the named filter and probe candidates exclude author/baseRefName, so a gh rejecting only baseRefName can never succeed; probes and cumulative drops discard mergeCommit and other fields then return undefined, contradicting the new github.test.ts baseRefName-rejection test expecting author/mergedAt/mergeSha preserved.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,37 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "646141edec00745d2f63b1c201d769d3bb4b6a2a",
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/state.ts"
         },
-        "title": "Ship-state writers reseal carried ship provenance from an unverified prior in a key-present directory, laundering planted review/merge rounds into a host-attested sealed record",
-        "body": "Ship-state writers reseal carried ship provenance from an unverified prior in a key-present directory, laundering planted review/merge rounds into a host-attested sealed record\n\nChain: 1) Attacker confined to the sessions dir plants/forges a session record (no valid seal) whose ship section carries a passing review round (score 5, headSha = target) and/or a passed merge attempt. 2) Any ordinary ship writer runs first: updateShip/writeShip/appendAttempts (src/ship/state.ts) carries prior rounds/attempts through build() and writeRecord(); stampRecord() only strips the originSeal field when priorVerified===false — it does not prune ship — so the forged provenance persists on disk unsealed. 3) The anchor key is absent at that moment (fresh install / pre-bootstrap, the exact window stampRecord's legacy comments accept), so nothing refuses the carry. 4) Operator bootstrap/reset later creates the anchor key (ensureAnchorKey, ULTRATHINK_SESSIONS_ANCHOR_BOOTSTRAP=1). 5) The next writers (hooks/answers.ts, src/claude/hook.ts savePlanRecord, src/host/omp.ts recordEditAttribution) prune unverified priors only for the fields they themselves build; but a subsequent ship-state write whose priorVerified check passes through the seal-absent legacy branch, or a writeReviewRound carry (src/ship/cli.ts carryPrior when sealForRecordWithKey===undefined at capture time, key captured once before a concurrent key creation), stamps sealForRecordWithKey over the carried ship. 6) stepFind/stepBound and the merge gate now treat the record as seal-verified: sessionOriginRepos() returns effectiveOrigins from the resealed workRepos/plan label, and find/bound accept the forged ship.pr/history — the planter has converted sessions-dir write access into a GitHub-independent origin+review attestation for a PR they never shipped.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/state.ts stampRecord strips only originSeal (not ship.rounds/attempts) on priorVerified===false, while src/host/omp.ts and hooks/answers.ts explicitly prune ship/plan/result/decisions on the same unverified condition — inconsistent prune at the ship writer layer\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Seal-stripped forged session records are resealed as host-attested by two writers, converting sessions-dir write access into trusted ship provenance. Some writers prune seal-absent unverified priors i",
+        "body": "Seal-stripped forged session records are resealed as host-attested by two writers, converting sessions-dir write access into trusted ship provenance. Some writers prune seal-absent unverified priors in a key-present directory, but hooks/answers.ts (prunePrior requires originSeal!==undefined, then stamps the spread record) and src/ship/state.ts stampRecord (strips only when priorVerified===false && record.originSeal!==undefined) treat the same condition as legacy and stamp over carried workRepos/plan/result/ship.\n\nChain: 1) An attacker confined to the sessions dir strips originSeal from a record (or plants a fresh seal-absent one) and edits ship to carry a passing review round (score 5, headSha = target PR head copied from public GitHub data), a passed merge attempt, and workRepos naming the target repo. 2) Any ordinary ship-state writer (writeShip/updateShip/appendAttempts via stampRecord) or the answers hook runs before/without a GitHub check: it carries the forged ship and, because originSeal is absent, stampRecord/answers stamps a fresh HMAC under the genuine anchor key instead of writing honestly unsealed. 3) The record now passes verifyOriginSealWithKey everywhere. 4) stepFind/stepBound accept its ship.pr/history when the copied public fields corroborate on GitHub (author/head/mergedAt are public; absent merge provenance is excused when gh omits a field), and the merge gate's reviewPasses trusts the resealed passing round for that head. 5) Result: the planter converts sessions-dir-only write access into a GitHub-independent origin+review attestation and can merge (or claim bound/merged) a PR/session provenance that was never reviewed or shipped.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/host/omp.ts (sealable includes seal-absent when keyPresent) and src/claude/hook.ts (priorUnverified for any unverified prior) prune exactly this condition, while src/ship/state.ts stampRecord and hooks/answers.ts explicitly legacy-stamp it\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "433da753be2540a985816c289c508cad5adbe794",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/claude/origin-seal.ts"
+        },
+        "title": "A pre-planted anchor key at the predictable hashed path is trusted forever: the rotation path in ensureAnchorKey is dead (rotating is hardcoded false and replaceCorrupt returns undefined when a key al",
+        "body": "A pre-planted anchor key at the predictable hashed path is trusted forever: the rotation path in ensureAnchorKey is dead (rotating is hardcoded false and replaceCorrupt returns undefined when a key already exists), and the bootstrap anchoring path only ever calls ensureAnchorKey(lexical, false), so first anchoring adopts a planted, attacker-known key as the trust root instead of rotating it.\n\nChain: 1) Before first genuine anchoring, an attacker who briefly can write the state-parent dir plants a known 32-byte hex key at .sessions-anchor-<sha256(lexical sessions path)>.key (predictable, documented naming) and, with sessions-dir write access, plants one record sealed under that known key with no unsealed records alongside. 2) The operator later follows the ANCHOR_RECOVERY guidance for a missing anchor and runs with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 after verifying the directory looks legitimate. 3) sessionsDirResetProven's key-present branch passes on the planted sealed record (proven>0, unsealed=0, no sidecar), and writeAnchorWithBootstrapKey calls ensureAnchorKey(lexical, false), which returns and pins the planted key instead of generating a fresh one. 4) The persistent anchor MAC and every subsequent host-writer origin seal are created under the attacker-known key. 5) The attacker, later confined to sessions-dir writes only, forges valid seals/anchors for arbitrary workRepos/ship provenance at will — temporary state-parent write access is converted into a permanent origin-seal trust-root compromise.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ensureAnchorKey's own F-6 comment promises a planted pre-bootstrap key is rotated and never trusted, but the code sets const rotating = false, early-returns undefined for replaceCorrupt when a key exists, and its only bootstrap caller passes replaceCorrupt=false\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -137,7 +158,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.75"
+        "detail": "score 1 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -147,7 +168,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -162,7 +183,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -266,17 +287,17 @@
         }
       ]
     },
-    "synthesisAt": 1797519846387,
-    "signature": "a05ca4d3c6d8e248ffbb9a21488ded9e99f83d27c80340de9ede1f1620b26681"
+    "synthesisAt": 1797520630736,
+    "signature": "f64731180ca0446c63d3bfa853c338c8ac828c7f952d83fc35d5388f4ae544d4"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -286,11 +307,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 10,
-    "openNits": 1,
-    "minorDeduction": 2,
+    "openBlockers": 1,
+    "openMajors": 6,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -319,33 +340,23 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/state.ts|security|Ship-state writers reseal carried ship provenance from an unverified prior in a key-present directory, laundering plante",
-      "|correctness|.muse-review-artifacts/shadow-1.json is replaced with {}, deleting the previous signed verdict, panel score, stage runs ",
-      "|correctness|src/claude/origin-seal.ts readAnchorKeyFileBound and src/ship/cli.ts readAnchorAt/writeAnchorFile fail closed when const",
-      "|correctness|src/ship/cli.ts runShipInner value-flag validation skips the needs-a-value error when --owner-override's value starts wi",
-      "|correctness|src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires a 7-64 char hex he",
-      "|correctness|src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/mergeSha are undefined (gh omitted them) and t"
+      "src/claude/origin-seal.ts|security|A pre-planted anchor key at the predictable hashed path is trusted forever: the rotation path in ensureAnchorKey is dead",
+      "src/ship/state.ts|security|Seal-stripped forged session records are resealed as host-attested by two writers, converting sessions-dir write access ",
+      "|correctness|hooks/answers.ts: prunePrior requires originSeal !== undefined, so a seal-absent tampered record in a key-present direct",
+      "|correctness|src/ship/cli.ts stepFind verifyEntry uses headsCompatible(entry.head, status.headSha), which requires 7-64 hex heads, wh",
+      "|correctness|src/ship/github.ts prStatus unnamed-field fallback: the named filter and probe candidates exclude author/baseRefName, so",
+      "|correctness|src/ship/state.ts markShipMerged: needsRepair triggers when opts.mergedAt/opts.mergeSha are undefined but prior values e",
+      "|correctness|src/ship/state.ts stampRecord: the strip condition requires record.originSeal !== undefined, so a seal-stripped unverifi"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|runtime|.muse-review-artifacts/shadow-1.json is replaced with an empty object {}. Any consumer expecting briefHash/verdict/incum",
-      "hooks/answers.ts|correctness|hooks/answers.ts prunePrior is true for a seal-absent record in a key-present directory, so legacy pre-seal sessions in ",
-      "hooks/answers.ts|security|In answers.ts the tampered branch strips ship/workRepos/plan/result/decisions/repoMismatch via destructuring `next`, but",
-      "src/claude/hook.ts|security|src/claude/hook.ts savePlanRecord captures anchorKey once, but carryRepoAttribution(prior,record) is called before the s",
-      "src/claude/origin-seal.ts|correctness|canonicalShip maps undefined array elements to null and drops undefined object values, but computeOriginSeal is called b",
-      "src/claude/origin-seal.ts|correctness|readAnchorKeyFileBound accepts any 64/65-byte file whose trimmed content hex-decodes to 32 bytes. Buffer.from(str,'hex')",
-      "src/claude/origin-seal.ts|security|ensureAnchorKey with replaceCorrupt=true renames a fresh temp over the live key, but readTrustedAnchorKey's F-4 pin is k",
-      "src/host/omp.ts|correctness|src/host/omp.ts recordEditAttribution: when previous.includes(edited) and the record is unverified but !sealable (no key",
-      "src/ship/cli.ts|correctness|src/ship/cli.ts runShip flag validation: the loop treats value==='' as usage error even for --owner-override whose legac",
-      "src/ship/cli.ts|correctness|src/ship/cli.ts stepFind caches GitHub verification once per find (cachedVerify) but verifyEntry/authorOk use authUser f",
-      "src/ship/cli.ts|runtime|src/ship/cli.ts hasSymlinkComponent only exempts exact /var,/tmp,/etc -> /private/* links, but on macOS the trusted stat",
-      "src/ship/cli.ts|security|First anchoring trusts a pre-planted anchor key instead of rotating it: writeAnchorWithBootstrapKey calls ensureAnchorKe",
-      "src/ship/cli.ts|security|Missing-anchor re-anchoring accepts a replacement sessions dir holding only a copied genuine sealed record when the exte",
-      "src/ship/cli.ts|security|src/ship/cli.ts writeReviewRound: carryPrior allows a seal-absent record when sealForRecordWithKey(anchorKey,record,stem",
-      "src/ship/github.ts|correctness|src/ship/github.ts authenticatedUser returns r.stdout.trim() on exit 0, so a gh that prints a login with trailing newlin",
-      "src/ship/github.ts|correctness|src/ship/github.ts prStatus fallback probing: candidates includes baseRefName and author with a comment 'F-10/F-22: neve",
-      "src/ship/state.ts|correctness|src/ship/state.ts cleanPriorShip strips rounds/attempts/mergedAt/etc but cleanPriorEntry is used for history archival in",
-      "src/ship/state.ts|correctness|src/ship/state.ts stampRecord condition `(record.originSeal !== undefined || anchorKey !== null)` under priorVerified===",
-      "src/ship/state.ts|runtime|src/ship/state.ts writeRecordConfined backup/rollback: after renameSync(tmp,statePath) and landed=true, if the post-rena"
+      "hooks/answers.ts|security|prunePrior is only originSeal !== undefined && !verifyOriginSealWithKey, so a seal-absent record in a key-present direct",
+      "src/claude/origin-seal.ts|runtime|readAnchorKeyFileBound returns undefined whenever constants.O_NOFOLLOW is undefined (Windows, explicitly acknowledged in",
+      "src/claude/origin-seal.ts|security|First-anchoring/reset trusts a pre-planted anchor key, and the MACed sidecar shortcut lets that known key also satisfy t",
+      "src/ship/cli.ts|correctness|stepFind verifyEntry and its attempt-head checks use headsCompatible, which requires both heads to be 7-64 char hex via ",
+      "src/ship/state.ts|correctness|markShipMerged needsRepair is true when opts.mergedAt/mergeSha are undefined but priorMergedAt or a recorded merge token",
+      "src/ship/state.ts|security|Seal-absent records are resealed over carried ship provenance by the answers hook and ship-state writers, and find then ",
+      "src/ship/state.ts|security|cleanPriorEntry re-adds entry.rounds, entry.mergedAt and entry.attempts after cleanPriorShip/stripProvenance removed the",
+      "src/ship/state.ts|security|stampRecord only strips the seal when priorVerified===false and record.originSeal !== undefined, so a seal-absent stripp"
     ]
   },
   "perLens": [
@@ -372,7 +383,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -386,7 +397,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-646141edec00",
+    "runId": "ci-swcstudiospace/ultrathink-515-433da753be25",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
