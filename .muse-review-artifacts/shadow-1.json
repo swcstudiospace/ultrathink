@@ -1,0 +1,383 @@
+{
+  "briefHash": "3b26de23000db34488ab5428b01e657f13fb9412885533856d6c52c20be671cf",
+  "verdict": {
+    "briefHash": "3b26de23000db34488ab5428b01e657f13fb9412885533856d6c52c20be671cf",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 539,
+    "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 4,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts hashFile: the post-read stability check re-lstats the file immediately before comparing against the immediately preceding post-read lstat, so a leaf swapped during the rea",
+        "body": "src/ship/trex/runner-host.ts hashFile: the post-read stability check re-lstats the file immediately before comparing against the immediately preceding post-read lstat, so a leaf swapped during the read (and left swapped) passes and the digest of the originally opened fd is returned for the current path; compare against the pre-read stamp instead.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts sanitisedEnv: host git inherits all non-GIT_* process env including LD_PRELOAD/LD_LIBRARY_PATH loader controls, with only PATH pinned, so a poisoned driver environment exe",
+        "body": "src/ship/trex/runner-host.ts sanitisedEnv: host git inherits all non-GIT_* process env including LD_PRELOAD/LD_LIBRARY_PATH loader controls, with only PATH pinned, so a poisoned driver environment executes loader code in every hostGit subprocess before the -c neutralisation can apply; drop loader-control variables as trustedRunEnv does for payload spawns.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.test.ts F2 loose-object test: it writeFileSync-overwrites a git loose object (mode 0444) and restores it the same way, which is EACCES for a non-root owner; chmod before tamp",
+        "body": "src/ship/trex/runner-host.test.ts F2 loose-object test: it writeFileSync-overwrites a git loose object (mode 0444) and restores it the same way, which is EACCES for a non-root owner; chmod before tampering/restoring or the test fails instead of exercising the refusal.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/runner-host.ts FilterAttrError: materialiseWorktree throws it for every unsupportedAttrReason (text, eol, working-tree-encoding, not only filter drivers) but its code is always filter-dr",
+        "body": "src/ship/trex/runner-host.ts FilterAttrError: materialiseWorktree throws it for every unsupportedAttrReason (text, eol, working-tree-encoding, not only filter drivers) but its code is always filter-driver and acquire maps it to kind filter, so the new SandboxError.code contract misclassifies non-filter refusals.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "Payload code executed by run() shares the host uid and can hijack the bare `git` binary resolved by every later host-side git operation. `hostGit` spawns plain `git` with `sanitisedEnv`, whose PATH is",
+        "body": "Payload code executed by run() shares the host uid and can hijack the bare `git` binary resolved by every later host-side git operation. `hostGit` spawns plain `git` with `sanitisedEnv`, whose PATH is `trustedPath` = dirname(process.execPath) first, and that env copies the full driver process.env (only GIT_* stripped), so the hijacked binary inherits host secrets. Tamper fingerprints and verifyPristine never cover the interpreter directory, so the plant is invisible to the pristine verdict. Precondition: the interpreter directory is same-uid writable, as with setup-bun style installs (~/.bun/bin) or user-owned toolcache dirs.\n\nChain: 1. Attacker PR code runs inside sandbox.run() as the host uid. 2. It locates the host interpreter dir via its own process.execPath or /proc/<ppid>/exe and writes an executable named `git` there (same-uid writable in typical bun/node CI installs), proxying to /usr/bin/git. 3. It exits cleanly; fingerprints cover worktree/source/git-meta/trusted-HOME only, not the interpreter dir, so post-run verifyPristine passes. 4. verifyPristine and all subsequent hostGit calls resolve `git` via trustedPath[0] and execute the planted binary. 5. The planted binary runs with sanitisedEnv = full driver env minus GIT_* (incl. any tokens), so it can exfiltrate secrets over the network, or rewrite driver/source files on disk for later steps, escaping the payload's allowlisted env.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent code signals: trustedPath built from dirname(process.execPath) in runner-host.ts, and sanitisedEnv copying nearly all of process.env for hostGit's bare-`git` spawnSync; fingerprint/verifyPristine coverage lists exclude the interpreter directory.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 539,
+        "headSha": "bace49b8f5c317cddd85072e22b36698e997f26c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/runner-host.ts"
+        },
+        "title": "The documented detached-survivor hole combines with the tracked-plant exemption retained in plantedAncestor for ancestors of tempRoot (removed for the source root in sourcePlantsViolated because it is",
+        "body": "The documented detached-survivor hole combines with the tracked-plant exemption retained in plantedAncestor for ancestors of tempRoot (removed for the source root in sourcePlantsViolated because it is self-satisfiable). A survivor can git-init an ancestor of tempRoot and commit a bunfig.toml/package.json/tsconfig.json plant; the next acquire pins it as pre-existing and isTrackedAncestorPlant exempts it, after which Node/Bun resolution from the next worktree climbs to and consults it. Precondition: a tempRoot ancestor is same-uid writable and the trusted driver's runtime loads that plant type (e.g. bunfig preload for a bun-invoked driver).\n\nChain: 1. Payload in handle 1 spawns a detached descendant (setsid/detached), which the header comment admits escapes process-group kill and survives yield/kill/whenIdle. 2. After removal settles (so nothing is recorded in deniedPlants), the survivor creates <ancestor-of-tempRoot>/.git, commits a crafted bunfig.toml (preload) or package.json/tsconfig.json, same uid. 3. Next acquire snapshots it in plantsAtAcquire; plantedAncestor tolerates tracked-and-intact plants above tempRoot via isTrackedAncestorPlant, which the attacker's own commit self-satisfies. 4. Next run() spawns the trusted driver argv in the worktree; Bun/Node resolution climbs ancestors (per the ANCESTOR_PLANTS rationale) and loads the planted config/preload. 5. Survivor code executes inside the trusted spawn before driver code, enabling verdict forgery or further host compromise beyond the sandboxed payload.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Header comment admitting the detached-survivor containment hole, plus plantedAncestor's tracked-exemption branch contradicting sourcePlantsViolated's removal of the same exemption as self-satisfiable; ANCESTOR_PLANTS exists because runtimes consult these ancestor files.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 4 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797518968406,
+    "signature": "649ed811570048fb6ff0afe1ae0ba35a31408cbb5a81452deed6560cd9e4e817"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 2,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/trex/runner-host.ts|security|Payload code executed by run() shares the host uid and can hijack the bare `git` binary resolved by every later host-sid",
+      "src/ship/trex/runner-host.ts|security|The documented detached-survivor hole combines with the tracked-plant exemption retained in plantedAncestor for ancestor",
+      "|correctness|src/ship/trex/runner-host.test.ts F2 loose-object test: it writeFileSync-overwrites a git loose object (mode 0444) and r",
+      "|correctness|src/ship/trex/runner-host.ts FilterAttrError: materialiseWorktree throws it for every unsupportedAttrReason (text, eol, ",
+      "|correctness|src/ship/trex/runner-host.ts hashFile: the post-read stability check re-lstats the file immediately before comparing aga",
+      "|correctness|src/ship/trex/runner-host.ts sanitisedEnv: host git inherits all non-GIT_* process env including LD_PRELOAD/LD_LIBRARY_P"
+    ],
+    "incumbentOnly": [
+      "src/ship/trex/runner-host.ts|correctness|hostGit computes streamed only from outputFile/inputFile, but hostGitRecords passes only outputFd, so hostGit takes the ",
+      "src/ship/trex/runner-host.ts|correctness|run() fingerprints the GIT_DIR directory while explicitly excluding the index file to allow a legitimate git-status inde",
+      "src/ship/trex/runner-host.ts|runtime|fetchObjectToFile leaves raw-* and obj-* files in the shared scratchDir and returns only an fd; callers close the fd wit",
+      "src/ship/trex/runner-host.ts|security|Ancestor plants above tempRoot that pre-date an acquire are tolerated forever rather than refused: node_modules only nee",
+      "src/ship/trex/runner-host.ts|security|Host-side and pinned-code git are resolved by bare name through a PATH whose first entry is the writable interpreter dir"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-539-bace49b8f5c3",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

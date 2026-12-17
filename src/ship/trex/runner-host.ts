@@ -1117,7 +1117,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// the child and reports ETIMEDOUT via `error` (surfaced by
 		// callers). Hooks point at /dev/null, attributes come from
 		// the empty tree, every filter driver is overridden.
-		const streamed = hostOptions.outputFile !== undefined || hostOptions.inputFile !== undefined;
+		const streamed =
+			hostOptions.outputFile !== undefined ||
+			hostOptions.inputFile !== undefined ||
+			hostOptions.outputFd !== undefined;
 		if (!streamed) {
 			return spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				encoding: "utf8",
@@ -1509,6 +1512,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL,
 			0o600,
 		);
+		// F-3: unlink immediately — cat-file and all later reads use
+		// the open fd, so no raw-* copy accumulates in the shared
+		// scratch dir until scratch removal.
+		try {
+			rmSync(raw, { force: true });
+		} catch {
+			/* unlink unavailable: fd reads still correct */
+		}
 		let outFd: number | undefined;
 		try {
 			// --batch emits raw contents (pretty-printing via
@@ -1536,6 +1547,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL,
 				0o600,
 			);
+			// F-3: unlink immediately — verification and every caller
+			// read through the returned fd, so no obj-* copy accumulates
+			// in the shared scratch dir; closing the fd frees the bytes.
+			try {
+				rmSync(dest, { force: true });
+			} catch {
+				/* unlink unavailable: fd reads still correct */
+			}
 			const buf = Buffer.alloc(65536);
 			let remaining = size;
 			let offset = nl + 1;
@@ -4043,6 +4062,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						optSet.add(dirname(p));
 						parents.add(dirname(p));
 					}
+					// F-2: never fingerprint the GIT_DIR directory itself:
+					// a legitimate git-status index refresh creates
+					// index.lock in it and renames it over the (deliberately
+					// unfingerprinted) index, moving the directory stamp.
+					// Files inside GIT_DIR stay fingerprinted individually.
+					parents.delete(gitDir);
+					optSet.delete(gitDir);
 					const required = [
 						join(record.workdir, ".git"),
 						join(gitDir, "HEAD"),
