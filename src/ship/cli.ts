@@ -2515,12 +2515,10 @@ function sessionsDirResetProven(
 		externalBefore.pino === candidate.pino;
 	try {
 		let proven = 0;
-		let unsealed = 0;
 		for (const name of records) {
 			const bound = readRecordNoFollowBound(join(lexical, name));
 			if (!bound) return false;
 			if ((bound.record as { originSeal?: unknown }).originSeal === undefined) {
-				unsealed++;
 				continue;
 			}
 			if (!verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return false;
@@ -2533,7 +2531,7 @@ function sessionsDirResetProven(
 		// name this candidate (shortcut) or be backed by boundary deletion
 		// proof; no sidecar (operator removed the stale one, or legacy)
 		// passes on seal proof alone. An empty dir proves nothing.
-		if (proven === 0 || unsealed > 0) return false;
+		if (proven === 0) return false;
 		// Seal proof binds stem+record fields, not the directory identity:
 		// a replacement dir holding only copied genuine sealed records
 		// passes the seal check, so an absent sidecar (external === null,
@@ -2577,9 +2575,50 @@ function hasVerifyingSealedRecord(lexical: string): boolean {
 function establishedMarkerPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established");
 }
-function establishedMarkerMac(key: Buffer, core: SessionsAnchor): string {
-	return createHmac("sha256", key)
-		.update(`established:${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}`)
+/** F-4: dedicated marker key, separate from the anchor key: knowing/planting the anchor key alone no longer suffices to forge an establishment marker. Production-generated 0600 beside the key+sidecar. */
+function establishedMarkerKeyPath(lexical: string): string {
+	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established.key");
+}
+function readEstablishedMarkerKey(lexical: string): Buffer | null | undefined {
+	let fd: number | undefined;
+	try {
+		fd = openSync(establishedMarkerKeyPath(lexical), (constants.O_RDONLY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+		const st = fstatSync(fd);
+		const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+		if (!st.isFile() || st.nlink !== 1 || (euid !== undefined && st.uid !== euid) || (st.size !== 64 && st.size !== 65) || (st.mode & 0o077) !== 0) return undefined;
+		const buf = Buffer.alloc(st.size);
+		let off = 0;
+		while (off < st.size) { const n = readSync(fd, buf, off, st.size - off, off); if (n <= 0) return undefined; off += n; }
+		const text = buf.toString("utf8", 0, off).trim();
+		if (!/^[0-9a-f]{64}$/.test(text)) return undefined;
+		const k = Buffer.from(text, "hex");
+		return k.length === 32 ? k : undefined;
+	} catch (error) { return (error as { code?: string })?.code === "ENOENT" ? null : undefined; }
+	finally { if (fd !== undefined) closeSync(fd); }
+}
+function ensureEstablishedMarkerKey(lexical: string): Buffer | undefined {
+	const existing = readEstablishedMarkerKey(lexical);
+	if (existing) return existing;
+	if (existing === undefined) return undefined;
+	const target = establishedMarkerKeyPath(lexical);
+	const markerKey = randomBytes(32);
+	const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+	let fd: number | undefined;
+	try {
+		fd = openSync(tmp, (constants.O_WRONLY ?? 0) | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+		const bytes = Buffer.from(`${markerKey.toString("hex")}\n`, "utf8");
+		let off = 0;
+		while (off < bytes.length) { const n = writeSync(fd, bytes, off, bytes.length - off, off); if (n <= 0) return undefined; off += n; }
+		fsyncSync(fd); closeSync(fd); fd = undefined;
+		try { linkSync(tmp, target); unlinkSync(tmp); } catch { const raced = readEstablishedMarkerKey(lexical); try { unlinkSync(tmp); } catch { /* gone */ } return raced ?? undefined; }
+		const landedKey = readEstablishedMarkerKey(lexical);
+		return landedKey && landedKey.equals(markerKey) ? landedKey : undefined;
+	} catch { return undefined; }
+	finally { if (fd !== undefined) closeSync(fd); try { unlinkSync(tmp); } catch { /* gone */ } }
+}
+function establishedMarkerMac(markerKey: Buffer, core: SessionsAnchor, keyHash: string): string {
+	return createHmac("sha256", markerKey)
+		.update(`established:${core.dev}:${core.ino}:${core.real}:${core.pdev}:${core.pino}:${keyHash}`)
 		.digest("hex");
 }
 function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boolean {
@@ -2594,6 +2633,12 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 		if (!key) return false;
 		const parsed = JSON.parse(readFileSync(establishedMarkerPath(lexical), "utf8")) as Record<string, unknown>;
 		if (parsed.marker !== "established-v1") return false;
+		const markerKey = readEstablishedMarkerKey(lexical);
+		if (!markerKey) return false;
+		if (typeof parsed.keyHash !== "string" || typeof parsed.keyDev !== "number" || typeof parsed.keyIno !== "number") return false;
+		if (parsed.keyHash !== createHash("sha256").update(key).digest("hex")) return false;
+		const boundKey = readAnchorKeyFileBound(lexical);
+		if (!boundKey || !boundKey.key.equals(key) || parsed.keyDev !== boundKey.dev || parsed.keyIno !== boundKey.ino) return false;
 		const core: SessionsAnchor = {
 			dev: parsed.dev as number,
 			ino: parsed.ino as number,
@@ -2620,7 +2665,7 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 			core.pino !== candidate.pino
 		)
 			return false;
-		const expected = establishedMarkerMac(key, core);
+		const expected = establishedMarkerMac(markerKey, core, createHash("sha256").update(key).digest("hex"));
 		const got = typeof parsed.mac === "string" ? parsed.mac : "";
 		return got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected));
 	} catch {
@@ -2683,7 +2728,7 @@ function writeAnchorWithBootstrapKey(
 			// F-9: never hardlink the key file (nlink=2 breaks every concurrent
 			// nlink===1 key reader for the whole rotation); back it up by copy.
 			if (target === keyTarget && boundKey)
-				writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`);
+				writeFileAtomic(backup, `${boundKey.key.toString("hex")}\n`, { mode: 0o600 });
 			else linkSync(target, backup);
 			backups.set(target, backup);
 		} catch {
@@ -2772,12 +2817,14 @@ function writeAnchorWithBootstrapKey(
 				try {
 					// F-5: write the labelled marker as its own file (see
 					// hasEstablishedMarker), never a link/copy of the anchor.
-					const markerKey = readTrustedAnchorKey(lexical);
-					if (!markerKey) markerOk = false;
+					const markerKey = ensureEstablishedMarkerKey(lexical);
+					const anchorBound = readAnchorKeyFileBound(lexical);
+					if (!markerKey || !anchorBound) markerOk = false;
 					else {
+						const keyHash = createHash("sha256").update(anchorBound.key).digest("hex");
 						writeFileAtomic(
 							establishedMarkerPath(lexical),
-							`${JSON.stringify({ ...candidate, marker: "established-v1", mac: establishedMarkerMac(markerKey, candidate) })}\n`,
+							`${JSON.stringify({ ...candidate, marker: "established-v1", keyHash, keyDev: anchorBound.dev, keyIno: anchorBound.ino, mac: establishedMarkerMac(markerKey, candidate, keyHash) })}\n`,
 						);
 						recordLanded(establishedMarkerPath(lexical));
 					}
