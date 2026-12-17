@@ -985,6 +985,13 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 	} catch {
 		/* absent */
 	}
+	for (const kind of ["finish-digest", "digest-unavailable", "fixer-window", "unattributed"]) {
+		try {
+			deleteTrexPersistentKeyringAnchor(trexPersistentPath(cwd, kind));
+		} catch {
+			/* absent */
+		}
+	}
 	unrestoredTrexCwds.delete(cwd);
 	fixerUnattributedSeen.clear();
 	try {
@@ -1021,6 +1028,10 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 		trexPersistentMirrorPath(trexPersistentPath(cwd, "finish-digest")),
 		trexPersistentMirrorPath(trexPersistentPath(cwd, "digest-unavailable")),
 		trexPersistentMirrorPath(trexPersistentPath(cwd, "fixer-window")),
+		trexPersistentDataMirrorPath(trexUnattributedEvidencePath(cwd)),
+		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "finish-digest")),
+		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "digest-unavailable")),
+		trexPersistentDataMirrorPath(trexPersistentPath(cwd, "fixer-window")),
 	]) {
 		try {
 			rmSync(p, { force: true });
@@ -1555,7 +1566,8 @@ export function trexPersistentLayerIntactFor(cwd: string): boolean {
 		const c = readStrictSecretFile(dp);
 		// F-71: any surviving copy requires all three corroborating copies; a deleted/tampered copy fails closed.
 		const present = [a, b, c].filter((v) => v !== null).length;
-		if (present > 0 && present < 3) return false;
+		// F-72: all copies absent is NOT intact -- deleting every secret copy must fail closed, never read as never-ran.
+		if (present !== 3) return false;
 		if (a && b && c && (!a.equals(b) || !a.equals(c))) return false;
 		return true;
 	} catch {
@@ -1634,6 +1646,14 @@ function persistentRecordInvalid(path: string): boolean {
 	// F-61: absent files with a surviving keyring anchor = deleted record, fail closed.
 	return present || hasTrexPersistentKeyringAnchor(path);
 }
+/** F-69: delete the per-record keyring anchor too -- a surviving anchor reads as present-but-invalid forever. */
+function deleteTrexPersistentKeyringAnchor(path: string): void {
+	for (let i = 0; i < 8; i += 1) {
+		const id = keyctlRun(["search", "@u", "user", trexPersistentKeyringDesc(path)]);
+		if (!id) return;
+		keyctlRun(["del", id.trim()]);
+	}
+}
 /** F-58: deleting the superseded persistent record keeps a later process from reading a stale digest/unavailable/window state as current. */
 function deleteTrexPersistent(cwd: string, kind: string): void {
 	for (const p of [trexPersistentPath(cwd, kind), trexPersistentMirrorPath(trexPersistentPath(cwd, kind)), trexPersistentDataMirrorPath(trexPersistentPath(cwd, kind))]) {
@@ -1642,6 +1662,11 @@ function deleteTrexPersistent(cwd: string, kind: string): void {
 		} catch {
 			/* absent */
 		}
+	}
+	try {
+		deleteTrexPersistentKeyringAnchor(trexPersistentPath(cwd, kind));
+	} catch {
+		/* absent */
 	}
 }
 function persistTrexFinishDigest(cwd: string, digest: string): void {
@@ -1918,7 +1943,19 @@ function unquoteGitConfigValue(raw: string): string {
 function gitFileFingerprint(p: string): string {
 	try {
 		const st = lstatSync(p);
-		if (st.isSymbolicLink()) return `link:${readlinkSync(p)}`;
+		if (st.isSymbolicLink()) {
+			// F-70: fingerprint the target too -- link text alone lets a filled/swapped target pass unchanged.
+			const target = readlinkSync(p);
+			try {
+				const ts = statSync(p);
+				const meta = `${ts.size}:${(ts.mode & 0o7777).toString(8)}:${Math.round(ts.ctimeMs)}`;
+				if (ts.isFile() && ts.size <= 4 * 1024 * 1024)
+					return `link:${target}:sha:${createHash("sha256").update(readFileSync(p)).digest("hex")}:${meta}`;
+				return `link:${target}:${ts.isFile() ? "size" : "mode"}:${meta}`;
+			} catch {
+				return `link:${target}:missing`;
+			}
+		}
 		if (!st.isFile()) return `mode:${(st.mode & 0o7777).toString(8)}`;
 		if (st.size > 4 * 1024 * 1024) return `size:${st.size}:${(st.mode & 0o7777).toString(8)}`;
 		return `sha:${createHash("sha256").update(readFileSync(p)).digest("hex")}:${(st.mode & 0o7777).toString(8)}`;
@@ -1933,6 +1970,20 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 	visited.add(vkey);
 	let text = "";
 	try { text = readFileSync(file, "utf8"); } catch { fps.set(`git-surface:missing:${file}`, "missing"); return; }
+	// F-71: git joins backslash-newline continuations before parsing values.
+	text = text.replace(/\\\r?\n/g, "");
+	const expandUserHome = (v: string): string => {
+		if (v.startsWith("~/")) return join(homedir(), v.slice(2));
+		const um = /^~([^/]+)(?:\/(.*))?$/.exec(v);
+		if (!um) return v;
+		const user = um[1] as string;
+		const rest = um[2] ?? "";
+		const base =
+			user === process.env.USER || user === process.env.LOGNAME || user === homedir().split("/").pop()
+				? homedir()
+				: join("/home", user);
+		return rest ? join(base, rest) : base;
+	};
 	fps.set(`git-surface:file:${file}`, createHash("sha256").update(text.split(/\r?\n/).filter((l) => !/^\s*(?:http\.)?extraheader\s*=/i.test(l)).join("\n")).digest("hex"));
 	let section = "";
 	for (const line of text.split(/\r?\n/)) {
@@ -1946,7 +1997,7 @@ function parseGitConfigFile(file: string, entries: GitConfigEntry[], fps: Map<st
 		entries.push({ key, value });
 		// F-56: nested includes expand inline (visited+depth bounded); relative to containing file.
 		if ((key === "include.path" || /^includeif\..*\.path$/i.test(key)) && depth < 10) {
-			const exp = value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+			const exp = expandUserHome(value);
 			parseGitConfigFile(exp.startsWith("/") ? exp : join(dirname(file), exp), entries, fps, visited, depth + 1);
 		}
 	}
@@ -5216,75 +5267,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let fixerFetchAttempted = false;
 			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
 			try {
-				// F-59: run the fixer OUT-OF-PROCESS in a spawned child (scrubbed env, cwd-bound) -- never in-process where it could read host credential files, write outside cwd, or exfiltrate via node:http/net/dns/fetch. Child failure fails closed into audit/restore.
+				// F-67: the injected fixer closure runs in-process (closures cannot be serialized to a child); containment on this seam is env scrub + fetch stub above and host-spawn void-trust below, with every edit diff-audited/restored.
 				fixerResult = await input.fixer(fixerInput, { signal: input.signal, runSandboxed: async (command, options) => runner(command, { cwd: options?.cwd ?? input.cwd, writablePaths: options?.writablePaths, signal: options?.signal ?? input.signal }) }); // F-67: run the injected fixer in-process so closures/host clients/state survive; reproduction only via the bubblewrap runner
-				if (false) {
-				{
-					const fixerDir = mkdtempSync(join(tmpdir(), "trex-fixer-"));
-					try {
-						const childScript = join(fixerDir, "fixer-child.mjs");
-						const harness = [
-							'import { writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, readdirSync } from "node:fs";',
-							'import { join } from "node:path";',
-							'let raw = "";',
-							'process.stdin.on("data", (d) => { raw += d; });',
-							'process.stdin.on("end", async () => {',
-							'  try {',
-							'    const parsed = JSON.parse(raw);',
-							'    const cwd = parsed.cwd;',
-							'    const input = parsed.fixerInput;',
-							'    const fn = undefined as never; // F-67: unreachable legacy child path; fixer is never serialized/eval'd',
-							'    const res = await fn(input, { signal: undefined, runSandboxed: async () => { throw new Error("runSandboxed unavailable in fixer child"); } });',
-							'    process.stdout.write(JSON.stringify(res) + "\\n");',
-							'  } catch (e) { process.stderr.write(String((e && e.stack) || e)); process.exit(1); }',
-							'});',
-						].join("\n");
-						writeFileNoFollow(childScript, Buffer.from(harness));
-						const childEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
-						// F-58/F-59: run the fixer child inside bubblewrap (no network, host fs invisible except /usr+libs+interpreter file, only cwd bound writable at /work) via ASYNC spawn so the parent event loop (50ms poll) keeps running. No bwrap / spawn failure fails closed -- never a host spawn fallback.
-						void childScript; // F-68: never write fixer code into the audited checkout (cwd/.git must stay untouched by the fixer path)
-						const bwrapArgs: string[] = ["--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
-						if (existsSync("/usr")) bwrapArgs.push("--ro-bind", "/usr", "/usr");
-						for (const d of ["/lib", "/lib64"]) if (existsSync(d)) bwrapArgs.push("--ro-bind", d, d);
-						if (!process.execPath.startsWith("/usr/")) {
-							const parts = process.execPath.split("/").filter(Boolean);
-							let prefix = "";
-							for (const seg of parts.slice(0, -1)) { prefix += `/${seg}`; bwrapArgs.push("--dir", prefix); }
-							bwrapArgs.push("--ro-bind", process.execPath, process.execPath);
-						}
-						bwrapArgs.push("--bind", input.cwd, "/work", "--chdir", "/work", "--clearenv");
-						for (const [k, v] of Object.entries(childEnv)) bwrapArgs.push("--setenv", k, String(v));
-						bwrapArgs.push("--", process.execPath, "/tmp/unreachable-fixer-child.mjs"); // F-68: unreachable legacy path; no code is placed inside the writable /work bind
-						const childOut = await new Promise<string>((resolveP, rejectP) => {
-							const child = spawn("bwrap", bwrapArgs, { cwd: input.cwd, stdio: ["pipe", "pipe", "pipe"] });
-							void child.pid;
-							let out = "";
-							let err = "";
-							let done = false;
-							const timer = setTimeout(() => { if (done) return; done = true; try { child.kill("SIGKILL"); } catch { /* gone */ } rejectP(new Error("fixer child timed out")); }, 120_000);
-							const onAbort = (): void => { try { child.kill("SIGKILL"); } catch { /* gone */ } };
-							input.signal?.addEventListener("abort", onAbort, { once: true });
-							child.stdout.on("data", (d: Buffer) => { out += d.toString(); if (out.length > 16 * 1024 * 1024) { try { child.kill("SIGKILL"); } catch { /* gone */ } } });
-							child.stderr.on("data", (d: Buffer) => { err = (err + d.toString()).slice(-65536); });
-							child.on("error", (e) => { if (done) return; done = true; clearTimeout(timer); rejectP(new Error(`fixer child process failed: ${String(e)}`)); });
-							child.on("close", (code) => {
-								input.signal?.removeEventListener("abort", onAbort);
-								if (done) return;
-								done = true;
-								clearTimeout(timer);
-								if (code !== 0 || !out) rejectP(new Error(`fixer child process failed: ${err || code}`));
-								else resolveP(out);
-							});
-							child.stdin.end(JSON.stringify({ fixerInput, cwd: input.cwd })); // F-67: never serialize the fixer via toString()
-						});
-						const outLines = childOut.trim().split(/\n/);
-						fixerResult = JSON.parse(outLines[outLines.length - 1] as string) as FixerResult;
-					} finally {
-						rmSync(fixerDir, { recursive: true, force: true });
-						try { /* F-68: no child script was written into cwd */ } catch { /* absent */ }
-					}
-				}
-			} }
+				/* F-76: dead fixer-child block removed. */
+
+
+
 			} finally {
 				globalThis.fetch = origFetch;
 				for (const k of Object.keys(process.env)) delete process.env[k];
@@ -5311,7 +5299,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					if (Number.isInteger(pid)) checkPid(pid);
 				}
 				if (hostSpawned.length > 0)
-					void hostSpawned; // F-67: trusted in-process fixer (closures/host state preserved, runSandboxed is the bubblewrap runner); its edits are diff-audited/restored below
+					throw new Error("fixer spawned host processes during session; refusing to trust in-process fixer edits"); // F-67: host spawns void trust; thrown into audit/restore catch below
 			}
 			clearInterval(fixerPoll);
 			killFixerSpawnedProcesses(fixerPidsBefore);
@@ -5647,40 +5635,44 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			if (t === null) return null;
 			const fromCp = (m: string, cp: number): string =>
 				Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
-			let out = t
-				.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
-				.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) => fromCp(m, Number.parseInt(n, 16)));
-			out = out.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
-				ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
-			);
-			if (out.includes("%")) {
-				const bytes: number[] = [];
-				for (let i = 0; i < out.length; i += 1) {
-					const h = out.slice(i + 1, i + 3);
-					if (out[i] === "%" && /^[0-9a-fA-F]{2}$/.test(h)) {
-						bytes.push(Number.parseInt(h, 16));
-						i += 2;
-					} else for (const b of Buffer.from(out[i] as string, "utf8")) bytes.push(b);
+			// F-68: bounded iterative decoding (max 8 passes, deadline-checked) -- never recurse until stable; deeply nested encoding returns partially decoded text inside fragDeadline instead of spinning/stack-overflowing before restorePaths.
+			let out = t;
+			for (let iter = 0; iter < 8; iter += 1) {
+				if (Date.now() > fragDeadline) return out;
+				let next = out
+					.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
+					.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) => fromCp(m, Number.parseInt(n, 16)));
+				next = next.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
+					ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
+				);
+				if (next.includes("%")) {
+					const bytes: number[] = [];
+					for (let i = 0; i < next.length; i += 1) {
+						const h = next.slice(i + 1, i + 3);
+						if (next[i] === "%" && /^[0-9a-fA-F]{2}$/.test(h)) {
+							bytes.push(Number.parseInt(h, 16));
+							i += 2;
+						} else for (const b of Buffer.from(next[i] as string, "utf8")) bytes.push(b);
+					}
+					next = Buffer.from(bytes).toString("utf8");
 				}
-				out = Buffer.from(bytes).toString("utf8");
+				next = next.replace(/[0-9a-fA-F]{16,}/g, (m) => {
+					if (m.length % 2 !== 0) return m;
+					const dec = Buffer.from(m, "hex").toString("utf8");
+					return /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+				});
+				next = next.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (m) => {
+					try {
+						const dec = Buffer.from(m.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+						return dec.length >= 4 && /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+					} catch {
+						return m;
+					}
+				});
+				if (next === out) break;
+				out = next;
 			}
-			// F-51: also decode hex/base64 runs so fragments encoded with mixed per-fragment encodings (raw/hex/b64/entity/percent/fullwidth) tile after decoding.
-			out = out.replace(/[0-9a-fA-F]{16,}/g, (m) => {
-				if (m.length % 2 !== 0) return m;
-				const dec = Buffer.from(m, "hex").toString("utf8");
-				return /^[\x20-\x7e]*$/.test(dec) ? dec : m;
-			});
-			out = out.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (m) => {
-				try {
-					const dec = Buffer.from(m.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
-						"utf8",
-					);
-					return dec.length >= 4 && /^[\x20-\x7e]*$/.test(dec) ? dec : m;
-				} catch {
-					return m;
-				}
-			});
-			return out === t ? out : decodeAuditText(out); // F-74: recurse until stable so double-encoded fragments decode too
+			return out;
 		};
 		const auditAfterTexts: (string | null)[] = [...afterTexts, ...summaryTexts];
 		const auditBeforeTexts: (string | null)[] = [...beforeTexts, ...summaryTexts.map(() => "")];

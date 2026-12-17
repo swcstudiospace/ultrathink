@@ -1517,6 +1517,26 @@ export function createSandboxRunner(
 				}, config.timeoutMs);
 				const poll = setInterval(() => {
 					if (child.pid === undefined) return;
+					// F-75: writable artifact binds are host-backed with no bwrap size quota; poll their host size and kill past 64MiB so a run cannot fill runner disk before post-run restore.
+					if (options.writablePaths && options.writablePaths.length > 0) {
+						let total = 0;
+						let seenEntries = 0;
+						const walkSize = (p: string): void => {
+							if (total > 67_108_864 || seenEntries > 10_000) return;
+							seenEntries += 1;
+							let st: ReturnType<typeof lstatSync>;
+							try { st = lstatSync(p); } catch { return; }
+							if (st.isSymbolicLink()) return;
+							if (st.isFile()) { total += st.size; return; }
+							if (st.isDirectory()) {
+								let names: string[] = [];
+								try { names = readdirSync(p); } catch { return; }
+								for (const n of names) walkSize(join(p, n));
+							}
+						};
+						for (const spec of options.writablePaths) walkSize(join(options.cwd, normalizeWritablePath(spec).path));
+						if (total > 67_108_864) { outputExceeded = true; killGroup(); return; }
+					}
 					// Sum RSS over the whole descendant tree: a detached
 					// grandchild must not evade the memory budget.
 					let totalKb = 0;

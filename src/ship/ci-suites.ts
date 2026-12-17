@@ -396,7 +396,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			// this DP per secret until the shared deadline and fail every
 			// honest artefact closed; exact/contiguous checks elsewhere
 			// still cover them, so fragment tiling is capped by length.
-			if (s.length > 512) return false;
+			// F-74: no length cap; the shared deadline bounds this DP and fails closed.
 			// F-60: oversized artefacts are scanned like any other (the
 			// deadline fails closed); size never skips the tiling.
 			if (scanTooLarge(parts)) return false;
@@ -614,11 +614,27 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			t.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) =>
 				ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0),
 			);
+		const decodeHexRuns = (t: string): string =>
+			t.replace(/[0-9a-fA-F]{16,}/g, (m) => {
+				if (m.length % 2 !== 0) return m;
+				const dec = Buffer.from(m, "hex").toString("utf8");
+				return /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+			});
+		const decodeB64Runs = (t: string): string =>
+			t.replace(/[A-Za-z0-9+/_-]{12,}={0,2}/g, (m) => {
+				try {
+					const dec = Buffer.from(m.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+					return dec.length >= 4 && /^[\x20-\x7e]*$/.test(dec) ? dec : m;
+				} catch {
+					return m;
+				}
+			});
 		const decodeOnce = (t: string): string => {
 			// F-74: iterate to a fixpoint so double-encoded fragments decode too.
+			// F-73: also hex/base64-decode runs, so compositions like hex(pct(s)) and b64(html(s)) decode here.
 			let cur = t;
 			for (let i = 0; i < 5; i += 1) {
-				const next = decodePct(decodeHtml(decodeFullwidth(cur)));
+				const next = decodeB64Runs(decodeHexRuns(decodePct(decodeHtml(decodeFullwidth(cur)))));
 				if (next === cur) break;
 				cur = next;
 			}
