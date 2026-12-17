@@ -641,10 +641,10 @@ describe("markShipMerged", () => {
 		});
 		const result = markShipMerged(statePath, { mergeSha: "abc1234" }, 200);
 		expect(result.outcome).toBe("merged");
-		expect(result.mergedAt).toBe(200);
+		expect(result.mergedAt).toBeUndefined();
 		const ship = readShip(statePath);
 		expect(ship?.phase).toBe("merged");
-		expect(ship?.mergedAt).toBe(200);
+		expect(ship).not.toHaveProperty("mergedAt");
 		expect(ship).not.toHaveProperty("blockedReason");
 		expect(ship).not.toHaveProperty("waiting");
 		expect(ship?.attempts).toEqual([
@@ -710,7 +710,7 @@ describe("markShipMerged", () => {
 		});
 		const result = markShipMerged(statePath, {}, 300);
 		expect(result.outcome).toBe("merged");
-		expect(result.mergedAt).toBe(300);
+		expect(result.mergedAt).toBeUndefined();
 		expect(readShip(statePath)?.attempts).toHaveLength(1);
 		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("c".repeat(40));
 	});

@@ -1,10 +1,10 @@
 {
-  "briefHash": "8120ffacad492acc6ef1478b78f4be5faa9b88c183afdbe2a488f8ced0cc0f55",
+  "briefHash": "c82cef76a6912892ad7e369b9f827d7696cd3e5d276b7a4568b0e3603558f49f",
   "verdict": {
-    "briefHash": "8120ffacad492acc6ef1478b78f4be5faa9b88c183afdbe2a488f8ced0cc0f55",
+    "briefHash": "c82cef76a6912892ad7e369b9f827d7696cd3e5d276b7a4568b0e3603558f49f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+    "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
     "round": 1,
     "score": {
       "score": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin: the missing-anchor reset path calls ensureAnchorKey(lexical, false), reusing any well-formed pre-existing key at the predictable anchor-key path, contradicting ensureAncho",
-        "body": "src/ship/cli.ts sessionsPin: the missing-anchor reset path calls ensureAnchorKey(lexical, false), reusing any well-formed pre-existing key at the predictable anchor-key path, contradicting ensureAnchorKey's rotate-on-reset contract in src/claude/origin-seal.ts and the matching-anchor path in the same function, which rotates with ensureAnchorKey(lexical, true). A key planted before first anchoring therefore becomes the permanent trust root for anchor MACs and origin seals after an operator reset on a no-anchor install.",
+        "title": "src/ship/cli.ts sessionsPin missing-anchor reset branch calls ensureAnchorKey(lexical, false) and reuses any well-formed pre-existing key at the predictable anchor-key path, while the matching-anchor ",
+        "body": "src/ship/cli.ts sessionsPin missing-anchor reset branch calls ensureAnchorKey(lexical, false) and reuses any well-formed pre-existing key at the predictable anchor-key path, while the matching-anchor reset branch calls ensureAnchorKey(lexical, true) and ensureAnchorKey documents that a reset must rotate a possibly planted key never trust it; a key planted before first anchoring therefore survives the operator reset as the trust root for anchor MACs and origin seals.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepBound and stepFind verifyHistory require pr.author, but the only author-stamping path added is stepBind (boundPr.author = status.author); PrRefs recorded by the existing pr flow an",
-        "body": "src/ship/cli.ts stepBound and stepFind verifyHistory require pr.author, but the only author-stamping path added is stepBind (boundPr.author = status.author); PrRefs recorded by the existing pr flow and legacy author-less refs (explicitly allowed by isValidPrRef in src/ship/state.ts) have no author. stepBound therefore reports genuine pr-flow bindings unverified, and stepFind drops them once archived to history via bindShip/cleanPriorEntry, even though live find via verifyEntry and mark-merged accept author-less refs when the GitHub author equals the authenticated user.",
+        "title": "src/ship/state.ts writeRecordConfined continues to renameSync the temp file over statePath when the hardlink backup fails (backup set to undefined); on post-rename validation failure the rollback then",
+        "body": "src/ship/state.ts writeRecordConfined continues to renameSync the temp file over statePath when the hardlink backup fails (backup set to undefined); on post-rename validation failure the rollback then unlinks statePath, deleting the session record instead of aborting before the rename when no backup is available.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts stepFind verifyHistory rejects a MERGED history entry when e.mergedAt is present and differs from GitHub mergedAt, but stepMarkMerged produces no effectiveMergedAt when GitHub omits me",
-        "body": "src/ship/cli.ts stepFind verifyHistory rejects a MERGED history entry when e.mergedAt is present and differs from GitHub mergedAt, but stepMarkMerged produces no effectiveMergedAt when GitHub omits mergedAt and src/ship/state.ts markShipMerged then stamps local now (mergedAt = opts.mergedAt ?? now), which cleanPriorEntry preserves into history when the finished prior is archived. A genuine merge stamped that way (for example when prStatus on an older gh drops the mergedAt field) later fails find when GitHub reports its mergedAt; corrective mark-merged repairs only the live slot, not archived history.",
+        "title": "src/ship/cli.ts stepBound rejects every author-less PrRef (pr.author === undefined) even when GitHub verifies head, url and fork status and status.author equals the authenticated user; the only author",
+        "body": "src/ship/cli.ts stepBound rejects every author-less PrRef (pr.author === undefined) even when GitHub verifies head, url and fork status and status.author equals the authenticated user; the only author-stamping path added is stepBind, so bindings recorded by the existing pr flow and legacy author-less refs allowed by isValidPrRef can never be reported verified by bound, unlike mark-merged and find which accept author-less refs on authenticated-author equality.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/state.ts writeRecordConfined: when the hardlink backup of the bound record fails, the catch sets backup to undefined and still renames the temp file over statePath; on post-rename validation ",
-        "body": "src/ship/state.ts writeRecordConfined: when the hardlink backup of the bound record fails, the catch sets backup to undefined and still renames the temp file over statePath; on post-rename validation failure with no backup it unlinks statePath. The original record was already replaced by the rename, so this error path deletes the session record instead of aborting before the rename or restoring the original.",
+        "title": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution snapshot verified/sealable once and gate dropping or pruning carried ship, workRepos and plan label on that snapshot, but se",
+        "body": "src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution snapshot verified/sealable once and gate dropping or pruning carried ship, workRepos and plan label on that snapshot, but sealForRecord/withOriginSeal re-read the anchor key at stamp time; if the key is created between the check and the stamp, carried unverified provenance is sealed instead of dropped or pruned.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/claude/origin-seal.ts ensureAnchorKey with replaceCorrupt=false fails closed on a corrupt key, and the missing-anchor path in src/ship/cli.ts sessionsPin uses false, but ANCHOR_RECOVERY only tells",
-        "body": "src/claude/origin-seal.ts ensureAnchorKey with replaceCorrupt=false fails closed on a corrupt key, and the missing-anchor path in src/ship/cli.ts sessionsPin uses false, but ANCHOR_RECOVERY only tells the operator to remove .sessions-anchor.json. With a corrupt anchor key and an absent anchor, following the documented recovery still fails at ensureAnchorKey on every run; the corrupt key is neither rotated in this path nor named in the recovery instructions.",
+        "title": "src/ship/github.ts prStatus unnamed field-rejection fallback drops fields by a fixed newest-first priority rather than the actually rejected field, losing mergeCommit, mergedAt and author (and fork fi",
+        "body": "src/ship/github.ts prStatus unnamed field-rejection fallback drops fields by a fixed newest-first priority rather than the actually rejected field, losing mergeCommit, mergedAt and author (and fork fields) unnecessarily, and its loop bound attempt < fields.length shrinks as fields are dropped so the mergeable and baseRefName entries in dropPriority are unreachable before the loop exits and returns undefined.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +110,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/state.ts"
+          "path": "src/ship/cli.ts"
         },
-        "title": "Confined-writer planted ship provenance can become genuinely sealed and then trusted by find: host writers carry unverified ship/workRepos forward while no anchor key exists, a writer already in fligh",
-        "body": "Confined-writer planted ship provenance can become genuinely sealed and then trusted by find: host writers carry unverified ship/workRepos forward while no anchor key exists, a writer already in flight when the key is created (or the unconditional confined stamp in writeRecordConfined, which calls stampRecord with no priorVerified argument so stampRecord's unverified-prior guard never fires) seals the assembled record including cleanPriorShip/cleanPriorEntry-preserved pr refs, and stepFind verifyHistory then accepts the entry on public GitHub author/head/url agreement with absent mergedAt/merge-attempt provenance tolerated.\n\nChain: 1) An attacker confined to writing the state/sessions dirs (no key access) plants a forged history entry and/or finished live ship into a session record while no anchor key exists, copying a genuine public PR ref (number/repo/head/base/author=url of a PR the victim authored) plus workRepos naming that repo; the record stays honestly unsealed so nothing trusts it yet. 2) Ordinary victim host writes in the key-less window carry the planted ship forward instead of dropping it (savePlanRecord carryRepoAttribution when priorUnverified is false because no seal and sealForRecord is undefined; recordEditAttribution's !sealable carry in src/host/omp.ts; updateShip unsealed preservation), and a writer in flight across key creation stamps via withOriginSeal/sealForRecord evaluated at stamp time over the carried object. 3) The operator runs the documented ULTRATHINK_SESSIONS_ANCHOR_RESET=1 recovery, creating the anchor key; the planted record's origins now verify under a seal stamped over the carried ship, so the sessionOriginRepos/originMismatch gate that should refuse an unsealed snapshot passes. 4) A victim GitHub-verified bind/mark-merged reaches writeRecordConfined, which calls stampRecord(record, statePath) with no priorVerified, so withOriginSeal re-seals the cleaned-but-ref-preserved history/archived prior (cleanPriorEntry copies pr verbatim; a freshly archived finished prior even keeps mergedAt and passed merge attempts via cleanPriorEntry(prior, true)). 5) The forged ref is now sealed provenance: verifyOriginSeal passes in every later process, sessionOriginRepos returns the planted origins, and stepFind verifyHistory accepts the entry on author continuity plus headsCompatible head/url agreement with absent provenance tolerated (and the no-GitHub find path needs only the seal-verified origins), reporting a verified current/history session-PR match for a binding the session never made, usable to hijack session resume/audit attribution for the victim's genuine PR.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stampRecord's priorVerified guard in src/ship/state.ts is only fed by updateShip/writeRecord, while writeRecordConfined calls stampRecord(record, statePath) unconditionally; combined with cleanPriorEntry/cleanPriorShip preserving pr refs verbatim and the key-absent carry preservation in savePlanRecord (src/claude/hook.ts) and recordEditAttribution (src/host/omp.ts)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Missing-anchor recovery in sessionsPin reuses a pre-existing well-formed anchor key with ensureAnchorKey(lexical, false) (falling back to rotation only when that returns undefined), instead of rotatin",
+        "body": "Missing-anchor recovery in sessionsPin reuses a pre-existing well-formed anchor key with ensureAnchorKey(lexical, false) (falling back to rotation only when that returns undefined), instead of rotating it as the matching-anchor reset path does. A key planted at the predictable hashed key path before first genuine anchoring therefore becomes the permanent trust root after the operator's supposed eviction reset.\n\nChain: 1) Before first anchoring, an attacker who can write the predictable key path in the state dir's parent (hash-named by the lexical sessions path) plants a well-formed 0600 same-uid 32-byte hex key they know, passing readAnchorKeyFileBound's mode/owner/size checks, and plants an unsealed session record copying a genuine public PR authored by the victim with workRepos naming its repo. 2) The operator verifies the directory and runs the documented ULTRATHINK_SESSIONS_ANCHOR_RESET=1 recovery for the missing anchor; the missing-anchor branch calls ensureAnchorKey(lexical, false), which returns the planted key as-is, and writeAnchor MACs the anchor under it, instead of rotating via ensureAnchorKey(lexical, true) as the matching-anchor branch does. 3) Knowing the key, the attacker computes valid originSeal HMACs offline (stem, canonical origins and canonical ship are record/public-derived) over the forged record and valid anchor MACs for any swapped sessions mirror. 4) verifyOriginSeal and readAnchor now pass in every later process: sessionOriginRepos proves planted origins, bind/mark-merged origin gates pass, bound's GitHub author/head continuity passes on the copied public ref, and find (including its no-GitHub seal-only path) reports the forged session-PR binding as verified. The reset that was supposed to evict the planted key anoints it as the permanent trust root.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ensureAnchorKey's documented contract in src/claude/origin-seal.ts (on operator reset a pre-existing possibly planted key is rotated, never trusted) and the matching-anchor branch's ensureAnchorKey(lexical, true) in src/ship/cli.ts, versus the missing-anchor branch's ensureAnchorKey(lexical, false) reuse with ?? rotation only on undefined/corrupt\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -131,16 +131,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "42a3be51092445219e47a9170eaeca553305a47d",
+        "headSha": "0d39521bd95e49a32a7f8fd890e881c7dfbb737c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/cli.ts"
+          "path": "src/host/omp.ts"
         },
-        "title": "The missing-anchor recovery path in sessionsPin reuses a pre-existing well-formed anchor key via ensureAnchorKey(lexical, false) instead of rotating it, contradicting the matching-anchor path's ensure",
-        "body": "The missing-anchor recovery path in sessionsPin reuses a pre-existing well-formed anchor key via ensureAnchorKey(lexical, false) instead of rotating it, contradicting the matching-anchor path's ensureAnchorKey(lexical, true) and ensureAnchorKey's own contract that a reset never trusts a possibly planted key; a planter who placed a known key at the predictable hashed key path before first genuine anchoring therefore keeps a permanent forgery capability after the operator's supposed eviction reset.\n\nChain: 1) Before first genuine anchoring, an attacker who can write the predictable key path (parent of the state dir, hash-named by the lexical sessions path) plants a well-formed 0600 same-uid 32-byte hex key they know, satisfying readAnchorKeyFileBound's mode/owner/size checks. 2) The attacker also plants an unsealed session record in the sessions dir with a forged ship/history entry copying a genuine public PR authored by the victim and workRepos naming its repo. 3) The operator verifies the directory and runs the documented ULTRATHINK_SESSIONS_ANCHOR_RESET=1 recovery for the missing anchor; sessionsPin's missing-anchor branch calls ensureAnchorKey(lexical, false), which returns the planted key as-is and writeAnchor MACs the anchor under it, instead of rotating as the matching-anchor branch does with ensureAnchorKey(lexical, true). 4) The attacker, knowing the key, computes a valid originSeal offline (stem, canonical origins, canonical ship are all public/record-derived) over the forged record and computes valid anchor MACs for any swapped sessions mirror. 5) verifyOriginSeal and readAnchor now pass in every later process: sessionOriginRepos/effectiveOrigins prove the planted origins, bind/mark-merged origin gates pass, bound's GitHub author/head continuity passes on the copied public ref, and find (including its no-GitHub seal-only path) reports the forged session-PR binding as verified - the reset that was supposed to evict the planted key instead anoints it as the permanent trust root.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: ensureAnchorKey's documented contract in src/claude/origin-seal.ts (on operator reset a pre-existing possibly planted key is rotated, never trusted) and the matching-anchor branch's ensureAnchorKey(lexical, true) in src/ship/cli.ts, versus the missing-anchor branch's ensureAnchorKey(lexical, false) reuse\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host writers carry unverified ship/workRepos/plan-label forward while no anchor key exists, and a writer in flight when the key is created seals the carried object: priorUnverified/sealable are evalua",
+        "body": "Host writers carry unverified ship/workRepos/plan-label forward while no anchor key exists, and a writer in flight when the key is created seals the carried object: priorUnverified/sealable are evaluated before the carry, but the final stamp re-reads the key with no recheck that the prior verified. Combined with cleanPriorEntry preserving pr refs (and mergedAt/passed merge attempts for a freshly archived finished prior) and stepFind verifyHistory tolerating absent mergedAt/merge provenance and author-less legacy refs, a confined-writer plant can become genuinely sealed provenance trusted by find.\n\nChain: 1) An attacker confined to writing the state/sessions dirs (no key access) plants a forged history entry and/or finished live ship into a session record while no anchor key exists, copying a genuine public PR ref (number/repo/head/base/author/url of a PR the victim authored) plus workRepos naming that repo; the record stays honestly unsealed. 2) Ordinary victim host writes in the key-less window carry the planted ship forward: savePlanRecord's priorUnverified is false when there is no seal and sealForRecord is undefined, and recordEditAttribution's !sealable carry preserves previous workRepos and does not drop ship or the plan label. 3) A writer already in flight across key creation (e.g. the operator's ULTRATHINK_SESSIONS_ANCHOR_RESET=1 anchoring, or any first key creation) stamps at completion: savePlanRecord calls withOriginSeal(merged, ...) unconditionally after carryRepoAttribution, and recordEditAttribution's final sealForRecord(next, ...) is not gated on its cached sealable/verified values, so both seal the carried ship/workRepos/plan repo under the new key. 4) A victim GitHub-verified bind/mark-merged then reaches writeRecordConfined/bindShip/markShipMerged, whose cleanPriorEntry copies pr verbatim (a freshly archived finished prior even keeps mergedAt and passed merge attempts) and re-stamps over the cleaned record. 5) The forged ref is now sealed provenance: verifyOriginSeal passes in every later process, sessionOriginRepos/effectiveOrigins prove the planted origins, and stepFind verifyHistory accepts the entry on author continuity (or the author-less legacy path: head/url plus status.author == authenticated user) with absent mergedAt/merge-attempt provenance tolerated, and the no-GitHub find path needs only the seal-verified origins, reporting a verified current/history session-PR match for a binding the session never made, usable to hijack session resume/audit attribution for the victim's genuine PR.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: in src/host/omp.ts recordEditAttribution caches sealable=sealForRecord(...)!==undefined at entry but its final stamp calls sealForRecord(next,...) unconditionally, and in src/claude/hook.ts savePlanRecord computes priorUnverified from sealForRecord(prior) before carryRepoAttribution then calls withOriginSeal(merged,...) after the overlay with no verified recheck; both final stamps re-read the key via readTrustedAnchorKey in sealForRecord/withOriginSeal in src/claude/origin-seal.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -158,7 +158,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.65"
+        "detail": "score 1 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -287,8 +287,8 @@
         }
       ]
     },
-    "synthesisAt": 1797503101366,
-    "signature": "75b891e41c9069a6987dc9b4d0577a0b0e78857132649f346548484331c1035d"
+    "synthesisAt": 1797505384604,
+    "signature": "a68e9faf7dcc53f285df464b9c5c980c66068fe751082885c100d594bd9114d8"
   },
   "panelScore": {
     "score": 0,
@@ -305,10 +305,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -334,27 +334,29 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|The missing-anchor recovery path in sessionsPin reuses a pre-existing well-formed anchor key via ensureAnchorKey(lexical",
-      "src/ship/state.ts|security|Confined-writer planted ship provenance can become genuinely sealed and then trusted by find: host writers carry unverif",
-      "|correctness|src/claude/origin-seal.ts ensureAnchorKey with replaceCorrupt=false fails closed on a corrupt key, and the missing-ancho",
-      "|correctness|src/ship/cli.ts sessionsPin: the missing-anchor reset path calls ensureAnchorKey(lexical, false), reusing any well-forme",
-      "|correctness|src/ship/cli.ts stepBound and stepFind verifyHistory require pr.author, but the only author-stamping path added is stepB",
-      "|correctness|src/ship/cli.ts stepFind verifyHistory rejects a MERGED history entry when e.mergedAt is present and differs from GitHub",
-      "|correctness|src/ship/state.ts writeRecordConfined: when the hardlink backup of the bound record fails, the catch sets backup to unde"
+      "src/host/omp.ts|security|Host writers carry unverified ship/workRepos/plan-label forward while no anchor key exists, and a writer in flight when ",
+      "src/ship/cli.ts|security|Missing-anchor recovery in sessionsPin reuses a pre-existing well-formed anchor key with ensureAnchorKey(lexical, false)",
+      "|correctness|src/claude/hook.ts savePlanRecord and src/host/omp.ts recordEditAttribution snapshot verified/sealable once and gate dro",
+      "|correctness|src/ship/cli.ts sessionsPin missing-anchor reset branch calls ensureAnchorKey(lexical, false) and reuses any well-formed",
+      "|correctness|src/ship/cli.ts stepBound rejects every author-less PrRef (pr.author === undefined) even when GitHub verifies head, url ",
+      "|correctness|src/ship/github.ts prStatus unnamed field-rejection fallback drops fields by a fixed newest-first priority rather than t",
+      "|correctness|src/ship/state.ts writeRecordConfined continues to renameSync the temp file over statePath when the hardlink backup fail"
     ],
     "incumbentOnly": [
-      "src/claude/origin-seal.ts|correctness|The documented anchor recovery is a dead end for a corrupt, wrong-mode, or partially written anchor key: the missing-anc",
-      "src/ship/cli.ts|correctness|stepFind verifyHistory rejects genuine merged history entries: it requires pr.author outright and, when GitHub reports M",
-      "src/ship/cli.ts|security|A cheap anchor corruption escalates through the documented operator reset and the host writers' unverified-prior handlin",
-      "src/ship/cli.ts|security|Missing-anchor recovery reuses a well-formed pre-planted anchor key instead of rotating it, so a key planted at the pred",
-      "src/ship/github.ts|correctness|The unnamed field-rejection fallback in prStatus drops fields by a fixed priority list (statusCheckRollup, mergeable, me",
-      "src/ship/state.ts|security|writeRecordConfined stamps via stampRecord(record, statePath) with no priorVerified argument, so stampRecord unverified-"
+      "src/ship/cli.ts|correctness|stepBound requires pr.author (pr.author === undefined fails verification), but PrRefs recorded by the pre-existing pr fl",
+      "src/ship/cli.ts|correctness|stepMarkMerged produces no effectiveMergedAt when GitHub omits mergedAt, so markShipMerged stamps local now (mergedAt = ",
+      "src/ship/cli.ts|security|Missing-anchor reset in sessionsPin reuses a well-formed pre-existing key via ensureAnchorKey(lexical, false), contradic",
+      "src/ship/cli.ts|security|The missing-anchor operator reset reuses a pre-planted well-formed anchor key instead of rotating it, anointing an attac",
+      "src/ship/github.ts|security|Forged merged provenance preserved into history verifies as genuine when the installed gh lacks mergeCommit: cleanPriorE",
+      "src/ship/state.ts|correctness|writeRecordConfined: when the hardlink backup of the bound record fails, backup is set to undefined and the rename over ",
+      "src/ship/state.ts|security|Confined writer without key access plants ship provenance in the key-less window; host writers carry and then seal it, b",
+      "src/ship/state.ts|security|writeRecordConfined now verifies the bound prior seal and passes priorVerified to stampRecord, but the fallback non-boun"
     ]
   },
   "perLens": [
@@ -395,7 +397,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-42a3be510924",
+    "runId": "ci-swcstudiospace/ultrathink-515-0d39521bd95e",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

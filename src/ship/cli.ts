@@ -2496,14 +2496,12 @@ function sessionsPin(): SessionsPin | undefined {
 			// F-5: the operator reset also re-anchors a NON-empty dir (anchor
 			// deleted/corrupt after records were written, or host writers wrote
 			// before first anchoring) - otherwise ANCHOR_RECOVERY is a dead end.
-			// F-7: reuse a well-formed existing key instead of rotating it, so
-			// seals stamped under it (incl. ship bindings) still verify after
-			// anchor recovery; an absent key is created fresh. A corrupt/
-			// wrong-mode key fails closed under ensureAnchorKey(..., false),
-			// so on this operator-reset path only, rotate it
-			// (ensureAnchorKey(..., true)) instead of leaving ANCHOR_RECOVERY
-			// a dead end until the hashed key file is manually removed.
-			!(((ensureAnchorKey(lexical, false) ?? ensureAnchorKey(lexical, true)) !== undefined) &&
+			// F-4: rotate any pre-existing key on reset, never reuse it (as the
+			// matching-anchor path does): a well-formed key planted at the
+			// predictable hashed path before first anchoring is attacker-known
+			// and must not become the permanent trust root after the reset
+			// meant to evict it. An absent key is created fresh by the same call.
+			!(ensureAnchorKey(lexical, true) !== undefined &&
 				writeAnchor(lexical, candidate, false))
 		) {
 			// F-5/F-6: a missing anchor is never auto-bootstrapped from whatever dir sits at the pathname (a mirror planted before first genuine use would stick); only the one-shot operator reset after verifying the dir anchors it.
@@ -2940,10 +2938,8 @@ function stepBound(ctx: Ctx): Output {
 		!status.author ||
 		authUser === undefined ||
 		status.author.toLowerCase() !== authUser.toLowerCase() ||
-		// F-7: an author-less recorded ref has no author continuity captured at bind time, so
-		// status.author === authenticatedUser alone must not report it verified.
-		pr.author === undefined ||
-		status.author.toLowerCase() !== pr.author.toLowerCase()
+		// F-7: when an author was recorded it must continue; a legacy/pre-existing-flow author-less ref (allowed by isValidPrRef, with no stamping path except stepBind) verifies on status.author === authenticatedUser above, as mark-merged/find accept it.
+		(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase())
 	)
 		return { ok: false, done: false, reason: "PR not verified on GitHub" };
 	// F-5: recheck confinement after the GitHub call: a sessions dir deleted/replaced

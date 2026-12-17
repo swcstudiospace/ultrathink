@@ -42,7 +42,7 @@ function stampRecord(
 	// stripped seal in a key-present dir): write honestly unsealed instead of
 	// sealing forged ship provenance.
 	if (
-		priorVerified === false &&
+		priorVerified !== true &&
 		(record.originSeal !== undefined ||
 			sealForRecord(record as { workRepos?: unknown; plan?: { task?: { repo?: unknown } } }, stem, dir) !== undefined)
 	) {
@@ -332,15 +332,14 @@ function writeRecordConfined(
 				// roll back (unlink the landed destination) on mismatch.
 				// Hardlink backup of the bound inode so a post-rename mismatch can
 				// restore the original record instead of leaving the pathname deleted.
-				try {
-					backup = join(
-						dir,
-						`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
-					);
-					linkSync(statePath, backup);
-				} catch {
-					backup = undefined;
-				}
+				// F-5: no backup, no rename - a failed hardlink aborts before the
+				// rename (the outer catch removes only the temp), so a later
+				// post-rename failure can never unlink the original record.
+				backup = join(
+					dir,
+					`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
+				);
+				linkSync(statePath, backup);
 				renameSync(tmp, statePath);
 				landed = true;
 				{
@@ -1135,7 +1134,8 @@ export function markShipMerged(
 				}
 				// Recorded merge was for a different head: fall through and record this head.
 			}
-			const mergedAt = opts.mergedAt ?? now;
+			// F-8: never fabricate a merge time: caller/GitHub-supplied only, so a GitHub-omitted mergedAt stays absent instead of a local-now stamp that cleanPriorEntry would preserve into history where find could reject it against GitHub's real mergedAt.
+			const mergedAt = opts.mergedAt;
 			const mergeAttempt: ShipAttempt = {
 				at: now,
 				step: "merge",
@@ -1151,7 +1151,7 @@ export function markShipMerged(
 				phase: "not-done",
 				rounds: [],
 				...priorForHead(prior, pr.head),
-				mergedAt,
+				...(mergedAt !== undefined ? { mergedAt } : {}),
 				attempts,
 				updatedAt: now,
 			};
