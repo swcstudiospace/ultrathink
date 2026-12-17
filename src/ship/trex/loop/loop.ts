@@ -4612,7 +4612,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 	if (/^(?:start|run)(?:[._-].*)?\.(?:sh|bash|zsh)$/i.test(base)) return true;
 	// F-46: extensionless executables under tooling dirs (tools/run, bin/deploy-worker, scripts/ci-run) are CI wiring too.
 	if (
-		segments.some((s) => /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops)$/i.test(s)) &&
+		segments[0] !== undefined && /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops)$/i.test(segments[0]) && // F-72: root tooling dirs only; nested src/bin etc. are ordinary source
 		!/\.[^/]+$/.test(base)
 	)
 		return true;
@@ -4625,9 +4625,9 @@ export function isForbiddenFixerFile(path: string): boolean {
 	if (/^chart(?:\.lock)?\.ya?ml$/i.test(base)) return true;
 	if ((segments[0] !== undefined && /^(?:helm|charts?|terraform)$/i.test(segments[0])) || (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s)) && /\.(?:ya?ml|tf|tfvars|tpl)$/i.test(base))) return true; // F-73: root helm/charts/terraform dirs (and wiring files under such a segment at any depth) are forbidden; nested source dirs with those names holding source files are not
 	if (
-		(segments.includes("ci") ||
-			segments.includes(".ci") ||
-			segments.some((s, i) => s === "scripts" && segments[i + 1]?.toLowerCase() === "ci")) &&
+		(segments[0]?.toLowerCase() === "ci" ||
+			segments[0]?.toLowerCase() === ".ci" ||
+			(segments[0]?.toLowerCase() === "scripts" && segments[1]?.toLowerCase() === "ci")) && // F-72: root ci/.ci/scripts-ci only; src/ci, src/scripts are ordinary source
 		/\.(?:sh|bash|zsh|py|ya?ml|mjs|cjs|js|ts)$/i.test(base)
 	)
 		return true;
@@ -4639,9 +4639,9 @@ export function isForbiddenFixerFile(path: string): boolean {
 	// such files become CI-token code execution on merge, so a fixer edit
 	// must never pass merely because it is not under .github/actions.
 	if (/^action\.ya?ml$/i.test(base)) return true;
-	if (segments.some((s, i) => /^(?:workflows?|actions?)$/i.test(s) && (i === 0 || /\.(?:ya?ml)$/i.test(base)))) return true; // F-73: root workflows//actions/ dirs and workflow/action YAML at any depth are wiring; nested source dirs (src/actions/reducer.ts) are ordinary source
+	if (segments.some((s, i) => /^(?:workflows?|actions?)$/i.test(s) && i === 0)) return true; // F-72: root workflows//actions/ dirs only; nested src/actions/*.yaml|ts are ordinary source/data
 	if (
-		segments.some((s) => /^(?:ci|scripts?)$/i.test(s)) &&
+		segments[0] !== undefined && /^(?:ci|scripts?)$/i.test(segments[0]) && // F-72: root ci/scripts only
 		/\.(?:ya?ml|json|sh|bash|zsh|py|mjs|cjs|js|ts|ps1|rb|pl)$/i.test(base)
 	)
 		return true;
@@ -4671,7 +4671,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 			base,
 		) ||
 		// F-48: executable scripts under tooling dirs execute in CI on merge.
-		(segments.some((s) => /^(?:tools?|bin)$/i.test(s)) &&
+		(segments[0] !== undefined && /^(?:tools?|bin)$/i.test(segments[0]) && // F-72: root tools/bin only; src/bin/cli.ts is ordinary source
 			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base)) ||
 		// F-45: workflow-invoked build/entrypoint scripts at any depth
 		// (root build.sh, docker/entrypoint.sh, ops/build.sh) execute in CI.
@@ -5070,10 +5070,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		} else {
 			// F-49: a no-fixer round clears stale snapshot/cwd/owned/digest
 			// state from an earlier round in this process.
-			lastFixerPidsBefore = undefined;
-			fixerWindowCwd = undefined;
-			fixerOwnedPids.clear();
-			fixerUnattributedSeen.clear();
+			if (fixerUnattributedSeen.size === 0 && fixerOwnedPids.size === 0 && !hasPersistentUnattributedEvidence(input.cwd)) {
+				lastFixerPidsBefore = undefined;
+				fixerWindowCwd = undefined;
+				fixerOwnedPids.clear();
+				fixerUnattributedSeen.clear();
+			} // F-70: preserve in-memory owned/unattributed evidence from an earlier fixer window; a no-fixer finish never erases it
 			lastFinishTreeDigest = undefined;
 			lastFinishDigestUnavailable = undefined;
 			// F-60: reconcile persistent state too -- a stale finish-digest /
@@ -5082,7 +5084,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			deleteTrexPersistent(input.cwd, "finish-digest");
 			deleteTrexPersistent(input.cwd, "digest-unavailable");
 			// F-61: a clean no-fixer settle expires prior unattributed evidence.
-			clearTrexPersistentUnattributedEvidence();
+			if (fixerUnattributedSeen.size === 0 && fixerOwnedPids.size === 0) clearTrexPersistentUnattributedEvidence(); else { lastFinishDigestUnavailable = { cwd: input.cwd }; persistTrexDigestUnavailable(input.cwd); } // F-70: a clean/NOT_RUNNABLE no-fixer finish must not erase unattributed/owned evidence from an earlier fixer window in this process
 		}
 		if (killSurvivors) unrestoredRestoreRoots.add(input.cwd);
 		const runHasUnrestored =
@@ -5114,7 +5116,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				);
 			}
 			try {
-				killFixerSpawnedProcesses(firstFixerPidsBefore ?? new Map());
+				if (!firstFixerPidsBefore) { if (killFixerSpawnedProcesses(new Map()) && fixerUnattributedSeen.size + fixerOwnedPids.size > 0) planted.push("<unattributed-evidence>"); } else killFixerSpawnedProcesses(firstFixerPidsBefore); // F-70: preserved unattributed evidence fails the finish sweep closed instead of minting a trusted digest
 			} catch {
 				planted = [...planted, "<survivor-sweep-failed>"];
 			}
@@ -5132,7 +5134,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					unrestoredTrexCwds.add(input.cwd);
 					writeTrexQuarantineMarker(input.cwd);
 				}
-			} else if ((finishAuditFingerprints || (!firstFixerPidsBefore && !unrestoredTrexCwds.has(input.cwd) && !trexQuarantineMarkerExists(input.cwd))) && planted.length === 0 && trexDriverThreadsClean()) { // F-69: a no-fixer quarantine-refusal finish must never mint a trusted digest for the unrestored tree (trexRevalidateQuarantine would clear the quarantine against it and re-baseline the pollution); fall through to digest-unavailable instead. F-69/F-71 (round 3): gating also on trexDriverThreadsClean() (/proc/self/task vs the first-entry baseline) -- a dormant FFI pthread/timer thread from an earlier round blocks minting, so no later revalidation/baseline can adopt it as pristine
+			} else if ((finishAuditFingerprints || (!firstFixerPidsBefore && fixerUnattributedSeen.size === 0 && fixerOwnedPids.size === 0 && !hasPersistentUnattributedEvidence(input.cwd) && !unrestoredTrexCwds.has(input.cwd) && !trexQuarantineMarkerExists(input.cwd)) // F-70: never mint a trusted digest while prior-window unattributed/owned evidence survives) && planted.length === 0 && trexDriverThreadsClean()) { // F-69: a no-fixer quarantine-refusal finish must never mint a trusted digest for the unrestored tree (trexRevalidateQuarantine would clear the quarantine against it and re-baseline the pollution); fall through to digest-unavailable instead. F-69/F-71 (round 3): gating also on trexDriverThreadsClean() (/proc/self/task vs the first-entry baseline) -- a dormant FFI pthread/timer thread from an earlier round blocks minting, so no later revalidation/baseline can adopt it as pristine
 				// F-61: fixer-ran finishes without an audited baseline fall to else (unavailable) below -- fresh-vs-settled stability alone never mints a trusted digest that muse-ci adopts as git-surface baseline.
 				if (!fresh.truncated && !fresh.enumerationTruncated) {
 					const h = createHash("sha256");
@@ -6423,7 +6425,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 						if (f.length >= 4 && after.includes(f) && !before.includes(f)) return true;
 					// F-67(new): whole-text byte-token XOR scan -- a secret XOR-encoded and split into <4-number fragments separated by any filler never forms a contiguous run, but its byte tokens are consecutive in the whole-text token stream (decimal and 0x forms); test every window (single-byte + repeating keys shorter than the secret), guarded by the before text
 					{ const sbAll = Buffer.from(s, "utf8"); if (sbAll.length >= 2) { const tokDec = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/\b\d{1,3}\b/g)) { const n = Number(m[0]); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const tokHex = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/0[xX][0-9a-fA-F]{1,2}\b/g)) { const n = Number.parseInt(m[0], 16); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const hitTok = (stream: readonly number[]): boolean => { const L = sbAll.length; for (let i = 0; i + L <= stream.length; i += 1) { const k = (stream[i] as number) ^ (sbAll[0] as number); let ok = true; for (let j = 1; j < L; j += 1) if (((stream[i + j] as number) ^ k) !== sbAll[j]) { ok = false; break; } if (ok) return true; for (let kl = 2; kl < L; kl += 1) { let ok2 = true; for (let j = kl; j < L; j += 1) { if (((stream[i + j] as number) ^ ((stream[i + (j % kl)] as number) ^ (sbAll[j % kl] as number))) !== sbAll[j]) { ok2 = false; break; } } if (ok2) return true; } } // F-69: decoy-interleaved ciphertext (<=3 contiguous ct tokens per chunk) breaks consecutive windows -- bounded-gap (<=4 decoy tokens between consecutive ct tokens) subsequence DFS, key lengths 1..8 all < L; node-budgeted sync pass (async xorSeqHit below is the deadline fail-closed backstop)
-if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= Math.min(8, L - 1) && budget > 0; kl += 1) for (let s0 = 0; s0 + L <= stream.length && budget > 0; s0 += 1) { const key = new Array<number>(kl).fill(-1); const failed = new Set<string>(); const dfs = (idx: number, pos: number): boolean => { if (idx === L) return true; if (--budget < 0) return false; const memo = `${idx}:${pos}:${key.join(",")}`; if (failed.has(memo)) return false; let found = false; const lo = idx === 0 ? pos : pos + 1; const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 4); for (let p = lo; p <= hi && !found; p += 1) { const r = idx % kl; if ((key[r] as number) === -1) { key[r] = (stream[p] as number) ^ (sbAll[idx] as number); if (dfs(idx + 1, p)) found = true; key[r] = -1; } else if ((stream[p] as number) === ((sbAll[idx] as number) ^ (key[r] as number))) { if (dfs(idx + 1, p)) found = true; } } if (!found) failed.add(memo); return found; }; if (dfs(0, s0)) return true; } } return false; }; if ((hitTok(tokDec(after)) || hitTok(tokHex(after))) && !(hitTok(tokDec(before)) || hitTok(tokHex(before)))) return true; } }
+if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= Math.min(64, L - 1) && budget > 0; kl += 1) // F-69: keys 9..L-1 with decoy gaps audit too (kl==L identity excluded) for (let s0 = 0; s0 + L <= stream.length && budget > 0; s0 += 1) { const key = new Array<number>(kl).fill(-1); const failed = new Set<string>(); const dfs = (idx: number, pos: number): boolean => { if (idx === L) return true; if (--budget < 0) return false; const memo = `${idx}:${pos}:${key.join(",")}`; if (failed.has(memo)) return false; let found = false; const lo = idx === 0 ? pos : pos + 1; const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 12); for (let p = lo; p <= hi && !found; p += 1) { const r = idx % kl; if ((key[r] as number) === -1) // F-69: allow >=5 decoy tokens between ciphertext tokens { key[r] = (stream[p] as number) ^ (sbAll[idx] as number); if (dfs(idx + 1, p)) found = true; key[r] = -1; } else if ((stream[p] as number) === ((sbAll[idx] as number) ^ (key[r] as number))) { if (dfs(idx + 1, p)) found = true; } } if (!found) failed.add(memo); return found; }; if (dfs(0, s0)) return true; } } return false; }; if ((hitTok(tokDec(after)) || hitTok(tokHex(after))) && !(hitTok(tokDec(before)) || hitTok(tokHex(before)))) return true; } }
 					if (s.length >= 8) {
 						const secretBytes = Buffer.from(s, "utf8");
 						const seqs = after.match(/\d{1,3}(?:[ ,;]\d{1,3}){7,}/g) ?? [];
@@ -6803,7 +6805,7 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= Math.min(8, L - 1
 							for (let kl = 2; kl < sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
 						}
 						// F-69: decoy-interleaved fragmented XOR (<=3 contiguous ct tokens per chunk) -- bounded-gap (<=4 decoy tokens between ct tokens) subsequence DFS, key lengths 1..8 (< sb.length), deadline fail-closed; consecutive pass above covers longer keys contiguously.
-						if (sb.length <= 512) for (let kl = 1; kl <= Math.min(8, sb.length - 1); kl += 1) {
+						if (sb.length <= 512) for (let kl = 1; kl <= Math.min(64, sb.length - 1); kl += 1) // F-69: keys 9..L-1 with decoy gaps audit too {
 							for (let s0 = 0; s0 + sb.length <= stream.length; s0 += 1) {
 								if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } }
 								const gkey = new Array<number>(kl).fill(-1);
@@ -6816,7 +6818,7 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= Math.min(8, L - 1
 									const memo = `${idx}:${pos}:${gkey.join(",")}`; if (gfailed.has(memo)) return false;
 									let found = false;
 									const lo = idx === 0 ? pos : pos + 1;
-									const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 4);
+									const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 12); // F-69: allow >=5 decoy tokens between ciphertext tokens
 									for (let p = lo; p <= hi && !found; p += 1) {
 										const r = idx % kl;
 										if ((gkey[r] as number) === -1) { gkey[r] = (stream[p] as number) ^ (sb[idx] as number); if (await gdfs(idx + 1, p)) found = true; gkey[r] = -1; }
