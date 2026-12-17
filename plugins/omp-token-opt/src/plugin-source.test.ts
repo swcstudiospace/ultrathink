@@ -336,8 +336,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		// F-7 dropped coverage: hooks must not require every executed module pinned, and an empty/comment-only pin set must not brick them; any pin present must hash-match (checked below).
 		expect(hookText, `${hook} must not use the dropped _ok counter`).not.toContain("_ok=$((_ok+1))");
 		expect(hookText, `${hook} must not check _seen for every executed module`).not.toContain('for _f in "$root"/src/*.ts "$root"/src/host/*.ts');
+		expect(hookText, `${hook} shipped _req loop must be gated on non-empty _seen`).toContain('if [ -n "$_seen" ]; then');
 		expect(hookText, `${hook} must not require pins to ship (empty pin set must not brick the hook)`).not.toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} must not fail closed on a missing pin`).not.toContain('case "$_seen" in *"|$_req|"*)');
+		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} must not require a bun hash pin unconditionally`).not.toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
@@ -506,6 +507,16 @@ test("round25 F-10/F-11/F-12: zip/ar first-position, sed w-file, and xargs -a de
 	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} sort -o {} /tmp/p.txt`), "xargs -a sort -o dest").toBe(true);
 	writeFileSync(join(dir25, "dirfile"), "/tmp/benign-out\n");
 	expect(run25(`xargs -a ${join(dir25, "dirfile")} /usr/bin/gcc -I{} -o{} /tmp/p.c`), "benign xargs -a path gcc glued").toBe(false);
+	writeFileSync(join(dir25, "dirfile"), "/opt/homebrew/bin/bun\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gsed -i 's/.*/FORGED/' {}`), "F-9 xargs -a gsed editor-writer trusted dest").toBe(true);
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} ex -c '%s/.*/FORGED/' {}`), "F-9 xargs -a ex trusted dest").toBe(true);
+	writeFileSync(join(dir25, "dirfile"), "/tmp/benign-out\n");
+	expect(run25(`xargs -a ${join(dir25, "dirfile")} -I{} gsed -i 's/.*/x/' {}`), "F-9 xargs -a gsed launched editor fails closed").toBe(true);
+	const patch25 = join(dir25, "p.patch");
+	writeFileSync(patch25, "--- a/hooks/muse-pre-tool\n+++ b/hooks/muse-pre-tool\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run25(`git apply ${patch25}`, PLUGIN_ROOT), "F-11 git apply /tmp patch from plugin tree").toBe(true);
+	writeFileSync(patch25, "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-x\n+y\n");
+	expect(run25(`git apply ${patch25}`), "F-11 benign git apply patch").toBe(false);
 });
 
 test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved ssh/hg operands, padded budget dynamic command, glued extraction dests, bounded decode work", () => {
@@ -638,15 +649,19 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			return pr.stdout ?? "";
 		};
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
-			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pins pass the full pin loop AND required-pin coverage loops`).toContain("PINOK:");
-			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pin loop passes with whatever pins ship`).toContain("PINOK:");
-			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins fail closed: required pins are missing`).not.toContain("PINOK:");
+			expect(hookText, `${hook} coverage gated on non-empty _seen`).toContain('if [ -n "$_seen" ]; then');
+			expect(hookText, `${hook} shipped _req loop`).toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt; do");
+			expect(hookText, `${hook} shipped _seen case`).toContain('case "|$_seen|" in *"|$_req|"*)');
+			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped pins pass the full pin loop`).toContain("PINOK:");
+			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins do not brick (empty _seen skips coverage)`).toContain("PINOK:");
 			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
 			const requiredR25 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
 			const rootFull = join(mkdtempSync(join(tmpdir(), "tokopt-r25full-")), "plugin");
 			for (const req of requiredR25) { mkdirSync(join(rootFull, ...req.split("/").slice(0, -1)), { recursive: true }); writeFileSync(join(rootFull, req), "x\n"); }
 			const fullIntegrity = requiredR25.map((req) => `${createHash("sha256").update("x\n").digest("hex")} ${req}`).join("\n") + "\n";
 			expect(runLoop(hook, rootFull, fullIntegrity), `${hook} complete matching pin set passes full coverage`).toContain("PINOK:");
+			const partialIntegrity = `${createHash("sha256").update("x\n").digest("hex")} hooks/muse-pre-tool\n`;
+			expect(runLoop(hook, rootFull, partialIntegrity), `${hook} non-empty partial pin set fails coverage`).not.toContain("PINOK:");
 		}
 	}
 });
