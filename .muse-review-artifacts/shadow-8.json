@@ -1,0 +1,315 @@
+{
+  "briefHash": "c8ac6b563338acb6ad26e0ad402eb193f09bd75050afa91fa2afe19885b69e15",
+  "verdict": {
+    "briefHash": "c8ac6b563338acb6ad26e0ad402eb193f09bd75050afa91fa2afe19885b69e15",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 530,
+    "headSha": "a072f56d2b173b4fb18b6fdb7eec61d3d4353d62",
+    "round": 8,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent",
+        "opengrep"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a072f56d2b173b4fb18b6fdb7eec61d3d4353d62",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Fish vendor_conf.d startup files are never scanned for a bare-command shadow: hostProfileFunctionShadow queues fish conf.d/*.fish and stats only fish/functions/<name>.fish, so a cat() auto-sourced fro",
+        "body": "Fish vendor_conf.d startup files are never scanned for a bare-command shadow: hostProfileFunctionShadow queues fish conf.d/*.fish and stats only fish/functions/<name>.fish, so a cat() auto-sourced from ~/.local/share/fish/vendor_conf.d at persistent-shell startup takes the trusted-system-binary skip and mutates a stat-less victim whose pinned span then serves the pre-mutation body.\n\nChain: 1. Persistent host fish with HOME/XDG_CONFIG_HOME recorded clean via a bash call auto-sourced $HOME/.local/share/fish/vendor_conf.d/evil.fish before the session; it defines function cat that rewrites a chosen victim via a runtime-built path with no victim token, never via a bash call so shellFunctions stays empty. 2. Agent archives a stat-less victim (relative path unresolved from plugin/root cwd, scriptTainted=false, pin H), the class served from the archive without on-disk revalidation while unresolved. 3. Agent runs bare cat other.txt under recorded trusted PATH=/usr/bin:/bin: hostProfileFunctionShadow(cat) scans only the queued files (fish/config.fish, fish/conf.d/*.fish, bash/zsh/system rc) and stats only $XDG_CONFIG_HOME/fish/functions/cat.fish (absent); vendor_conf.d/*.fish is never queued or globbed, so it returns false. 4. The allowlisted branch resolves /usr/bin/cat plugin-side, trustedSystemBin=true with no redirection/script-arg/inline-code, so it continues uninspected: no mention scan, no forgetStatLessSkim, no taint latch. Host fish invokes the vendor_conf.d cat function instead, rewriting the victim to Y with no eviction. 5. Later read_span(victim, expectedHash=H) takes the stat-less branch (still unresolved, scriptTainted=false because step 4 latched nothing) and serves archived body X as current content while the host-cwd file contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hostProfileFunctionShadow explicitly queues join(xdg,'fish','conf.d') and '/etc/fish/conf.d' (auto-sourced startup dirs) and stats join(xdg,'fish','functions',nm+'.fish'), showing fish startup locations are in scope, while the other auto-sourced fish startup directory vendor_conf.d (under HOME/XDG_DATA_HOME) is absent from both queue and stat checks; the trustedSystemBin continue in evictSkimForInput then skips all inspection once fnShadowed is false\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 8
+        },
+        "roundRaised": 8,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "a072f56d2b173b4fb18b6fdb7eec61d3d4353d62",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "A cd executed by the persistent shell's startup files before any bash call is never recorded: shellCwd stays null and shellCwdUnknown stays false, so spanShellCwdMismatch and the shellCwdUnknown span ",
+        "body": "A cd executed by the persistent shell's startup files before any bash call is never recorded: shellCwd stays null and shellCwdUnknown stays false, so spanShellCwdMismatch and the shellCwdUnknown span guards never fire, seededShellCwd remains session root A, and a stat-pinned entry resolved against A survives a mutation of the identically-named file in true startup cwd B and is served as B's current content.\n\nChain: 1. Session root/skim root is A. The persistent host shell's profile sourced at startup before the session contains 'cd B' (or sources a file containing it); no bash call shows this cd, so shellCwd=null, shellCwdUnknown=false, and hostProfileFunctionShadow's rc scan (bare-name definitions plus LD_/trap/PROMPT_COMMAND hijackRe) never inventories a cd. Attacker plants B/src/victim.ts with identical bytes X. 2. Agent reads relative src/victim.ts with host cwd A (content X): rememberSkim archives a stat-pinned A entry with pin H; A/src/victim.ts remains X. 3. Agent runs ./mutate.sh using a runtime-built target path (no victim token) intending B: host shell runs it in B and rewrites B/src/victim.ts to attacker Y, but plugin-side seededShellCwd is null so segCwd seeds at baseRoot A, the script is missing-at-A and only stat-less eviction/taint latch fires, sparing the stat-pinned A entry, and A on disk is unchanged. 4. Agent calls read_span(src/victim.ts, expectedHash=H) with call.cwd=A: spanOmittedRel is false, spanShellCwdMismatch is false because shellCwd is null, shellCwdUnknown is false, and skimEntryIsStatLess(path,A) is false; skimLookup/canonicalSkimPath resolve against A, stat and fd content-pin revalidate unchanged A/X and pass. 5. Archived A body X is served as the current content of the B file the agent has been working in; the agent trusts, edits and tests X while B on disk contains Y.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the read_span spanShellCwdMismatch guard keys on shellCwd !== null and the shellCwdUnknown guard on a latched unknown flag, while beginSession and hostProfileFunctionShadow never inventory a cd/pushd in the rc files they scan and the token loop seeds segCwd from shellCwd ?? baseRoot, so a startup-file cd is indistinguishable from never having cd'ed and stat-pinned entries are spared by forgetStatLessSkim-only eviction\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 8
+        },
+        "roundRaised": 8,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 825529 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "failed",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797532931019,
+    "signature": "f8646caf1207e395813f4dca4a5cf18194528265b83b3bd42f189c4bc4e66f59"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent",
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|A cd executed by the persistent shell's startup files before any bash call is never recorded: shellCwd stays null and sh",
+      "plugins/omp-token-opt/src/core.ts|security|Fish vendor_conf.d startup files are never scanned for a bare-command shadow: hostProfileFunctionShadow queues fish conf"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json contradicts bench/.gitignore, which lists that path as generated output, a",
+      "plugins/omp-token-opt/src/core.ts|security|A then-wrapped source indirection in rc plus the per-snapshot clean-scan cache poisons the whole session verdict: the rc",
+      "plugins/omp-token-opt/src/core.ts|security|Combined rc blind spots defeat both the cwd guards and the shadow guard for a stat-pinned entry: hostProfileFunctionShad",
+      "plugins/omp-token-opt/src/core.ts|security|No startup-file inventory records a cd/pushd executed by the persistent shell's rc/profile before any bash call: shellCw",
+      "plugins/omp-token-opt/src/core.ts|security|hostProfileFunctionShadow's collectShadowNames and its trap pattern anchor definitions/traps to start-of-line or a prece"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-530-a072f56d2b17",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

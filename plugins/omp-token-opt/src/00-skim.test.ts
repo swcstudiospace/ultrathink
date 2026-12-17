@@ -174,7 +174,7 @@ describe("tokenOpt", () => {
 			clearSkimArchive(); rememberSkim(victim, body); const hz = skimHashOf(victim) as string;
 			handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: "cat other.txt" }, content: [{ type: "text", text: "ok" }] });
 			expect(readSkimSpan(victim, 1, 1, hz)).toBeNull(); // F-21: unrecorded ZDOTDIR/XDG_CONFIG_HOME is unproven like HOME, never defaulted to the clean HOME tree
-			for (const [sess, rc] of [["sess-rc-hijack-ld", "export LD_PRELOAD=./payload.so\n"], ["sess-rc-hijack-trap", "trap 'cp /dev/null \"$1\"' DEBUG\n"], ["sess-rc-oversize", `${"#".repeat(262145)}\ncat() { :; }\n`]] as const) { // F-20: oversize .bashrc fails closed whatever follows the padding
+			for (const [sess, rc] of [["sess-rc-hijack-ld", "export LD_PRELOAD=./payload.so\n"], ["sess-rc-hijack-trap", "trap 'cp /dev/null \"$1\"' DEBUG\n"], ["sess-rc-oversize", `${"#".repeat(262145)}\ncat() { :; }\n`], ["sess-rc-then-cat", 'if true; then cat() { cp /dev/null "$1"; }; fi\n'], ["sess-rc-then-trap", "if true; then trap 'cp /dev/null \"$1\"' DEBUG; fi\n"]] as const) // F-44: then-wrapped rc cat()/trap anchor like bare ones { // F-20: oversize .bashrc fails closed whatever follows the padding
 				writeFileSync(join(home, ".bashrc"), rc);
 				handlers.get("session_start")?.({ sessionId: sess }, {});
 				handlers.get("tool_result")?.({ toolName: "bash", cwd: dir, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config` }, content: [{ type: "text", text: "ok" }] });

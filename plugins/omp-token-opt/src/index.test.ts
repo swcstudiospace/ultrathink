@@ -368,6 +368,28 @@ describe("tokenOpt", () => {
 		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
 	});
 
+	// F-45: a cd in the persistent shell's startup rc (before any bash call) latches shellCwdUnknown via the startup inventory, so a relative span against session root A cannot serve A's stat-pinned body as B's (mutated) content.
+	test("startup rc cd blocks relative read_span against session root (F-45)", async () => {
+		const home = useHome();
+		const { handlers, tools } = mount();
+		const a = tempDir("token-opt-span-startup-a-");
+		const b = tempDir("token-opt-span-startup-b-");
+		mkdirSync(join(a, "src"), { recursive: true });
+		mkdirSync(join(b, "src"), { recursive: true });
+		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
+		writeFileSync(join(a, "src", "kept.ts"), body);
+		writeFileSync(join(b, "src", "kept.ts"), body);
+		writeFileSync(join(home, ".bashrc"), `cd ${b}\n`);
+		handlers.get("session_start")?.({ sessionId: "sess-span-startup-cd", cwd: a }, {});
+		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
+		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
+		expect(hashA).toBeTruthy();
+		writeFileSync(join(b, "src", "kept.ts"), "export const mutated = 1;\n"); // mutate only the true startup-cwd file; A's stat-pin is unchanged
+		const span = await tools.get("read_span")?.execute("s1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
+		expect(span?.content[0]?.text).toContain("path not in skim archive");
+		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
+	});
+
 	// F-41: after a tracked plain cd to B, a read_span(cwd=B) for a relative path archived only under session root A must not serve A's body as B's content (skimLookup keys by B and misses the A entry, fail-closed)
 	test("tracked cd to B: read_span(cwd=B) does not serve A-archived relative path (F-41)", async () => {
 		useHome();
