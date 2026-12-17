@@ -392,7 +392,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// may later become same-uid writable, after which payload code could
 	// plant a git shim there. Never freeze PATH/git at creation.
 	const currentTrustedPath = (): string => {
-		const dirs = [...trustedGitDirs];
+		// F-4: never prepend a same-uid-writable dir ahead of system
+		// git (e.g. a planted bare `git` shim in /usr/local/bin would
+		// shadow /usr/bin/git for pinned-code spawns resolving via
+		// PATH). Mirror resolveTrustedGit's writable-dir skip.
+		const dirs = trustedGitDirs.filter((dir) => !sameUidWritableDir(dir));
 		if (interpreterDir.length > 0 && !trustedGitDirs.includes(interpreterDir) && !sameUidWritableDir(interpreterDir))
 			dirs.push(interpreterDir);
 		return dirs.join(":");
@@ -819,6 +823,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			const out = join(scratch, "out");
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+			// F-5: unlink immediately (as fetchObjectToFile) — git and
+			// the host read/write through the open fd, so a same-uid
+			// survivor polling tempRoot cannot pwrite forged records
+			// over a path-linked inode after git exits.
+			try { rmSync(out, { force: true }); } catch { /* fd use still correct */ }
 			const gitPath = resolveTrustedGit();
 			if (gitPath === null) return null;
 			const res = spawnSync(
@@ -1335,6 +1344,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		try {
 			const out = join(scratch, "out");
 			fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+			// F-5: unlink immediately (as fetchObjectToFile) — host git
+			// writes and the host reads through the open fd, so a
+			// same-uid survivor polling tempRoot cannot pwrite forged
+			// ls-files records over a path-linked inode after git exits.
+			try { rmSync(out, { force: true }); } catch { /* fd use still correct */ }
 			const res = hostGit(args, cwd, { outputFd: fd });
 			if (res.error || res.status !== 0) return null;
 			// F-8: a missing/unreadable before-stamp fails closed —
@@ -2194,12 +2208,18 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		} catch { return "absent"; }
 	}
 	const plantFastPins = new Map<string, string>();
+	// F-2: baseline plants are those present at this host's FIRST
+	// acquire (before any payload ran). Only baseline plants may be
+	// pinned/tolerated above tempRoot; a plant a survivor recreates
+	// between handles is never pinned as trusted.
+	let baselinePlants: Set<string> | null = null;
 	function pinPlantPaths(paths: Iterable<string>): void {
 		// F-1: pin once, never re-pin — overwriting at a later acquire
 		// would trust whatever a detached survivor recreated there
 		// between handles. The first pin stands for the host lifetime.
 		for (const p of paths) {
 			const c = canonPlantPath(p);
+			if (baselinePlants !== null && !baselinePlants.has(c)) continue;
 			if (!plantPins.has(c)) plantPins.set(c, plantStamp(c));
 			if (!plantFastPins.has(c)) plantFastPins.set(c, plantStampFast(c));
 		}
@@ -2230,6 +2250,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// changed/missing pin (incl. a survivor-recreated
 				// node_modules, F-1) refuses.
 				const pin = fast ? plantFastPins.get(canon) : plantPins.get(canon);
+				if (baselinePlants !== null && !baselinePlants.has(canon)) return true;
 				if (pin === undefined) return true;
 				return pin !== (fast ? plantStampFast(path) : plantStamp(path));
 			}
@@ -2257,8 +2278,15 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	): void {
 		// F-4: plants present before the acquire are never deleted;
 		// only plants that appeared during the handle are removed.
+		// F-6: only baseline plants are excluded from cleanup. A
+		// non-baseline plant pinned into plantsAtAcquire by a later
+		// acquire is not excluded forever: it is denied below (or
+		// deleted inside host-owned dirs) and recoverable once gone,
+		// since plantedAncestor prunes denied entries for absent plants.
 		const skip = new Set<string>(
-			[...(exclude ?? new Set<string>())].map((p) => canonPlantPath(p)),
+			[...(exclude ?? new Set<string>())]
+				.map((p) => canonPlantPath(p))
+				.filter((c) => baselinePlants === null || baselinePlants.has(c)),
 		);
 		// F-1: deletion mirrors detection's full walk to the
 		// filesystem root, so a plant at `dirname(tempRoot)` (or
@@ -2280,7 +2308,10 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		// mkdtemp workdir parent, already removed wholesale by
 		// removeWorktree, and live trusted homes below) are deleted.
 		let anc = realpathOrResolve(startDir);
+		// F-1: never walk above tempRoot — a plant at/above it may
+		// belong to a concurrent job. At tempRoot: deny, never delete.
 		for (;;) {
+			if (anc !== tempRootReal && !anc.startsWith(`${tempRootReal}/`)) break;
 			for (const name of ANCESTOR_PLANTS) {
 				const candidate = join(anc, name);
 				if (!skip.has(canonPlantPath(candidate))) {
@@ -3866,6 +3897,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const dir = join(parent, `${free}-${token}`);
 			// F-4: snapshot pre-acquire plants; cleanup never deletes them.
 			const plantsAtAcquireStart = new Set(listPlantedAncestorPaths(dirname(resolve(dir))));
+			if (baselinePlants === null) baselinePlants = new Set([...plantsAtAcquireStart].map((p) => canonPlantPath(p)));
 			pinPlantPaths(plantsAtAcquireStart);
 			// A null (unreadable/oversized) driver listing is a refused
 			// acquisition, never a skipped comparison: proceeding
@@ -4297,6 +4329,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					// ctime fingerprint catches it; a legitimate refresh
 					// therefore fails closed rather than passing forged.
 					parents.delete(gitDir);
+					// F-3: gitDir (index parent) and the raw index must
+					// never be raw-fingerprinted: a legitimate
+					// `git status`/`update-index --refresh` index.lock
+					// rename/stat-cache rewrite moves gitDir ctime and
+					// the index stamp. Entry forgery is still caught
+					// by indexDigestAtSpawn + verifyPristine.
+					optSet.delete(gitDir);
+					optSet.delete(join(gitDir, "index"));
 					indexDigestAtSpawn = indexDigest(join(gitDir, "index"), record.pinnedSha.length);
 					
 					const required = [
@@ -4327,7 +4367,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						plantedAncestor(dirname(resolve(record.workdir)), record.plantsAtAcquire) ||
 						sourcePlantsViolated(record.source, trackedPaths)
 							? null
-							: fingerprintPaths([...new Set(required)], optSet);
+							: fingerprintPaths([...new Set(required)].filter((p) => p !== gitDir && p !== join(gitDir, "index")), optSet);
 				}
 			}
 			if (
