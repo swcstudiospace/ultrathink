@@ -451,18 +451,18 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						} else hi = mid - 1;
 					}
 					for (let len = 1; len <= best; len += 1) {
-						// F-63: a rotation's 1-3 char head fragment may come from any part when later fragments complete the tiling.
-						// F-71: 1-3 char fragments count from ANY part at every secret length -- a labelled<=28-char gate is bypassed by padding the fragment into long filler or appending filler after it. The >=2-fragment rule, distinct-parts snapshot and shared deadline bound false positives.
-						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- arbitrary 1-char substrings of honest strings must not tile a secret char-by-char.
-						// F-76: 1-char fragments count from ANY part (padding into long filler must not exempt them); >=2-fragment + distinct-parts + deadline rules above bound false positives.
-						// F-70: a 1-char fragment counts only from a labelled/short part (or after a labelled fragment) -- honour dpLabelled as a gate, not just a latch, so scattered single characters in honest long strings cannot tile a short secret.
-						// F-70 (round 3): 1-char fragments count from any part -- padding into long unlabelled filler must not exempt them.
+						// F-70: 1-char fragments count only from a labelled/short part (or after a labelled
+						// fragment); for <8-char secrets <4-char fragments likewise require labelled context,
+						// so scattered single characters in honest long strings cannot tile a short secret.
+						if (len === 1 && !(labelled || dpLabPrev[i])) continue;
+						if (s.length < 8 && len < 4 && !(labelled || dpLabPrev[i])) continue;
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
 				}
 			}
 			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
+			if (s.length < 8 && !dpLabelled[s.length]) return false; // F-70: short-secret verdicts must involve a labelled fragment
 			// F-70: short-secret tilings must involve a labelled fragment, per dpLabelled above -- otherwise scattered substrings of ordinary strings fail honest artefacts closed.
 			// F-70 (round 3): no labelled-fragment requirement for <8-char secrets -- unlabelled 1-char fragments tile too.
 			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.
@@ -988,7 +988,14 @@ export async function createCiSuitesSession(
 			try {
 				const dir = join(cwd, ".muse-review-artifacts");
 				mkdirSync(dir, { recursive: true });
-				writeFileSync(join(dir, name), `${JSON.stringify(data, null, 2)}\n`);
+				// F-71: never write through a planted symlink (dir or file) -- O_NOFOLLOW via writeFileNoFollow.
+				const dst = lstatSync(dir);
+				if (dst.isSymbolicLink() || !dst.isDirectory()) return;
+				try {
+					const fst = lstatSync(join(dir, name));
+					if (fst.isSymbolicLink() || !fst.isFile()) return;
+				} catch { /* absent: writeFileNoFollow creates O_EXCL-style nofollow */ }
+				writeFileNoFollow(join(dir, name), Buffer.from(`${JSON.stringify(data, null, 2)}\n`, "utf8"));
 			} catch {
 				// Artifacts are evidence, never a reason to fail the review.
 			}
@@ -1746,8 +1753,11 @@ export async function createCiSuitesSession(
 					// F-71: never re-baseline after writeArtifact -- that absorbs helper writes landing during the synchronous write into the baseline and defeats the late audit. Capture the driver's own artefact prior state instead; the late check below restores it around its digest (so only the driver's own write is excluded) and rewrites it afterwards.
 					const trexArtifactPath = join(cwd, ".muse-review-artifacts", `trex-loop-${input.round}.json`);
 					let priorTrexArtifact: Buffer | undefined;
-					try { const st = lstatSync(trexArtifactPath); priorTrexArtifact = st.isSymbolicLink() || !st.isFile() ? undefined : readFileNoFollow(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
-					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+					let trexArtifactUnsafe = false;
+					try { const dst = lstatSync(join(cwd, ".muse-review-artifacts")); if (dst.isSymbolicLink() || !dst.isDirectory()) trexArtifactUnsafe = true; } catch { /* absent dir: default writer creates it; seam writers handle */ }
+					try { const st = lstatSync(trexArtifactPath); if (st.isSymbolicLink() || !st.isFile()) trexArtifactUnsafe = true; else priorTrexArtifact = readFileNoFollow(trexArtifactPath); } catch { priorTrexArtifact = undefined; }
+					if (trexArtifactUnsafe || blockedThisRound) { if (trexArtifactUnsafe) { trexLoopQuarantined = true; blockedThisRound = true; } } // F-71: never write through a planted symlink/dir, and never write at all once this round is blocked
+					else writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-49 (round 6): writes during writeArtifact/verdict return
 					// are audited too -- final kill sweep + digest vs baseline.
 					{
@@ -1763,10 +1773,10 @@ export async function createCiSuitesSession(
 								// F-71: digest against the ORIGINAL pre-write baseline with only the driver's own artefact restored to its prior state -- any helper write during writeArtifact (to any other path) still changes the digest and is caught.
 								try {
 									if (priorTrexArtifact !== undefined) { try { const st = lstatSync(trexArtifactPath); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(trexArtifactPath, priorTrexArtifact); } catch { /* symlink/absent: never write through */ } }
-									else { try { const st = lstatSync(trexArtifactPath); if (st.isFile() && !st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); } catch { /* absent */ } }
+									else { try { const st = lstatSync(trexArtifactPath); if (st.isFile() && !st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); else if (st.isSymbolicLink()) rmSync(trexArtifactPath, { force: true }); } catch { /* absent */ } } // F-71: unlink a planted symlink itself (never its target) so the digest reflects removal
 								} catch { /* restore best-effort; digest below still compares */ }
 								lateChanged = (await trexTreeDigest(cwd)) !== treeDigestBeforeRedact;
-								writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+								if (!trexArtifactUnsafe && !blockedThisRound) { try { const dst2 = lstatSync(join(cwd, ".muse-review-artifacts")); const fst2 = lstatSync(trexArtifactPath); if (!dst2.isSymbolicLink() && dst2.isDirectory() && !fst2.isSymbolicLink()) writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact); } catch { try { writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact); } catch { /* absent: seam/default writer guards nofollow */ } } } // F-71: no rewrite when blocked/unsafe; re-check symlink/dir before rewriting
 							} catch {
 								lateChanged = true;
 							}

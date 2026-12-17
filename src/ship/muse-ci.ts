@@ -1402,57 +1402,71 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
 				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
 				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
-				const decodeForms = (x: string): string[] => {
-					// F-73: bounded -- per-form size cap, shared deadline, frontier cap, and xorDec only on small inputs, so a large crafted patch cannot stall the driver synchronously past auditDeadline.
+				const decodeForms = (x: string): { forms: string[]; complete: boolean } => {
+					// F-69: chunked overlapping decode (a secret after >256KiB of padding is decoded, not truncated away),
+					// xorDec per <=100k chunk, and deadline/frontier overflow reports complete=false so the caller
+					// fails closed instead of auditing partial forms.
 					const decodeDeadline = Date.now() + 8_000;
-					const DECODE_MAX = 262_144;
-					const trunc = (t: string): string => (t.length > DECODE_MAX ? t.slice(0, DECODE_MAX) : t);
+					const CHUNK = 100_000;
+					const STEP = 90_000;
+					const chunks: string[] = [];
+					if (x.length === 0) chunks.push("");
+					else for (let off = 0; off < x.length; off += STEP) { chunks.push(x.slice(off, off + CHUNK)); if (off + CHUNK >= x.length) break; }
 					const seen = new Set<string>([x]);
 					const forms: string[] = [x];
-					let frontier: string[] = [x];
-					for (let i = 0; i < 6; i += 1) {
-						if (Date.now() > decodeDeadline || forms.length > 96) break;
-						const next: string[] = [];
-						for (const cur0 of frontier) {
-							if (Date.now() > decodeDeadline || forms.length > 96) break;
-							const cur = trunc(cur0);
-							for (const f0 of [
-								b64Dec(hexDec(chainDec(cur))),
-								chainDec(b64Dec(hexDec(cur))),
-								rot13(cur),
-								revLines(cur),
-								revLines(hexDec(cur)),
-								revLines(b64Dec(cur)),
-								revLines(rot13(cur)),
-								hexDec(revLines(cur)),
-								b64Dec(revLines(cur)),
-								rot13(revLines(cur)),
-								rot13(hexDec(cur)),
-								rot13(b64Dec(cur)),
-								hexDec(rot13(cur)),
-								b64Dec(rot13(cur)),
-								b32dec(cur),
-								rot13(b32dec(cur)),
-							]) {
-								const f = trunc(f0);
-								if (!seen.has(f)) { seen.add(f); forms.push(f); next.push(f); }
+					let complete = true;
+					for (const chunk of chunks) {
+						if (Date.now() > decodeDeadline) { complete = false; break; }
+						const chunkSeen = new Set<string>([chunk]);
+						const chunkForms: string[] = [chunk];
+						let frontier: string[] = [chunk];
+						for (let i = 0; i < 6; i += 1) {
+							if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+							const next: string[] = [];
+							for (const cur of frontier) {
+								if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+								for (const f of [
+									b64Dec(hexDec(chainDec(cur))),
+									chainDec(b64Dec(hexDec(cur))),
+									rot13(cur),
+									revLines(cur),
+									revLines(hexDec(cur)),
+									revLines(b64Dec(cur)),
+									revLines(rot13(cur)),
+									hexDec(revLines(cur)),
+									b64Dec(revLines(cur)),
+									rot13(revLines(cur)),
+									rot13(hexDec(cur)),
+									rot13(b64Dec(cur)),
+									hexDec(rot13(cur)),
+									b64Dec(rot13(cur)),
+									b32dec(cur),
+									rot13(b32dec(cur)),
+								]) {
+									if (!chunkSeen.has(f)) { chunkSeen.add(f); chunkForms.push(f); next.push(f); }
+								}
 							}
+							if (next.length === 0) break;
+							frontier = next;
 						}
-						if (next.length === 0) break;
-						frontier = next;
+						chunkForms.push(chunk.split("\n").map((l) => [...l].reverse().join("")).join("\n"), chainDec(chunk));
+						if (Date.now() > decodeDeadline) complete = false;
+						else chunkForms.push(xorDec(chunk));
+						for (const f of [...chunkForms].slice(0, 8)) { if (Date.now() > decodeDeadline) { complete = false; break; } chunkForms.push(xorDec(f)); }
+						for (const f of chunkForms) if (!seen.has(f)) { seen.add(f); forms.push(f); }
+						if (forms.length > 4096) { complete = false; break; }
 					}
-					forms.push(x.split("\n").map((l) => [...l].reverse().join("")).join("\n"), chainDec(trunc(x)));
-					if (x.length <= 100_000 && Date.now() <= decodeDeadline) forms.push(xorDec(x));
-					if (x.length <= 100_000) for (const f of [...forms].slice(0, 8)) { if (Date.now() > decodeDeadline) break; if (f.length <= 100_000) forms.push(xorDec(f)); }
-					return [...new Set(forms)];
+					return { forms: [...new Set(forms)], complete };
 				};
-				const decodedFormsAdded = decodeForms(audited);
+				const decodedAddedObj = decodeForms(audited);
+				const decodedFormsAdded = decodedAddedObj.forms;
 				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
 				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
 				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
 				// F-67: before-text must be the BASE tree (headSha), never removed+context from the concatenated base..tip patch -- tip context replays ancestor fragments introduced inside the pushed range, which would suppress (tilesBefore) a leak this very push introduces. Reconstruct from the base commit's version of each changed path; paths absent at base contribute nothing.
 				const beforeText = (() => { const parts: string[] = []; if (/^[0-9a-f]{40}$/.test(headSha)) for (const p of changedPaths) { if (p === "/dev/null") continue; const atBase = run([...safeAuditGit, "show", `${headSha}:${p}`], { cwd: input.cwd, timeoutMs }); if (atBase.exitCode === 0) parts.push(atBase.stdout); } return parts.join("\n"); })();
-				const decodedFormsBefore = decodeForms(beforeText);
+				const decodedBeforeObj = decodeForms(beforeText);
+				const decodedFormsBefore = decodedBeforeObj.forms;
 				const decodedBefore = decodedFormsBefore.join("\n");
 				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
 				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
@@ -1491,10 +1505,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					for (const line of text.split("\n")) {
 						if (Date.now() > auditDeadline) return true; // F-71: deadline fail-closed
 						const ln = normAlnum(line);
+						// F-67: <4-char fragments count only from a labelled/pure-fragment line, so incidental
+						// 1-char characters spread across ordinary base lines cannot tile (and thus suppress).
+						const trimmed = line.trim();
+						const labelledLine = ln.length <= 3 || trimmed.length <= 3 || /^[^\s:=]{1,24}\s*[:=]\s*\S{1,3}$/.test(trimmed) || /^[^\s:=]{1,24}\s*[:=]\s*["'][^"']{1,3}["']$/.test(trimmed);
 						const next = new Map(dp);
 						for (const [i2, used] of dp) {
-							for (let len = 1; len <= sn.length - i2; len += 1) { // F-71 (round 2): no 8-char cap -- a >8-char fragment in one distinct line (filler elsewhere) must tile
-								if (Date.now() > auditDeadline) return true; // F-71: deadline checked inside the inner fragment loop, fail-closed
+							for (let len = 1; len <= sn.length - i2; len += 1) {
+								if (len < 4 && !labelledLine) continue;
+								if (Date.now() > auditDeadline) return true;
 								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
 								const cur = next.get(i2 + len);
 								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
@@ -1506,25 +1525,33 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					const used = dp.get(sn.length);
 					return used !== undefined && used >= 2;
 				};
-				const fragLeak75 = hostSecrets.some((s) => {
-					const t = s.trim();
-					// F-69: exact/contiguous checks run per single decoded form, never over the cross-form concatenation.
-					if (decodedFormsAdded.some((f) => f.includes(t) || (normAlnum(t).length >= 2 && normAlnum(f).includes(normAlnum(t))))) return true;
-					const sn = normAlnum(t);
-					if (sn.length < 2) return false;
-					// F-69: path-shaped values (OLDPWD-style) are not tiling secrets -- their alnum forms are common code/path words.
-					if (t.startsWith("/")) return false;
-					// F-71: short secrets split into 1-2 char fragments across distinct audited lines must tile (single-line 1-char tiling would false-positive on any text containing the chars in order).
-					if (sn.length < 8) {
-						// F-70/F-69: distinct-line tiling in a single decoded form only, suppressed when a before form already tiles it.
-						return decodedFormsAdded.some((f) => tilesDistinctLines(f, sn)) && !decodedFormsBefore.some((f) => tilesDistinctLines(f, sn));
-					}
-					// F-70/F-69: >=4-char fragments must tile within ONE decoded form, suppressed when a before form already tiles the secret.
-					// F-68: long secrets also tile via the distinct-lines 1-8 char fragmentation (2-3 char fragments separated by filler across added lines), not only >=4-char contiguous fragments.
-					const tilesAdded = decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
-					const tilesBefore = decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
-					return tilesAdded && !tilesBefore;
-				});
+				const fragLeak75 =
+					hostSecrets.length > 0 && !decodedAddedObj.complete
+						? true // F-69: partial decode fails closed
+						: hostSecrets.some((s) => {
+								const t = s.trim();
+								if (t.length < 4) return false; // F-68: length floor before any exact check (1-3 char values match incidental text)
+								const sn = normAlnum(t);
+								if (sn.length < 4) return false;
+								if (t.startsWith("/")) return false; // path-shaped values are not tiling secrets
+								// F-68: exact checks need a floor (raw >=4, norm >=8) and before-text suppression
+								// (pre-existing context must not refuse every push).
+								const exactIn = (forms: string[]): boolean =>
+									forms.some((f) => f.includes(t) || (sn.length >= 8 && normAlnum(f).includes(sn)));
+								if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) return true;
+								if (sn.length < 8) {
+									return (
+										decodedFormsAdded.some((f) => tilesDistinctLines(f, sn)) &&
+										!decodedFormsBefore.some((f) => tilesDistinctLines(f, sn))
+									);
+								}
+								const tilesAdded = decodedFormsAdded.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
+								// F-69: incomplete before-decode cannot suppress.
+								const tilesBefore =
+									decodedBeforeObj.complete &&
+									decodedFormsBefore.some((f) => tilesMin4(normAlnum(f), sn) || tilesDistinctLines(f, sn));
+								return tilesAdded && !tilesBefore;
+							});
 				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75) {
 					ciSuitesBlocked = true;
 					return { ok: false, error: "trex quarantine: fix commit contains secret-shaped/host-secret content; refusing to push" };

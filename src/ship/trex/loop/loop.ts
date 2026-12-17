@@ -714,11 +714,12 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 			}
 			return false;
 		};
-		if (
-			existing &&
-			((mirrorSecret !== null && existing.equals(mirrorSecret)) || perCwdEqual(existing))
-		)
-			return existing;
+		// F-73: primary+mirror alone never corroborates -- a same-uid helper can replace
+		// both copies with an attacker value. Require a per-cwd copy (written only at
+		// genuine issuance) equal to the candidate; otherwise no secret authenticates
+		// and the shaped-anchor fallback in trexQuarantineMarkerExists fails closed.
+		if (existing && perCwdEqual(existing)) return existing;
+		if (mirrorSecret && perCwdEqual(mirrorSecret)) return mirrorSecret;
 		if (!existing && mirrorSecret && perCwdEqual(mirrorSecret)) return mirrorSecret;
 		return null;
 	}
@@ -6243,7 +6244,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					}
 					await new Promise<void>((r) => setImmediate(r));
 				}
-				if (tilesAcrossFiles(f, auditAfterTexts) && !tilesAcrossFiles(f, auditBeforeTexts)) {
+				if (tilesAcrossFiles(f, auditAfterTexts) && !auditBeforeTexts.some((t) => t !== null && t.includes(f))) { // F-72: scattered 1-char before-tiling no longer suppresses; only a contiguous pre-existing form does
 					fragmentedSecret = true;
 					break fragLoop;
 				}
@@ -6284,9 +6285,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const decAfter = [...auditAfterTexts.map(decodeAuditText), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditAfterTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditAfterTexts), rot13Text(fragDecodedText(auditAfterTexts)), revLinesTxt(rot13Text(fragDecodedText(auditAfterTexts))), revLinesTxt(fragDecodedText(auditAfterTexts))];
 				const decBefore = [...auditBeforeTexts.map(decodeAuditText), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : rot13Text(d); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(rot13Text(d)); }), ...auditBeforeTexts.map((t) => { const d = decodeAuditText(t); return d === null ? null : revLinesTxt(d); }), fragDecodedText(auditBeforeTexts), rot13Text(fragDecodedText(auditBeforeTexts)), revLinesTxt(rot13Text(fragDecodedText(auditBeforeTexts))), revLinesTxt(fragDecodedText(auditBeforeTexts))];
 				if (
-					(tilesAcrossFiles(s, decAfter) && !tilesAcrossFiles(s, decBefore)) ||
-					(tilesAcrossFiles(alnum(s), decAfter) && !tilesAcrossFiles(alnum(s), decBefore))
-				) {
+					(tilesAcrossFiles(s, decAfter) && !decBefore.some((t) => t !== null && t.includes(s))) ||
+					(tilesAcrossFiles(alnum(s), decAfter) && !decBefore.some((t) => t !== null && t.includes(alnum(s))))
+				) { // F-72: scattered before-tiling no longer suppresses decode-then-tile
 					fragmentedSecret = true;
 					break;
 				}

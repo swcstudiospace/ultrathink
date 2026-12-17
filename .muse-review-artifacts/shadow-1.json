@@ -1,19 +1,19 @@
 {
-  "briefHash": "402886431088198e9949808bcfa547a94d32f8f28421dbaca481bc291e884ebc",
+  "briefHash": "7f5631649f49227d12e8e149031770c23c467e2082d37aab0f8ce8ae9ec8d1ab",
   "verdict": {
-    "briefHash": "402886431088198e9949808bcfa547a94d32f8f28421dbaca481bc291e884ebc",
+    "briefHash": "7f5631649f49227d12e8e149031770c23c467e2082d37aab0f8ce8ae9ec8d1ab",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "c36730dd70c03dd69cfbe38e8eb859412e451c80",
+    "headSha": "ebfec3714edf4545c23e2b41a841565588626124",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 4,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "c36730dd70c03dd69cfbe38e8eb859412e451c80",
+        "headSha": "ebfec3714edf4545c23e2b41a841565588626124",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-ci.ts"
         },
-        "title": "Out-of-patch git-object exfiltration: the muse-ci secret audit runs git show with --format= (suppressing commit messages), collects patchTextAll only from hunk-body lines, and strips all pre-hunk head",
-        "body": "Out-of-patch git-object exfiltration: the muse-ci secret audit runs git show with --format= (suppressing commit messages), collects patchTextAll only from hunk-body lines, and strips all pre-hunk headers (---/+++/rename from/to) from the audited text, using extracted paths only for isForbiddenFixerFile. trexSafeToCollectPatch('post') likewise validates base..tip only via diff --name-status path names. A host secret encoded in a commit message, a filename component of an allowed-path file, a rename destination, or a symlink target therefore never enters hasSecretShape/fragLeak75/decodeForms, yet is published verbatim by the pinned-SHA push (git push <tipSha>:<ref>) to anyone who can fetch the PR branch.\n\nChain: 1) Prompt-injected fixer captures the original readFileSync/openSync binding before mediation installs guardFs, and reads a credential outside the fixed credTimesBefore atime list (e.g. ~/.ssh/id_rsa, ~/.gnupg/*, ~/.config/git/config, /proc/self/environ) with O_NOATIME, closing the fd before the still-open-fd drain audit, so mediationViolated stays empty. 2) It encodes the secret as hex(rot13(reverse(secret))). 3) It places that string not in any hunk body but in the fix commit message and/or as a component of an allowed source filename (or symlink target) created by the fix commit. 4) muse-ci's audit suppresses messages via --format=, drops pre-hunk headers from audited lines, and checks extracted paths only against isForbiddenFixerFile; trexSafeToCollectPatch('post') checks only name-status paths. 5) The tree/surface digests match (the commit is the committed tip), the exact-SHA push publishes the commit object, and any reader reverses/rot13/hex-decodes the message or filename to the verbatim host secret.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci audit uses git show --format= --patch, builds patchLines only from hunk bodies, collects changedPathsAll from pre-hunk +++/---/rename headers solely for isForbiddenFixerFile, and trexSafeToCollectPatch('post') inspect only diff --name-status paths; loop.ts credTimesBefore is a fixed file list and its fd audit checks only fds still open at drain\" is not driver-verifiable and does not lift the ceiling",
+        "title": "muse-ci's pre-push secret audit is the only gate on main fix commits, but decodeForms truncates every decoded form to 262144 chars and silently breaks on its 8s deadline or >96-form frontier, returnin",
+        "body": "muse-ci's pre-push secret audit is the only gate on main fix commits, but decodeForms truncates every decoded form to 262144 chars and silently breaks on its 8s deadline or >96-form frontier, returning partial forms with no fail-closed signal (unlike tilesMin4/tilesDistinctLines, which fail closed on deadline). A secret encoded/fragmented after >262k of filler in an allowed-path file therefore never appears in any decoded form: exact/normAlnum inclusion fails per form, tiling runs only on truncated decoded forms and on the raw form (where the secret is still encoded), and hasSecretShape does not match hex/fragmented encodings. The TREX loop audit does not rescue this because it is advisory/restore-based and never gates the main fixer's commits.\n\nChain: 1) Prompt-injected main fixer reads a host secret (captured fs reference or its own host tools). 2) It writes an allowed source file with >262144 chars of filler, then the secret as hex(rot13(reverse(secret))) fragments, one fragment per line. 3) muse-ci audit: decodeForms(audited) truncates cur to 262144 before hexDec/rot13/revLines compositions, so fragments past the cut are absent from every decoded form; fragLeak75's per-form exact and tilesDistinctLines checks find nothing, and tilesBefore suppression is not even needed. 4) hasSecretShape(added/decodedAdded) misses the encoded fragments. 5) trexSafeToCollectPatch post checks pass (allowed path, digests match the fix commit) and the exact-SHA push publishes the fragments; any reader decodes hex, rot13s and reverses to the verbatim secret.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: decodeForms DECODE_MAX=262144 trunc() applied to every frontier form with silent break on deadline/frontier cap, contrasted with tilesMin4/tilesDistinctLines/auditDeadline fail-closed returns in the same audit block\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "c36730dd70c03dd69cfbe38e8eb859412e451c80",
+        "headSha": "ebfec3714edf4545c23e2b41a841565588626124",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/ci-suites.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Artefact/summary exfiltration bypasses the patch audit entirely: loop.ts stores fixerResults summaries after only exact-secret redactSecrets, and ci-suites redactArtefact is the only gate before the t",
-        "body": "Artefact/summary exfiltration bypasses the patch audit entirely: loop.ts stores fixerResults summaries after only exact-secret redactSecrets, and ci-suites redactArtefact is the only gate before the trex-loop artefact is written/published. Its transformedForms generates forward forms of each secret (rot13, hex, base64, rev, base64(rev), hex(rot13), rot13(hex), etc.) but never hex(rev), hex(rot13(rev)) or base64(rot13(rev)); its encodedLeak decodeOnce decodes hex/base64/html/percent/fullwidth runs but never applies rot13 or reversal to decoded forms, and only forward secret inclusion/tiling is tested. A summary containing hex(rot13(reverse(secret))) therefore survives redaction, while muse-ci's frontier decodeForms (which would catch it) audits only patch text, never the artefact/summary channel.\n\nChain: 1) Fixer obtains a host secret (e.g. via captured fs reference or env/file read outside the sandbox). 2) It returns summary = hex(rot13(reverse(secret))) as a single line; loop.ts redacts only exact secret strings before storing fixerResults. 3) ci-suites redactArtefact runs transformedLeak over transformedForms(secret), which lacks hex(rot13(rev)), so the raw summary does not match any forward form; encodedLeak decodes the hex run to rot13(reverse(secret)) but then tests only forward/lowercased secret inclusion and forward tiling, never rot13/reverse of the decoded text. 4) No leak is found, so the artefact is written to .muse-review-artifacts/trex-loop-<round>.json and its outcome/summary are publishable. 5) Any artefact reader hex-decodes, rot13-decodes and reverses to recover the verbatim host secret, without the secret ever appearing in the pushed patch that muse-ci audits.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: ci-suites transformedForms list contains rev, base64(rev), hex(rot13(s)) and rot13(hex(s)) but no reversed-secret compositions with hex/base64/rot13, decodeOnce applies only html/percent/fullwidth/hex/base64 decoding, and encodedLeak/fragmentCoverLeak test only forward s; muse-ci decodeForms is applied only to audited patch text\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Three separately-scoped lists compose into a total blind spot for credential stores outside them. The fixer's pre-session credTimesBefore atime audit walks only .ssh/.gnupg/.aws/.config/git (depth 3) ",
+        "body": "Three separately-scoped lists compose into a total blind spot for credential stores outside them. The fixer's pre-session credTimesBefore atime audit walks only .ssh/.gnupg/.aws/.config/git (depth 3) plus a fixed file list, and harvestTrexHostSecretValues walks .config/.local/share/.ssh/.gnupg/.aws/XDG (depth 3, name-pattern gated) plus env values of length>=4 or credential-named env. A credential in an unlisted store (e.g. ~/myapp/config.json, a depth>3 .config path, or a short value under an innocuous env name) is in neither the atime audit nor any secret list, so loop containsSecret/fragment tiling, ci-suites redactArtefact (session secrets + trexHostSecretValues), and muse-ci fragLeak75 (trexHostSecretValues only) are all blind to it; the only remaining check, hasSecretShape, misses bare passwords/tokens with no known shape.\n\nChain: 1) Fixer captures the original readFileSync/openSync binding before mediation installs guardFs, and reads a credential from an unlisted store outside cwd with O_NOATIME, closing the fd before the still-open-fd drain audit; mediationViolated stays empty because credTimesBefore never tracked that path. 2) It encodes the value (hex/fragmented/labelled 1-3 char pieces) into an allowed-path edit and/or its returned summary. 3) Loop audit: hostSecretValues from trexHostSecretValues lacks the value, so containsSecret/tilesAcrossFiles find nothing; hasSecretShape misses a bare credential. 4) ci-suites redactArtefact audits only harvested secrets, so the encoded summary survives into trex-loop-<round>.json; muse-ci's fragLeak75 likewise iterates only harvested hostSecrets. 5) The artefact is published and/or the fix commit is exact-SHA pushed; a reader decodes/concatenates fragments to the verbatim credential that no gate ever listed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: credTimesBefore dir walk lists [.ssh,.gnupg,.aws,.config/git] depth 3 vs harvestTrexHostSecretValues walk dirs/name-patterns/env-length floor, and all three downstream gates (loop, ci-suites, muse-ci) iterate only that harvested set plus hasSecretShape\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,37 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "c36730dd70c03dd69cfbe38e8eb859412e451c80",
+        "headSha": "ebfec3714edf4545c23e2b41a841565588626124",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/muse-ci.ts"
+          "path": "src/ship/ci-suites.ts"
         },
-        "title": "Fragmented short-secret leak suppressed by before-text tiling: muse-ci fragLeak75 suppresses any tiling verdict when the same secret also tiles the before-text reconstructed from the base commit's ver",
-        "body": "Fragmented short-secret leak suppressed by before-text tiling: muse-ci fragLeak75 suppresses any tiling verdict when the same secret also tiles the before-text reconstructed from the base commit's version of each changed path. For secrets under 8 alnum chars, tilesDistinctLines accepts 1-char fragments, one per distinct line, so almost any multi-line base file already 'tiles' the secret from incidental characters. The loop audit has the same before-text guard (tilesAcrossFiles on after vs before texts). A fixer that writes a harvested short credential as labelled 1-char (or 2-3 char) fragments, one per line, in an allowed-path file therefore fails the exact-inclusion check, passes tiling via suppression in both audits, and ci-suites artefact checks are not applied to patch content.\n\nChain: 1) Host carries a short credential (e.g. 4-7 chars) that harvestTrexHostSecretValues admits (>=4 file floor / credential-named env) so it is in the audit secret lists, but only exact/tiling checks apply. 2) Fixer writes it into an allowed source file as labelled fragments, one short fragment per added line, never contiguously. 3) muse-ci: decodedFormsAdded exact/normAlnum inclusion fails; tilesDistinctLines(f, sn) succeeds on the added text, but decodedFormsBefore (base version of the same file, with characters spread across many lines) also tiles sn, so fragLeak75 returns tilesAdded && !tilesBefore = false. 4) Loop containsSecret/tilesAcrossFiles apply the same after-vs-before suppression, and hasSecretShape does not match a short plain password. 5) Post-fix path/tree checks pass and the exact-SHA push publishes the labelled fragments; a reader concatenates the fragments in order to reconstruct the credential.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: muse-ci tilesDistinctLines allows len=1 fragments for sn.length<8 and fragLeak75 requires !tilesBefore with beforeText rebuilt from base-SHA file contents for every changed path; loop.ts fragmented audit likewise requires tilesAcrossFiles(after) && !tilesAcrossFiles(before)\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 507,
-        "headSha": "c36730dd70c03dd69cfbe38e8eb859412e451c80",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "Deferred captured-timer write into the digest-excluded artefact path: mediation wraps timers installed at session time (global, node:timers, createRequire-returned), but a setTimeout/setInterval refer",
-        "body": "Deferred captured-timer write into the digest-excluded artefact path: mediation wraps timers installed at session time (global, node:timers, createRequire-returned), but a setTimeout/setInterval reference captured before mediation bypasses wrapTimer. The only backstop is sweepUntrackedTimers via process._getActiveHandles, which returns silently when that API is absent (e.g. Bun) and otherwise runs once at settle; deferredScheduled is set only by wrapped timers or that sweep. A long-delay captured timer therefore survives mediation restore and fires during the driver's later redact/audit awaits, using captured (now restored) fs bindings to write only .muse-review-artifacts/trex-loop-<round>.json -- the one path both ci-suites' late audit and muse-ci's trexDigestWithArtefactRestoredToHead restore to prior/HEAD state around their digests and then rewrite from saved bytes, excluding its contents from every tree-change verdict.\n\nChain: 1) Fixer closure captures original setTimeout and writeFileSync at import, before mediation. 2) During the session it schedules a callback with a delay spanning the driver's post-loop redactArtefact/writeArtifact awaits and muse-ci's pre-fix check; wrapped-timer tracking never sees it and, where _getActiveHandles is unavailable, sweepUntrackedTimers is a no-op so mediationViolated/deferredScheduled stay clear and the session's edits are trusted. 3) After restore, the callback fires and writes an encoded/fragmented host secret solely into .muse-review-artifacts/trex-loop-<round>.json. 4) ci-suites' late audit restores that artefact to its prior bytes around trexTreeDigest and muse-ci's trexDigestWithArtefactRestoredToHead restores it to HEAD around its digest, then both rewrite the saved (poisoned) bytes -- the write is excluded from both digests by construction. 5) The subsequent fix collection commits the artefact file as an allowed path; with the secret fragmented/encoded it also evades the patch secret audit, and the exact-SHA push publishes it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: wrapTimer patches only install-time global/node:timers/createRequire timers, sweepUntrackedTimers early-returns when process._getActiveHandles is absent, ci-suites late audit restores priorTrexArtifact around trexTreeDigest then rewrites redactedArtefact, and muse-ci trexDigestWithArtefactRestoredToHead enumerates trex-loop-*.json, restores each to HEAD for the digest, and rewrites saved bytes in finally\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The driver-written trex-loop artefact path is a write-through and digest blind spot for symlinks. ci-suites captures priorTrexArtifact only for regular files (a symlink yields undefined), then uncondi",
+        "body": "The driver-written trex-loop artefact path is a write-through and digest blind spot for symlinks. ci-suites captures priorTrexArtifact only for regular files (a symlink yields undefined), then unconditionally calls writeArtifact for trex-loop-<round>.json by path, which follows a planted symlink; the late-audit restore removes only regular files, never the symlink. muse-ci's trexDigestWithArtefactRestoredToHead likewise saves/restores only regular files. snapshotTree fingerprints a symlink to an outside-root target as link text plus a :t:outside-file suffix, excluding target bytes, so overwriting that outside target does not change trexTreeDigest against the finish baseline. The write happens even when the round is already blocked, because writeArtifact is unconditional after the post-redact checks.\n\nChain: 1) Fixer captures setTimeout/writeFileSync before mediation; a long-delay captured timer survives wrapTimer tracking (and sweepUntrackedTimers is a no-op without process._getActiveHandles, e.g. Bun). 2) The timer fires during ci-suites' redactArtefact await and replaces .muse-review-artifacts/trex-loop-<round>.json (predictable round) with a symlink to a same-uid host file outside the checkout. 3) Post-redact digest mismatch may block the round, but ci-suites still captures priorTrexArtifact=undefined and calls writeArtifact, following the symlink and overwriting the outside target with the redacted artefact JSON containing fixer-controlled summary/outcome strings. 4) Late and muse-ci digests fingerprint only the unchanged link text/outside-file suffix, and both restore paths skip symlinks, so no digest change is attributed and nothing restores the target. 5) Result: arbitrary same-uid host file overwrite/corruption outside the tree (config, credential store, or executable data file) with attacker-influenced JSON, persisting after the round is blocked, that no tree-diff or patch audit can see or undo.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"code-reading second signal: ci-suites prior-capture symlink=>undefined plus unconditional writeArtifact, muse-ci saved-map symlink skip in trexDigestWithArtefactRestoredToHead, and snapshotTree outside-root symlink suffix :t:outside-file excluding target bytes from fingerprints\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -115,7 +94,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 616711 bytes, over 524288"
+        "detail": "ember review: diff is 625102 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -125,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -140,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -244,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797513519774,
-    "signature": "c9dc1559ecaf05f1d75de6651633a29bac2629edcb5378d0bae4c4bf162a1859"
+    "synthesisAt": 1797514041791,
+    "signature": "4ae6ed7c66d1c841aaceedb3c3e700915f783dbc3809147971fee7cf41a19e30"
   },
   "panelScore": {
-    "score": 3,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -265,10 +244,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 3,
+    "openMajors": 9,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -297,21 +276,20 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/ci-suites.ts|security|Artefact/summary exfiltration bypasses the patch audit entirely: loop.ts stores fixerResults summaries after only exact-",
-      "src/ship/muse-ci.ts|security|Fragmented short-secret leak suppressed by before-text tiling: muse-ci fragLeak75 suppresses any tiling verdict when the",
-      "src/ship/muse-ci.ts|security|Out-of-patch git-object exfiltration: the muse-ci secret audit runs git show with --format= (suppressing commit messages",
-      "src/ship/trex/loop/loop.ts|security|Deferred captured-timer write into the digest-excluded artefact path: mediation wraps timers installed at session time ("
+      "src/ship/ci-suites.ts|security|The driver-written trex-loop artefact path is a write-through and digest blind spot for symlinks. ci-suites captures pri",
+      "src/ship/muse-ci.ts|security|muse-ci's pre-push secret audit is the only gate on main fix commits, but decodeForms truncates every decoded form to 26",
+      "src/ship/trex/loop/loop.ts|security|Three separately-scoped lists compose into a total blind spot for credential stores outside them. The fixer's pre-sessio"
     ],
     "incumbentOnly": [
-      "src/ship/ci-suites.ts|runtime|redactArtefact rotation scan is unbounded for long harvested secrets: rotatedFragmentLeak tries every rotation of the se",
-      "src/ship/ci-suites.ts|security|Artefact redaction misses the same reverse-composed forms: transformedForms contains reversed, rot13, hex and base64 for",
-      "src/ship/muse-ci.ts|runtime|muse-ci decodeForms has no size bound, deadline, or yield: its 6-iteration frontier applies roughly 16 decoders per form",
-      "src/ship/muse-ci.ts|security|All three secret gates inspect file contents or patch body lines, but none treats git-object names as content. The TREX ",
-      "src/ship/muse-ci.ts|security|Secret audit excludes out-of-patch git-object channels: it collects patch text via git show with --format= (stripping co",
-      "src/ship/trex/loop/loop.ts|security|Loop content audit misses reverse-composed encodings: containsSecret checks whole-secret rot13/hex/base64 compositions a",
-      "src/ship/trex/loop/loop.ts|security|Post-session credential audit misses captured-reference reads: mediation patches install-time namespace/global/timer bin",
-      "src/ship/trex/loop/loop.ts|security|Short host credentials fall through every gate because harvestTrexHostSecretValues drops them at source: env values requ",
-      "src/ship/trex/loop/loop.ts|security|The decoders composed by the loop, artefact redaction, and pre-push audit do not cover the same compositions at the same"
+      "src/ship/ci-suites.ts|correctness|fragmentCoverLeak accepts 1-character fragments from any part at every secret length and dpLabelled is never consulted i",
+      "src/ship/ci-suites.ts|security|The trex-loop artefact is written with writeArtifact without the lstat/O_NOFOLLOW guard used for the prior/restore write",
+      "src/ship/muse-ci.ts|correctness|The exact-secret branch of fragLeak75 runs before the sn.length<2 guard and has no length floor or before-text suppressi",
+      "src/ship/muse-ci.ts|security|Filename-channel exfiltration evades both secret audits by combining the loop's content-only audit with the pre-push aud",
+      "src/ship/muse-ci.ts|security|decodeForms derives decoded forms only from trunc(cur) capped at 262144 chars, skips xorDec on the audited text when it ",
+      "src/ship/muse-ci.ts|security|fragLeak75 suppresses fragmented-secret detection when the base text also tiles the secret. tilesDistinctLines accepts 1",
+      "src/ship/trex/loop/loop.ts|security|Cross-process quarantine can be cleared by replacing secret copies rather than deleting anchors. trexQuarantineSecret(fa",
+      "src/ship/trex/loop/loop.ts|security|Per-fragment base32 in the fixer summary evades artefact redaction entirely: neither the loop's decodeAuditText/fragDeco",
+      "src/ship/trex/loop/loop.ts|security|tilesAcrossFiles lets a form tile from 1-character fragments taken from non-overlapping occurrences in any position orde"
     ]
   },
   "perLens": [
@@ -338,7 +316,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -352,7 +330,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-c36730dd70c0",
+    "runId": "ci-swcstudiospace/ultrathink-507-ebfec3714edf",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
