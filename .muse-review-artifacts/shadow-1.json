@@ -1,22 +1,23 @@
 {
-  "briefHash": "583d5be82898cad30f586a4eedcb82aa3dfc7e2ad92841481149b95917f7e72a",
+  "briefHash": "26502ba7742ac767e614359b34f98c301be38ff1c8790548ee8fd230b167fa08",
   "verdict": {
-    "briefHash": "583d5be82898cad30f586a4eedcb82aa3dfc7e2ad92841481149b95917f7e72a",
+    "briefHash": "26502ba7742ac767e614359b34f98c301be38ff1c8790548ee8fd230b167fa08",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+    "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 5,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
-        "incumbent"
+        "incumbent",
+        "opengrep"
       ],
       "stagesComplete": false
     },
@@ -25,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv expands $HOME/$PATH from plugin process.env when unrecorded (shellEnvOverrides.get ?? process.env ?? match) and pre-scans the whole command s",
-        "body": "plugins/omp-token-opt/src/core.ts recordPersistentShellEnv expands $HOME/$PATH from plugin process.env when unrecorded (shellEnvOverrides.get ?? process.env ?? match) and pre-scans the whole command string before token processing, so `cat victim; export PATH=/usr/bin:$PATH` records a trusted PATH before the earlier cat token is judged; shellEnvOverrides.has(PATH)/recordedPath then yields a trusted /usr/bin shellResolved and skips script inspection and post-run forgetStatLessSkim while the host shell runs cat before that export, and the map is never cleared in beginSession so the provenance leaks across sessions.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: recordPersistentShellEnv(s) pre-scans the entire command string before token processing, so a later literal segment such as `export PATH=/usr/bin` ",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: recordPersistentShellEnv(s) pre-scans the entire command string before token processing, so a later literal segment such as `export PATH=/usr/bin` overwrites shellEnvOverrides before an earlier bare-command token is judged through the recorded-PATH lookup (shellEnvOverrides.has/get when shellPathVals is empty); the host shell runs the earlier command under the pre-existing PATH, but the plugin resolves it to the future /usr/bin binary, trustedSystemBin continues, and script inspection plus post-run forgetStatLessSkim are skipped for stat-less skim entries.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: rg is allowlisted with no --pager exclusion, so the trustedSystemBin branch skips inspection (no redirection/interpreter script), and the rg --pre ",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: rg is allowlisted with no --pager exclusion, so the trustedSystemBin branch skips inspection (no redirection/interpreter script), and the rg --pre / tree --output / find -exec tests search only the first physical segment split on [;|&\\n], so a quoted '--pre'/'--output' or a backslash-continued execution flag on the next line evades them; the executed pager/preprocessor/find-exec can rewrite a stat-less skim victim that is then served stale under expectedHash.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: the rg --pre and tree --output exclusions test raw segRestAfterTok with patterns requiring (^|\\s) before --pre/--output, and the find exclusion req",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: the rg --pre and tree --output exclusions test raw segRestAfterTok with patterns requiring (^|\\s) before --pre/--output, and the find exclusion requires a contiguous -exec/-fprint token, so shell-quoted or backslash-escaped spellings the host shell passes as those flags (e.g. '--pre', \"--output\", --pr\\e, -\\exec) evade exclusion; with a recorded trusted PATH, segHasScriptArg is false for rg/tree/find (interpBase empty) and no redirection is present, so the trustedSystemBin branch skips inspection and post-run forgetStatLessSkim while the executed preprocessor/output/exec rewrites a dynamically-named stat-less skim victim that readSkimSpan then serves pre-mutation under expectedHash.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: the nonexistent-script branch calls forgetStatLessSkim() despite the adjacent comment that a script token that does not exist cannot have run or mu",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: the nonexistent-script branch calls forgetStatLessSkim() despite the adjacent comment that a script token that does not exist cannot have run or mutated anything, so e.g. `bash missing.sh` destroys every stat-less skim entry including pinned entries for paths never mentioned.",
+        "title": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch (genuineMarkerIndex < 0, priorOmitted > 0): a sole marker whose claim merely equals priorOmitted is kept and returned as the sole well-fo",
+        "body": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch (genuineMarkerIndex < 0, priorOmitted > 0): a sole marker whose claim merely equals priorOmitted is kept and returned as the sole well-formed LF marker with no markerSplitPlausible/markedSplitRangeAccepts split verification of the kind genuineMarkerIndexFor applies, so a forged retained-content marker tuned to the length-derived prior at an implausible split is legitimized while the genuine marker is neutralized.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +77,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch: with genuineMarkerIndex < 0 and priorOmitted > 0 it keeps a sole marker (or the closest-to-60/40 marker) and bumps its claim with no pro",
-        "body": "plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch: with genuineMarkerIndex < 0 and priorOmitted > 0 it keeps a sole marker (or the closest-to-60/40 marker) and bumps its claim with no provenance and no markerSplitPlausible/markedSplitRangeAccepts verification of the kind genuineMarkedOmittedFor applies, legitimizing a forged marker tuned to priorOmitted.",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore stating normalize-ab-results.json is generated",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore stating normalize-ab-results.json is generated output that must stay untracked and not committed in git.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +94,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is committed with empty rows while the same diff's plugins/omp-token-opt/bench/.gitignore states normalize-ab-results.json is generated output tha",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is committed with empty rows while the same diff's plugins/omp-token-opt/bench/.gitignore states normalize-ab-results.json is generated output that must stay untracked and not committed in git.",
+        "title": "plugins/omp-token-opt/src/core.ts beginSession clears preRunScriptDigests and shellEnvOverrides but never clears untrustedScripts, so scripts proven self-rewriting in a previous session remain untrust",
+        "body": "plugins/omp-token-opt/src/core.ts beginSession clears preRunScriptDigests and shellEnvOverrides but never clears untrustedScripts, so scripts proven self-rewriting in a previous session remain untrusted and trigger forgetStatLessSkim on every later run across sessions.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,16 +111,37 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "a843c37a72396fa54f5d775820b1280729d51085",
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Chained stat-less skim bypass: laundered persistent PATH provenance plus a newline-continued execution/write flag evades the allowlist exclusions, so a trusted system binary executes attacker code tha",
-        "body": "Chained stat-less skim bypass: laundered persistent PATH provenance plus a newline-continued execution/write flag evades the allowlist exclusions, so a trusted system binary executes attacker code that dynamically rewrites a victim, after which the stat-less skim entry serves its pre-mutation body under its published hash pin. Neither the PATH laundering, the newline-split allowlist test, nor the stat-less serve alone reaches this: without laundered PATH provenance the allowlisted branch fails closed when shellResolved is null, and without the continued-line evasion rg --pre / find -exec / tree --output are excluded from the allowlist.\n\nChain: 1. Earlier attacker-influenced bash export HOME=$UNRESOLVED (recorded null) followed by export PATH=$HOME/evil:$PATH: recordPersistentShellEnv expands the null/incomplete HOME and PATH from plugin process.env (shellEnvOverrides.get(name) ?? process.env[name]) and stores a concrete PATH, so shellEnvOverrides.has(PATH) later counts as recorded host-shell provenance; the map is also not cleared in beginSession, so this can persist across sessions. 2. A stat-less skim entry exists for a victim (entry.stat null, skimStat still null from the plugin namespace) with its random hash pin published in the skim marker. 3. The agent runs a backslash-continued command such as `rg pattern \\\n --pre ./evil.sh`, `find . \\\n -exec ./evil.sh \\;`, or `tree \\\n --output <victim>`: the rg/find/tree allowlist tests inspect only s.slice(tokMatch.index + tok.length).split(/[;|&\\n]/)[0], so the execution/write flag on the continued line is missed and the command stays allowlisted; interpBase(rg/tree/find) is empty so segHasScriptArg is false and there is no '>' redirection. 4. The laundered recorded PATH resolves the bare name to /usr/bin/<name>, shellResolved is non-null and trustedSystemBin is true, so evictSkimForInput continues past script inspection, pre-run digest recording, and post-run forgetStatLessSkim; the --pre/-exec/--output argument is not in command position (prev is a flag, segLastNonFlag is rg/find/tree), so ranScript stays false and no fail-closed branch fires, and top-level mention eviction cannot see a victim path the preprocessor/exec script builds dynamically by concatenation, env expansion, or command substitution. 5. The host shell executes the real trusted binary on the continued line; the preprocessor/exec script (or tree --output itself) rewrites the victim host-side. 6. readSkimSpan sees entry.stat null, skimStat(path) still null, and expectedHash matching the archived entry, so it serves the pre-mutation body as the pinned current version to the model.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null, and core.ts allowlist tests for rg --pre, find -exec/-fprint, and tree --output split the remaining segment at /[;|&\\n]/ while the trustedSystemBin continue requires only shellResolved from recorded shellEnvOverrides\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Chained stat-less skim bypass via temporal PATH provenance and the unexcluded rg --pager option: a later export in the same bash command is recorded before earlier tokens are judged, letting a trusted",
+        "body": "Chained stat-less skim bypass via temporal PATH provenance and the unexcluded rg --pager option: a later export in the same bash command is recorded before earlier tokens are judged, letting a trusted-binary skip run an attacker preprocessor/pager that rewrites a victim the skim archive then serves stale under its hash pin. recordPersistentShellEnv pre-scans the whole command string before token processing, so `rg ... --pager ./evil.sh ...; export PATH=/usr/bin:/bin` manufactures recorded PATH provenance for the earlier rg token even though the host shell executes rg before that export. rg is allowlisted with no --pager exclusion, interpBase(rg) is empty so segHasScriptArg is false, and there is no redirection, so the trustedSystemBin branch continues past script inspection, pre/post-run digest checks and post-run forgetStatLessSkim. The pager script is not in command position (its predecessor is a flag), so it is never read or mention-scanned, and it can build the victim path dynamically so top-level mention eviction misses it. Neither element alone reaches impact: without recorded PATH provenance the allowlisted branch fails closed when shellResolved is null, and with PATH provenance alone a plain --pre/tree --output/find -exec is excluded and fails closed; only the combination with --pager yields an uninspected execution.\n\nChain: 1. A stat-less skim entry exists for a victim (entry.stat null, published random hash pin in the skim marker) whose path the plugin cannot stat in the host namespace. 2. The agent runs one bash command: `rg PATTERN --pager ./evil.sh; export PATH=/usr/bin:/bin`. recordPersistentShellEnv scans all segments first and records PATH=/usr/bin:/bin from the later export. 3. Token processing reaches rg: shellEnvOverrides.has(PATH) supplies shellResolved=/usr/bin/rg via the recorded-PATH fallback, trustedSystemBin is true, and allowlisted stays true because --pager has no exclusion; segHasRedir and segHasScriptArg are both false. 4. evictSkimForInput continues, skipping inspection of ./evil.sh and every post-run stat-less eviction; the pager argument is not in command position so ranScript stays false, and the script builds the target path by concatenation/env/command substitution so no victim token is mentioned in the command. 5. The host shell runs the real rg, which spawns the pager script; the script rewrites the victim host-side. 6. readSkimSpan sees entry.stat null, skimStat(path) still null, and expectedHash matching the archived entry, so it serves the pre-mutation body as the pinned current version to the model.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts evictSkimForInput calls recordPersistentShellEnv on the whole command before its token loop and the rg allowlist exclusions cover only --pre, while skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 530,
+        "headSha": "0abe7faa8176baf3c6e878704452be2f62ff9470",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Chained stat-less skim bypass via quoted/spliced execution flags evading the allowlist exclusions plus manufactured PATH provenance: shell word splicing that the host shell concatenates into --pre/-ex",
+        "body": "Chained stat-less skim bypass via quoted/spliced execution flags evading the allowlist exclusions plus manufactured PATH provenance: shell word splicing that the host shell concatenates into --pre/-exec/--output is invisible to the textual exclusion regexes, and a recorded PATH (earlier in the session, inline PATH= expanded against a later-export-recorded PATH, or a later export in the same command pre-scanned before tokens) makes the binary trusted so the spliced execution is never inspected and a dynamically-built victim is served stale from the stat-less skim archive. The exclusion tests run on segRestAfterTok, so `--pr''e`, `'--pre'`, `-ex''ec` and `'--output'` with a $VAR-built target all miss; the script/write argument is not in command position and interpBase(rg/find/tree) is empty, so no inspection branch fires. Neither element alone reaches impact: a spliced flag without recorded PATH provenance fails closed (allowlisted with shellResolved null calls forgetStatLessSkim), and recorded PATH with a plain flag is excluded and fails closed; together they reach the trustedSystemBin continue.\n\nChain: 1. Earlier provenance step: `export PATH=/usr/bin:/bin` in a prior bash call, or a trailing `; export PATH=/usr/bin:/bin` in the attack command itself (recordPersistentShellEnv pre-scans the whole string), records PATH in shellEnvOverrides for the session; an inline `PATH=/usr/bin:$PATH rg ...` also expands $PATH from that recorded value instead of failing unresolved. 2. A stat-less skim entry with a published hash pin exists for a victim the plugin cannot stat. 3. The agent runs e.g. `rg PATTERN --pr''e ./evil.sh`, `find . -ex''ec ./evil.sh ;`, or `tree . '--output=src/$V.ts'`: the host shell splices/expands these to --pre/-exec/--output, but the plugin exclusion regexes on segRestAfterTok do not match the spliced/quoted spellings, so the command stays allowlisted. 4. Recorded PATH resolves the bare binary to /usr/bin/<name>, trustedSystemBin is true, segHasRedir/segHasScriptArg are false, and evictSkimForInput continues past script inspection, digest recording and post-run forgetStatLessSkim; the preprocessor/exec script token follows a flag so ranScript is false and it is skipped uninspected, and for tree the output target is $VAR-built so mention eviction (canonical token and basename sets) does not match the victim key. 5. The host executes the real trusted binary; the script (or tree --output itself) builds the victim path at runtime and rewrites it host-side. 6. readSkimSpan sees entry.stat null, skimStat(path) still null and expectedHash matching, serving the pre-mutation body as the pinned current version.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts allowlist exclusion regexes for rg --pre, find -exec and tree --output match only contiguous spellings in segRestAfterTok while shellEnvOverrides recorded-PATH fallback supplies shellResolved, and skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat is null\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -137,7 +159,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.78"
+        "detail": "score 1 confidence 0.72"
       },
       {
         "stage": "claude",
@@ -146,8 +168,8 @@
       },
       {
         "stage": "security",
-        "status": "ran",
-        "detail": "1 trio findings"
+        "status": "failed",
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -156,13 +178,13 @@
       },
       {
         "stage": "opengrep",
-        "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -266,20 +288,21 @@
         }
       ]
     },
-    "synthesisAt": 1797488099557,
-    "signature": "76fc213ba883346460f9cc4bf0347fe811b38e240c7364c0c0940656b9c502ce"
+    "synthesisAt": 1797488346038,
+    "signature": "d306cab8e299f5b0ab3434409ce8abb88ffbf6ef0eb67b88d51974b8c9433461"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 5,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
-      "incumbent"
+      "incumbent",
+      "opengrep"
     ],
     "stagesComplete": false
   },
@@ -287,13 +310,15 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 4,
+    "openMajors": 8,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -307,36 +332,35 @@
     },
     {
       "stage": "opengrep",
-      "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash, randomBytes } from \"node:crypto\";\nimport { closeSync, constants, existsSync, fs"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Chained stat-less skim bypass: laundered persistent PATH provenance plus a newline-continued execution/write flag evades",
-      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is committed with empty rows while the same diff's plugins/omp-tok",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: rg is allowlisted with no --pager exclusion, so the trustedSystemBi",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: the nonexistent-script branch calls forgetStatLessSkim() despite th",
-      "|correctness|plugins/omp-token-opt/src/core.ts recordPersistentShellEnv expands $HOME/$PATH from plugin process.env when unrecorded (",
-      "|correctness|plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch: with genuineMarkerIndex < 0 and priorOmitted > 0 it keep"
+      "plugins/omp-token-opt/src/core.ts|security|Chained stat-less skim bypass via quoted/spliced execution flags evading the allowlist exclusions plus manufactured PATH",
+      "plugins/omp-token-opt/src/core.ts|security|Chained stat-less skim bypass via temporal PATH provenance and the unexcluded rg --pager option: a later export in the s",
+      "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugi",
+      "|correctness|plugins/omp-token-opt/src/core.ts beginSession clears preRunScriptDigests and shellEnvOverrides but never clears untrust",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: recordPersistentShellEnv(s) pre-scans the entire command string bef",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: the rg --pre and tree --output exclusions test raw segRestAfterTok ",
+      "|correctness|plugins/omp-token-opt/src/core.ts sanitizeFlagOff clean branch (genuineMarkerIndex < 0, priorOmitted > 0): a sole marker"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|pattern-consistency|bench/.gitignore states generated outputs are not committed gate inputs and normalize-ab-results.json must stay untracke",
-      "plugins/omp-token-opt/src/core.ts|correctness|The nonexistent-script branch calls forgetStatLessSkim even though the adjacent comment states a script token that does ",
-      "plugins/omp-token-opt/src/core.ts|correctness|sanitizeFlagOff clean branch (genuineMarkerIndex < 0, priorOmitted > 0) keeps a sole marker, or the marker closest to th",
-      "plugins/omp-token-opt/src/core.ts|correctness|shellEnvOverrides is never cleared in beginSession (preRunScriptDigests is cleared there), so HOME/PATH recorded from a ",
-      "plugins/omp-token-opt/src/core.ts|security|In evictSkimForInput the tree --output, find -exec/-fprint and rg --pre exclusions test only the remainder of the comman",
-      "plugins/omp-token-opt/src/core.ts|security|Manufactured recorded PATH plus a newline-split evasion of the rg --pre allowlist exclusion lets a trusted rg run an uni",
-      "plugins/omp-token-opt/src/core.ts|security|The same manufactured PATH provenance combines with the newline-split evasion of the tree --output and find -exec/-fprin",
-      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv expands $VAR as shellEnvOverrides.get(name) ?? process.env[name] ?? match, so unrecorded HOME/P",
-      "plugins/omp-token-opt/src/core.ts|security|sanitizeFlagOff's clean branch legitimizes a sole forged omitted marker tuned to the length-derived prior, and downstrea",
-      "plugins/omp-token-opt/src/core.ts|security|shellEnvOverrides is never cleared in beginSession, so PATH/HOME provenance manufactured in one session crosses into the"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|pattern-consistency|plugins/omp-token-opt/bench/normalize-ab-results.json is committed as an empty file while the same diff adds plugins/omp",
+      "plugins/omp-token-opt/src/core.ts|correctness|In evictSkimForInput the nonexistent-script branch destroys stat-less skim entries (forgetStatLessSkim) although a scrip",
+      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts evictSkimForInput, the rg/find/tree allowlist exclusions test segRestAfterTok with ",
+      "plugins/omp-token-opt/src/core.ts|security|The tree/find/rg allowlist exclusions test only s.slice(tokMatch.index + tok.length).split(/[;|&\\n]/)[0] (segRestAfterTo",
+      "plugins/omp-token-opt/src/core.ts|security|recordPersistentShellEnv pre-scans the whole command string before token processing, so `cat victim; export PATH=/usr/bi",
+      "plugins/omp-token-opt/src/core.ts|security|rg is allowlisted in evictSkimForInput with no --pager exclusion: the trustedSystemBin branch can skip script inspection",
+      "plugins/omp-token-opt/src/core.ts|security|sanitizeFlagOff clean branch: with genuineMarkerIndex < 0 and priorOmitted > 0 it keeps a sole marker (or the closest-to",
+      "plugins/omp-token-opt/src/skim.ts|security|Chained stat-less skim bypass: laundered persistent PATH provenance plus a newline-continued --pre/-exec/--output flag e"
     ]
   },
   "perLens": [
@@ -363,7 +387,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -377,7 +401,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-a843c37a7239",
+    "runId": "ci-swcstudiospace/ultrathink-530-0abe7faa8176",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
