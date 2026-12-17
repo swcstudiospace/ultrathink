@@ -436,7 +436,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const buf = Buffer.alloc(65536);
 			let pending = "";
 			let n = 0;
-			while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+			let offset = 0;
+			// Positional reads: the git child wrote through this same
+			// fd, leaving the shared offset at EOF; a sequential read
+			// would see an empty listing.
+			while ((n = readSync(fd, buf, 0, buf.length, offset)) > 0) {
+				offset += n;
 				pending += dec.write(buf.subarray(0, n));
 				let idx = pending.indexOf("\0");
 				while (idx >= 0) {
@@ -456,33 +461,44 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			rmSync(scratch, { recursive: true, force: true });
 		}
 	}
-	function dangerousConfigPresent(cwd: string): boolean {
+	function isDangerousConfigKey(key: string): boolean {
+		return (
+			key === "core.fsmonitor" ||
+			key === "core.hookspath" ||
+			key === "core.sshcommand" ||
+			key === "core.askpass" ||
+			key === "core.pager" ||
+			key === "core.attributesfile" ||
+			key === "core.editor" ||
+			key === "credential.helper" ||
+			key === "diff.external" ||
+			key === "include.path" ||
+			key.endsWith(".path") ||
+			/^filter\..+\.(clean|smudge|process)$/.test(key) ||
+			/^diff\..+\.(textconv|command)$/.test(key) ||
+			/^merge\..+\.driver$/.test(key)
+		);
+	}
+	/**
+	 * Fingerprint of the dangerous config keys visible for `cwd`, or
+	 * null when the listing still fails after quarantine+retry.
+	 * Safe-named keys (parseable, neutralisable via hostGit `-c`
+	 * overrides) are NOT refused outright: legitimate repos carry
+	 * them and materialise/hostGit already neutralise them, so
+	 * failing pristine on their mere presence would brick every
+	 * acquire. verifyPristine instead pins this fingerprint at
+	 * entry and requires it unchanged at every later pass, so a
+	 * plant landing mid-verification still fails pristine.
+	 */
+	function dangerousConfigSnapshot(cwd: string): string | null {
 		let names = streamConfigNames(cwd);
 		if (names === null && quarantineConfig(cwd)) names = streamConfigNames(cwd);
-		if (names === null) return true;
-		for (const entry of names) {
-			const key = entry.trim().toLowerCase();
-			if (key.length === 0) continue;
-			if (
-				key === "core.fsmonitor" ||
-				key === "core.hookspath" ||
-				key === "core.sshcommand" ||
-				key === "core.askpass" ||
-				key === "core.pager" ||
-				key === "core.attributesfile" ||
-				key === "core.editor" ||
-				key === "credential.helper" ||
-				key === "diff.external" ||
-				key === "include.path" ||
-				key.endsWith(".path") ||
-				/^filter\..+\.(clean|smudge|process)$/.test(key) ||
-				/^diff\..+\.(textconv|command)$/.test(key) ||
-				/^merge\..+\.driver$/.test(key)
-			) {
-				return true;
-			}
-		}
-		return false;
+		if (names === null) return null;
+		const dangerous = names
+			.map((entry) => entry.trim().toLowerCase())
+			.filter((key) => key.length > 0 && isDangerousConfigKey(key))
+			.sort();
+		return JSON.stringify(dangerous);
 	}
 
 	/**
@@ -843,11 +859,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				...(hostOptions.input !== undefined ? { input: hostOptions.input } : {}),
 			});
 		}
-		const outFd =
-			hostOptions.outputFile !== undefined ? openSync(hostOptions.outputFile, "w") : undefined;
-		const inFd =
-			hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
+		let outFd: number | undefined;
+		let inFd: number | undefined;
 		try {
+			outFd =
+				hostOptions.outputFile !== undefined ? openSync(hostOptions.outputFile, "w") : undefined;
+			inFd =
+				hostOptions.inputFile !== undefined ? openSync(hostOptions.inputFile, "r") : undefined;
 			const result = spawnSync(gitArgs[0] as string, gitArgs[1] as string[], {
 				env: sanitisedEnv(hostOptions.attrSource),
 				timeout: hostGitTimeoutMs,
@@ -1000,10 +1018,17 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					let pending: Buffer = Buffer.alloc(0);
 					const chunk = Buffer.alloc(65536);
 					let eof = false;
+					let offset = 0;
 					while (!eof) {
-						const n = readSync(fd, chunk, 0, chunk.length, null);
+						// Positional: fetchObjectToFile returns the fd
+						// at EOF (sequential copy writes); a sequential
+						// read here would parse an empty tree.
+						const n = readSync(fd, chunk, 0, chunk.length, offset);
 						if (n === 0) eof = true;
-						else pending = Buffer.concat([pending, chunk.subarray(0, n)]);
+						else {
+							offset += n;
+							pending = Buffer.concat([pending, chunk.subarray(0, n)]);
+						}
 						for (;;) {
 							const sp = pending.indexOf(0x20);
 							if (sp < 0) break;
@@ -1288,13 +1313,20 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			anc = parent;
 		}
 		// F9: HOME is often not an ancestor of tempRoot (e.g. /tmp).
-		const home = realpathOrResolve(homedir());
-		for (const name of ANCESTOR_PLANTS) {
-			try {
-				lstatSync(join(home, name));
-				return true;
-			} catch {
-				/* absent */
+		// F-3: live per-run trusted homes are the HOME actually used
+		// for verdict spawns, so they (and their .config) are checked
+		// too, not only the driver homedir().
+		for (const home of [homedir(), ...liveTrustedHomes]) {
+			const homeReal = realpathOrResolve(home);
+			for (const base of [homeReal, join(homeReal, ".config")]) {
+				for (const name of ANCESTOR_PLANTS) {
+					try {
+						lstatSync(join(base, name));
+						return true;
+					} catch {
+						/* absent */
+					}
+				}
 			}
 		}
 		return false;
@@ -1995,9 +2027,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
-			// F3: shared common-dir config must not arm fsmonitor/
-			// hooks/filters for pinned code that invokes git here.
-			if (dangerousConfigPresent(sourceRoot)) return false;
+			// F-1: safe-named dangerous config is neutralised by
+			// hostGit/materialise, not refused (legitimate repos
+			// carry it and tests plant it expecting success). Pin
+			// its fingerprint here; later passes require it
+			// unchanged, so a mid-verification plant still fails.
+			const configBaseline = dangerousConfigSnapshot(sourceRoot);
+			if (configBaseline === null) return false;
 			// Ancestor check: Node/Bun resolution from cwd climbs
 			// past tempRoot to the filesystem root and consults
 			// node_modules/bunfig.toml/package.json/tsconfig.json
@@ -2113,28 +2149,30 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (!actual) return false;
 				const blobObj = fetchBlobToFile(sourceRoot, entry.oid, verifyScratch);
 				if (blobObj === null) return false;
-				if (entry.mode === "120000") {
-					if (!actual.symlink) return false;
-					const target = readLimitedTextFd(blobObj);
+				try {
+					if (entry.mode === "120000") {
+						if (!actual.symlink) return false;
+						const target = readLimitedTextFd(blobObj);
+						if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
+							return false;
+						if (readlinkSync(join(dir, entry.path)) !== target) return false;
+						verifiedLinks.set(entry.path, target);
+					} else {
+						if (actual.symlink) return false;
+						if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
+						const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
+						streamConvertedBlob(
+							blobObj,
+							entry,
+							attrs.get(entry.path) as AttrMap,
+							(chunk) => expectedHash.update(chunk),
+						);
+						const digest = hashFile(dir, entry.path, entry.oid);
+						if (digest === null || digest !== expectedHash.digest("hex")) return false;
+						verified.set(entry.path, digest);
+					}
+				} finally {
 					closeSync(blobObj.fd);
-					if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
-						return false;
-					if (readlinkSync(join(dir, entry.path)) !== target) return false;
-					verifiedLinks.set(entry.path, target);
-				} else {
-					if (actual.symlink) return false;
-					if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
-					const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
-					streamConvertedBlob(
-						blobObj,
-						entry,
-						attrs.get(entry.path) as AttrMap,
-						(chunk) => expectedHash.update(chunk),
-					);
-					closeSync(blobObj.fd);
-					const digest = hashFile(dir, entry.path, entry.oid);
-					if (digest === null || digest !== expectedHash.digest("hex")) return false;
-					verified.set(entry.path, digest);
 				}
 			}
 			// Second pass (F2): after the long fetch loop, recheck admin/
@@ -2144,12 +2182,40 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// every expected hash/target from a fresh pinned blob fetch
 			// (never the digest recorded from the worktree in pass 1).
 			if (plantedAncestor(dirname(resolve(dir)))) return false;
-			if (dangerousConfigPresent(sourceRoot)) return false;
+			if (dangerousConfigSnapshot(sourceRoot) !== configBaseline) return false;
+			// Re-read the whole .git layout, not only HEAD/back-pointer:
+			// a swapped workdir/.git or commondir must fail here too.
+			const dotText2 = readFileSync(dotPath, "utf8").trim();
+			const dotMatch2 = /^gitdir:\s*(.+)$/.exec(dotText2);
+			if (dotMatch2 === null || dotText2.includes("\n")) return false;
+			if (resolve((dotMatch2[1] as string).trim()) !== gitdir) return false;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(expectedCommon)
+			)
+				return false;
 			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
 			if (canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !== canon(dotPath))
 				return false;
+			const headHost2 = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
+			const headSha2 = typeof headHost2.stdout === "string" ? headHost2.stdout.trim() : "";
+			if (headHost2.error || headHost2.status !== 0 || headSha2 !== sha) return false;
+			// Full index revalidation (mode/OID/stage), not only the
+			// record count, streamed via hostGitRecords (no ENOBUFS).
 			const stage2 = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
 			if (stage2 === null || stage2.length !== entries.length) return false;
+			const stageSet2 = new Set(stageRecords);
+			if (stage2.some((raw) => raw.length > 0 && !stageSet2.has(raw))) return false;
+			const flags2 = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
+			if (flags2 === null) return false;
+			const flagPaths2: string[] = [];
+			for (const raw of flags2) {
+				if (raw.length === 0) continue;
+				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+				flagPaths2.push(raw.slice(2));
+			}
+			if (flagPaths2.length !== entries.length || flagPaths2.some((p) => !entryPaths.has(p)))
+				return false;
 			leaves.clear();
 			dirs.clear();
 			dirModes.clear();
@@ -2213,6 +2279,41 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						return false;
 				}
 			}
+			// F-2 final recheck: after the long pass-2 loop, re-read
+			// workdir/.git, commondir, HEAD, dangerous-config
+			// fingerprint, and full index mode/OID/stage/-v flags
+			// (streamed, never buffered), so a swap/plant landing
+			// during the loop cannot pass into run().
+			const dotTextF = readFileSync(dotPath, "utf8").trim();
+			const dotMatchF = /^gitdir:\s*(.+)$/.exec(dotTextF);
+			if (dotMatchF === null || dotTextF.includes("\n")) return false;
+			if (resolve((dotMatchF[1] as string).trim()) !== gitdir) return false;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "commondir"), "utf8").trim())) !==
+				canon(expectedCommon)
+			)
+				return false;
+			if (
+				canon(resolve(gitdir, readFileSync(join(gitdir, "gitdir"), "utf8").trim())) !==
+				canon(dotPath)
+			)
+				return false;
+			if (readFileSync(join(gitdir, "HEAD"), "utf8").trim() !== sha) return false;
+			if (dangerousConfigSnapshot(sourceRoot) !== configBaseline) return false;
+			const stageF = hostGitRecords(dir, ["ls-files", "--stage", "-z"]);
+			if (stageF === null || stageF.length !== entries.length) return false;
+			const stageSetF = new Set(stageRecords);
+			if (stageF.some((raw) => raw.length > 0 && !stageSetF.has(raw))) return false;
+			const flagsF = hostGitRecords(dir, ["ls-files", "-v", "-z"]);
+			if (flagsF === null) return false;
+			const flagPathsF: string[] = [];
+			for (const raw of flagsF) {
+				if (raw.length === 0) continue;
+				if (raw[0] !== "H" || (raw[1] !== " " && raw[1] !== "\t")) return false;
+				flagPathsF.push(raw.slice(2));
+			}
+			if (flagPathsF.length !== entries.length || flagPathsF.some((p) => !entryPaths.has(p)))
+				return false;
 			if (plantedAncestor(dirname(resolve(dir)))) return false;
 			return true;
 		} catch {
@@ -2627,7 +2728,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// close the same-user survivor window between yield and
 			// first run; this narrows it to the check-to-spawn gap
 			// (residual same-user TOCTOU remains, as documented).
-			if (!verifyPristine(record.workdir, record.pinnedSha, record.source)) {
+			// F-3: create the trusted HOME before verification so
+			// plantedAncestor (which now checks live trusted homes)
+			// covers the exact HOME trustedRunEnv will use, and
+			// re-check it immediately before spawn below.
+			const trustedHome = makeTrustedHome();
+			if (
+				!verifyPristine(record.workdir, record.pinnedSha, record.source) ||
+				plantedAncestor(dirname(resolve(record.workdir)))
+			) {
+				disposeTrustedHome(trustedHome);
 				live.delete(record.slot);
 				releaseRecord(record, true);
 				throw new SandboxError(
@@ -2684,7 +2794,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			};
 			record.expiryRearm.add(rearmExpiry);
 			armExpiry(record.expiresAt, startNow);
-			const trustedHome = makeTrustedHome();
 			const runPromise = (async (): Promise<ChildResult> => {
 				try {
 					return await spawn({
