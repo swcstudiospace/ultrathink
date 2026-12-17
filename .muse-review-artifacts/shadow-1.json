@@ -1,19 +1,19 @@
 {
-  "briefHash": "d534fd85b3e805d3f7810bc0926d209ed07bbb52be34bc5be8957c21e07e550f",
+  "briefHash": "86273363573892970adb7bdf3e17c76f3a181f10dbc47a5a1106b3090f53c35e",
   "verdict": {
-    "briefHash": "d534fd85b3e805d3f7810bc0926d209ed07bbb52be34bc5be8957c21e07e550f",
+    "briefHash": "86273363573892970adb7bdf3e17c76f3a181f10dbc47a5a1106b3090f53c35e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+    "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 4,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: shell pathname expansion in redirection words is not fail-closed -- `printf x > /tmp/victim.*` (also `victim.{ts,js}` or `/tmp/vic''tim.ts`) after ",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: shell pathname expansion in redirection words is not fail-closed -- `printf x > /tmp/victim.*` (also `victim.{ts,js}` or `/tmp/vic''tim.ts`) after an allowlisted prefix (printf/echo/cat) only gets literal mention eviction, whose canonical/basename lookup misses the glob/brace/quote-split target, and no forgetStatLessSkim fires, so a stat-less skim entry survives a host-side mutation and readSkimSpan can serve the pre-mutation body under its old hash pin; unlike script tokens, nonexistent or glob redirection targets never fail closed.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput redirection handling is not fail-closed for shell pathname expansion: the target in 'printf x > /tmp/victim.*' (likewise brace victim.{ts,js} and qu",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput redirection handling is not fail-closed for shell pathname expansion: the target in 'printf x > /tmp/victim.*' (likewise brace victim.{ts,js} and quote-split /tmp/vic''tim.ts) gets only literal canonical/basename mention eviction, which misses the expanded victim.ts, and the allowlisted printf trusted-bin skip means no post-run forgetStatLessSkim fires; a stat-less skim entry therefore survives a host-side mutation and skim.ts readSkimSpan can serve the pre-mutation body under its old expectedHash while skimStat(path) remains null.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff whose bench/.gitignore lists normalize-ab-results.json as untracked and states it must not be c",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff whose bench/.gitignore lists normalize-ab-results.json as untracked and states it must not be committed; the empty blob is also not the JSON object bench/normalize-ab.ts emits.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput resolves bare commands and $HOME/~ targets solely from the plugin process env (resolveOnPath/expandShellPath): inline HOME assignments are not used ",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput resolves bare commands and $HOME/~ targets solely from the plugin process env (resolveOnPath/expandShellPath): inline HOME assignments are not used for expansion (only PATH assignments in the current command string are specially resolved), and a host-shell PATH/HOME set by profile or an earlier persistent-shell call is invisible plugin-side, so an allowlisted name resolving to a trusted system bin in the plugin PATH takes the continue skip with no script inspection, pre-run digest or post-run forgetStatLessSkim, and a trojan/dynamic target in the host shell mutates a stat-less victim with no literal mention to evict.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts preRunScriptDigests: pre-run entries are set with no size bound and deleted only on a successful post-run script read, so a script that deletes or renames itself duri",
-        "body": "plugins/omp-token-opt/src/core.ts preRunScriptDigests: pre-run entries are set with no size bound and deleted only on a successful post-run script read, so a script that deletes or renames itself during its run (post-run existsSync/read failure path) leaks its entry forever and distinct ephemeral script paths grow the Map unbounded for the session.",
+        "title": "plugins/omp-token-opt/src/core.ts preRunScriptDigests is unbounded and leaked: entries are set in the pre phase and deleted only on the successful post-run read path, while oversize scripts, short rea",
+        "body": "plugins/omp-token-opt/src/core.ts preRunScriptDigests is unbounded and leaked: entries are set in the pre phase and deleted only on the successful post-run read path, while oversize scripts, short reads/exceptions, and scripts deleted or renamed during their run (existsSync/read failure paths) never delete the entry, and no size bound or session clear applies, so distinct ephemeral script paths grow the Map without limit for the session.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Forged omission marker split by a multi-codepoint droppable that normalizeCheckedOutput removes but neutralizeMixedDelimiterMarkers' D class cannot match (e.g. a CSI sequence ESC[1m, an OSC string, or",
-        "body": "Forged omission marker split by a multi-codepoint droppable that normalizeCheckedOutput removes but neutralizeMixedDelimiterMarkers' D class cannot match (e.g. a CSI sequence ESC[1m, an OSC string, or an enclosing mark U+20D0-U+20FF / stray keycap U+20E3 after a non-base) evades pre-normalize neutralization, is recombined into a well-formed LF marker by normalize, and is then trusted by recut/genuine-marker accounting at a later tighter cap, framing attacker-chosen head/tail content as a genuine plugin truncation and hiding a FAIL/error line in the claimed-omitted middle.\n\nChain: 1) Attacker-controlled tool output or file content contains a plausible 60/40 head/tail split with a marker split by a multi-codepoint sequence normalize drops whole, e.g. \"\\n\\u2026 omit\\x1b[1mted 99999 chars \\u2026\\n\" or by an enclosing mark after the ellipsis/space that normalize drops for lack of a mark base. 2) neutralizeMixedDelimiterMarkers only allows single-codepoint Cf/C0/C1/break/TAB droppables between marker tokens, so ESC[1m payload bytes and U+20D0-class marks are outside D and the shape is neither matched nor broken; balanceInfo likewise copies the escape payload / enclosing mark, so breakRecombinedMarkers' LF regex never fires on the still-split text. 3) finalizeChecked/sanitizeFlagOff first neutralizes, then calls normalizeCheckedOutput, which consumes the whole CSI/OSC sequence (or drops the enclosing/stray mark) and recombines a well-formed \"\\n\\u2026 omitted 99999 chars \\u2026\\n\"; on the fits-cap branch finalizeChecked returns that normalized text without a second neutralize pass, and on the over-cap branch hardCapFinal/recutMarkedOmitted re-runs neutralize on the already-recombined contiguous marker, which now passes untouched. 4) Downstream recutMarkedOmitted/genuineMarkedOmittedFor/genuineMarkerIndexFor operate on the recombined marker: with an attacker-tuned 60/40 retained split and a claim at least the marker length, it is selected as plausible/genuine and its split governs the recut, so the claimed-omitted region is treated as plugin-truncated rather than recomputed from raw length. 5) Impact no single evasion shows: the agent is presented with plugin-framed output in which real FAIL/error lines placed in the claimed-omitted middle appear legitimately truncated by token-opt, hiding a failing verdict behind a trusted omission disclosure.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: normalize.ts normalizeCheckedOutput drops whole CSI/OSC/C1 sequences and unconditional enclosing marks U+20D0-U+20FF, while core.ts neutralizeMixedDelimiterMarkers D class admits only single-codepoint Cf|BR|TAB between marker tokens and finalizeChecked returns the normalized text without a second neutralize pass. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff whose bench/.gitignore lists normalize-ab-results.json and states it must not be committed; the",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff whose bench/.gitignore lists normalize-ab-results.json and states it must not be committed; the empty blob is also not the JSON object (method/rows) that bench/normalize-ab.ts emits.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Stale stat-less skim serving via a glob redirection to a $HOME-built target: the redirection eviction expands $HOME from the plugin process env and treats a successful expansion as trustworthy, the gl",
-        "body": "Stale stat-less skim serving via a glob redirection to a $HOME-built target: the redirection eviction expands $HOME from the plugin process env and treats a successful expansion as trustworthy, the glob suffix defeats canonical/basename mention eviction, and printf takes the allowlisted trusted-system-bin skip so neither pre-run script digest nor post-run forgetStatLessSkim fires, leaving the archived pre-mutation body servable under its old hash pin.\n\nChain: 1) Agent reads a host-namespace file the plugin process cannot stat; rememberSkim archives it stat-less (entry.stat null) and skimSource publishes its hash pin. 2) Attacker-influenced bash runs a redirection such as `printf hacked > $HOME/src/victim.*` (optionally after a shell HOME assignment) targeting that file: the shell expands $HOME and the glob to the single victim.ts, but plugin-side expandShellPath expands $HOME from process.env and yields a decoy/canonical path ending in the literal glob `victim.*`, which neither equals the archive key nor basename-matches victim.ts, so forgetSkimMentioned/forgetSkim evict nothing and, because expansion succeeded with no remaining $, forgetStatLessSkim is not called. 3) printf is a bare allowlisted name resolving plugin-side to a trusted system bin, so script inspection is skipped entirely (trustedSystemBin continue): no pre-run digest is recorded and the post-run `if (phase !== \"pre\") forgetStatLessSkim()` for inspected scripts never runs. 4) The host file is mutated with no eviction of the stat-less entry. 5) readSkimSpan sees entry.stat null, skimStat(path) still null from the plugin namespace, and the model-supplied old expectedHash matches entry.hash, so it serves the archived pre-mutation PASS body and the injected FAIL/mutation is hidden from the agent.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat(path) is null, combined with core.ts evictSkimForInput redirection handling that expands $HOME via plugin process.env and only fails closed on unresolved expansion, plus the allowlisted trustedSystemBin continue skipping inspection. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Chained skim+marker laundering: a stale stat-less skim entry survives mutation, and the archived attacker-prepared body carries an omission marker split by an enclosing/keycap mark that pre-normalize ",
+        "body": "Chained skim+marker laundering: a stale stat-less skim entry survives mutation, and the archived attacker-prepared body carries an omission marker split by an enclosing/keycap mark that pre-normalize neutralization misses but normalize drops, so the recombined marker is later trusted as genuine plugin truncation framing.\n\nChain: 1) Agent reads a host-namespace file the plugin cannot stat; rememberSkim archives it stat-less and skimSource publishes its hash pin, and the archived body was prepared with a marker split by a multi-codepoint droppable normalize removes but neutralizeMixedDelimiterMarkers cannot match, e.g. an enclosing mark U+20D0-U+20FF or stray U+20E3 after the ellipsis/space. 2) Attacker-influenced bash mutates that file via a glob/brace redirection or an allowlisted-name PATH mismatch that defeats mention eviction and the trusted-bin skip suppresses post-run forgetStatLessSkim, so the stat-less entry survives. 3) readSkimSpan sees entry.stat null, skimStat(path) still null plugin-side, and the old expectedHash matches, serving the archived pre-mutation body. 4) That body passes the read_span/main finalize pipeline: neutralizeMixedDelimiterMarkers' D/CF class omits U+20D0-U+20FF, normalizeCheckedOutput drops the enclosing mark (no mark base after ellipsis/space), recombining a well-formed LF marker, and finalizeChecked's fits-cap branch returns the normalized text without a second neutralize pass (sanitizeFlagOff likewise closes through finalizeChecked). 5) Downstream recut/genuine-marker accounting treats the recombined marker as a plausible genuine 60/40 split, so FAIL/error lines placed in the claimed-omitted middle — and the superseded mutation itself — appear legitimately truncated by token-opt rather than attacker-suppressed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves under expectedHash while skimStat(path) is null, and core.ts neutralizeMixedDelimiterMarkers D/CF class omits U+20D0-U+20FF enclosing marks that normalize.ts drops unconditionally, while finalizeChecked returns fits-cap normalized text without a second neutralize pass. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +114,16 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "1290db0c54be8eb8f85c6046faf3621e84b80f64",
+        "headSha": "6923bb912bbc60449f7a6de14201d51a6d4eff01",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Stale stat-less skim serving via an allowlisted command name that resolves differently in the host shell than in the plugin process: when no literal PATH= assignment appears in the command string, she",
-        "body": "Stale stat-less skim serving via an allowlisted command name that resolves differently in the host shell than in the plugin process: when no literal PATH= assignment appears in the command string, shell PATH re-resolution sees only the plugin PATH, finds the trusted system binary, and skips inspection, while the host shell (via profile, inherited host env, or a PATH exported in an earlier persistent-shell call) executes an attacker-placed trojan of the same name that mutates the victim with no eviction of the stat-less entry.\n\nChain: 1) Agent reads a host-namespace file the plugin cannot stat; rememberSkim archives it stat-less and skimSource publishes its hash pin. 2) Host shell PATH puts an attacker directory first (e.g. exported from shell profile or a prior persistent-shell bash call, so no PATH= token exists in the current command string for the shellPrefix regex to capture), and the command is a bare allowlisted name such as `cat victim.ts` or an interpreter name. 3) Plugin-side resolveOnPath uses only process.env.PATH, resolves the name to /usr/bin or /bin, trustedSystemBin is true and shellPathVals is empty (no fail-closed branch fires), so evictSkimForInput continues uninspected: no pre-run digest, no post-run forgetStatLessSkim, and the trojan binary (which may then delegate to the real tool) mutates the victim, optionally with a dynamically built target so even literal mention tokens are absent. 4) readSkimSpan sees entry.stat null, skimStat(path) still null plugin-side, and the old expectedHash matches, serving the archived pre-mutation body under its pin and hiding the mutation/FAIL from the agent.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts resolveOnPath/trustedSystemBin skip keys solely on process.env.PATH when shellPathVals is empty, while skim.ts readSkimSpan serves stat-less entries under expectedHash whenever skimStat(path) remains null. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Stale stat-less skim serving via persistent-shell $HOME mismatch compounded by glob redirection and the allowlisted trusted-bin skip: plugin-side $HOME expansion targets a decoy literal-glob path, hos",
+        "body": "Stale stat-less skim serving via persistent-shell $HOME mismatch compounded by glob redirection and the allowlisted trusted-bin skip: plugin-side $HOME expansion targets a decoy literal-glob path, host-shell expansion targets the single archived file, and neither fail-closed branch nor post-run stat-less eviction fires.\n\nChain: 1) Agent reads a host file plugin-invisible to stat; rememberSkim archives it stat-less under the host-workspace canonical key and publishes its hash pin. 2) Attacker exports HOME=<host workspace> in an earlier persistent-shell bash call (no assignment token in the current command for plugin-side parsing), then runs an allowlisted bare command such as `printf hacked > $HOME/src/victim.*` where the glob matches exactly the archived victim.ts. 3) Plugin-side expandShellPath expands $HOME only from process.env.HOME (its own, different namespace) yielding a decoy path ending in literal `victim.*`; redirection handling fails closed only on unresolved $/{/}, so absent those it calls forgetSkimMentioned on the decoy, which neither canonical-matches the archive key nor basename-matches victim.ts, and forgetStatLessSkim never fires. 4) printf resolves plugin-side via process.env.PATH to a trusted system bin, so inspection is skipped entirely: no pre-run script digest and no post-run forgetStatLessSkim for inspected scripts. 5) The host shell expands its persistent HOME and the glob to the single victim file and writes it, with no eviction. 6) readSkimSpan sees entry.stat null, skimStat(path) still null, and the model-supplied old expectedHash matches entry.hash, serving the pre-mutation body and hiding the mutation from the agent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: core.ts expandShellPath expands $HOME only from plugin process.env while shell PATH= assignments are parsed only for command resolution (not redirection targets), redirection handling fails closed only on unresolved $/{/}, and the trustedSystemBin allowlist continue suppresses the post-run forgetStatLessSkim that inspected scripts receive. No D-ref or kb-pack on record.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -145,7 +141,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.75"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -155,7 +151,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -170,7 +166,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -274,17 +270,17 @@
         }
       ]
     },
-    "synthesisAt": 1797485583475,
-    "signature": "d4fc25345d1c1256ce882035bd61bfcd9fd81d9f4504372cb3ed1307f4b9a6c5"
+    "synthesisAt": 1797486207475,
+    "signature": "3f1e3fba361a6c07b7411276dfa4f978ae9c7567b745c4f2cea48c4916b76df3"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -292,13 +288,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 2,
-    "openNits": 1,
-    "minorDeduction": 1,
+    "openMajors": 7,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -321,26 +317,31 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Forged omission marker split by a multi-codepoint droppable that normalizeCheckedOutput removes but neutralizeMixedDelim",
-      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving via a glob redirection to a $HOME-built target: the redirection eviction expands $HOME from",
-      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving via an allowlisted command name that resolves differently in the host shell than in the plu",
+      "plugins/omp-token-opt/src/core.ts|security|Chained skim+marker laundering: a stale stat-less skim entry survives mutation, and the archived attacker-prepared body ",
+      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving via persistent-shell $HOME mismatch compounded by glob redirection and the allowlisted trus",
       "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff whose bench/.gi",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: shell pathname expansion in redirection words is not fail-closed --",
-      "|correctness|plugins/omp-token-opt/src/core.ts preRunScriptDigests: pre-run entries are set with no size bound and deleted only on a "
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput redirection handling is not fail-closed for shell pathname expansion",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput resolves bare commands and $HOME/~ targets solely from the plugin pr",
+      "|correctness|plugins/omp-token-opt/src/core.ts preRunScriptDigests is unbounded and leaked: entries are set in the pre phase and dele"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|normalize-ab-results.json is added as an empty tracked file in the same diff whose new bench/.gitignore states this path",
-      "plugins/omp-token-opt/src/core.ts|security|Forged omission-marker recombination enables trusted truncation framing that hides FAIL verdicts: attacker tool output s",
-      "plugins/omp-token-opt/src/core.ts|security|Forged omission-marker recombination via multi-character escape sequences: neutralizeMixedDelimiterMarkers only allows s",
-      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving chained through commented-out post-run eviction and allowlisted-PATH skip: neither pre-run ",
-      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving via the allowlisted trusted-binary skip in evictSkimForInput: bare allowlisted names resolv",
-      "plugins/omp-token-opt/src/skim.ts|security|Chained skim+marker laundering: stale stat-less skim body (F-2 chain) is served under its hash pin and then passes throu"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|This file is added as an empty (0-byte) tracked file in the same diff whose bench/.gitignore lists normalize-ab-results.",
+      "plugins/omp-token-opt/src/core.ts|correctness|sanitizeFlagOff's clean branch ignores priorOmitted and, when genuineMarkerIndex<0, replaces every LF marker in the text",
+      "plugins/omp-token-opt/src/core.ts|runtime|preRunScriptDigests is an unbounded module-level Map (no size cap, unlike untrustedScripts/scriptTextCache, and not clea",
+      "plugins/omp-token-opt/src/core.ts|security|Allowlisted bare commands are skipped as trusted system binaries based solely on resolving the name in the plugin proces",
+      "plugins/omp-token-opt/src/core.ts|security|Double laundering via read_span: a stale stat-less skim body served under its hash pin that also carries a split forged ",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off rewrite() neutralizes forged LF omission markers only when genuineMarkerIndex<0 and (priorOmitted is undefined ",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omission marker split by a droppable normalize removes but neutralizeMixedDelimiterMarkers and balanceInfo do not",
+      "plugins/omp-token-opt/src/core.ts|security|Stale stat-less skim serving chained through glob-redirection eviction miss and the allowlisted trusted-bin skip: no sin",
+      "plugins/omp-token-opt/src/core.ts|security|Unbounded preRunScriptDigests leak chained with ephemeral self-deleting scripts and path reuse: entries are set pre-run ",
+      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput handles redirection targets containing shell glob/brace metacharacters by literal mention eviction onl",
+      "plugins/omp-token-opt/src/core.ts|security|neutralizeMixedDelimiterMarkers' droppable class D admits Cf/break/TAB and escape sequences between marker tokens, but n"
     ]
   },
   "perLens": [
@@ -353,7 +354,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -367,7 +368,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -381,7 +382,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-1290db0c54be",
+    "runId": "ci-swcstudiospace/ultrathink-530-6923bb912bbc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

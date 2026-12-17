@@ -452,13 +452,13 @@ function genuineMarkerIndexFor(s: string, originalLength: number): number {
 /** Neutralizes marker shapes delimited by any line-break cluster other than a single LF (F-6): normalize folds CR/CRLF/U+2028/U+2029/NEL/VT/FF clusters to LF, so a mixed-delimiter forge (LF/CR, LF/U+2028, LF followed by CR) would otherwise fold into a well-formed LF marker invisible to LF-only searches. The whole cluster on each side must be exactly one LF for a shape to survive. */
 function neutralizeMixedDelimiterMarkers(s: string): string {
 	// F-5: also break marker shapes split by a stray PDI (U+2069) or lone surrogate, which balanceInfo drops (compress.ts) and normalize strips as Cf, recombining them into a well-formed LF marker. The pattern allows those droppables between marker tokens; a match containing one is broken same-length (first droppable becomes "x", which neither balance nor normalize strips), while a contiguous genuine marker (no droppable) is untouched.
-const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff]";
+const CF = "[\\u0000-\\u0008\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890-\\u0891\\u08e2\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffb\\u2069\\ud800-\\udfff\\u20d0-\\u20ff\\p{M}]";
 	// F-5: one pattern for both old families: delimiters may be any break cluster (CR/CRLF/U+2028/U+2029/NEL/VT/FF, which normalize folds to LF) AND marker tokens may be split by any droppable cluster (Cf/PDI/lone surrogate/break/TAB, which normalize/balance strip). A shape survives untouched only when it is the contiguous genuine form: LF-adjacent delimiters and no droppable inside the marker text.
 	const BR = "[\\r\\n\\u2028\\u2029\\u0085\\u000b\\u000c]";
 	const ESC = "(?:(?:\x1b\\[|\u009b)(?:[0-?]*[ -/]*[@-~]|[0-?]*[ -/]+[\x20-\x7e]*(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|(?:\x1b[\\]PX^_]|\u009d|\u0090|\u0098|\u009e|\u009f)[^\x00-\x1f\x7f-\u009f\x1b]*(?:\x07|\u009c|(?=$|[\x00-\x1f\x7f-\u009f\x1b]))|\x1b[ -/]*[0-~])";
 	const D = `(?:${ESC}|${CF}|${BR}|\\t)*`;
-	const pat = new RegExp(`(${BR}+)(${D}…${D} ${D}o${D}m${D}i${D}t${D}t${D}e${D}d${D} (?:\\d${D}*)+c${D}*h${D}*a${D}*r${D}*s${D}* …${D}*)(${BR}+)`, "g");
-	const droppableRe = new RegExp(`(?:${ESC}|${CF}|${BR}|\\t)`);
+	const pat = new RegExp(`(${BR}+)(${D}…${D} ${D}o${D}m${D}i${D}t${D}t${D}e${D}d${D} (?:\\d${D}*)+c${D}*h${D}*a${D}*r${D}*s${D}* …${D}*)(${BR}+)`, "gu");
+	const droppableRe = new RegExp(`(?:${ESC}|${CF}|${BR}|\\t)`, "u");
 	return s.replace(pat, (m: string, pre: string, mid: string, post: string) => {
 		// The delimiter is the break char adjacent to the marker text (last of `pre`, first of `post`): extra break chars beyond it are neighboring content (a head ending in LF/CRLF or a tail starting in LF), not part of the delimiter, so a genuine LF marker there survives. A trailing CRLF as the whole edge (LF preceded by CR at the edge) is a CRLF delimiter, not an LF one, and breaks.
 		const preOk = pre.endsWith("\n") && !(pre.length > 1 && pre.charCodeAt(pre.length - 2) === 0x0d);
@@ -580,6 +580,10 @@ function repairGraphemeBoundaries(text: string, genuineMarkerIndex = -1): { text
 }
 /** Evict skim entries for every string value nested anywhere in a mutating tool's input (F-4: alternate/nested path fields), plus mentioned paths, plus targets named inside a script a bash command runs. Fails closed: a mention or unreadable script evicts by basename/content mention. */
 const preRunScriptDigests = new Map<string, string>();
+function setPreRunScriptDigest(canonTok: string, digest: string): void {
+	if (preRunScriptDigests.size >= 32 && !preRunScriptDigests.has(canonTok)) preRunScriptDigests.delete(preRunScriptDigests.keys().next().value as string);
+	preRunScriptDigests.set(canonTok, digest);
+}
 /** Scripts proven to rewrite themselves during a run (F-7): a script that mutates a dynamically-built target then rewrites itself benign (or spawns a detached child) evades both mention scans on later runs, so every later run of an untrusted script fails closed for stat-less entries. Bounded like the script-inspection cache. */
 const untrustedScripts = new Set<string>();
 function markUntrustedScript(canonTok: string): void {
@@ -739,8 +743,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				const isCdTarget = pendingCd && (cdDashDash || bareTok === "-" || !bareTok.startsWith("-"));
 				const isModuleTarget = expectModule && !bareTok.startsWith("-");
 				let scriptTok = bareTok.replace(/\\(.)/g, "$1");
-				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.startsWith("$")) { const rawRedirMatch = /^[^\s;|&<>]+/.exec(s.slice(tokMatch.index)); const rawRedir = rawRedirMatch !== null ? rawRedirMatch[0].replace(/\\(.)/g, "$1") : scriptTok; const expandedRedirRaw = expandShellPath(rawRedir); if (expandedRedirRaw === null || expandedRedirRaw.includes("$") || expandedRedirRaw.includes("{") || expandedRedirRaw.includes("}")) forgetStatLessSkim(); else { forgetSkimMentioned(expandedRedirRaw, segCwd); if (isSkimArchived(expandedRedirRaw, segCwd)) forgetSkim(expandedRedirRaw); } }
-				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$"))) { if (scriptTok.includes("$")) { const expandedRedir = expandShellPath(scriptTok); if (expandedRedir !== null) { forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } else forgetStatLessSkim(); } else { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
+				if (/>>?/.test(gap) && !bareTok.startsWith("-") && scriptTok.length > 0 && (scriptTok.includes("/") || scriptTok.includes("\\") || scriptTok.includes(".") || scriptTok.includes(" ") || scriptTok.includes("$") || /[*?[{]/.test(scriptTok))) { const rawRedirMatch = /^[^\s;|&<>]+/.exec(s.slice(tokMatch.index)); const rawRedir = rawRedirMatch !== null ? rawRedirMatch[0].replace(/\\(.)/g, "$1") : scriptTok; const hasGlobBrace = /[*?[\]{}]/.test(rawRedir) || /[{*?[]/.test(gap) || /[*?[{]/.test(scriptTok); if (hasGlobBrace) forgetStatLessSkim(); else if (scriptTok.includes("$") || rawRedir.includes("$")) { const expandedRedir = expandShellPath(scriptTok) ?? expandShellPath(rawRedir); if (expandedRedir === null || expandedRedir.includes("$") || /[*?[\]{}]/.test(expandedRedir)) forgetStatLessSkim(); else { forgetSkimMentioned(expandedRedir, segCwd); if (isSkimArchived(expandedRedir, segCwd)) forgetSkim(expandedRedir); } } else { forgetSkimMentioned(scriptTok, segCwd); if (isSkimArchived(scriptTok, segCwd)) forgetSkim(scriptTok); } }
 				let moduleUnresolved = false;
 				const inlineModule: string | null = !isModuleTarget && !isCdTarget && inInterpCtx && bareTok.startsWith("-m") && bareTok.length > 2 && !bareTok.startsWith("--") ? bareTok.slice(2) : null;
 				if (isCdTarget) {
@@ -808,11 +811,12 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 							const underWorkspace = resolvedOnPath !== null && [segCwd, baseRoot].some((root) => resolvedOnPath === root || resolvedOnPath.startsWith(root.endsWith("/") ? root : `${root}/`));
 							let allowlisted = /^(ls|cat|grep|egrep|fgrep|rg|echo|printf|pwd|head|tail|wc|stat|file|du|df|tree|which|type|true|false|test|basename|dirname|realpath|readlink|printenv)$/.test(scriptTok) || interpBase(scriptTok) !== "" || cmdPrefix.has(scriptTok) || (scriptTok === "find" && !/-(exec|execdir|delete|ok|okdir|fprintf|fprint0|fprint|fls)(?![A-Za-z])/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? ""));
 							if (scriptTok === "tree" && /(?:^|\s)(?:--output(?:\s|=|$)|-[A-Za-z]*o)/.test(s.slice(tokMatch.index + tok.length).split(/[;|&\n]/)[0] ?? "")) allowlisted = false;
-							const trustedSystemBin = resolvedOnPath !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => resolvedOnPath === d || resolvedOnPath.startsWith(`${d}/`));
+							const trustedSystemBin = shellResolved !== null && ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin", "/sbin"].some((d) => shellResolved === d || shellResolved.startsWith(`${d}/`));
+							// F-2: a plugin-PATH hit is not proof of the host shell's resolution (its profile/persistent-shell PATH may differ), so only a shell-PATH resolution in a system bin dir may skip uninspected; a shell PATH that resolved nowhere, or a name resolving nowhere, fails closed, and a plugin-only allowlisted hit falls through to inspection below.
+							if (shellPathVals.length > 0 && shellResolved === null) { forgetStatLessSkim(); continue; }
 							if (allowlisted && resolvedOnPath !== null && !underWorkspace && !trustedSystemBin) scriptTok = resolvedOnPath;
 							else if (underWorkspace || !allowlisted) { forgetStatLessSkim(); continue; }
-							// F-3: a trusted skip requires proof: a shell PATH was set but did not resolve this name (the shell PATH replaces the plugin PATH, so a plugin-PATH hit is not what the shell ran), or the name resolves nowhere plugin-side. Either way fail closed for stat-less entries instead of continuing uninspected.
-							else if (shellPathVals.length > 0 || resolvedOnPath === null) { forgetStatLessSkim(); continue; }
+							else if (resolvedOnPath === null) { forgetStatLessSkim(); continue; }
 							else continue;
 						}
 					}
@@ -833,9 +837,9 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 				if (seenScriptToks.size >= 8) { forgetStatLessSkim(); scriptTokOverflow = true; break; }
 				seenScriptToks.add(canonTok);
 				// F-6: a script token that does not exist cannot have run or mutated anything.
-				if (!existsSync(canonTok)) { forgetStatLessSkim(); continue; }
+				if (!existsSync(canonTok)) { preRunScriptDigests.delete(canonTok); forgetStatLessSkim(); continue; }
 				// F-3: do NOT wipe every stat-less entry here: a script evicts only the paths its mention sets name (below, plus overflow fail-closed inside forgetSkimByMentionSets); stat-less entries for unmentioned paths survive under their expectedHash pin.
-				if (scriptTok.length > 1024) { forgetSkim(canonTok); forgetStatLessSkim(); continue; }
+				if (scriptTok.length > 1024) { preRunScriptDigests.delete(canonTok); forgetSkim(canonTok); forgetStatLessSkim(); continue; }
 				try {
 					// Bounded fd read (F-1/F-4), mirroring readSkimSpan: O_NONBLOCK+fstat reject FIFO/device names instead of blocking; the buffer is capped before any read (never a whole-file read sliced afterwards), and a script larger than the scan bound fails closed (a target mentioned past the bound cannot be inspected).
 					if (constants.O_NONBLOCK === undefined) throw new Error("O_NONBLOCK unavailable");
@@ -846,6 +850,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						const scriptFp = `${st.mtimeMs}:${st.size}:${st.dev}:${st.ino}`;
 						if (st.size > scriptReadBudget) {
 							// F-7: an oversize (or budget-exhausted by a preceding script) script is never scanned, so its target mentions are unknown; fail closed for stat-less entries like an unreadable script.
+							preRunScriptDigests.delete(canonTok);
 							forgetSkim(canonTok);
 							forgetStatLessSkim();
 						} else {
@@ -857,10 +862,10 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 								filled += n;
 							}
 							scriptReadBudget -= filled;
-							if (filled < st.size) { forgetSkim(canonTok); forgetStatLessSkim(); throw new Error("short script read"); }
+							if (filled < st.size) { preRunScriptDigests.delete(canonTok); forgetSkim(canonTok); forgetStatLessSkim(); throw new Error("short script read"); }
 							const scriptText = buf.subarray(0, filled).toString("utf8");
 							const digestNow = `${scriptFp}:${createHash("sha256").update(scriptText).digest("hex")}`;
-							if (phase === "pre") preRunScriptDigests.set(canonTok, digestNow);
+							if (phase === "pre") setPreRunScriptDigest(canonTok, digestNow);
 							else {
 								const preD = preRunScriptDigests.get(canonTok);
 								if (preD !== undefined) {
@@ -882,6 +887,7 @@ function evictSkimForInput(input: unknown, toolName?: string, isError = false, c
 						closeSync(fd);
 					}
 				} catch {
+					preRunScriptDigests.delete(canonTok);
 					// F-8: an unreadable/execute-only script cannot be inspected post-hoc, so its mutation targets are unknown; fail closed for stat-less entries (stat-pinned entries revalidate at span time).
 					forgetSkim(canonTok);
 					forgetStatLessSkim();
@@ -2136,6 +2142,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function beginSession(event: SessionStartEvent): void {
 		// F-5: clear (which now resets the skim root) before setting this session's root, and set unconditionally so a session omitting cwd falls back to the process directory instead of inheriting the previous workspace.
 		clearSkimArchive();
+		preRunScriptDigests.clear();
 		setSkimWorkspaceRoot(typeof event.cwd === "string" && event.cwd.length > 0 ? event.cwd : undefined);
 		prefixHash = null;
 		toolsHash = null;
@@ -2931,20 +2938,29 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// F-3: CRLF is benign here, so first break mixed-delimiter (CRLF etc.) forged markers the LF-only test below would miss; each broken marker adds one char, so shift the genuine index by breaks before it.
 			const mixed = neutralizeMixedDelimiterMarkers(text);
 			if (!/\n… omitted \d+ chars …\n/.test(mixed)) return mixed;
-			if (genuineMarkerIndex < 0) return mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
-			let adjGenuine = genuineMarkerIndex;
-			for (const mm of text.matchAll(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g)) {
-				if (mm.index >= genuineMarkerIndex) break;
-				const preOk = (mm[1] as string).endsWith("\n") && !((mm[1] as string).length > 1 && (mm[1] as string).charCodeAt((mm[1] as string).length - 2) === 0x0d);
-				if (!preOk || !(mm[3] as string).startsWith("\n")) adjGenuine += 1;
+			const cleanMarkers = [...mixed.matchAll(/\n… omitted (\d+) chars …\n/g)];
+			let keepPos = -1;
+			if (genuineMarkerIndex >= 0) {
+				let adjGenuine = genuineMarkerIndex;
+				for (const mm of text.matchAll(/([\r\n\u2028\u2029\u0085\u000b\u000c]+)… omitted (\d+) chars …([\r\n\u2028\u2029\u0085\u000b\u000c]+)/g)) {
+					if (mm.index >= genuineMarkerIndex) break;
+					const preOk = (mm[1] as string).endsWith("\n") && !((mm[1] as string).length > 1 && (mm[1] as string).charCodeAt((mm[1] as string).length - 2) === 0x0d);
+					if (!preOk || !(mm[3] as string).startsWith("\n")) adjGenuine += 1;
+				}
+				keepPos = cleanMarkers.findIndex((om) => om.index === adjGenuine || om.index + 1 === adjGenuine);
+			} else if (priorOmitted !== undefined && priorOmitted > 0) {
+				const exact = cleanMarkers.map((om, i) => ({ om, i })).filter(({ om }) => Number(om[1]) === priorOmitted);
+				keepPos = exact.length === 1 ? (exact[0] as { om: RegExpExecArray; i: number }).i : closestMarkerIndex(mixed);
 			}
+			if (keepPos < 0) return mixed.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n");
 			let rebuiltClean = "";
 			let prevClean = 0;
-			for (const om of mixed.matchAll(/\n… omitted (\d+) chars …\n/g)) {
+			cleanMarkers.forEach((om, i) => {
 				rebuiltClean += mixed.slice(prevClean, om.index);
-				rebuiltClean += om.index === adjGenuine || om.index + 1 === adjGenuine ? om[0] : `\n… omitted ${om[1]} chars … \n`;
+				const claim = priorOmitted !== undefined && priorOmitted > 0 ? Math.max(Number(om[1]), priorOmitted) : Number(om[1]);
+				rebuiltClean += i === keepPos ? `\n… omitted ${claim} chars …\n` : `\n… omitted ${om[1]} chars … \n`;
 				prevClean = om.index + om[0].length;
-			}
+			});
 			return rebuiltClean + mixed.slice(prevClean);
 		}
 		// F-3: pre-cap before normalizing (the bounded path flag-on uses) so a whole skim span/ZWJ run cannot make normalizeCheckedOutput's per-point lookahead quadratic/unbounded.
@@ -3582,7 +3598,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 							errTextOff,
 							cap,
 							errEmissionOff ? errEmissionOff.omitted : genuineMarkerIndexFor(errTextOff, b.length) >= 0 ? genuineMarkedOmittedFor(errTextOff, b.length) : -1,
-							errEmissionOff ? -1 : genuineMarkerIndexFor(errTextOff, b.length),
+							errEmissionOff ? errEmissionOff.markerIndex : genuineMarkerIndexFor(errTextOff, b.length),
 						);
 						const errBaseline = Math.ceil(b.length / 4);
 						bookTelescoped(errBaseline, errBaseline, emitted);
@@ -3611,7 +3627,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								errTextE,
 								capE,
 								errEmissionE ? errEmissionE.omitted : genuineMarkerIndexFor(errTextE, be.length) >= 0 ? genuineMarkedOmittedFor(errTextE, be.length) : -1,
-								errEmissionE ? -1 : genuineMarkerIndexFor(errTextE, be.length),
+								errEmissionE ? errEmissionE.markerIndex : genuineMarkerIndexFor(errTextE, be.length),
 							);
 							const beBaseline = Math.ceil(be.length / 4);
 							bookTelescoped(beBaseline, beBaseline, emittedE);
@@ -3696,8 +3712,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 								? alreadyNormalized
 									? recutMarkedOmitted(text, capNow(), priorOmitted ?? -1, genuineMarkerIndex)
 									: headTailWithin(text, capNow())
-								: genuineMarkerIndex < 0 && (priorOmitted === undefined || priorOmitted < 0) && /\n… omitted \d+ chars …\n/.test(text)
-									? text.replace(/\n… omitted (\d+) chars …\n/g, "\n… omitted $1 chars … \n")
+								: /\n… omitted \d+ chars …\n/.test(text)
+									? sanitizeFlagOff(text, capNow(), alreadyNormalized ? (priorOmitted ?? -1) : -1, genuineMarkerIndex)
 									: text,
 			});
 			// Bounded join first (F-3): cap-independent full joins/scans (empty check,
@@ -3832,7 +3848,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				if (joinedLength > capNow() || bounded?.truncated || hasFlagOffControl(joined)) {
 					const rtkEmissionOff = bounded?.truncated ? emissionInfoFromBounded(bounded, capNow()) : null;
 					const src = rtkEmissionOff ? rtkEmissionOff.text : joined;
-					const emitted = rewrite(src, true, rtkEmissionOff ? rtkEmissionOff.omitted : -1);
+					const emitted = rewrite(src, true, rtkEmissionOff ? rtkEmissionOff.omitted : -1, rtkEmissionOff ? rtkEmissionOff.markerIndex : -1);
 					bookTelescoped(baselineTokens, baselineTokens, emitted.text);
 					return emitted;
 				}
@@ -4051,7 +4067,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						rbText,
 						cap,
 						rbEmission ? rbEmission.omitted : genuineMarkerIndexFor(rbText, rb.length) >= 0 ? genuineMarkedOmittedFor(rbText, rb.length) : -1,
-						rbEmission ? -1 : genuineMarkerIndexFor(rbText, rb.length),
+						rbEmission ? rbEmission.markerIndex : genuineMarkerIndexFor(rbText, rb.length),
 					);
 					const rbBaseline = Math.ceil(rb.length / 4);
 					bookTelescoped(rbBaseline, rbBaseline, emitted);
