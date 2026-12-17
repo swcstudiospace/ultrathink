@@ -556,16 +556,29 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					// candidate and restart the single-drop sweep on the
 					// reduced set (triedProbes cleared for the new sweep);
 					// never fail while an untried candidate remains.
-					const drop = candidates[0];
+					// F-6: permanent multi-culprit drops sacrifice least-critical fields first, never fork/merge/author before pipeline fields.
+					const drop = ["statusCheckRollup", "mergeable", "baseRefName", "mergedAt", "isCrossRepository", "headRepository", "mergeCommit", "author"].find((f) => candidates.includes(f));
 					if (!drop) {
-						// F-5: every droppable field is exhausted: degrade to the
-						// legacy core set (state/headRefOid/url) instead of
-						// returning undefined, so pipeline callers that only
-						// need state/head/checks still get a status.
-						const legacy = view("state,headRefOid,url");
-						if (legacy.exitCode !== 0) return undefined;
-						fields = ["state", "headRefOid", "url"];
-						r = legacy;
+						// F-6: every droppable field is exhausted: degrade first
+						// to an expanded legacy set preserving checks/mergeable/
+						// author/base/mergedAt (only fork+mergeCommit fields
+						// dropped), and only then to the core set - never jump
+						// straight to state/headRefOid/url and regress pipeline
+						// callers to checks=none/mergeable=UNKNOWN.
+						for (const legacyFields of [
+							"state,headRefOid,baseRefName,mergeable,statusCheckRollup,url,author,mergedAt",
+							"state,headRefOid,url",
+						]) {
+							const legacy = view(legacyFields);
+							if (legacy.exitCode === 0) {
+								fields = legacyFields.split(",");
+								r = legacy;
+								break;
+							}
+							if (!/unknown.*field|invalid.*field/i.test(`${legacy.stderr}\n${legacy.stdout}`))
+								return undefined;
+						}
+						if (r.exitCode !== 0) return undefined;
 						break;
 					}
 					triedProbes.clear();

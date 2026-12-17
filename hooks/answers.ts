@@ -94,12 +94,9 @@ async function main(): Promise<void> {
 				// F-8: key-present stripped = tampered (prunePrior above), not legacy.
 				const tampered = prunePrior;
 				if (!tampered) {
-					const seal = sealForRecordWithKey(anchorKey, next, stem);
-					if (seal === undefined) {
-						const { originSeal: _seal, ...rest } = next;
-						return rest;
-					}
-					return { ...next, originSeal: seal };
+					// F-8: never stamp an unverified (even seal-absent) prior; match omp/state.
+					const { originSeal: _seal, ...rest } = next;
+					return rest;
 				}
 				// F-8: rebuild from a trusted template, never spread the
 				// tampered record: attacker-planted top-level fields
@@ -110,15 +107,16 @@ async function main(): Promise<void> {
 				// left unsealed it would satisfy prunePrior again next time
 				// (unverified && keyPresent) and discard this answer's
 				// clarifications/XML on every subsequent answer.
+				// F-8: identity/timestamp come from the live hook input and
+				// clock, never the tampered record; never stamp an
+				// unverified prior - write honestly unsealed like omp/state.
 				const rebuilt = {
-					sessionId: record.sessionId,
-					at: record.at,
+					sessionId: input.session_id,
+					at: Date.now(),
 					result: { xml },
 					clarifications: applied.list,
 				} as unknown as typeof next;
-				const rebuiltSeal = sealForRecordWithKey(anchorKey, rebuilt, stem);
-				if (rebuiltSeal === undefined) return rebuilt;
-				return { ...rebuilt, originSeal: rebuiltSeal };
+				return rebuilt;
 			}
 			const seal = sealForRecordWithKey(anchorKey, next, stem);
 			if (seal === undefined) {

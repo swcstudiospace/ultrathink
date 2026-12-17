@@ -378,23 +378,9 @@ function writeRecordConfined(
 				// F-19: sweep .bak/.tmp leaked by a crash after rename but
 				// before unlink(backup), so the old-inode hardlink cannot
 				// accumulate in the sessions dir across writes.
-				try {
-					for (const name of readdirSync(dir)) {
-						if (
-							name !== basename(tmp) &&
-							name.startsWith(`.${basename(statePath)}.`) &&
-							(name.endsWith(".bak") || name.endsWith(".tmp"))
-						) {
-							try {
-								unlinkSync(join(dir, name));
-							} catch {
-								/* stale sweep is best effort */
-							}
-						}
-					}
-				} catch {
-					/* sweep is best effort */
-				}
+				// F-9: never sweep by prefix - a concurrent writer's temp/backup
+				// shares the prefix and must not be deleted mid-flight. Only
+				// this writer's own temp/backup names are cleaned up below.
 				backup = join(
 					dir,
 					`.${basename(statePath)}.${process.pid}.${randomBytes(4).toString("hex")}.bak`,
@@ -1139,11 +1125,11 @@ export function markShipMerged(
 					p.base !== ""
 				);
 			};
-			const prOk = isValidPrRef(pr) || isLegacyPrRef(pr);
-			const expOk =
-				opts.expectedPr === undefined ||
-				isValidPrRef(opts.expectedPr) ||
-				isLegacyPrRef(opts.expectedPr);
+			// F-7: only strict (hex-head) refs stamp a merge; legacy
+			// non-hex refs never verify at this layer either.
+			void isLegacyPrRef;
+			const prOk = isValidPrRef(pr);
+			const expOk = opts.expectedPr === undefined || isValidPrRef(opts.expectedPr);
 			if (!prOk || !expOk)
 				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the

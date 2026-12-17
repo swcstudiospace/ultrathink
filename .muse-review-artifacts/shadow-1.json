@@ -1,16 +1,16 @@
 {
-  "briefHash": "630aea351aed8cfdf91c25cd1722d4707b6f3e4150f7e07d262d01e31e39d92e",
+  "briefHash": "4ce81e6d2f110827da019becf7b0aa87b30cdb6271ca10308749a601da6bcfbd",
   "verdict": {
-    "briefHash": "630aea351aed8cfdf91c25cd1722d4707b6f3e4150f7e07d262d01e31e39d92e",
+    "briefHash": "4ce81e6d2f110827da019becf7b0aa87b30cdb6271ca10308749a601da6bcfbd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+    "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
+      "openMajors": 7,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsPin matching-anchor path trusts a MACed anchor under the first-read key with no bootstrap/rotation check, and the mismatched-anchor reset path via the sessionsDirResetProven/se",
-        "body": "src/ship/cli.ts sessionsPin matching-anchor path trusts a MACed anchor under the first-read key with no bootstrap/rotation check, and the mismatched-anchor reset path via the sessionsDirResetProven/sessionsDirIdentityProven sidecar shortcut plus writeAnchor (no rotation) preserves that key; a key/anchor/sidecar set pre-planted at the predictable anchorKeyPath before first genuine anchoring therefore becomes the permanent trust root, and later sessions-dir-only writes can forge origin seals accepted by sessionOriginRepos/stepBound/stepFind, defeating the F-9 planted-key protection applied only on the missing-anchor path.",
+        "title": "src/ship/cli.ts sessionsPin matching-anchor path: a MACed .sessions-anchor.json verifying under the first-read key from readTrustedAnchorKey is accepted with no bootstrap/rotation check, unlike the mi",
+        "body": "src/ship/cli.ts sessionsPin matching-anchor path: a MACed .sessions-anchor.json verifying under the first-read key from readTrustedAnchorKey is accepted with no bootstrap/rotation check, unlike the missing-anchor path which rotates a pre-existing key in writeAnchorWithBootstrapKey. A key+anchor pair pre-planted at the predictable anchorKeyPath/anchorPath before first genuine anchoring (naming the candidate dir dev/ino/real/pdev/pino) therefore becomes the permanent trust root, and later sessions-dir writes under that known key forge origin seals accepted by sessionOriginRepos, defeating the planted-key protection applied only on the missing-anchor path.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts sessionsDirResetProven sidecar shortcut returns true before any sealed-record proof, so on the missing-anchor reset path a planted sidecar naming a swapped-in candidate dir is anchored",
-        "body": "src/ship/cli.ts sessionsDirResetProven sidecar shortcut returns true before any sealed-record proof, so on the missing-anchor reset path a planted sidecar naming a swapped-in candidate dir is anchored by writeAnchorWithBootstrapKey (rotating the key and overwriting anchor+sidecar) even with no sealed records; this launders the replacement dir as the anchored sessions dir and overwrites the genuine anchor/sidecar instead of failing closed.",
+        "title": "src/ship/cli.ts sessionsDirResetProven sidecar shortcut: when sessionsDirIdentityProven matches the candidate, invalid/unreadable records are skipped and the function returns proven>0 without the unse",
+        "body": "src/ship/cli.ts sessionsDirResetProven sidecar shortcut: when sessionsDirIdentityProven matches the candidate, invalid/unreadable records are skipped and the function returns proven>0 without the unsealed===0 / all-sealed-verify strictness used elsewhere. A planted key+sidecar naming a replacement dir plus one record sealed under the planted key satisfies it, and writeAnchorWithBootstrapKey then rotates the key and anchors the replacement dir, laundering it as the sessions dir.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/cli.ts headVerified delegates to headsCompatible in src/ship/state.ts, which requires both heads to be valid hex, so legacy non-hex branch-style bound/entry heads always fail stepBound/stepMa",
-        "body": "src/ship/cli.ts headVerified delegates to headsCompatible in src/ship/state.ts, which requires both heads to be valid hex, so legacy non-hex branch-style bound/entry heads always fail stepBound/stepMarkMerged and verifyEntry in stepFind; the attemptHeadOk special case for non-hex entry heads is unreachable because verifyHistory calls verifyEntry first, contradicting the F-7 branch-head find expectation that a history entry whose merge attempt names the GitHub head matches.",
+        "title": "src/ship/cli.ts writeAnchorWithBootstrapKey always rotates a pre-existing key (ensureAnchorKey replaceCorrupt=true) even when sidecar+seal proof just verified under that genuine key, invalidating ever",
+        "body": "src/ship/cli.ts writeAnchorWithBootstrapKey always rotates a pre-existing key (ensureAnchorKey replaceCorrupt=true) even when sidecar+seal proof just verified under that genuine key, invalidating every genuine seal the proof relied on; the mismatched-anchor path deliberately reuses the key for exactly this reason. Recovery then dead-ends: src/host/omp.ts recordEditAttribution writes unverified priors honestly unsealed forever and hooks/answers.ts stamps a rebuilt template with no workRepos/plan, so only a fresh savePlanRecord can restore a seal and existing sessions stay unbindable after a legitimate anchor reset.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/ship/github.ts prStatus unnamed multiple-unknown-field fallback permanently drops candidates in fixed order (mergeCommit, headRepository, isCrossRepository, statusCheckRollup, mergeable, mergedAt,",
-        "body": "src/ship/github.ts prStatus unnamed multiple-unknown-field fallback permanently drops candidates in fixed order (mergeCommit, headRepository, isCrossRepository, statusCheckRollup, mergeable, mergedAt, author, baseRefName); on a gh rejecting several newer fields it drops innocent statusCheckRollup/mergeable before remaining culprits, and the legacy fallback requests only state,headRefOid,url, regressing existing pipeline callers to checks=none/mergeable=UNKNOWN where the old field set succeeded.",
+        "title": "src/claude/hook.ts savePlanRecord: priorUnverified is true whenever verifyOriginSealWithKey fails, which is always when the anchor key is absent (null), so carryRepoAttribution never runs in the norma",
+        "body": "src/claude/hook.ts savePlanRecord: priorUnverified is true whenever verifyOriginSealWithKey fails, which is always when the anchor key is absent (null), so carryRepoAttribution never runs in the normal pre-anchoring key-less state and prior workRepos/late clarifications are discarded on every replan, contrary to the stated key-less legacy carry behaviour and to src/host/omp.ts which carries when !sealable. No seal is stamped without a key, so this loses attribution/repoMismatch detection across replans for no sealing benefit.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "In src/ship/cli.ts sessionsDirResetProven/writeAnchorWithBootstrapKey/sessionsPin and src/claude/origin-seal.ts ensureAnchorKey: the missing-anchor reset proof can be satisfied by attacker-planted pro",
-        "body": "In src/ship/cli.ts sessionsDirResetProven/writeAnchorWithBootstrapKey/sessionsPin and src/claude/origin-seal.ts ensureAnchorKey: the missing-anchor reset proof can be satisfied by attacker-planted proof material under a planted anchor key, yet the current writeAnchorWithBootstrapKey rotates any pre-existing key so a planted-seal-only variant no longer preserves the key, while the sidecar-identity shortcut in sessionsDirResetProven still returns true on a planted MACed sidecar naming the candidate dir before any record proof. Combined with the relaxed legacy checks downstream this lets brief writes substitute the trust root. The exploitable variant is the sidecar path below in combination with headVerified/authorOk/stepFind leniency in src/ship/cli.ts.\n\nChain: 1) Attacker with brief state-dir write swaps a replacement directory into the canonical sessions pathname (genuine dir renamed aside) and deletes .sessions-anchor.json; with brief state-parent write plants a known 64-hex 0600 key at .sessions-anchor-<sha256(lexical)>.key and a .dir.json sidecar MACed under that key naming the replacement dir dev/ino/real/pdev/pino (no sealed record needed). 2) Operator, prompted by ANCHOR_RECOVERY after anchor deletion, re-runs with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 (and BOOTSTRAP if prompted). 3) sessionsPin missing-anchor branch calls sessionsDirResetProven; sessionsDirIdentityProven returns true immediately on exact sidecar match, skipping proven>0 seal loop. 4) writeAnchorWithBootstrapKey finds no verifying seal, rotates planted key via ensureAnchorKey(lexical,true), and writeAnchor overwrites genuine sidecar and installs anchor naming replacement dir under fresh key. 5) Genuine dir if restored mismatches persistent anchor/sidecar and its seals no longer verify under rotated-away genuine key, failing closed permanently until manual recovery, while writers stamp new records in replacement dir under fresh key. 6) Brief parent+state writes plus one operator reset permanently substitute/destroy sessions trust root and launder replacement dir as anchored sessions dir — impact neither sidecar shortcut nor rotation alone shows.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts sessionsDirIdentityProven accepts exact MACed sidecar match as full identity proof and writeAnchor replaces external sidecar unconditionally via writeAnchorFile(...,true); src/claude/origin-seal.ts ensureAnchorKey rotating branch rename-replaces key on replaceCorrupt\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts headVerified legacy fallback accepts any non-valid-head bound head with no prefix/equality check against the GitHub head: short hex such as abc123 (under the 7-char minimum) and arbitr",
+        "body": "src/ship/cli.ts headVerified legacy fallback accepts any non-valid-head bound head with no prefix/equality check against the GitHub head: short hex such as abc123 (under the 7-char minimum) and arbitrary branch strings verify against any valid status head, so a wrong-commit short head passes bound/mark-merged. attemptHeadOk likewise short-circuits on sameHead(attemptHead, entryHead) exact string equality, so a non-hex attempt head equal to a non-hex entry head passes in find without naming GitHub's head at all.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -114,16 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/cli.ts"
-        },
-        "title": "Legacy non-hex head + author-less + absent merge provenance chain in src/ship/cli.ts validatedPrRef/headVerified/authorOk/stepFind/stepBound: a forged record sealed under a preserved/planted key, or a",
-        "body": "Legacy non-hex head + author-less + absent merge provenance chain in src/ship/cli.ts validatedPrRef/headVerified/authorOk/stepFind/stepBound: a forged record sealed under a preserved/planted key, or a genuine sealed legacy record with those fields stripped before sealing by a writer, verifies against any public MERGED PR of the authenticated user. No single leniency alone suffices: headVerified via headsCompatible rejects non-hex in current code, but validatedPrRef admits non-hex legacy heads and attemptHeadOk/stepFind excuse absent mergedAt/merge-SHA and author-less entries when status.author==authenticated user, so combined they accept public-data provenance without merge SHA or review.\n\nChain: 1) Attacker confined to sessions-dir writes (after step 1-4 of sidecar/planted-key chain, or with a legitimately sealed legacy record they can edit before a writer reseals in hooks/answers.ts src/claude/hook.ts src/host/omp.ts seal-absent key-present carry paths) plants/edits a record naming victim repo in workRepos, ship.pr/history naming victim's public PR, head set to legacy non-hex branch string or abbreviated hex, author omitted, no mergedAt and no merge-SHA token. 2) A host writer or reset reseals it (hooks/answers.ts: seal-absent+keyPresent prunePrior logic vs legacy carry; src/host/omp.ts recordEditAttribution legacyKeyPresent path; src/ship/cli.ts writeReviewRound carryPrior only on anchorKey===null — divergence) OR attacker seals under known planted key preserved via sidecar shortcut path. 3) Victim runs bound/find under victim gh auth. 4) sessionOriginRepos verifies forged seal, headVerified/attemptHeadOk accept GitHub hex head for non-hex/abbreviated bound head in find path, authorOk passes author-less on status.author==authenticated user (PR is public and victim's own), fork/url checks pass on public data, find requires only MERGED state with absent mergedAt/mergeSha excused (verifyHistory/live gate). 5) Result: sessions-dir write becomes GitHub-verified session-PR binding/history without GitHub credentials, merge SHA, or genuine review; bound/find report forged provenance as verified, and markShipMerged legacy acceptance in src/ship/state.ts then stamps merged phase resealed over it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts validatedPrRef admits non-hex legacy heads, attemptHeadOk accepts GitHub head for non-hex entryHead, verifyHistory/liveOk excuse absent mergedAt/token and gh-omitted fields; src/ship/state.ts markShipMerged isLegacyPrRef mirrors validatedPrRef; writer reseal paths in hooks/answers.ts and src/host/omp.ts stamp seal-absent legacy records under captured key\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/github.ts prStatus unnamed multi-culprit fallback permanently drops candidates[0] in fixed order (mergeCommit, headRepository, isCrossRepository, statusCheckRollup, mergeable, mergedAt, autho",
+        "body": "src/ship/github.ts prStatus unnamed multi-culprit fallback permanently drops candidates[0] in fixed order (mergeCommit, headRepository, isCrossRepository, statusCheckRollup, mergeable, mergedAt, author, baseRefName) regardless of which fields gh actually rejects, and probes author/baseRefName despite comments saying they are never probe-dropped. Innocent mergeSha/fork/checks/author fields are lost before the real culprits are reached, and the exhausted fallback returns only state,headRefOid,url, regressing pipeline callers to checks=none/mergeable=UNKNOWN where the previous field set succeeded on an older gh.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -135,16 +127,75 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "1e786c8fc229c2a624ef4f12d7f989a274cc7b15",
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts markShipMerged already-merged detection uses headsCompatible(recorded.headSha, pr.head), which requires both heads to be valid hex, so for legacy non-hex branch-style bound heads a r",
+        "body": "src/ship/state.ts markShipMerged already-merged detection uses headsCompatible(recorded.headSha, pr.head), which requires both heads to be valid hex, so for legacy non-hex branch-style bound heads a recorded passed merge attempt never matches and every repeat mark-merged re-stamps a fresh attempt/updatedAt instead of returning already-merged.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Pre-anchor planted anchor key is trusted permanently on the matching-anchor path: sessionsPin accepts a MAC-valid anchor naming the candidate dir under the first-read key (readTrustedAnchorKey pins it",
+        "body": "Pre-anchor planted anchor key is trusted permanently on the matching-anchor path: sessionsPin accepts a MAC-valid anchor naming the candidate dir under the first-read key (readTrustedAnchorKey pins it) with no bootstrap or rotation check, unlike the missing/mismatched-anchor reset paths which rotate via writeAnchorWithBootstrapKey. A well-formed 0600 key, anchor and sidecar planted at the predictable hashed paths before first genuine anchoring therefore become the trust root; host writers then seal genuine records under the attacker-known key and sessionOriginRepos/stepBound/stepFind accept attacker-forged seals under it. Combined with the legacy leniencies (non-hex headVerified, author-less authorOk, absent mergedAt/token in verifyHistory), a sessions-dir-only planter can forge a fully verified merged-PR binding for a victim's own public PR.\n\nChain: 1) Before first anchoring, attacker with write to the state parent (the predictable .sessions-anchor-<sha256(lexical)>.key/.dir.json paths) plants a known 64-hex 0600 key, a .sessions-anchor.json and sidecar MACed under it naming the genuine sessions dir dev/ino/real/pdev/pino. 2) First genuine use: readAnchor verifies the MAC under readTrustedAnchorKey, which pins the planted key as trustedAnchorKeys; sessionsPin sees anchor==candidate, consumes any armed reset without calling ensureAnchorKey(rotation), and pins the dir. 3) Writers (hook.ts/omp.ts/state.ts) seal records under that key via sealForRecordWithKey, so the planter retains forge capability with later sessions-dir-only writes. 4) Planter writes a record with workRepos=[victim repo], ship.history naming victim's public MERGED PR, head='feature-branch' (non-hex legacy), author omitted, no mergedAt and no merge attempt/token, sealed under the planted key for its stem. 5) Victim runs bound/find/mark-merged under victim gh auth: sessionOriginRepos verifies the forged seal; headVerified accepts any valid GitHub headSha for the non-hex bound head; authorOk passes author-less because status.author==authenticated user on the victim's own PR; verifyHistory requires only MERGED state and excuses absent mergedAt/attempts/token; same-repo fork data passes. 6) Result: forged provenance is reported GitHub-verified (and mark-merged reseals it) with no genuine review, merge SHA, or hex head — an impact neither the planted-key acceptance nor the legacy leniencies show alone.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/claude/origin-seal.ts readTrustedAnchorKey pins the first well-formed key read for a lexical path with no provenance check, and src/ship/cli.ts headVerified/attemptHeadOk accept non-hex legacy heads on GitHub's head alone while verifyHistory returns true with no mergedAt/attempts present\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Missing-anchor reset identity proof is satisfiable by a planted key+sidecar+sealed-record set, and completing the reset destroys the genuine trust root: sessionsDirResetProven's sidecar shortcut skips",
+        "body": "Missing-anchor reset identity proof is satisfiable by a planted key+sidecar+sealed-record set, and completing the reset destroys the genuine trust root: sessionsDirResetProven's sidecar shortcut skips stray/unsealed strictness when the MACed sidecar (verified under the very key in doubt) names the candidate, requiring only proven>0 — a forged record sealed under the planted key supplies that. writeAnchorWithBootstrapKey then rotates the key and writeAnchor unconditionally replaces both .sessions-anchor.json and the external sidecar naming the replacement dir, so one operator reset (prompted by deleting the genuine anchor) permanently substitutes the sessions dir and locks out the genuine dir/seals.\n\nChain: 1) Attacker with brief state-parent+state writes swaps a replacement directory into the canonical sessions pathname (genuine dir renamed aside), deletes .sessions-anchor.json, plants a known key at the hashed key path, a sidecar MACed under it naming the replacement dir, and one record in it sealed under that key. 2) Operator, prompted by ANCHOR_RECOVERY, re-runs with ULTRATHINK_SESSIONS_ANCHOR_RESET=1 (BOOTSTRAP if prompted). 3) sessionsPin missing-anchor branch calls sessionsDirResetProven: sessionsDirIdentityProven returns true on the exact sidecar match, the forged record gives proven>0, so the proof passes with no genuine-dir evidence. 4) writeAnchorWithBootstrapKey rotates the planted key via ensureAnchorKey(lexical,true) and writeAnchor overwrites anchor+sidecar to name the replacement dir under the fresh key. 5) The genuine dir, if restored, now mismatches the persistent anchor/sidecar and its seals fail under the rotated-away key (fail-closed permanently pending manual recovery), while host writers stamp new records in the replacement dir under the fresh key. 6) Impact: sessions/state-parent writes plus one prompted reset permanently substitute the anchored sessions dir and destroy the genuine trust root — neither the sidecar shortcut nor the rotation alone shows this.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts sessionsDirIdentityProven accepts an exact MACed sidecar match as identity proof and writeAnchor replaces the external sidecar unconditionally via writeAnchorFile(...,true); src/claude/origin-seal.ts ensureAnchorKey rotating branch rename-replaces the pre-existing key on the reset path\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "2ad7092d92b800add3bdf30582a56509302faefa",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/github.ts"
         },
-        "title": "prStatus field-drop fallback in src/ship/github.ts combined with stepFind/stepBound gh-omission excuses in src/ship/cli.ts: an attacker who can influence gh version/field support (or a victim on old g",
-        "body": "prStatus field-drop fallback in src/ship/github.ts combined with stepFind/stepBound gh-omission excuses in src/ship/cli.ts: an attacker who can influence gh version/field support (or a victim on old gh) causes mergedAt/mergeCommit/headRepository/isCrossRepository to be dropped, and the CLI then excuses present recorded provenance when gh omits the field, downgrading GitHub corroboration to ref/author/head public data. Chained with a sealed forged record this removes the remaining merge-provenance check.\n\nChain: 1) Victim gh rejects mergeCommit/headRepository/isCrossRepository (unnamed unknown-field error). 2) prStatus in src/ship/github.ts probes single-field drops; candidates exclude author in named drops but probe logic and legacy core fallback (state,headRefOid,url) can return status without mergedAt/mergeSha/fork fields, or with author still present but merge corroboration fields absent. 3) Attacker plants sealed (planted-key) record with forged mergedAt/token or absent provenance naming victim's merged public PR. 4) stepFind verifyHistory/liveOk: present mergedAt/token are excused when ghMergedMs/ghSha undefined (gh omission excuses), absent provenance is not fatal, forkUnproven may be bypassed when status.headRepo==repo public data. 5) Result: forged history verifies as GitHub-corroborated merged provenance on old gh, although on current gh it would fail token/mergedAt contradiction — downgrade chain neither prStatus fallback nor find excuse alone shows.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts verifyHistory and live gate explicitly excuse present recorded mergedAt/merge-SHA token when liveGhMergedMs/liveGhSha undefined; src/ship/github.ts prStatus unnamed probe candidates include mergedAt/mergeCommit/headRepository/isCrossRepository and legacy fallback drops them\" is not driver-verifiable and does not lift the ceiling",
+        "title": "prStatus field-drop fallback combined with gh-omission excuses in stepFind/stepBound downgrades GitHub corroboration on older/multi-culprit gh: when gh rejects several newer fields unnamed, prStatus p",
+        "body": "prStatus field-drop fallback combined with gh-omission excuses in stepFind/stepBound downgrades GitHub corroboration on older/multi-culprit gh: when gh rejects several newer fields unnamed, prStatus permanently drops candidates in fixed order (mergeCommit, headRepository, isCrossRepository, ...) and can degrade to state/headRefOid/url, returning a status with mergeSha/mergedAt/headRepo absent. verifyHistory and the live gate then excuse present recorded mergedAt/merge-SHA tokens when the gh values are undefined, and absent provenance is not fatal. Chained with a sealed forged record (planted-key path above), forged merge provenance that current gh would refute by contradiction verifies on old gh.\n\nChain: 1) Victim's gh rejects mergeCommit/headRepository (and mergedAt) with an unnamed unknown-field error (old gh or field-support differences). 2) prStatus single-drop probes fail (multiple culprits), so it permanently drops mergeCommit then headRepository in fixed order, retaining isCrossRepository=false/author but losing mergeSha/mergedAt corroboration. 3) Attacker plants a record sealed under a preserved/planted key (matching-anchor path) naming victim's public MERGED PR with forged mergedAt=9999 and a forged merge-SHA token in a passed merge attempt. 4) Victim runs find: forkUnproven passes via retained isCrossRepository=false for the same-repo PR; verifyHistory/live gate excuse the present forged mergedAt/token because ghMergedMs/ghSha are undefined (gh omission), and attemptHeadOk passes on the genuine head. 5) Result: the forged history entry is reported as GitHub-corroborated merged provenance on old gh, although on current gh the same present values contradict GitHub's and fail — a downgrade chain neither the prStatus fallback nor the omission excuse alone produces.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: src/ship/cli.ts verifyHistory and the live gate explicitly excuse present recorded mergedAt/merge-SHA token when liveGhMergedMs/liveGhSha are undefined; src/ship/github.ts prStatus unnamed-probe candidates include mergedAt/mergeCommit/headRepository/isCrossRepository and the legacy fallback drops them all\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -291,14 +342,14 @@
         }
       ]
     },
-    "synthesisAt": 1797521883440,
-    "signature": "9e0dc9b4cd279bb8bd1f01ed0e754f32916ad77c6c3ffdbb10f00732d3f7e12e"
+    "synthesisAt": 1797522172841,
+    "signature": "18fe8d224bd24c2d0b9af9d28e457ab4a753824b8d6d86979ad4be1d0fff0140"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 7,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -309,13 +360,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 4,
-    "openMinors": 1,
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -344,21 +395,26 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|In src/ship/cli.ts sessionsDirResetProven/writeAnchorWithBootstrapKey/sessionsPin and src/claude/origin-seal.ts ensureAn",
-      "src/ship/cli.ts|security|Legacy non-hex head + author-less + absent merge provenance chain in src/ship/cli.ts validatedPrRef/headVerified/authorO",
-      "src/ship/github.ts|security|prStatus field-drop fallback in src/ship/github.ts combined with stepFind/stepBound gh-omission excuses in src/ship/cli.",
-      "|correctness|src/ship/cli.ts headVerified delegates to headsCompatible in src/ship/state.ts, which requires both heads to be valid he",
-      "|correctness|src/ship/cli.ts sessionsDirResetProven sidecar shortcut returns true before any sealed-record proof, so on the missing-a",
-      "|correctness|src/ship/cli.ts sessionsPin matching-anchor path trusts a MACed anchor under the first-read key with no bootstrap/rotati",
-      "|correctness|src/ship/github.ts prStatus unnamed multiple-unknown-field fallback permanently drops candidates in fixed order (mergeCo"
+      "src/ship/cli.ts|security|Missing-anchor reset identity proof is satisfiable by a planted key+sidecar+sealed-record set, and completing the reset ",
+      "src/ship/cli.ts|security|Pre-anchor planted anchor key is trusted permanently on the matching-anchor path: sessionsPin accepts a MAC-valid anchor",
+      "src/ship/github.ts|security|prStatus field-drop fallback combined with gh-omission excuses in stepFind/stepBound downgrades GitHub corroboration on ",
+      "|correctness|src/claude/hook.ts savePlanRecord: priorUnverified is true whenever verifyOriginSealWithKey fails, which is always when ",
+      "|correctness|src/ship/cli.ts headVerified legacy fallback accepts any non-valid-head bound head with no prefix/equality check against",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven sidecar shortcut: when sessionsDirIdentityProven matches the candidate, invalid/u",
+      "|correctness|src/ship/cli.ts sessionsPin matching-anchor path: a MACed .sessions-anchor.json verifying under the first-read key from ",
+      "|correctness|src/ship/cli.ts writeAnchorWithBootstrapKey always rotates a pre-existing key (ensureAnchorKey replaceCorrupt=true) even",
+      "|correctness|src/ship/github.ts prStatus unnamed multi-culprit fallback permanently drops candidates[0] in fixed order (mergeCommit, ",
+      "|correctness|src/ship/state.ts markShipMerged already-merged detection uses headsCompatible(recorded.headSha, pr.head), which require"
     ],
     "incumbentOnly": [
-      "hooks/answers.ts|correctness|In hooks/answers.ts the prunePrior/tampered rebuild returns a template record ({sessionId,at,result:{xml},clarifications",
-      "src/claude/origin-seal.ts|security|Pre-anchor planted-key acceptance combines with bind/bound/find's relaxed legacy GitHub checks: a well-formed 0600 key p",
-      "src/ship/cli.ts|correctness|headVerified now delegates unconditionally to headsCompatible(status.headSha,boundHead), and headsCompatible returns fal",
-      "src/ship/cli.ts|security|The sidecar shortcut in sessionsDirResetProven returns true before any sealed-record proof when a MACed state-parent sid",
-      "src/ship/cli.ts|security|sessionsDirResetProven returns true immediately on the sidecar shortcut (sessionsDirIdentityProven) before any sealed-re",
-      "src/ship/state.ts|correctness|writeRecordConfined creates and fsyncs its temp file '.<basename>.<pid>.<rand>.tmp' in the sessions dir, then the F-19 s"
+      "hooks/answers.ts|correctness|hooks/answers.ts prunePrior rebuild uses record.sessionId/record.at from unverified tampered record and stamps rebuilt t",
+      "src/ship/cli.ts|security|Legacy leniency chain: validatedPrRef admits non-hex branch heads, headVerified accepts any valid GitHub head for non-he",
+      "src/ship/cli.ts|security|Pre-planted anchor key becomes permanent trust root via matching-anchor and mismatched-anchor-reset paths that preserve ",
+      "src/ship/cli.ts|security|sessionsDirResetProven sidecar handling: sidecarShortcut requires proven>0 in current code, but sessionsDirIdentityProve",
+      "src/ship/cli.ts|security|sessionsPin matching-anchor path trusts MACed anchor under first-read key with no bootstrap/rotation check, and mismatch",
+      "src/ship/github.ts|correctness|prStatus unnamed multiple-unknown-field fallback permanently drops candidates in fixed order (mergeCommit, headRepositor",
+      "src/ship/github.ts|security|prStatus field-drop fallback in src/ship/github.ts downgrades GitHub corroboration on older/field-rejecting gh: unnamed ",
+      "src/ship/state.ts|correctness|writeRecordConfined in src/ship/state.ts creates temp '.<basename>.<pid>.<rand>.tmp' in sessions dir then sweeps .bak/.t"
     ]
   },
   "perLens": [
@@ -371,7 +427,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 7,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -399,7 +455,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-1e786c8fc229",
+    "runId": "ci-swcstudiospace/ultrathink-515-2ad7092d92b8",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
