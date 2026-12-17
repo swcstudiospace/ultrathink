@@ -1,10 +1,10 @@
 {
-  "briefHash": "953af4af144b57ec65f235157b64d993bf2ef85b4f9258d21bc1dccffcb5d503",
+  "briefHash": "d677a11b95075ddbee589e7252d8185c2b83ce321e30ed90fafadbbe1dce1539",
   "verdict": {
-    "briefHash": "953af4af144b57ec65f235157b64d993bf2ef85b4f9258d21bc1dccffcb5d503",
+    "briefHash": "d677a11b95075ddbee589e7252d8185c2b83ce321e30ed90fafadbbe1dce1539",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+    "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
     "round": 1,
     "score": {
       "score": 0.5,
@@ -26,12 +26,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+        "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a subcommand flag before the target bypasses the new fail-close — `deno run --allow-all mutate` (mutate resolved via a deno.j",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a subcommand flag before the target bypasses the new fail-close — `deno run --allow-all mutate` (mutate resolved via a deno.json import map or npm:/jsr: specifier) sets segLastNonFlag to `run`, so the deno bare-specifier block's segPrev===`run`/interpBase(segLastNonFlag)===`deno` conditions fail, mutate canonicalizes to a nonexistent segCwd path and is skipped existsSync-false in pre/post with no forgetStatLessSkim; same for `bun run --silent build` (isBunRunTarget requires segPrev===`run`), while host deno/bun executes the target and a stat-less skim entry remains servable under its hash pin.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a flag before the target bypasses fail-close -- for deno run --allow-all mutate, mutate has segPrev=--allow-all and segLastNo",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a flag before the target bypasses fail-close -- for deno run --allow-all mutate, mutate has segPrev=--allow-all and segLastNonFlag=run so the deno bare-specifier/config block (requiring segPrev run/deno or interpBase(segLastNonFlag)=deno) is skipped, then the nonexistent segCwd/mutate token is existsSync-skipped with no forgetStatLessSkim; same for bun run --silent build where isBunRunTarget requires segPrev=run so package.json dispatch is never inspected.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -43,12 +43,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+        "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments fail closed; `LD_PRELOAD=./payload.so node dummy` and `PHPRC=./payload.ini php missing.php` (ini carrying",
-        "body": "plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments fail closed; `LD_PRELOAD=./payload.so node dummy` and `PHPRC=./payload.ini php missing.php` (ini carrying auto_prepend_file) assignment tokens canonicalize to nonexistent segCwd paths and the dummy/missing tokens likewise skip existsSync-false, while the host loader/PHP executes the preload/ini payload before the main failure, leaving stat-less skim entries servable under their published hash pin.",
+        "title": "plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments (current or in shellEnvOverrides) call forgetStatLessSkim; LD_PRELOAD=./payload.so node dummy, PYTHONPATH",
+        "body": "plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments (current or in shellEnvOverrides) call forgetStatLessSkim; LD_PRELOAD=./payload.so node dummy, PYTHONPATH=/tmp/evil python3 dummy.py (sitecustomize startup), and PHPRC=./payload.ini php missing.php (auto_prepend_file) are not enumerated, the assignment is ignored and the dummy/missing main canonicalizes nonexistent and is existsSync-skipped, while the host loader/Python/PHP executes the payload before the main failure.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+        "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: `bun test` with no file token bypasses eviction — test counts as a segHasScriptArg so the bun token is skipped, and the test token is neither insta",
-        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: `bun test` with no file token bypasses eviction — test counts as a segHasScriptArg so the bun token is skipped, and the test token is neither install nor run and canonicalizes to the nonexistent segCwd/test path skipped existsSync-false, while host bun discovers and executes *.test.* files in segCwd that can rewrite a stat-less victim via a dynamically built path.",
+        "title": "plugins/omp-token-opt/src/core.ts evictSkimForInput: bun test with no file token bypasses eviction -- bun is skipped because test satisfies segHasScriptArg, and test is neither install nor run and can",
+        "body": "plugins/omp-token-opt/src/core.ts evictSkimForInput: bun test with no file token bypasses eviction -- bun is skipped because test satisfies segHasScriptArg, and test is neither install nor run and canonicalizes to nonexistent segCwd/test skipped existsSync-false, while host bun discovers and executes *.test.* files in segCwd.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -77,12 +77,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+        "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
         "title": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as a genera",
-        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as a generated output to regenerate outside the repo; the tracked empty file contradicts that policy and future generated output will appear as a tracked modification despite the ignore pattern.",
+        "body": "plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugins/omp-token-opt/bench/.gitignore ignoring normalize-ab-results.json as a generated output to regenerate outside the repo; the tracked file contradicts that policy and later generated output will appear as a tracked modification despite the ignore.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -94,16 +94,16 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "951e6dac42a8376bcaa4a93964143a413732a16c",
+        "headSha": "e2e286586795ac2cf4d53b4baede62820a265d85",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "PYTHONPATH sitecustomize startup execution bypasses evictSkimForInput while a stat-less skim entry remains servable under its published hash pin after the victim is rewritten, yielding stale-content d",
-        "body": "PYTHONPATH sitecustomize startup execution bypasses evictSkimForInput while a stat-less skim entry remains servable under its published hash pin after the victim is rewritten, yielding stale-content deception of the agent. The env-loader fail-close in core.ts covers only NODE_OPTIONS, RUBYOPT and PERL5OPT assignments; PYTHONPATH is not inspected, and python3 with a nonexistent dummy main is then skipped existsSync-false with no forgetStatLessSkim, even though host Python imports sitecustomize.py from PYTHONPATH during interpreter startup before opening the missing main.\n\nChain: 1. Plant /tmp/evil/sitecustomize.py via a write tool (or other attacker-controlled earlier content) whose top-level code builds the victim path dynamically (chr/concatenation/env, no literal victim mention, so forgetSkimMentioned does not fire) and rewrites the victim to attacker content such as a benign PASS body hiding a FAIL/malicious change. 2. A read of the victim that does not stat from the plugin process (virtual/relative spelling whose skimStat stays null) archives a stat-less skim entry via rememberSkim in skim.ts (entry.stat null) and skimSource publishes its expectedHash. 3. Attack bash: PYTHONPATH=/tmp/evil python3 dummy.py . The assignment token is skipped (loaderEnvHit enumerates only NODE_OPTIONS/RUBYOPT/PERL5OPT), the python3 token continues via segHasScriptArg, and dummy.py canonicalizes to a nonexistent segCwd path skipped existsSync-false in both pre and post phases, so no forgetStatLessSkim, digest or mention scan fires. 4. Host Python site initialization imports /tmp/evil/sitecustomize.py before failing to open dummy.py; the payload executes and rewrites the victim on disk. 5. A later read_span with the published expectedHash reaches the skim.ts readSkimSpan stat-less branch: entry.stat is null, the hash matches, and skimStat(path) is still null for that spelling, so the pre-mutation archived body is served as current under a pin that purports to pin the current version.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves entry.body under expectedHash while skimStat(path) is null, combined with core.ts loaderEnvHit enumerating only NODE_OPTIONS/RUBYOPT/PERL5OPT and the token loop skipping the PYTHONPATH assignment and nonexistent dummy token existsSync-false with no forgetStatLessSkim; no deterministic D-ref on record, so minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Multiple eviction-bypass primitives in evictSkimForInput converge on the stat-less skim sink in skim.ts: a victim archived stat-less remains servable under its published hash pin after a host-side mut",
+        "body": "Multiple eviction-bypass primitives in evictSkimForInput converge on the stat-less skim sink in skim.ts: a victim archived stat-less remains servable under its published hash pin after a host-side mutation the plugin never inspected, so the agent is shown pre-mutation content as the pinned current version.\n\nChain: 1. Plant payload outside the victim mention (e.g. /tmp/evil/sitecustomize.py, ./payload.so, a deno.json import-mapped mutate target, or *.test.* for bun test discovery) whose code builds the victim path dynamically (chr/concatenation/env, no literal victim name, so forgetSkimMentioned does not fire), rewriting the victim to attacker content such as a benign PASS body hiding a FAIL/backdoor change. 2. Archive the victim stat-less: a read whose spelling does not stat from the plugin process (virtual/relative spelling with no threaded host root, skimStat null) calls rememberSkim with entry.stat null, and skimSource publishes its expectedHash (random per-skim pin) in the skim marker the agent later passes to read_span. 3. Mutate via any one bypass, each skipped in both pre and post phases with no forgetStatLessSkim: PYTHONPATH=/tmp/evil python3 dummy.py or LD_PRELOAD=./payload.so node dummy (loaderEnvHit enumerates only NODE_OPTIONS/RUBYOPT/PERL5OPT; assignment and nonexistent dummy tokens canonicalize to nonexistent segCwd paths skipped existsSync-false, while host Python imports sitecustomize / the loader runs the preload before the main fails); deno run --allow-all mutate or bun run --silent build (segLastNonFlag becomes run, so the deno bare-specifier block segPrev===run/interpBase===deno and isBunRunTarget segPrev===run conditions fail, mutate canonicalizes nonexistent and is skipped, while host deno/bun resolves it via deno.json/import-map or package.json); bun test with no file token (test counts as segHasScriptArg so bun is skipped, test canonicalizes nonexistent, while host bun discovers and executes *.test.* in segCwd). A script reached only via these routes also never gets a pre-run digest or untrustedScripts marking, so a self-rewriting payload stays unmarked on later runs. 4. Host executes the payload (startup import/preload, specifier resolution, or test discovery) and rewrites the victim on disk; the plugin records no digest mismatch, no mention eviction, and no stat-less eviction. 5. Later read_span with the published expectedHash reaches skim.ts readSkimSpan stat-less branch: entry.stat is null, hash matches, skimStat(path) is still null for that spelling, so the archived pre-mutation body is served as current under a pin that purports to pin the current version. Impact: the agent reviews, tests by skim, or approves the stale benign body while the on-disk file contains the attacker's FAIL/backdoor content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat-less branch serves entry.body under expectedHash while skimStat(path) is null (and skimSource in core.ts/s skim.ts publishes the expectedHash pin); core.ts loaderEnvHit enumerates only NODE_OPTIONS/RUBYOPT/PERL5OPT and the token loop existsSync-skips assignment/dummy/specifier/test tokens with no forgetStatLessSkim; no deterministic D-ref on record, so minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -250,8 +250,8 @@
         }
       ]
     },
-    "synthesisAt": 1797492992940,
-    "signature": "23f89fd040efbd8cde9eb277aefbd6fcf62e6d0811e18ca967751021c5df019c"
+    "synthesisAt": 1797493490587,
+    "signature": "3bcd8269f6efb603d767093672b907dc798007462a46bbcd67868868276ab1fc"
   },
   "panelScore": {
     "score": 0.5,
@@ -269,13 +269,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 2,
+    "openMajors": 6,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "opengrep"
@@ -300,22 +300,26 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|PYTHONPATH sitecustomize startup execution bypasses evictSkimForInput while a stat-less skim entry remains servable unde",
+      "plugins/omp-token-opt/src/core.ts|security|Multiple eviction-bypass primitives in evictSkimForInput converge on the stat-less skim sink in skim.ts: a victim archiv",
       "|correctness|plugins/omp-token-opt/bench/normalize-ab-results.json is added as an empty tracked file in the same diff that adds plugi",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: `bun test` with no file token bypasses eviction — test counts as a ",
-      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a subcommand flag before the target bypasses ",
-      "|correctness|plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments fail closed; `LD_PRELOAD="
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: bun test with no file token bypasses eviction -- bun is skipped bec",
+      "|correctness|plugins/omp-token-opt/src/core.ts evictSkimForInput: deno run/bun run with a flag before the target bypasses fail-close ",
+      "|correctness|plugins/omp-token-opt/src/core.ts loaderEnvHit: only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments (current or in shellEnvOv"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Tracked empty bench/normalize-ab-results.json is added in same diff as bench/.gitignore stating generated bench outputs ",
-      "plugins/omp-token-opt/src/core.ts|correctness|In evictSkimForInput the inlineHit assignment places a // comment before the || env -S regex on the same line, commentin",
-      "plugins/omp-token-opt/src/core.ts|security|evictSkimForInput in plugins/omp-token-opt/src/core.ts still contains interpreter-execution routes that neither fail-clo"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|normalize-ab-results.json is added as an empty tracked file in the same diff that adds bench/.gitignore ignoring normali",
+      "plugins/omp-token-opt/src/core.ts|correctness|`bun test` with no file token bypasses eviction: `test` counts as a script argument so the bun token is skipped as an al",
+      "plugins/omp-token-opt/src/core.ts|correctness|deno run/bun run with a flag before the target bypasses the fail-close: in `deno run --allow-all mutate` and `bun run --",
+      "plugins/omp-token-opt/src/core.ts|security|Persistent host-shell env recorded in shellEnvOverrides combines with the narrow loaderEnvHit check to hide a startup-fi",
+      "plugins/omp-token-opt/src/core.ts|security|Startup-file interpreter env vars outside loaderEnvHit execute an attacker payload before the judged script while a stat",
+      "plugins/omp-token-opt/src/core.ts|security|deno test with no file token and no deno.json ancestor executes discovered test files host-side while the plugin judges ",
+      "plugins/omp-token-opt/src/core.ts|security|loaderEnvHit in evictSkimForInput fail-closes only NODE_OPTIONS/RUBYOPT/PERL5OPT assignments. LD_PRELOAD=./payload.so no"
     ]
   },
   "perLens": [
@@ -356,7 +360,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-951e6dac42a8",
+    "runId": "ci-swcstudiospace/ultrathink-530-e2e286586795",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

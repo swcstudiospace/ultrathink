@@ -69,6 +69,7 @@ describe("tokenOpt", () => {
 		handlers.get("session_start")?.({ sessionId: "sess-skim-bypass" }, {});
 		const dir = tempDir("token-opt-skim-bypass-");
 		writeFileSync(join(dir, "deno.json"), "{}\n");
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { build: "true" } }));
 		const sub = join(dir, "sub");
 		mkdirSync(sub, { recursive: true });
 		writeFileSync(join(sub, "package.json"), JSON.stringify({ scripts: { build: "true" } }));
@@ -84,6 +85,11 @@ describe("tokenOpt", () => {
 				"NODE_OPTIONS=--import=./payload.mjs node dummy",
 				"RUBYOPT=-r./payload.rb ruby dummy",
 				"PERL5OPT=-Mpayload perl dummy",
+				"LD_PRELOAD=./payload.so node dummy",
+				"PYTHONPATH=/tmp/evil python3 dummy.py",
+				"deno run --allow-all mutate",
+				"bun run --silent build",
+				"bun test",
 				"pwsh -File=./payload.ps1 dummy",
 				"pwsh -File:./payload.ps1 dummy",
 				"pwsh -File ./payload.ps1 dummy",
