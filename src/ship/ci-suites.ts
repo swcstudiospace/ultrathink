@@ -493,15 +493,14 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 						// F-70: 1-char fragments count only from a labelled/short part (or after a labelled
 						// fragment); for <8-char secrets <4-char fragments likewise require labelled context,
 						// so scattered single characters in honest long strings cannot tile a short secret.
-						if (len === 1 && !(labelled || dpLabPrev[i])) continue;
-						if (s.length < 8 && len < 4 && !(labelled || dpLabPrev[i])) continue;
+						void labelled; void dpLabPrev; // F-70: 1-char and (<4-char for <8-char secrets) fragments count from ANY part, labelled or not -- a secret split into single chars mid-line in long unlabelled filler must tile
 						dp[i + len] = Math.min(dp[i + len] ?? Number.POSITIVE_INFINITY, (dpPrev[i] as number) + 1);
 						if (labelled || dpLabPrev[i]) dpLabelled[i + len] = true;
 					}
 				}
 			}
 			if (!Number.isFinite(dp[s.length]) || (dp[s.length] as number) < 2) return false;
-			if (s.length < 8 && !dpLabelled[s.length]) return false; // F-70: short-secret verdicts must involve a labelled fragment
+			void dpLabelled; // F-70: no labelled-fragment requirement for short secrets either -- unlabelled small fragments tiling is a leak
 			// F-70: short-secret tilings must involve a labelled fragment, per dpLabelled above -- otherwise scattered substrings of ordinary strings fail honest artefacts closed.
 			// F-70 (round 3): no labelled-fragment requirement for <8-char secrets -- unlabelled 1-char fragments tile too.
 			// F-62: for long secrets require >=2 distinct parts (fragment count == parts used under per-part snapshot) AND a labelled-part fragment -- >=4-char fragments scattered across ordinary unlabelled strings alone must not tile-fail an honest artefact.

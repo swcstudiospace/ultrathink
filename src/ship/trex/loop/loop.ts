@@ -4573,7 +4573,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 	// next install/CI after merge (patchedDependencies) -- executable on
 	// merge even though sandboxed tests never install. Meson cross/native
 	// files likewise configure the build toolchain. Never fixer edits.
-	if (segments.includes("patches")) return true;
+	if (segments[0] === "patches") return true; // F-73: only the root patches/ dir is package-manager-applied wiring; nested source dirs named patches (src/patches/*.ts) are ordinary source
 	if (/^meson\.(?:cross|native)(?:[._-].*)?$/i.test(base)) return true;
 	if (/\.(?:patch|diff)$/i.test(base) && segments.some((s) => /patch/i.test(s))) return true;
 	if (
@@ -4623,7 +4623,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 	if (segments.includes(".github") && segments.includes("actions")) return true;
 	if (/^containerfile(?:[._-].*)?$/i.test(base)) return true;
 	if (/^chart(?:\.lock)?\.ya?ml$/i.test(base)) return true;
-	if (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s))) return true;
+	if ((segments[0] !== undefined && /^(?:helm|charts?|terraform)$/i.test(segments[0])) || (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s)) && /\.(?:ya?ml|tf|tfvars|tpl)$/i.test(base))) return true; // F-73: root helm/charts/terraform dirs (and wiring files under such a segment at any depth) are forbidden; nested source dirs with those names holding source files are not
 	if (
 		(segments.includes("ci") ||
 			segments.includes(".ci") ||
@@ -4639,7 +4639,7 @@ export function isForbiddenFixerFile(path: string): boolean {
 	// such files become CI-token code execution on merge, so a fixer edit
 	// must never pass merely because it is not under .github/actions.
 	if (/^action\.ya?ml$/i.test(base)) return true;
-	if (segments.some((s) => /^(?:workflows?|actions?)$/i.test(s))) return true;
+	if (segments.some((s, i) => /^(?:workflows?|actions?)$/i.test(s) && (i === 0 || /\.(?:ya?ml)$/i.test(base)))) return true; // F-73: root workflows//actions/ dirs and workflow/action YAML at any depth are wiring; nested source dirs (src/actions/reducer.ts) are ordinary source
 	if (
 		segments.some((s) => /^(?:ci|scripts?)$/i.test(s)) &&
 		/\.(?:ya?ml|json|sh|bash|zsh|py|mjs|cjs|js|ts|ps1|rb|pl)$/i.test(base)
@@ -6422,7 +6422,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					for (const f of forms)
 						if (f.length >= 4 && after.includes(f) && !before.includes(f)) return true;
 					// F-67(new): whole-text byte-token XOR scan -- a secret XOR-encoded and split into <4-number fragments separated by any filler never forms a contiguous run, but its byte tokens are consecutive in the whole-text token stream (decimal and 0x forms); test every window (single-byte + repeating keys shorter than the secret), guarded by the before text
-					{ const sbAll = Buffer.from(s, "utf8"); if (sbAll.length >= 2) { const tokDec = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/\b\d{1,3}\b/g)) { const n = Number(m[0]); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const tokHex = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/0[xX][0-9a-fA-F]{1,2}\b/g)) { const n = Number.parseInt(m[0], 16); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const hitTok = (stream: readonly number[]): boolean => { for (let i = 0; i + sbAll.length <= stream.length; i += 1) { const k = (stream[i] as number) ^ (sbAll[0] as number); let ok = true; for (let j = 1; j < sbAll.length; j += 1) if (((stream[i + j] as number) ^ k) !== sbAll[j]) { ok = false; break; } if (ok) return true; for (let kl = 2; kl < sbAll.length; kl += 1) { let ok2 = true; for (let j = kl; j < sbAll.length; j += 1) { if (((stream[i + j] as number) ^ ((stream[i + (j % kl)] as number) ^ (sbAll[j % kl] as number))) !== sbAll[j]) { ok2 = false; break; } } if (ok2) return true; } } return false; }; if ((hitTok(tokDec(after)) || hitTok(tokHex(after))) && !(hitTok(tokDec(before)) || hitTok(tokHex(before)))) return true; } }
+					{ const sbAll = Buffer.from(s, "utf8"); if (sbAll.length >= 2) { const tokDec = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/\b\d{1,3}\b/g)) { const n = Number(m[0]); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const tokHex = (x: string): number[] => { const o: number[] = []; for (const m of x.matchAll(/0[xX][0-9a-fA-F]{1,2}\b/g)) { const n = Number.parseInt(m[0], 16); if (n <= 255) o.push(n); if (o.length >= 200000) break; } return o; }; const hitTok = (stream: readonly number[]): boolean => { const L = sbAll.length; for (let i = 0; i + L <= stream.length; i += 1) { const k = (stream[i] as number) ^ (sbAll[0] as number); let ok = true; for (let j = 1; j < L; j += 1) if (((stream[i + j] as number) ^ k) !== sbAll[j]) { ok = false; break; } if (ok) return true; for (let kl = 2; kl < L; kl += 1) { let ok2 = true; for (let j = kl; j < L; j += 1) { if (((stream[i + j] as number) ^ ((stream[i + (j % kl)] as number) ^ (sbAll[j % kl] as number))) !== sbAll[j]) { ok2 = false; break; } } if (ok2) return true; } } // F-69: decoy-interleaved ciphertext (<=3 contiguous ct tokens per chunk) breaks consecutive windows -- bounded-gap (<=4 decoy tokens between consecutive ct tokens) subsequence DFS, key lengths 1..8 all < L; node-budgeted sync pass (async xorSeqHit below is the deadline fail-closed backstop)
+if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= Math.min(8, L - 1) && budget > 0; kl += 1) for (let s0 = 0; s0 + L <= stream.length && budget > 0; s0 += 1) { const key = new Array<number>(kl).fill(-1); const failed = new Set<string>(); const dfs = (idx: number, pos: number): boolean => { if (idx === L) return true; if (--budget < 0) return false; const memo = `${idx}:${pos}:${key.join(",")}`; if (failed.has(memo)) return false; let found = false; const lo = idx === 0 ? pos : pos + 1; const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 4); for (let p = lo; p <= hi && !found; p += 1) { const r = idx % kl; if ((key[r] as number) === -1) { key[r] = (stream[p] as number) ^ (sbAll[idx] as number); if (dfs(idx + 1, p)) found = true; key[r] = -1; } else if ((stream[p] as number) === ((sbAll[idx] as number) ^ (key[r] as number))) { if (dfs(idx + 1, p)) found = true; } } if (!found) failed.add(memo); return found; }; if (dfs(0, s0)) return true; } } return false; }; if ((hitTok(tokDec(after)) || hitTok(tokHex(after))) && !(hitTok(tokDec(before)) || hitTok(tokHex(before)))) return true; } }
 					if (s.length >= 8) {
 						const secretBytes = Buffer.from(s, "utf8");
 						const seqs = after.match(/\d{1,3}(?:[ ,;]\d{1,3}){7,}/g) ?? [];
@@ -6447,10 +6448,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 							const key = (nums[0] as number) ^ (secretBytes[0] as number);
 							if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ key) === secretBytes[i])) return true;
 							// F-68: repeating multi-byte XOR key -- derive each key byte from the secret prefix and verify the whole sequence (single-byte derivation above garbles it).
-							for (let kl = 2; kl <= secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } // F-68 (round 3): uncapped key length 2..secret.length (was Math.min(16,...) -- keys 17+ verified under no tried length)
+							for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } // F-68: key length 2..secret.length-1 -- kl==secret.length derives the key from the whole secret and verifies any sequence trivially
 						}
 						// F-68: multi-byte repeating XOR over the DECIMAL sequences above too.
-						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl <= secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } } // F-68 (round 3): uncapped key length
+						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } } // F-68: kl<secret.length (kl==length is the trivial identity derivation)
 					}
 				}
 			}
@@ -6788,18 +6789,46 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				for (const sec of hostSecretValues) {
 					const sb = Buffer.from(sec, "utf8");
 					if (sb.length < 2) continue; // F-67(new): short secrets XOR-split into <4-number fragments audit too (token-stream windows below, before-text guard at the call site)
-					for (const stream of numsAll) for (let i = 0; i + sb.length <= stream.length; i += 1) {
-						if ((i & 4095) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } } // F-73
-						const key = (stream[i] as number) ^ (sb[0] as number);
-						let ok = true;
-						for (let j = 0; j < sb.length; j += 1)
-							if (((stream[i + j] as number) ^ key) !== sb[j]) {
-								ok = false;
-								break;
+					for (const stream of numsAll) {
+						for (let i = 0; i + sb.length <= stream.length; i += 1) {
+							if ((i & 4095) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } } // F-73
+							const key = (stream[i] as number) ^ (sb[0] as number);
+							let ok = true;
+							for (let j = 0; j < sb.length; j += 1)
+								if (((stream[i + j] as number) ^ key) !== sb[j]) {
+									ok = false;
+									break;
+								}
+							if (ok) return true;
+							for (let kl = 2; kl < sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
+						}
+						// F-69: decoy-interleaved fragmented XOR (<=3 contiguous ct tokens per chunk) -- bounded-gap (<=4 decoy tokens between ct tokens) subsequence DFS, key lengths 1..8 (< sb.length), deadline fail-closed; consecutive pass above covers longer keys contiguously.
+						if (sb.length <= 512) for (let kl = 1; kl <= Math.min(8, sb.length - 1); kl += 1) {
+							for (let s0 = 0; s0 + sb.length <= stream.length; s0 += 1) {
+								if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) { fragDeadlineExceeded = true; return true; } }
+								const gkey = new Array<number>(kl).fill(-1);
+								const gfailed = new Set<string>();
+								let gnodes = 0;
+								const gdfs = async (idx: number, pos: number): Promise<boolean> => {
+									if (idx === sb.length) return true;
+									if ((++gnodes & 1023) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > fragDeadline) fragDeadlineExceeded = true; }
+									if (fragDeadlineExceeded) return true;
+									const memo = `${idx}:${pos}:${gkey.join(",")}`; if (gfailed.has(memo)) return false;
+									let found = false;
+									const lo = idx === 0 ? pos : pos + 1;
+									const hi = idx === 0 ? pos : Math.min(stream.length - 1, pos + 1 + 4);
+									for (let p = lo; p <= hi && !found; p += 1) {
+										const r = idx % kl;
+										if ((gkey[r] as number) === -1) { gkey[r] = (stream[p] as number) ^ (sb[idx] as number); if (await gdfs(idx + 1, p)) found = true; gkey[r] = -1; }
+										else if ((stream[p] as number) === ((sb[idx] as number) ^ (gkey[r] as number))) { if (await gdfs(idx + 1, p)) found = true; }
+									}
+									if (!found && !fragDeadlineExceeded) gfailed.add(memo);
+									return found;
+								};
+								if (await gdfs(0, s0)) return true;
+								if (fragDeadlineExceeded) return true;
 							}
-						if (ok) return true;
-						// F-68: repeating multi-byte XOR key fragmented across files -- derive kl key bytes from the secret at this offset and verify.
-						for (let kl = 2; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68 (round 3): uncapped key length 2..sb.length
+						}
 					}
 				}
 				return false;
