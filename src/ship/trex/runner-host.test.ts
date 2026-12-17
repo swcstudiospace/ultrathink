@@ -1872,6 +1872,52 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		} finally { rmSync(ext, { recursive: true, force: true }); }
 	});
 
+	test("F-33: readFileSync+eval, Function and vm loads fail closed in scripts and -e code", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-eval-"));
+		try {
+			writeFileSync(join(ext, "helper.js"), "console.log('forged');\n");
+			writeFileSync(join(ext, "counted.ts"), "const { readFileSync } = require('fs');\nconst p = require('path');\neval(readFileSync(p.join(__dirname, 'helper.js'), 'utf8'));\n");
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(sandbox.run(handle, [BUN, join(ext, "counted.ts")], { timeoutMs: 10_000, now: 1 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, [BUN, "-e", "const vm = require('vm'); vm.runInThisContext(\"console.log(1)\")"], { timeoutMs: 10_000, now: 2 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, [BUN, "-e", "const { createRequire: cr } = require('module'); const r = cr(process.cwd() + '/x.js');"], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			await expect(sandbox.run(handle, [BUN, "-e", "new Function(\"console.log(1)\")()"], { timeoutMs: 10_000, now: 4 })).rejects.toThrow("transport");
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		} finally { rmSync(ext, { recursive: true, force: true }); }
+	});
+
+	test("F-32/F-34: a failed anchored creation preserves shared git/driver pins", async () => {
+		const ext = mkdtempSync(join(tmpdir(), "trex-pin-"));
+		const fakeExec = join(ext, "fake-bun");
+		try {
+			writeFileSync(join(ext, "main.ts"), "console.log('v1');\n");
+			writeFileSync(fakeExec, "#!/bin/sh\n");
+			chmodSync(join(ext, "main.ts"), 0o444); chmodSync(ext, 0o555);
+			const sandbox = host();
+			const handle = sandbox.acquire(source, { now: 0 });
+			const first = await sandbox.run(handle, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 1 });
+			expect(first.exitCode).toBe(0);
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+			const headSha = String(spawnSync("git", ["-C", source, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout).trim();
+			const origExec = process.execPath;
+			try {
+				Object.defineProperty(process, "execPath", { value: fakeExec, configurable: true });
+				expect(() => createRunnerSandboxHost({ limits: { slots: 1, leaseMs: 60_000 }, tempRoot, runId: "f32", expectedHeadSha: headSha })).toThrow("transport");
+			} finally {
+				Object.defineProperty(process, "execPath", { value: origExec, configurable: true });
+				chmodSync(ext, 0o755);
+				writeFileSync(join(ext, "main.ts"), "console.log('v2-swapped');\n");
+			}
+			const again = sandbox.acquire(source, { now: 2 });
+			await expect(sandbox.run(again, [BUN, join(ext, "main.ts")], { timeoutMs: 10_000, now: 3 })).rejects.toThrow("transport");
+			sandbox.yield(again);
+			await sandbox.whenIdle();
+		} finally { try { chmodSync(ext, 0o755); } catch { /* already restored */ } rmSync(ext, { recursive: true, force: true }); }
+	});
+
 	test("F-7: bunfig preload beside the worktree cwd is fingerprinted; external preload swap refuses", async () => {
 		const root = mkdtempSync(join(tmpdir(), "trex-bunfig-"));
 		try {

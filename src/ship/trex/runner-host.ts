@@ -316,14 +316,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	// F-6: first-use stamp pins for the resolved executable and any
 	// caller-supplied script file outside the fingerprinted roots.
 	const commandPins = sharedCommandPins;
-	// F-2: anchored creation must not inherit command pins first-pinned by
-	// an earlier unanchored host in this process. Clear every shared pin
-	// except the interpreter leaf (re-pinned below under anchored checks);
-	// anchored first-use writability then governs any external file.
-	if (expectedHeadSha !== undefined) {
-		for (const key of [...sharedCommandPins.keys()])
-			if (resolve(key) !== resolve(process.execPath)) sharedCommandPins.delete(key);
-	}
+	// F-32: the anchored pin clear (F-2) used to run here, before the
+	// interpreter validation below that can fail — a failed anchored
+	// creation therefore stripped git/external-driver pins process-wide
+	// with no rollback. The clear now runs after that validation (see
+	// the anchored block before `resolveTrustedGit(true)` below).
 	const tempRootReal = (() => { try { return realpathSync(tempRoot); } catch { return tempRoot; } })();
 	const runId = sanitiseRunId(
 		options.runId ??
@@ -495,15 +492,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// hostGit() spawns through the leaf.
 				if (sameUidWritableFile(real) || sameUidWritableDir(dirname(real))) continue;
 				if (writableByNonOwner(real) || nonOwnerWritableDir(dirname(real))) continue;
-				// F-24: anchored mode also requires the leaf, target, and
-				// target dir to NOT be same-uid owned — a survivor can chmod
-				// its own forged git/dir read-only momentarily, defeating
-				// point-in-time writability checks alone.
-				if (expectedHeadSha !== undefined && typeof process.getuid === "function") {
+				// F-24/F-34: the leaf, target, and target dir must also
+				// NOT be same-uid owned (checked just below, both modes)
+				// — a survivor can chmod its own forged git/dir read-only
+				// momentarily, defeating point-in-time writability alone.
+				// F-34: the owner-identity guard applies in BOTH modes —
+				// an unanchored first-pin of a same-uid-owned forged git
+				// (chmodded read-only to defeat point-in-time writability
+				// checks) must never become the pinned oracle either.
+				if (typeof process.getuid === "function") {
 					const uid240 = process.getuid();
 					try { if (ts.uid === uid240 || s.uid === uid240 || lstatSync(dirname(real)).uid === uid240) continue; } catch { continue; }
 				}
-				if (s.isSymbolicLink() && ![...trustedGitDirs, interpreterDir].some((d) => { try { return realpathSync(d) === realpathSync(dirname(real)); } catch { return resolve(d) === resolve(dirname(real)); } })) continue;
+				// F-34: a symlinked git target must live in a system
+				// trusted dir — never the interpreter directory, whose
+				// leaf trust does not extend to a git oracle reached
+				// through a trusted-dir symlink.
+				if (s.isSymbolicLink() && !trustedGitDirs.some((d) => { try { return realpathSync(d) === realpathSync(dirname(real)); } catch { return resolve(d) === resolve(dirname(real)); } })) continue;
 				// Pin leaf+target stamps on first use; a later replacement
 				// of either fails closed instead of being spawned.
 				const stamps = fingerprintPaths([...new Set([resolve(cand), resolve(real)])]);
@@ -570,6 +575,23 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const key of written) commandPins.delete(key);
 			throw error;
 		}
+	}
+	// F-2/F-32/F-34: anchored creation must not inherit external-driver
+	// pins first-pinned by an earlier unanchored host — but this clear
+	// now runs only AFTER every creation validation above (interpreter
+	// writability + pinning) has passed, so a failed creation leaves
+	// shared pins untouched. The interpreter and git pins are preserved:
+	// discarding the prior git pin would let this creation first-pin
+	// whatever candidate passes point-in-time checks at this instant.
+	if (expectedHeadSha !== undefined) {
+		const keepPins = new Set<string>([resolve(process.execPath), resolve(execRealPath)]);
+		for (const dir of trustedGitDirs) {
+			const cand = join(dir, "git");
+			keepPins.add(resolve(cand));
+			try { keepPins.add(resolve(realpathSync(cand))); } catch { /* no such candidate */ }
+		}
+		for (const key of [...sharedCommandPins.keys()])
+			if (!keepPins.has(resolve(key))) sharedCommandPins.delete(key);
 	}
 	// F-24: anchored mode pins trusted git once at creation (under the
 	// owner-identity guard in resolveTrustedGit); every later anchored
@@ -1029,6 +1051,21 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			for (const part of parts2) { const v = joinLiteralExpr(part); if (v === null) return null; vals2.push(v); }
 			return vals2.join("");
 		};
+		// F-33: non-literal dynamic loads fail closed — renamed/destructured
+		// loaders (createRequire aliases, alias require calls) and
+		// readFileSync+eval/Function/vm loads execute bytes no literal
+		// fingerprint scan can pin. Applied to queued script text AND to
+		// -e/--eval argv code (previously never scanned as a script).
+		const hasUnpinnedDynamicLoad = (text: string): boolean => {
+			if (/\bcreateRequire\b/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) return true;
+			if (/\beval\b/.test(text) || /\bFunction\b/.test(text)) return true;
+			if (/\brunIn(?:This|New)?Context\b/.test(text) || /\bcompileFunction\b/.test(text) || /\bSourceTextModule\b/.test(text) || /\bdlopen\b/.test(text)) return true;
+			if (/\b(?:readFileSync|readFile)\b/.test(text) && /\b(?:eval|Function|runIn|compileFunction)\b/.test(text)) return true;
+			if (/\{\s*[^}]*\b(?:createRequire|runInThisContext|runInNewContext|runInContext|compileFunction)\b[^}]*\}\s*=/.test(text)) return true;
+			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) return true; }
+			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
+			return false;
+		};
 		const raw = cmd[0] as string;
 		let exe: string | null = null;
 		if (raw.includes("/")) exe = resolve(cwd, raw);
@@ -1065,8 +1102,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				candidates.add(m[1] as string);
 			for (const tok of arg.split(/[\s;,()\[\]{}<>]+/))
 				if (tok.length > 0) candidates.add(tok);
-			if (/\bcreateRequire\b/.test(arg) || /\.\s*(?:require|import)\s*\(/.test(arg)) overflow = true;
-			for (const am of arg.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(arg)) overflow = true; }
+			if (hasUnpinnedDynamicLoad(arg)) overflow = true;
 			for (const hm of arg.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 				const hexpr = ((hm[1] ?? "") as string).trim();
 				if (hexpr.length === 0) continue;
@@ -1217,9 +1253,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				// literal fragment/prefix, and fail closed (overflow -> null ->
 				// run refused) on the unpinnable dynamic remainder.
 				// F-25: ANY createRequire reference overflows — direct calls, renamed import/destructured aliases (`createRequire as cr`, `{createRequire: cr}`), and member access all produce a loader whose later loads (`r('./helper.js')`) the literal-spec scan never records; fail closed instead of spawning unfingerprinted code.
-				if (/\bcreateRequire\b/.test(text) || /\.\s*(?:require|import)\s*\(/.test(text)) overflow = true;
-				for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) { if (new RegExp(`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`).test(text)) overflow = true; }
-				if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) overflow = true;
+				if (hasUnpinnedDynamicLoad(text)) overflow = true;
 				for (const m of text.matchAll(/(?:require|import)\s*\(\s*([^)\n;]{1,240})/g)) {
 					const expr = ((m[1] ?? "") as string).trim();
 					if (expr.length === 0) continue;
