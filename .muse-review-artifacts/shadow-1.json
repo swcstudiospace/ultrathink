@@ -1,19 +1,19 @@
 {
-  "briefHash": "babefed8fef58ddc3974e3fe61d89c4d4e605a23245c1c9284eff9c7e275aa5c",
+  "briefHash": "40a364dd053505a2fb41afcf23e6e52621c288b08700cfa4f0f55ee4c3f80340",
   "verdict": {
-    "briefHash": "babefed8fef58ddc3974e3fe61d89c4d4e605a23245c1c9284eff9c7e275aa5c",
+    "briefHash": "40a364dd053505a2fb41afcf23e6e52621c288b08700cfa4f0f55ee4c3f80340",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+    "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 6,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts segmentCopiedRetained derives synthetic parts by re-balancing the segment alone (appended = balanceInfo(seg).text.length - retainedOut.length, tail synthetic += min(l",
-        "body": "plugins/omp-token-opt/src/core.ts segmentCopiedRetained derives synthetic parts by re-balancing the segment alone (appended = balanceInfo(seg).text.length - retainedOut.length, tail synthetic += min(leadingOpeners, appended)). For generated head/tail segments, which are already balanced, appended is 0, so balance-appended PDIs in the head and synthetic re-openers/PDIs in the tail are counted as retained copied input; for a raw segment ending in a real PDI with depth>0 it instead subtracts closers that are not in the segment. markedSplitOmitted/genuineMarkerIndexFor exact verification therefore fails (derived omission off by the synthetic count) whenever an isolate is unclosed at a cut, and genuine provenance falls back to closest-marker derivation.",
+        "title": "plugins/omp-token-opt/src/core.ts segmentCopiedRetained counts real trailing PDIs as synthetic: for an already-balanced generated segment ending in a real PDI, trailing>0 and balanceInfo(segment witho",
+        "body": "plugins/omp-token-opt/src/core.ts segmentCopiedRetained counts real trailing PDIs as synthetic: for an already-balanced generated segment ending in a real PDI, trailing>0 and balanceInfo(segment without the trailing run) appends closers for the openers those PDIs closed, so syntheticTrailing=min(trailing, appended) over-subtracts (e.g. segment opener+x+PDI: retainedInput 3, synthetic 1, retained returned 2); markedSplitOmitted/genuineMarkerIndexFor exact verification then fails whenever a generated head or tail ends in a real PDI, and genuineMarkedOmittedFor falls back to closest-marker derivation with an overstated omission.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted: when genuineMarkerIndex is stale (lookup miss) or priorOmitted>=0 with genuine=-1 and multiple markers, candidates=[] and it returns headTailWithi",
-        "body": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted: when genuineMarkerIndex is stale (lookup miss) or priorOmitted>=0 with genuine=-1 and multiple markers, candidates=[] and it returns headTailWithin(text,cap), recomputing omission from the already-truncated text length and discarding priorOmitted; the no-marker early return does the same. finalizeAlreadyNormalized recutWithPrior sets priorInRecut=true for exactly these calls, suppressing the later bumpMarkerByPrior recovery, so the known prior is lost.",
+        "title": "plugins/omp-token-opt/src/core.ts flag-on error path and fail-closed retry pass only checked.priorOmitted (pre-shrink prior) as the total to finalizeChecked/bumpMarkerByPrior after shrinkToolText, unl",
+        "body": "plugins/omp-token-opt/src/core.ts flag-on error path and fail-closed retry pass only checked.priorOmitted (pre-shrink prior) as the total to finalizeChecked/bumpMarkerByPrior after shrinkToolText, unlike main/rtk/skim which pass prior+shrinkClaim; with delta=max(0,prior-claim) the prior is dropped whenever the shrink marker claim >= prior, understating the emitted omitted count in the TAB-expansion/no-marker shrink case.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked: bump returns s unchanged when no genuine marker was found and any in-text claim >= prior, and otherwise adds only delta=max(0,prior",
-        "body": "plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked: bump returns s unchanged when no genuine marker was found and any in-text claim >= prior, and otherwise adds only delta=max(0,prior-claim). The flag-on error and fail-closed paths call finalizeChecked(out,cap,checked.priorOmitted) after shrinkToolText, whose marker claim is measured against the normalized text and does not include checked.priorOmitted (main/skim/rtk add the shrink claim to the prior, these paths do not), so claim>=prior gives delta=0 and the pre-cap/stripped prior is dropped; with genuine=-1 a forged large claim triggers the same early return.",
+        "title": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted returns headTailWithin(text,cap) ignoring priorOmitted when no marker matches; finalizeAlreadyNormalized recutWithPrior sets priorInRecut=true for ",
+        "body": "plugins/omp-token-opt/src/core.ts recutMarkedOmitted returns headTailWithin(text,cap) ignoring priorOmitted when no marker matches; finalizeAlreadyNormalized recutWithPrior sets priorInRecut=true for exactly that call (including when shrinkToolText returns oversize text unchanged and recut is the fallback) and suppresses the later bumpMarkerByPrior recovery, losing a known prior omission.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded preCapMarkerIndex/keepIdx is computed as normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith(CR)?0:1), which is consistently marke",
-        "body": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded preCapMarkerIndex/keepIdx is computed as normalizeCheckedOutput(headSeg).text.length + (headSeg.endsWith(CR)?0:1), which is consistently marker.index+1 (non-CR actual index is nHeadLen; CR/CRLF-folded actual is nHeadLen-1 and the formula gives nHeadLen). Neutralization keeps a marker only on om.index===keepIdx, so it never matches the genuine pre-cap or single bounded-emission marker and neutralizes it (trailing-space form) in every pre-capped case; when keepIdx stays -1 with multiple markers it neutralizes the genuine emission marker as well, destroying the split downstream recuts rely on.",
+        "title": "plugins/omp-token-opt/src/core.ts main path: normalizeCheckedBounded forged-marker neutralization changes checked.text without setting sanitized/preCapped, and the return-undefined gate (not sanitized",
+        "body": "plugins/omp-token-opt/src/core.ts main path: normalizeCheckedBounded forged-marker neutralization changes checked.text without setting sanitized/preCapped, and the return-undefined gate (not sanitized, not pre-capped, no flag-off control, shrink saved 0, fits cap) then returns undefined so the host emits the original text with the forged omission marker intact; spendBudget also charges the neutralized text rather than the emitted original.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/compress.ts shrinkToolText collapses consecutive duplicate lines before headTail/headTailWithin, so its marker claim is measured against the collapsed length; core main/skim/",
-        "body": "plugins/omp-token-opt/src/compress.ts shrinkToolText collapses consecutive duplicate lines before headTail/headTailWithin, so its marker claim is measured against the collapsed length; core main/skim/rtk callers verify with genuineMarkedOmittedFor/genuineMarkerIndexFor(out, preShrinkLength), whose exact check therefore always fails when collapse removed any chars. genuineMarkerIndexFor returns -1 on those paths (duplicate-line logs are the common case), forcing idx=-1 closest-marker/headTailWithin fallbacks in bump/recut instead of provenance.",
+        "title": "plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked and the error/retry/skim genuine-index fallbacks: when genuineMarkerIndexFor on the shrunk/recut output returns -1, callers pass pre",
+        "body": "plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked and the error/retry/skim genuine-index fallbacks: when genuineMarkerIndexFor on the shrunk/recut output returns -1, callers pass preCapMarkerIndex from the pre-shrink text as genuineMarkerIndex for the new text (stale/shifted index); bump then either returns s unchanged when the closest marker claim >= prior (dropping the prior on a forged large claim) or appends a second trailing marker, and recut with genuine=-1 selects by closest-to-60/40 over attacker-controlled markers.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/src/core.ts finalizeChecked/finalizeNormalized call sites on the flag-on error, fail-closed retry, and rewrite-raw paths pass priorOmitted but omit genuineMarkerIndex (default -1",
-        "body": "plugins/omp-token-opt/src/core.ts finalizeChecked/finalizeNormalized call sites on the flag-on error, fail-closed retry, and rewrite-raw paths pass priorOmitted but omit genuineMarkerIndex (default -1) even though the preceding recut used checked.preCapMarkerIndex. If the final closure must recut after re-normalization, hardCapFinal/recutMarkedOmitted run with genuine=-1, losing the prior to headTailWithin with multiple markers or selecting by closest-to-60/40 over untrusted markers.",
+        "title": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded neutralization: when there is no pre-cap truncation but knownPriorOmitted>0, keepIdx is derived by closestMarkerIndex(bounded) over attacker-c",
+        "body": "plugins/omp-token-opt/src/core.ts normalizeCheckedBounded neutralization: when there is no pre-cap truncation but knownPriorOmitted>0, keepIdx is derived by closestMarkerIndex(bounded) over attacker-controlled emission head/tail content rather than from emission provenance (only the omitted count is threaded); a forged marker closer to the 60/40 split than the genuine emission marker, whose head can be shortened by grapheme/escape truncation, is kept while the genuine marker is neutralized, and preCapMarkerIndex remains -1 for downstream bump/recut.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,37 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
+        "headSha": "6df6d900125b5a50eb154bfd47d0c9d9797a6ff1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Forged omission-marker takeover launders suppression of genuine verdicts: provenance loss, neutralization skip, and prior-drop combine so attacker-controlled tail is emitted as the genuine tail with a",
-        "body": "Forged omission-marker takeover launders suppression of genuine verdicts: provenance loss, neutralization skip, and prior-drop combine so attacker-controlled tail is emitted as the genuine tail with an understated omitted count.\n\nChain: 1) Attacker tool output is oversize with a PASS head, a genuine FAIL in the middle, and a retained tail containing a forged LF/U+2028-delimited omission marker tuned near the 60/40 split, plus isolate/PDI content or duplicate lines that perturb retained accounting. 2) shrinkToolText collapse or a recut repositions the genuine marker while callers thread the stale checked.preCapMarkerIndex, and segmentCopiedRetained/genuineMarkerIndexFor exact verification fails on perturbed segments, so bumpMarkerByPrior/recutMarkedOmitted lose provenance and fall back to closest-to-60/40 selection. 3) In the bounded-emission case preCapMarkerIndex is -1 and normalizeCheckedBounded skips neutralization when bounded has more than one marker and keepIdx=-1 (or misses via the CR off-by-one), so the forged folded marker survives normalization. 4) recutMarkedOmitted with prior>=0, genuine=-1 and multiple markers returns headTailWithin discarding priorOmitted, and bumpMarkerByPrior's guard fires on the forged marker's large claim, so the pre-cap omission is never added. 5) The model receives genuine head plus a recomputed marker plus attacker tail as trusted framing, the genuine FAIL is counted as omitted, and the emitted omitted count understates true omission, giving no signal to re-run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: normalizeCheckedBounded keepIdx/preCapMarkerIndex neutralization gate plus bumpMarkerByPrior/recutMarkedOmitted prior-loss fallback, independent of the closestMarkerIndex selection they enable\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "85508684148dd3e18ac88fc08d7779719837590b",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Persistent budget collapse makes forged-marker selection reliable: per-miss booking collapses capNow tiers, at the collapsed cap the closest-marker slack is non-discriminating, and head-only/prior-dro",
-        "body": "Persistent budget collapse makes forged-marker selection reliable: per-miss booking collapses capNow tiers, at the collapsed cap the closest-marker slack is non-discriminating, and head-only/prior-drop paths hide the suppression.\n\nChain: 1) Planted skimmed content causes many distinct read_span ranges rotating past the 64-entry spanDedupe LRU and/or varying oversize error results; each miss books emitted tokens via bookTelescoped in read_span/error paths, collapsing capNow tiers. 2) At the collapsed cap, attacker output is oversize with multiple markers already present and a forged marker in its tail, with the genuine FAIL between markers. 3) With provenance absent or stale, recut/finalize fall back to closest-to-split selection where max(64,25%) slack covers most of the emission, so the forged marker wins; escape-span tail drops can further reduce this to head-only emission via markedHeadFallback. 4) bumpMarkerByPrior with claim>=prior returns unchanged, dropping the known prior, so the emitted PASS head carries a small understated claim. 5) Attacker tail ships as genuine tail (or PASS head alone) persistently under the collapsed budget, with no disclosed large suppression to trigger re-inspection.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: bookTelescoped spend feeding capNow tiers in read_span/error paths plus bumpMarkerByPrior delta=max(0,prior-claim) dropping the prior on fits-cap finalize, independent of the marker-selection fallback\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Escape-payload suffix laundering via bounded tail resync: both escapeAdjustedTailStart (boundedJoined) and preCapRaw resync to the first introducer inside a 131072-char backward budget when no LF is f",
+        "body": "Escape-payload suffix laundering via bounded tail resync: both escapeAdjustedTailStart (boundedJoined) and preCapRaw resync to the first introducer inside a 131072-char backward budget when no LF is found, so a long OSC/string sequence begun before the budget that spans the tail cut is misjudged as ending before the cut when a decoy complete sequence sits inside the window; the retained tail fragment (payload suffix in full-text coordinates) is then scanned only fragment-locally by collapseBoundedSplice/emissionInfoFromBounded and normalizeCheckedOutput on the bounded splice, and finalizeAlreadyNormalized trusts introducer-free text balance-only, so payload text normalize would strip ships as plain genuine tail after the omission marker.\n\nChain: 1) Attacker-controlled oversize tool/file output with no LF for >131072 chars before the tail cut: a long OSC introducer before the budget whose payload spans the cut and terminates inside the retained tail, plus a short complete decoy escape (e.g. ESC[0m) inside the budget window before the cut (opaque payload bytes in the full-text scan). 2) escapeAdjustedTailStart/preCapRaw find no LF within TAIL_ESCAPE_SCAN_MAX, resync at the decoy (first introducer in the bounded ext fragment), scan alignment diverges from the full-text scanner, no sequence is seen spanning the cut, and the tail cut is kept inside the OSC payload. 3) boundedJoined/preCapRaw emit the tail fragment starting mid-payload; collapseBoundedSplice adjustTail and emissionInfoFromBounded scan only bounded.tail, which contains no introducer, so the payload suffix survives as plain text. 4) normalizeCheckedBounded/normalizeCheckedOutput on the head+marker+tail splice (and sanitizeFlagOff on flag-off paths, which pre-caps with the same resync) likewise sees no introducer in the fragment and keeps the suffix; finalizeAlreadyNormalized balance-only closure trusts it. 5) The model receives genuine head + omission marker + attacker payload suffix framed as the genuine tail (payload can carry a forged PASS/instruction while the genuine middle verdict is omitted), an impact neither the resync bound alone nor fragment-local normalization alone shows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: identical bounded-resync logic duplicated in escapeAdjustedTailStart and preCapRaw (TAIL_ESCAPE_WINDOW/TAIL_ESCAPE_SCAN_MAX, resyncScan at first introducer), combined with tail-fragment-only scans in collapseBoundedSplice adjustTail/emissionInfoFromBounded and the introducer-free balance-only gate in finalizeAlreadyNormalized\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -175,7 +154,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -185,7 +164,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -200,7 +179,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -304,17 +283,17 @@
         }
       ]
     },
-    "synthesisAt": 1797468496801,
-    "signature": "839085ecd2e850754e4547dff47c2493bd3cb3a6811ea53b1ef416535e445382"
+    "synthesisAt": 1797469385412,
+    "signature": "7d7a0877c869621618de9e9db0440bc952b0d7d361f31ec1ba16e63724c7f362"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 6,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -325,7 +304,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 9,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -351,29 +330,30 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Forged omission-marker takeover launders suppression of genuine verdicts: provenance loss, neutralization skip, and prio",
-      "plugins/omp-token-opt/src/core.ts|security|Persistent budget collapse makes forged-marker selection reliable: per-miss booking collapses capNow tiers, at the colla",
-      "|correctness|plugins/omp-token-opt/src/compress.ts shrinkToolText collapses consecutive duplicate lines before headTail/headTailWithi",
-      "|correctness|plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked: bump returns s unchanged when no genuine marker was",
-      "|correctness|plugins/omp-token-opt/src/core.ts finalizeChecked/finalizeNormalized call sites on the flag-on error, fail-closed retry,",
-      "|correctness|plugins/omp-token-opt/src/core.ts normalizeCheckedBounded preCapMarkerIndex/keepIdx is computed as normalizeCheckedOutpu",
-      "|correctness|plugins/omp-token-opt/src/core.ts recutMarkedOmitted: when genuineMarkerIndex is stale (lookup miss) or priorOmitted>=0 ",
-      "|correctness|plugins/omp-token-opt/src/core.ts segmentCopiedRetained derives synthetic parts by re-balancing the segment alone (appen"
+      "plugins/omp-token-opt/src/core.ts|security|Escape-payload suffix laundering via bounded tail resync: both escapeAdjustedTailStart (boundedJoined) and preCapRaw res",
+      "|correctness|plugins/omp-token-opt/src/core.ts bumpMarkerByPrior/finalizeChecked and the error/retry/skim genuine-index fallbacks: wh",
+      "|correctness|plugins/omp-token-opt/src/core.ts flag-on error path and fail-closed retry pass only checked.priorOmitted (pre-shrink pr",
+      "|correctness|plugins/omp-token-opt/src/core.ts main path: normalizeCheckedBounded forged-marker neutralization changes checked.text w",
+      "|correctness|plugins/omp-token-opt/src/core.ts normalizeCheckedBounded neutralization: when there is no pre-cap truncation but knownP",
+      "|correctness|plugins/omp-token-opt/src/core.ts recutMarkedOmitted returns headTailWithin(text,cap) ignoring priorOmitted when no mark",
+      "|correctness|plugins/omp-token-opt/src/core.ts segmentCopiedRetained counts real trailing PDIs as synthetic: for an already-balanced "
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/compress.ts|security|shrinkToolText collapses duplicate lines before headTail/headTailWithin, so its marker claim is measured against the col",
-      "plugins/omp-token-opt/src/core.ts|correctness|Flag-on error path calls finalizeChecked(outErr, cap, checked.priorOmitted) after recutting with checked.preCapMarkerInd",
-      "plugins/omp-token-opt/src/core.ts|correctness|normalizeCheckedBounded computes preCapMarkerIndex as normalizeCheckedOutput(headSeg).length + (headSeg.endsWith('\\r') ?",
-      "plugins/omp-token-opt/src/core.ts|correctness|segmentCopiedRetained re-runs balanceInfo(seg) on an already-balanced head/tail segment and treats info.text.length-info",
-      "plugins/omp-token-opt/src/core.ts|security|Composed chain distinct from marker-provenance loss: (1) escapeAdjustedTailStart and preCapRaw both resync only within T",
-      "plugins/omp-token-opt/src/core.ts|security|Composed chain: (1) shrinkToolText collapses duplicate lines then headTail/headTailWithin cuts against collapsed length ",
-      "plugins/omp-token-opt/src/core.ts|security|recutMarkedOmitted with a known priorOmitted >= 0, genuineMarkerIndex=-1 and multiple markers sets candidates=[] and ret"
+      "plugins/omp-token-opt/src/compress.ts|correctness|shrinkToolText collapses consecutive duplicate lines before headTail/headTailWithin, so its marker claim is measured aga",
+      "plugins/omp-token-opt/src/core.ts|correctness|Several finalizeChecked/finalizeNormalized call sites on flag-on error, fail-closed retry, and rewrite-raw paths pass pr",
+      "plugins/omp-token-opt/src/core.ts|correctness|bumpMarkerByPrior returns s unchanged when no genuine marker was found and any in-text claim >= prior, and otherwise add",
+      "plugins/omp-token-opt/src/core.ts|correctness|preCapMarkerIndex/keepIdx computation is off by one: formula is normalizeCheckedOutput(headSeg).text.length + (headSeg.e",
+      "plugins/omp-token-opt/src/core.ts|correctness|recutMarkedOmitted returns headTailWithin(text,cap) discarding priorOmitted when genuineMarkerIndex is stale (lookup mis",
+      "plugins/omp-token-opt/src/core.ts|correctness|segmentCopiedRetained derives synthetic trailing PDIs by re-balancing the already-balanced segment alone (appended = bal",
+      "plugins/omp-token-opt/src/core.ts|security|Bounded escape-resync tail drop suppresses genuine tail verdicts on long single-line output, and prior-drop finalize pat",
+      "plugins/omp-token-opt/src/core.ts|security|Forged omission-marker takeover launders suppression of a genuine verdict: multiple correctness defects in marker proven",
+      "plugins/omp-token-opt/src/core.ts|security|Persistent session-budget collapse makes forged-marker selection reliable and repeatable: per-miss telescoped booking ti"
     ]
   },
   "perLens": [
@@ -400,7 +380,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -414,7 +394,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-85508684148d",
+    "runId": "ci-swcstudiospace/ultrathink-530-6df6d900125b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
