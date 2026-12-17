@@ -3073,7 +3073,13 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// must also escalate - balance-only closure would ship it raw (F-1/F-6). Flag-on
 		// already-normalized text legitimately carries balanced isolates, so it keeps
 		// the introducer-only gate above.
-		if (!flags.normalizeOutput && hasFlagOffControl(text)) return sanitizeFlagOff(text, cap, priorOmitted, genuineMarkerIndex);
+		if (!flags.normalizeOutput) {
+			// F-4: balance-only closure and the sanitize clean branch both judge the retained fragment locally — a payload suffix whose OSC/CSI introducer sat in a discarded fragment looks plain there. A marker without verified provenance (genuineMarkerIndex missing/stale, e.g. remapMarkerIndexAfterNormalize returned -1 on multiple claim-matching markers) is exactly that fragment evidence: force the checked sanitize path, never balance-only shipping.
+			const markerAtIdx = (idx: number): boolean => { if (idx < 0) return false; const re = /\n… omitted \d+ chars …\n/y; re.lastIndex = idx; if (re.exec(text) !== null) return true; re.lastIndex = idx + 1; return re.exec(text) !== null; };
+			const unverifiedMarker = /\n… omitted \d+ chars …\n/.test(text) && !markerAtIdx(genuineMarkerIndex);
+			const staleProvenance = genuineMarkerIndex >= 0 && !markerAtIdx(genuineMarkerIndex);
+			if (hasFlagOffControl(text) || unverifiedMarker || staleProvenance) return sanitizeFlagOff(text, cap, priorOmitted, genuineMarkerIndex, unverifiedMarker || staleProvenance);
+		}
 		// F-2: balance does not repair RI parity/ZWJ/lone surrogates from shrink cuts.
 		const repaired0 = repairGraphemeBoundaries(text, genuineMarkerIndex);
 		if (repaired0.text !== text || hasLoneSurrogateIn(text)) {
@@ -3188,9 +3194,17 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	}
 
 	/** F-4: with normalizeOutput off, ESC/C1/bare-CR payloads still never ship raw - a controlled emission is closed through the checked normalize loop instead of the host emitting the original. Clean text is returned unchanged. */
-	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1): string {
+	function sanitizeFlagOff(text: string, cap: number, priorOmitted?: number, genuineMarkerIndex = -1, forceSanitize = false): string {
 		if (flags.normalizeOutput) return text;
-		if (!hasFlagOffControl(text)) {
+		// F-4: a threaded genuine index that no longer points at a marker (remap ambiguity / fragment-local cut) cannot prove full-context escape adjustment — the clean branch would judge a retained payload suffix segment-locally and ship it plain. Force the checked dirty path instead.
+		let staleGenuine = false;
+		if (genuineMarkerIndex >= 0) {
+			const atIdx = /\n… omitted \d+ chars …\n/y;
+			atIdx.lastIndex = genuineMarkerIndex;
+			staleGenuine = atIdx.exec(text) === null;
+			if (staleGenuine) { atIdx.lastIndex = genuineMarkerIndex + 1; staleGenuine = atIdx.exec(text) === null; }
+		}
+		if (!forceSanitize && !staleGenuine && !hasFlagOffControl(text)) {
 			// F-3: CRLF is benign here, so first break mixed-delimiter (CRLF etc.) forged markers the LF-only test below would miss; each broken marker adds one char, so shift the genuine index by breaks before it.
 			const mixed = neutralizeMixedDelimiterMarkers(text);
 			// F-4: a break/neutralization/prior disclosure can push an at-cap clean text over cap; close any overflow through recut (headTailWithin fallback) so the hard cap holds on this branch too.
@@ -4027,9 +4041,19 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 				// view: distinct omitted middles must not collide into a repeated-result pointer.
 				const hash = createHash("sha256");
 				hash.update(sessionId).update("\0").update(toolName).update("\0");
-				// F-5: the tool-input subject is part of the dedupe key: identical output produced for a different path/command/url/query is not a repeat for the new subject (and must not be elided under the first subject's framing).
-				const dedupeSubject = (event.input?.path ? cachedCanonicalSkimPath(str(event.input?.path)) : "") || str(event.input?.command) || str(event.input?.url) || str(event.input?.query) || "";
-				hash.update(dedupeSubject).update("\0");
+				// F-5/F-3: the WHOLE tool subject is part of the dedupe key — cwd plus every input field (path canonicalized; command/url/query, read offset/limit, grep pattern/glob, bash cwd, …): identical text produced for a different subject is not a repeat and must not be elided under the first subject's framing or before its own archive entry is created.
+				hash.update(str(event.cwd ?? "")).update("\0");
+				{
+					const inp = (event.input ?? {}) as Record<string, unknown>;
+					for (const k of Object.keys(inp).sort()) {
+						const v = inp[k];
+						hash.update(k).update("\0");
+						if (k === "path" && typeof v === "string" && v.length > 0) hash.update(cachedCanonicalSkimPath(v));
+						else if (typeof v === "string") hash.update(v);
+						else { try { hash.update(JSON.stringify(v) ?? String(v)); } catch { hash.update(String(v)); } }
+						hash.update("\0");
+					}
+				}
 				if (bounded && bounded.truncated) {
 					// F-2/F-8: hash the whole virtual join streaming per segment (O(total + segments), never materializing it and never re-slicing from the head per 64K chunk via joinedSlice, which was O(n^2/64K) segment work): each segment in order with the "\n" join separator reproduces texts.join("\n") exactly.
 					hash.update(String(joinedLength)).update("\0");

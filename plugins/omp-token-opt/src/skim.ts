@@ -27,6 +27,8 @@ interface SkimEntry {
 	prefixHash: string;
 	/** Content hash of the retained body (F-4): the on-disk pin, decoupled from the caller-supplied `hash` pin published in the skim marker. */
 	contentHash: string;
+	/** Hash of the whole original body when it was fully known at archive time (F-2): truncated stat-pinned spans revalidate the whole on-disk file against it, so a same-size/mtime-restored rewrite anywhere in the file stales the entry. Undefined when the archived subject was itself a truncated prefix of the true file. */
+	fullHash?: string;
 	/** On-disk stat at archive time when the path resolves to a real file (F-2): an external edit changes mtime/size and stales the entry. Null for virtual/unresolvable paths, which stat cannot judge. */
 	stat: { mtimeMs: number; size: number; dev?: number; ino?: number } | null;
 	/** Available retained line count, computed once at archive time (F-3): span requests must not repay a full-body newline scan per call. */
@@ -249,6 +251,7 @@ export function rememberSkim(
 		hash,
 		prefixHash,
 		contentHash: skimHash(body),
+		fullHash: trueFullLength === original.length ? skimHash(original) : undefined,
 		stat,
 		availLines,
 		scriptTainted: stat === null && skimStatLessTainted,
@@ -491,16 +494,17 @@ export function readSkimSpan(
 						const chunk = Buffer.alloc(65536);
 						let content = "";
 						let pos = 0;
-						while (content.length < entry.body.length && pos < st.size) {
+						while (pos < st.size) {
 							const n = readSync(fd, chunk, 0, Math.min(chunk.length, st.size - pos), pos);
 							if (n <= 0) break;
 							pos += n;
 							content += dec.write(chunk.subarray(0, n));
 						}
 						content += dec.end();
-						ok = content.slice(0, entry.body.length) === entry.body;
+						// F-2: a retained-prefix compare is not a content pin — the stat fingerprint is forgeable (same-size in-place rewrite + restored mtime), so a truncated stat-pinned span serves only when the WHOLE on-disk body hashes to the archive-time full hash (unknown for subjects that were themselves truncated prefixes: fail closed).
+						ok = pos >= st.size && entry.fullHash !== undefined && skimHash(content) === entry.fullHash && content.slice(0, entry.body.length) === entry.body;
 					} else {
-						if (st.size > bound) return null;
+						// F-2: no oversize shortcut — st.size is pinned by the stat check above, and the whole-file content hash below is the only pin a forgeable stat cannot satisfy.
 						const buf = Buffer.alloc(st.size);
 						let filled = 0;
 						while (filled < st.size) {

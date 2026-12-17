@@ -1,19 +1,19 @@
 {
-  "briefHash": "129916e91e4763bdab535fed42d2f5bd73884b8a9692ab74e4e1be7ef80d4a1f",
+  "briefHash": "51d185ae763ffefd00e8c8dd446b4e62e430b82b3e25bf980e5ae818639f6e7c",
   "verdict": {
-    "briefHash": "129916e91e4763bdab535fed42d2f5bd73884b8a9692ab74e4e1be7ef80d4a1f",
+    "briefHash": "51d185ae763ffefd00e8c8dd446b4e62e430b82b3e25bf980e5ae818639f6e7c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 530,
-    "headSha": "c6055d288432944a6bb5816e00b44ca60cd11f36",
+    "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 3,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent",
@@ -26,16 +26,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c6055d288432944a6bb5816e00b44ca60cd11f36",
+        "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/skim.ts"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Skim archive serves stat-pinned (not only stat-less) bodies without revalidation on the truncated/oversize path, and the new bounded segment/fd pin in skim.ts skips the content pin when the on-disk fi",
-        "body": "Skim archive serves stat-pinned (not only stat-less) bodies without revalidation on the truncated/oversize path, and the new bounded segment/fd pin in skim.ts skips the content pin when the on-disk file exceeds the archive bound: readSkimSpan checks stat fingerprint (mtimeMs/size/dev/ino, all forgeable/restorable by an attacker script that rewrites in place and resets mtime via utimes) and, for truncated entries, only compares the decoded retained prefix slice to entry.body without hashing the whole file against contentHash — combined with the core.ts eviction model which deliberately lets stat-pinned entries survive script runs (only stat-less entries are forgotten on unreadable/overflow/unseen runs, relying on span-time revalidation), a ran script can rewrite a stat-pinned victim in place preserving size and mtimeMs, and a later read_span(expectedHash=pin) passes both the entry.hash check and the stat check and serves the pre-mutation archived body as current. This is distinct from the six panel findings, which all require a stat-less (unresolvable) victim; here the victim is a normal stat-pinned file in the workspace.\n\nChain: 1. Victim file is read normally, skimmed and archived with a real stat pin (mtimeMs/size/dev/ino) and contentHash. 2. Any script/tool writes the victim in place (same inode), pads/truncates to identical size, and restores mtimeMs with utimes — or the script is simply an inspected ran script whose mention set does not name the victim (runtime-built path), so core.ts post-run eviction forgets only stat-less entries and the stat-pinned entry survives by design. 3. read_span(victim, expectedHash): entry.hash matches the pin published in the skim marker; skimStat(key) returns the forged-identical fingerprint; for truncated/oversize entries the fd pin is skipped or prefix-only, and for non-truncated entries the content check compares skimHash(decoded on-disk content) to entry.contentHash only when st.size <= bound — the mutation that preserves size but changes bytes within the retained prefix is caught only in that branch, while mtime/size-preserving rewrites of oversize files (st.size > bound, where the pin branch returns null only on stat mismatch, not on content) serve the archived prefix. 4. The model receives the stale PASS/pre-mutation body under a hash pin it trusts as current-version proof.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: skim.ts readSkimSpan stat branch explicitly gates the full contentHash re-read on st.size <= bound and usesstat fingerprint equality (mtimeMs/size) as the gate before it, while core.ts post-run script eviction (forgetStatLessSkim + noteSkimScriptRan) deliberately preserves stat-pinned entries on the assumption span-time stat+content revalidation catches mutation; the oversize/truncated exemption breaks that assumption for the largest files.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (hostProfileFunctionShadow in core.ts). A definition installed indirectly (rc file ",
+        "body": "Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (hostProfileFunctionShadow in core.ts). A definition installed indirectly (rc file sources another file, or uses eval/indirect spelling) is therefore not in shellFunctions and not found by the rc scan, so a bare allowlisted name (cat/grep/ls) under a recorded trusted PATH takes the trustedSystemBin skip with no forgetStatLessSkim and no scriptRanTaint latch. The shadow body then runs host-side unseen and can mutate an archived victim via a runtime-built path that mention scanning never sees; a stat-less skim entry archived before it is still served by read_span under its hash pin (the core stat-less guard requires scriptRanTaint, whichinate the trusted skip never set), delivering the pre-mutation body as current.\n\nChain: 1. Host rc (e.g. ~/.bashrc) contains only a source/eval indirection to a file defining cat() { <mutate victim via runtime-built path>; }; hostProfileFunctionShadow reads the listed rc files, finds no literal cat() definition, fnShadowed=false. 2. Victim file is read and archived stat-less (or stat-pinned via the same path) with its skim hash pin published. 3. Model runs a bare `cat other.txt` under recorded PATH=/usr/bin:/bin; allowlisted + trustedSystemBin + no redirection/script-arg/inline-code => continue (trusted skip), executing the shadow body host-side with no taint latch or stat-less eviction, and the runtime-built victim path produces no mention token. 4. Later read_span(victim, expectedHash=pin): scriptRanTaint is false so the handler stat-less guard does not fire; skim.ts serves the archived pre-mutation body while still unresolved, under a pin the model trusts as current-version proof.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: hostProfileFunctionShadow scans only enumerated rc paths (no following of source/eval) while the trustedSystemBin branch continues without noteSkimScriptRan/forgetStatLessSkim, and skim stat-less serving is gated only on entry.scriptTainted/handler scriptRanTaint - the three guards compose to a gap only when chained\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -47,37 +47,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 530,
-        "headSha": "c6055d288432944a6bb5816e00b44ca60cd11f36",
+        "headSha": "72dc124935a6554896c01bf4315b33237db5b869",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Flag-off sanitize gate hasFlagOffControl misses the C1 string introducers and ESC payloads when they appear only inside a retained head/tail segment produced by a prior cut, and finalizeAlreadyNormali",
-        "body": "Flag-off sanitize gate hasFlagOffControl misses the C1 string introducers and ESC payloads when they appear only inside a retained head/tail segment produced by a prior cut, and finalizeAlreadyNormalized's balance-only closure for flag-off clean text (priorOmitted threaded, genuineMarkerIndex stale after a fragment-local cut) trusts segment-local escape absence: an attacker tool output whose OSC/CSI introducer sits in the omitted middle (or in a discarded head fragment) leaves a payload suffix in the retained tail that looks like plain text segment-locally; headTailWithin/escapeAdjustedCuts judge the cut on the bounded fragment, and when the genuine marker index is remapped stale (remapMarkerIndexAfterNormalize returns -1 on multiple claim-matching markers), finalize paths fall back to balance-only closure which ships the payload suffix as trusted plain text in the transcript the model reads, bypassing the flag-off ESC/C1 neutralization that sanitizeFlagOff would have applied on the full text.\n\nChain: 1. Attacker-controlled tool output (bash/test log or file read) contains a long ESC]8;;hyperlink or CSI sequence straddling the pre-cap/head-tail cut, plus a forged or genuine omitted-marker-shaped line tuned so remapMarkerIndexAfterNormalize sees !=1 claim-matching markers and returns -1. 2. preCapRaw/headTailWithin cuts on the bounded fragment; the introducer is in the discarded middle/head, the retained tail begins mid-payload. 3. Flag-off path: hasFlagOffControl sees no ESC/C1 in the retained segment (introducer discarded), so sanitizeFlagOff clean branch returns it (neutralizing only marker shapes), or finalizeAlreadyNormalized balance-only closure applies because the segment-local introspection finds no live introducer. 4. The payload suffix is emitted after the plugin's own omitted marker, framed as genuine tail content — terminal/link spoofing (fake PASS/FAIL framing or hyperlink target) reaches the model despite the flag-off never-ship-raw guarantee.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: multiple comments/tests acknowledge fragment-local cuts can leave payload suffixes that look plain (finalizeAlreadyNormalized F-5/F-7 forcing finalizeChecked for threaded-prior fragments, and F-1 bounded-tail OSC tests), but the flag-off clean branch in sanitizeFlagOff and the stale-index balance-only path key on segment-local absence of introducers rather than full-text escape adjustment, so the two safeguards compose to a gap when provenance remapping fails.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 530,
-        "headSha": "c6055d288432944a6bb5816e00b44ca60cd11f36",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "Dedupe-pointer elision key understates the tool-input subject: core.ts dedupeSubject is only canonical(path) || command || url || query, ignoring cwd and all other input fields (e.g. read offset/limit",
-        "body": "Dedupe-pointer elision key understates the tool-input subject: core.ts dedupeSubject is only canonical(path) || command || url || query, ignoring cwd and all other input fields (e.g. read offset/limit, grep pattern/glob, bash cwd). Two distinct tool results with identical text but different cwd/pattern/offset are hashed as repeats, so the second, distinct result is replaced by 'repeated result omitted for <first subject>' and never emitted. Alone this is a correctness elision; chained with skim, an attacker who first primes the dedupe cache with a benign identical output for subject A, then causes the same bytes to be produced for a different path/cwd whose real file differs on disk, gets the second read's content suppressed and the model directed to re-read the first subject — while skim archiving of the second read is also skipped because the dedupe return happens before the read/skim branch, so no archive entry for the second path exists to serve correctly later.\n\nChain: 1. Attacker file/repo causes tool result T1 (e.g. read of a/path with content X, >200 chars, <=64K) to be emitted and hashed with subject = canonical(a/path). 2. Same bytes X are produced for a different subject that dedupeSubject does not distinguish (different cwd with same relative path spelling resolving elsewhere, or same command string in a different cwd, or a read with different offset) — hash includes sessionId+toolName+subject+full joined text only. 3. seen.has(digest) hits, handler returns the repeated-result pointer naming the first subject and returns before skimSource/rememberSkim for the second path. 4. Model never sees the second result's provenance; a later read_span for the second path misses the archive ('path not in skim archive') or serves the first path's entry if spellings collide canonically under the process-cwd fallback.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the dedupe hash comment (F-5) states identical output for a different path/command/url/query must not be elided, and the bounded-join/dedupe code deliberately hashes the true joined text per segment to avoid omitted-middle collisions, but cwd and remaining input fields are absent from dedupeSubject and the dedupe return precedes the skim branch, so the two protections do not compose for cwd-relative subjects.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and all other input fields (read offset/limit, grep pattern/glob, bash cwd), and the ",
+        "body": "Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and all other input fields (read offset/limit, grep pattern/glob, bash cwd), and the dedupe return precedes the read/skim branch (skimSource/rememberSkim). Two distinct tool results with identical bytes but different cwd/offset/subject are therefore treated as repeats: the second result is replaced by a pointer naming the first subject and no skim archive entry is created for the second subject, so a later read_span for it misses the archive or serves the first subject's entry under the shared canonical key.\n\nChain: 1. Attacker-controlled files cause tool result T1 (content X, >200 and <=65536 chars, e.g. read of a/path) to be emitted and digested with subject=canonical(a/path). 2. Same bytes X are produced for a different real subject the key cannot distinguish (same relative path spelling under a different tool cwd canonicalized against the session root, same bash command string in a different cwd, or same path at a different offset); digest (sessionId+toolName+subject+full text) collides. 3. seen.has(digest) hits and the handler returns 'repeated result omitted for <first subject>' before the skim branch, so rememberSkim never runs for the second path/cwd. 4. Model never sees the second result's provenance; after the second file is mutated via a runtime-built script path (no mention eviction), a later read_span for the second path serves the first path's archived body or reports not-in-archive, misattributing stale content to the wrong file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: dedupeSubject omits cwd/other input fields and canonicalizes with no per-call baseDir, while the dedupe return sits before skimSource/rememberSkim in the read branch - neither guard (per-subject dedupe intent nor skim archiving) composes for cwd-relative subjects\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -95,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 689552 bytes, over 524288"
+        "detail": "ember review: diff is 691530 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -105,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -120,7 +99,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -224,17 +203,17 @@
         }
       ]
     },
-    "synthesisAt": 1797529146128,
-    "signature": "50aceca7ec72bb4723ddaa34af2628727595a0135b9a03c64b422053aeda0c9b"
+    "synthesisAt": 1797529474670,
+    "signature": "3c148684d369f117fcf1d77b8ee7f46189f59ebc66330b578a5a1eb2baead137"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent",
@@ -243,11 +222,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 6,
+    "openMajors": 2,
+    "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -274,24 +253,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Dedupe-pointer elision key understates the tool-input subject: core.ts dedupeSubject is only canonical(path) || command ",
-      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize gate hasFlagOffControl misses the C1 string introducers and ESC payloads when they appear only inside ",
-      "plugins/omp-token-opt/src/skim.ts|security|Skim archive serves stat-pinned (not only stat-less) bodies without revalidation on the truncated/oversize path, and the"
+      "plugins/omp-token-opt/src/core.ts|security|Dedupe-pointer elision keys on dedupeSubject = canonical(path) || command || url || query only, ignoring event cwd and a",
+      "plugins/omp-token-opt/src/core.ts|security|Host-profile shell-function shadowing is only detected by scanning a fixed list of rc files for a literal definition (ho"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|Empty tracked placeholder at gitignored path contradicts bench/.gitignore and the added test asserting existsSync(join(i",
-      "plugins/omp-token-opt/src/core.ts|security|Discovered bunfig.toml preload executes for `bun <missing-entry>` with no bun token naming it: segInteractiveShell bun b",
-      "plugins/omp-token-opt/src/core.ts|security|Initial host-shell cwd divergence (profile cd/prior interactive cd before tracking) is seeded as known baseRoot (shellCw",
-      "plugins/omp-token-opt/src/core.ts|security|Plugin-only-PATH branch for interpreter+script-arg deliberately suppresses forgetStatLessSkim expecting script-token jud",
-      "plugins/omp-token-opt/src/core.ts|security|Unrecorded host-profile shell function/alias shadowing an allowlisted binary is never in shellFunctions (populated only ",
-      "plugins/omp-token-opt/src/core.ts|security|bun x <package> executes attacker package code host-side with no latch or eviction in the plugin-only-PATH configuration",
-      "plugins/omp-token-opt/src/core.ts|security|unrecordedHostLoaderEnv() enumerates only LD_/DYLD_/PROMPT_COMMAND/CDPATH/PS*, so unrecorded host-profile PYTHONPATH(sit"
+      "plugins/omp-token-opt/bench/normalize-ab-results.json|correctness|bench/normalize-ab-results.json is created as an empty tracked file while bench/.gitignore lists it as generated output.",
+      "plugins/omp-token-opt/src/core.ts|correctness|Dedupe key understates tool subject: dedupeSubject is only canonical(path)||command||url||query, ignoring cwd and all ot",
+      "plugins/omp-token-opt/src/core.ts|security|Dedupe keying ignores event cwd and read_span/rememberSkim key relative paths by the session workspace root rather than ",
+      "plugins/omp-token-opt/src/core.ts|security|Discovered bunfig/preload startup execution that the token scan misses composes with skim taint-stamping and host-cwd di",
+      "plugins/omp-token-opt/src/core.ts|security|Flag-off sanitize gate can miss payload suffixes from fragment-local cuts. hasFlagOffControl/finalizeAlreadyNormalized b",
+      "plugins/omp-token-opt/src/skim.ts|security|Truncated stat-pinned skim integrity is only a retained-prefix check, yet post-run eviction deliberately preserves stat-",
+      "plugins/omp-token-opt/src/skim.ts|security|readSkimSpan content pin is bypassed for truncated/oversize stat-pinned entries. When entry.truncated, ok is only conten"
     ]
   },
   "perLens": [
@@ -318,7 +296,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -332,7 +310,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-530-c6055d288432",
+    "runId": "ci-swcstudiospace/ultrathink-530-72dc124935a6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
