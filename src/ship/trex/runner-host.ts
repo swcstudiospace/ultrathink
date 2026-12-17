@@ -77,7 +77,9 @@ import { createHash, randomUUID } from "node:crypto";
 import {
 	chmodSync,
 	closeSync,
+	constants as fsConstants,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -1044,6 +1046,87 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		return true;
 	}
 	/**
+	 * Stronger containment: lexically contained AND, following any
+	 * intermediate symlinks that exist on disk under `dir`, still
+	 * resolves inside `dir`. A lexically-contained target such as
+	 * `a/b/../../x` escapes when `a/b -> ..` (real resolution climbs
+	 * from the root), so lexical checks alone are insufficient.
+	 * Dangling/not-yet-materialised components fall back to the
+	 * lexical stack (bounded expansion, loops fail closed).
+	 */
+	function symlinkTargetResolvesContained(dir: string, relPath: string, target: string): boolean {
+		if (!symlinkTargetContained(relPath, target)) return false;
+		const current = relPath.split("/").slice(0, -1);
+		const queue = target.split("/");
+		let hops = 0;
+		while (queue.length > 0) {
+			const seg = queue.shift() as string;
+			if (seg === "" || seg === ".") continue;
+			if (seg === "..") {
+				if (current.length === 0) return false;
+				current.pop();
+				continue;
+			}
+			current.push(seg);
+			try {
+				const st = lstatSync(join(dir, ...current));
+				if (st.isSymbolicLink()) {
+					hops += 1;
+					if (hops > 40) return false;
+					const linkTarget = readlinkSync(join(dir, ...current));
+					if (
+						linkTarget.startsWith("/") ||
+						linkTarget.startsWith("\\") ||
+						/^[A-Za-z]:/.test(linkTarget)
+					)
+						return false;
+					current.pop();
+					queue.unshift(...linkTarget.split("/"));
+				}
+			} catch {
+				// Component absent (dangling or not yet materialised).
+			}
+		}
+		return true;
+	}
+	/**
+	 * Ancestor plants Node/Bun resolution consults when walking up
+	 * from a workdir: `node_modules`, `bunfig.toml`, PLUS
+	 * `package.json` (nearest package scope / workspaces / type) and
+	 * `tsconfig.json` (path aliases). Checked for every ancestor up
+	 * to the filesystem root, not only up to tempRoot: resolution
+	 * does not stop at tempRoot either. A handle only exists after
+	 * pristine passes, so any plant found at removal was planted
+	 * during that handle and is cleaned by removeWorktree.
+	 */
+	const ANCESTOR_PLANTS = ["node_modules", "bunfig.toml", "package.json", "tsconfig.json"];
+	function plantedAncestor(startDir: string): boolean {
+		let anc = resolve(startDir);
+		for (;;) {
+			for (const name of ANCESTOR_PLANTS) {
+				try {
+					lstatSync(join(anc, name));
+					return true;
+				} catch {
+					/* absent */
+				}
+			}
+			const parent = dirname(anc);
+			if (parent === anc) return false;
+			anc = parent;
+		}
+	}
+	function cleanPlantedAncestors(startDir: string): void {
+		let anc = resolve(startDir);
+		for (;;) {
+			for (const name of ANCESTOR_PLANTS)
+				rmSync(join(anc, name), { recursive: true, force: true });
+			const parent = dirname(anc);
+			if (parent === anc) return;
+			anc = parent;
+		}
+	}
+	/**
 	 * Streams a blob file through the ident/eol conversions for its
 	 * attributes to `sink`, chunk by chunk (F5): neither the whole
 	 * blob nor a latin1 string copy of it is ever held in memory, so
@@ -1088,6 +1171,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					const lastDollar = pending.lastIndexOf("$");
 					if (lastDollar > pending.lastIndexOf("\n")) safe = Math.min(safe, lastDollar);
 				}
+				// Never emit a non-final prefix ending in CR: the
+				// following LF (next chunk, or after an ident cut)
+				// would be transformed separately and double the CR.
+				// The held CR is flushed whole with the remainder at
+				// EOF, preserving a lone trailing CR exactly as
+				// expectedBytes does.
+				while (safe > 0 && pending[safe - 1] === "\r") safe -= 1;
 				if (safe > 0) {
 					sink(Buffer.from(transform(pending.slice(0, safe)), "latin1"));
 					pending = pending.slice(safe);
@@ -1098,19 +1188,37 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			closeSync(fd);
 		}
 	}
-	/** Hex SHA-1/SHA-256 of a file's bytes, streamed; algorithm follows the pinned oid length. */
-	function hashFile(path: string, oid: string): string | null {
+	/**
+	 * Hex SHA-1/SHA-256 of a worktree file, streamed; algorithm
+	 * follows the pinned oid length. Contained open: parents are
+	 * re-lstat'd non-symlink directories immediately before, the
+	 * leaf is opened O_NOFOLLOW (a swapped-in symlink leaf fails),
+	 * and the opened path's realpath must stay under the worktree
+	 * realpath (a parent swapped for an outbound symlink between
+	 * walk and open fails closed instead of hashing external bytes).
+	 */
+	function hashFile(dir: string, relPath: string, oid: string): string | null {
 		try {
-			const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
-			const fd = openSync(path, "r");
+			assertSafeParents(dir, relPath);
+			const full = join(dir, relPath);
+			const st = lstatSync(full);
+			if (st.isSymbolicLink() || !st.isFile()) return null;
+			const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+			const fd = openSync(full, flags);
 			try {
+				if (!fstatSync(fd).isFile()) return null;
+				const rootReal = realpathSync(dir);
+				const fileReal = realpathSync(full);
+				if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`)) return null;
+				const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
 				const buf = Buffer.alloc(65536);
 				let n = 0;
-				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, n));
+				while ((n = readSync(fd, buf, 0, buf.length, null)) > 0)
+					hash.update(buf.subarray(0, n));
+				return hash.digest("hex");
 			} finally {
 				closeSync(fd);
 			}
-			return hash.digest("hex");
 		} catch {
 			return null;
 		}
@@ -1413,11 +1521,16 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	function conversionTarget(record: AttrMap, isBinary: boolean): "lf" | "crlf" | null {
 		const text = record.text ?? "unspecified";
 		const eol = record.eol ?? "unspecified";
-		if (eol === "crlf") return "crlf";
-		if (eol === "lf" || eol === "native") return "lf";
+		// text=unset disables conversion regardless of eol. Bare
+		// eol (`eol=set`) alone does not enable it and must not
+		// force LF (nor bypass the text=auto binary detector):
+		// only an explicit eol=lf/crlf/native value overrides.
+		// text=auto respects the detector even with explicit eol.
+		if (text === "unset") return null;
+		if (eol === "crlf") return text === "auto" && isBinary ? null : "crlf";
+		if (eol === "lf" || eol === "native") return text === "auto" && isBinary ? null : "lf";
 		if (text === "set") return "lf";
 		if (text === "auto") return isBinary ? null : "lf";
-		if (eol === "set") return isBinary ? null : "lf";
 		return null;
 	}
 	function identApplies(record: AttrMap, isBinary: boolean): boolean {
@@ -1563,11 +1676,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (blobPath === null) throw new Error(`missing blob ${entry.oid} for ${entry.path}`);
 				if (entry.mode === "120000") {
 					const target = readLimitedText(blobPath);
-					if (target === null || !symlinkTargetContained(entry.path, target))
+					if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
 						throw new Error(`unsafe symlink target in pinned tree: ${entry.path}`);
 					symlinkSync(target, full);
 				} else {
-					const outFd = openSync(full, "w");
+					// wx: fail rather than follow a swapped-in leaf
+					// symlink; assertSafeParents above re-lstat'd the
+					// parents as real directories.
+					const outFd = openSync(full, "wx");
 					try {
 						streamConvertedBlob(blobPath, entry, attrs.get(entry.path) as AttrMap, (chunk) =>
 							writeSync(outFd, chunk),
@@ -1655,29 +1771,12 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			const headHost = hostGit(["rev-parse", "--verify", "HEAD^{commit}"], dir);
 			const headSha = typeof headHost.stdout === "string" ? headHost.stdout.trim() : "";
 			if (headHost.error || headHost.status !== 0 || headSha !== sha) return false;
-			// Ancestor check: Node/Bun resolution from cwd walks up
-			// through workdirParent and tempRoot; a planted
-			// node_modules in either must fail pristine. Bounded to
-			// tempRoot: legit entries above it (/tmp, workspace
-			// ancestors) are not this handle's to refuse over (F4).
-			{
-				let anc = dirname(resolve(dir));
-				for (;;) {
-					for (const name of ["node_modules", "bunfig.toml"]) {
-						try {
-							lstatSync(join(anc, name));
-							return false;
-						} catch {
-							/* absent */
-						}
-					}
-					if (anc === tempRoot) break;
-					const parent = dirname(anc);
-					if (parent === anc || (parent !== tempRoot && !parent.startsWith(`${tempRoot}/`)))
-						break;
-					anc = parent;
-				}
-			}
+			// Ancestor check: Node/Bun resolution from cwd climbs
+			// past tempRoot to the filesystem root and consults
+			// node_modules/bunfig.toml/package.json/tsconfig.json
+			// in every ancestor, so the check must too (a plant in
+			// workdirParent or above tempRoot fails pristine).
+			if (plantedAncestor(dirname(resolve(dir)))) return false;
 			const entries = listTree(sourceRoot, sha);
 			if (entries === null) return false;
 			const attrs = treeAttrs(sourceRoot, entries);
@@ -1784,6 +1883,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (dirs.size !== expectedDirs.size || [...dirs].some((d) => !expectedDirs.has(d))) {
 				return false;
 			}
+			const verified = new Map<string, string>();
+			const verifiedLinks = new Map<string, string>();
 			for (const entry of expectedLeaves) {
 				const actual = leaves.get(entry.path);
 				if (!actual) return false;
@@ -1792,12 +1893,13 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				if (entry.mode === "120000") {
 					if (!actual.symlink) return false;
 					const target = readLimitedText(blobPath);
-					if (target === null || !symlinkTargetContained(entry.path, target)) return false;
+					if (target === null || !symlinkTargetResolvesContained(dir, entry.path, target))
+						return false;
 					if (readlinkSync(join(dir, entry.path)) !== target) return false;
+					verifiedLinks.set(entry.path, target);
 				} else {
 					if (actual.symlink) return false;
 					if (((actual.mode & 0o111) !== 0) !== (entry.mode === "100755")) return false;
-					// F5: compare streamed hashes, never whole buffers.
 					const expectedHash = createHash(entry.oid.length === 64 ? "sha256" : "sha1");
 					streamConvertedBlob(
 						blobPath,
@@ -1805,8 +1907,22 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						attrs.get(entry.path) as AttrMap,
 						(chunk) => expectedHash.update(chunk),
 					);
-					if (hashFile(join(dir, entry.path), entry.oid) !== expectedHash.digest("hex"))
+					const digest = hashFile(dir, entry.path, entry.oid);
+					if (digest === null || digest !== expectedHash.digest("hex")) return false;
+					verified.set(entry.path, digest);
+				}
+			}
+			// Second pass (F2): re-hash/re-read every entry after the
+			// last sequential blob fetch, so a survivor swapping an
+			// already-verified entry during the fetch loop is caught
+			// before run() spawns. Also re-check ancestors at the end.
+			if (plantedAncestor(dirname(resolve(dir)))) return false;
+			for (const entry of expectedLeaves) {
+				if (entry.mode === "120000") {
+					if (readlinkSync(join(dir, entry.path)) !== verifiedLinks.get(entry.path))
 						return false;
+				} else if (hashFile(dir, entry.path, entry.oid) !== verified.get(entry.path)) {
+					return false;
 				}
 			}
 			return true;
@@ -1864,23 +1980,14 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 		}
 		// The per-acquisition parent held only this worktree.
 		rmSync(record.workdirParent, { recursive: true, force: true });
-		// Clean any planted ancestor node_modules/bunfig.toml, but
-		// only within this host's tempRoot (F4): ancestors above it
-		// (/tmp, shared parents) are not entries this handle planted
-		// and must never be deleted. The per-acquisition parent
-		// itself was removed above; this covers the tempRoot level.
-		{
-			let anc = dirname(resolve(record.workdirParent));
-			for (;;) {
-				for (const name of ["node_modules", "bunfig.toml"])
-					rmSync(join(anc, name), { recursive: true, force: true });
-				if (anc === tempRoot) break;
-				const parent = dirname(anc);
-				if (parent === anc || (parent !== tempRoot && !parent.startsWith(`${tempRoot}/`)))
-					break;
-				anc = parent;
-			}
-		}
+		// Clean planted ancestors (node_modules/bunfig.toml/
+		// package.json/tsconfig.json) at every level resolution
+		// climbs to, including above tempRoot: this handle only
+		// existed after pristine passed with none present, so any
+		// found now was planted during it. The per-acquisition
+		// parent itself was removed above; this covers tempRoot
+		// and its ancestors up to the filesystem root.
+		cleanPlantedAncestors(dirname(resolve(record.workdirParent)));
 		// Re-verify the source HEAD still resolves to the SHA pinned at
 		// first acquire: payload code reaching the shared common dir may
 		// have rewritten HEAD/a loose ref during this handle. Removal
