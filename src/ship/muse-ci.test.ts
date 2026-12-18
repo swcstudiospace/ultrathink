@@ -51,6 +51,9 @@ function status(over: Partial<PrStatus> = {}): PrStatus {
 function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 	const calls: string[][] = [];
 	let commits = 0;
+	// The remote head as GitHub sees it: starts at the PR's standing head and
+	// moves only when a push lands (the quiescence guard's lease reads it).
+	let remoteHead = SHA_A;
 	const run: Run = (argv) => {
 		calls.push(argv);
 		// `git diff -U0` between the raised head and the reviewed head: what the fix changed.
@@ -64,12 +67,26 @@ function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 			};
 		if (argv[0] === "git" && argv[1] === "show")
 			return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
-		if (argv[0] === "git" && argv[1] === "status")
-			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
+		if (argv[0] === "git" && argv[1] === "status") {
+			// The fixer edited exactly the files the round's diff touches:
+			// the porcelain set is derived from the diff's `+++ b/` paths so
+			// the fake's story is consistent for every finding fixture.
+			const touched = [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]);
+			return { exitCode: 0, stdout: touched.map((path) => ` M ${path}\n`).join(""), stderr: "" };
+		}
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
 			commits++;
 			return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
 		}
+		if (argv[0] === "git" && argv[1] === "push") {
+			remoteHead = `${String(commits).padStart(40, "c")}`;
+			return { exitCode: 0, stdout: "", stderr: "" };
+		}
+		// The quiescence guard's default queries: no other review run is in
+		// flight, and the lease re-read returns the standing remote head.
+		if (argv[0] === "gh" && argv[1] === "run") return { exitCode: 0, stdout: "[]", stderr: "" };
+		if (argv[0] === "gh" && argv.includes("headRefOid"))
+			return { exitCode: 0, stdout: `${remoteHead}\n`, stderr: "" };
 		return { exitCode: 0, stdout: "", stderr: "" };
 	};
 	return { run, calls };
@@ -546,6 +563,9 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	test("the same finding surviving two fix rounds marks a cycling order", async () => {
 		let statusCalls = 0;
 		let commits = 0;
+		// The remote head as GitHub sees it: moves only when a push lands
+		// (the quiescence guard's lease reads it; its run list is empty).
+		let remoteHead = SHA_A;
 		const run: Run = (argv) => {
 			if (argv[0] === "git" && argv[1] === "ls-tree")
 				return { exitCode: 0, stdout: "src/f.ts\0", stderr: "" };
@@ -554,12 +574,19 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 			if (argv[0] === "git" && argv[1] === "status") {
 				statusCalls++;
 				// Three productive fix rounds, then the fixer has nothing left.
-				return { exitCode: 0, stdout: statusCalls <= 3 ? " M f.ts\n" : "", stderr: "" };
+				return { exitCode: 0, stdout: statusCalls <= 3 ? " M src/f.ts\n" : "", stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				commits++;
 				return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
 			}
+			if (argv[0] === "git" && argv[1] === "push") {
+				remoteHead = `${String(commits).padStart(40, "c")}`;
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			if (argv[0] === "gh" && argv[1] === "run") return { exitCode: 0, stdout: "[]", stderr: "" };
+			if (argv[0] === "gh" && argv.includes("headRefOid"))
+				return { exitCode: 0, stdout: `${remoteHead}\n`, stderr: "" };
 			return { exitCode: 0, stdout: "", stderr: "" };
 		};
 		const h = escalationHarness({ reviews: [failing], run });
@@ -589,6 +616,9 @@ const ALL_SECURITY_RAN = SECURITY_STAGES_ALL_RAN;
 /** `git diff -U0` output: a fix that rewrote src/c.ts line 9. */
 const FIX_TOUCHES_C9 =
 	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -9 +9 @@\n-old\n+new\n";
+/** A fix that rewrote src/e.ts line 12: the open finding's file, but not its line (40). */
+const FIX_TOUCHES_E12 =
+	"diff --git a/src/e.ts b/src/e.ts\n--- a/src/e.ts\n+++ b/src/e.ts\n@@ -12 +12 @@\n-old\n+new\n";
 /** A fix that rewrote src/c.ts line 12 and src/d.ts line 20. */
 const FIX_TOUCHES_C12_D20 =
 	"diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -12 +12 @@\n-old\n+new\n" +
@@ -673,7 +703,11 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 	});
 
 	test("a clean re-review does not clear a located finding whose code the fix never touched", async () => {
-		const { run } = fixRun(FIX_TOUCHES_C9);
+		// Post-freeze fixture (fix-loop-overtake DESIGN §2.2): the fix commit
+		// may only touch the finding's own file, so the "code the fix never
+		// touched" case is expressed as the same file at a different line -
+		// the assertions below are unchanged.
+		const { run } = fixRun(FIX_TOUCHES_E12);
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
 			reviews: [
@@ -1706,5 +1740,154 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		// successful rederive read the prune point and a failed read a
 		// preservation point; both halves are reversed).
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+	});
+});
+
+describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN §1/§3)", () => {
+	const fail3 = (headSha: string) => result({ score: 3, comments: [FIXABLE], headSha });
+	const pushesOf = (calls: string[][]) =>
+		calls.filter((argv) => argv[0] === "git" && argv[1] === "push");
+
+	test("a foreign review in flight defers the push; when it completes, exactly one push follows", async () => {
+		const { run, calls } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		let polls = 0;
+		const inFlightReviewRuns = () => {
+			polls++;
+			return polls <= 1 ? ["999"] : [];
+		};
+		const h = harness({
+			reviews: [fail3, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns,
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.status).toBe("armed");
+		expect(pushesOf(calls)).toHaveLength(1);
+		expect(polls).toBeGreaterThanOrEqual(2);
+		expect(h.verdicts[0]?.body).toContain("deferred 1 cycle(s)");
+	});
+
+	test("the run's own in-flight entry never defers it (self-exclusion)", async () => {
+		const { run, calls } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		let polls = 0;
+		const inFlightReviewRuns = () => {
+			polls++;
+			return ["4242"];
+		};
+		const h = harness({
+			reviews: [fail3, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns,
+			prHeadOid: () => SHA_A,
+			ownRunId: "4242",
+		});
+		expect(out.status).toBe("armed");
+		expect(pushesOf(calls)).toHaveLength(1);
+		expect(polls).toBe(1);
+		expect(h.verdicts[0]?.body).not.toContain("deferred");
+	});
+
+	test("a head that moved during the round abandons the push (expected-head lease)", async () => {
+		const { run, calls } = fixRun();
+		const h = harness({ reviews: [fail3, pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns: () => [],
+			prHeadOid: () => SHA_B,
+		});
+		expect(out.status).toBe("blocked");
+		expect(pushesOf(calls)).toHaveLength(0);
+		expect(h.verdicts[0]?.body).toContain(`expected ${SHA_A}`);
+		expect(h.verdicts[0]?.body).toContain(`observed ${SHA_B}`);
+	});
+
+	test("the deferral budget exhausts into quiescence: hands-off, no push", async () => {
+		const { run, calls } = fixRun();
+		const h = harness({ reviews: [fail3, pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns: () => ["999"],
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.status).toBe("blocked");
+		expect(pushesOf(calls)).toHaveLength(0);
+		expect(h.verdicts[0]?.body).toContain("fix loop quiesced: 3 deferred cycles");
+		expect(h.verdicts[0]?.body).toContain(SHA_A);
+	});
+
+	test("one round's findings land as exactly one commit and one push (batching)", async () => {
+		const { run, calls } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const twoFindings = (headSha: string) =>
+			result({
+				score: 3,
+				comments: [FIXABLE, { body: "fix this too", path: "src/f.ts", line: 3 }],
+				headSha,
+			});
+		const h = harness({
+			reviews: [twoFindings, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		expect(calls.filter((argv) => argv[0] === "git" && argv.includes("commit"))).toHaveLength(1);
+		expect(pushesOf(calls)).toHaveLength(1);
+	});
+
+	test("a finding on the driver's own artifacts is dropped at ingestion and never scored (FM-3)", async () => {
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const withArtifact = (headSha: string) =>
+			result({
+				score: 3,
+				comments: [
+					FIXABLE,
+					{ body: "artifact nit", path: ".muse-review-artifacts/shadow-1.json", line: 1 },
+				],
+				headSha,
+			});
+		const h = harness({
+			reviews: [withArtifact, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger).toBeDefined();
+		expect(
+			ledger?.findings.some((finding) =>
+				finding.location?.path?.includes(".muse-review-artifacts"),
+			),
+		).toBe(false);
+	});
+
+	test("a round whose only findings target review artifacts never runs the fixer (FM-3)", async () => {
+		const { run, calls } = fixRun();
+		const artifactOnly = (headSha: string) =>
+			result({
+				score: 3,
+				comments: [{ body: "artifact nit", path: ".muse-review-artifacts/shadow-1.json", line: 1 }],
+				headSha,
+			});
+		const h = harness({ reviews: [artifactOnly] });
+		await runMuseCiReview({ ...base, run, ...h });
+		expect(calls.some((argv) => argv[0] === "env")).toBe(false);
+		expect(pushesOf(calls)).toHaveLength(0);
 	});
 });

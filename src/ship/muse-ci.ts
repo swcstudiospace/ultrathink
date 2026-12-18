@@ -64,6 +64,7 @@ import {
 import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
+	isReviewArtifactPath,
 	runMuseFixLoop,
 	type MuseFixAuthor,
 	type MuseFixLoopOutcome,
@@ -169,6 +170,22 @@ export interface MuseCiInput {
 	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
 	sleepMs?: (ms: number) => Promise<void>;
 	failedChecks?: (prNumber: number) => string[];
+	/**
+	 * Test seam for the fix loop's review-in-flight guard (fix-loop-overtake
+	 * DESIGN §1): the ids of this PR's Muse Review workflow runs currently
+	 * queued or in progress, on any head of the PR's branch. `undefined`
+	 * means the query failed (state unknown). The default shells out to
+	 * `gh run list`.
+	 */
+	inFlightReviewRuns?: () => string[] | undefined;
+	/**
+	 * Test seam for the guard's expected-head lease (DESIGN §1.3): the PR's
+	 * current head SHA as GitHub sees it; `undefined` means the read failed.
+	 * The default shells out to `gh pr view --json headRefOid`.
+	 */
+	prHeadOid?: () => string | undefined;
+	/** This run's own Actions run id, excluded from the guard's in-flight set; defaults to the GITHUB_RUN_ID env value. */
+	ownRunId?: string;
 }
 
 export type MuseCiOutcome =
@@ -179,6 +196,17 @@ export type MuseCiOutcome =
 
 /** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
 const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+/**
+ * Deferral budget for the fix loop's review-in-flight guard (fix-loop-overtake
+ * DESIGN §3.2): after this many deferred cycles in one run the loop goes
+ * hands-off until a review completes on the standing head. A cadence bound
+ * on interference, never a round cap (owner directive 2026-12-08 stands).
+ */
+const FIX_LOOP_MAX_DEFERRED_CYCLES = 3;
+
+/** Interval between the guard's in-flight polls (DESIGN §1.2). */
+const FIX_LOOP_DEFER_POLL_MS = 30_000;
 
 function fixLoopSuspended(
 	run: Run,
@@ -972,14 +1000,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// is the one-release rollback that gates on the self-assessed score.
 	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
 		if (result.status !== "completed") return;
-		const raws: RawFinding[] = result.comments.map((comment) => ({
-			body: comment.body,
-			...(comment.path ? { path: comment.path } : {}),
-			...(comment.line ? { line: comment.line } : {}),
-			severity: normaliseSeverity(comment.severity),
-			kind: normaliseKind(comment.kind),
-			provenance: INCUMBENT_PROVENANCE,
-		}));
+		// Self-artifact exclusion (fix-loop-overtake DESIGN §2.3, FM-3):
+		// findings targeting the driver's own artifacts are dropped at
+		// ingestion, before ledger reconciliation, so they are never raised
+		// and never enter the score inputs.
+		const raws: RawFinding[] = result.comments
+			.filter((comment) => !isReviewArtifactPath(comment.path))
+			.map((comment) => ({
+				body: comment.body,
+				...(comment.path ? { path: comment.path } : {}),
+				...(comment.line ? { line: comment.line } : {}),
+				severity: normaliseSeverity(comment.severity),
+				kind: normaliseKind(comment.kind),
+				provenance: INCUMBENT_PROVENANCE,
+			}));
 		// Security stages (Greptile-Parity Phase 4): run for the same head,
 		// their findings folded into the SAME reconciliation as the
 		// incumbent's, so one round's identity and disposition rules govern
@@ -996,7 +1030,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			stages: config.stages,
 			kbPackPresent: kbPack !== undefined,
 		});
-		raws.push(...security.raws);
+		raws.push(...security.raws.filter((raw) => !isReviewArtifactPath(raw.path)));
 		// Incumbent + security raws, captured for the panel shadow's
 		// incumbent runner (the panel compares against this round's own
 		// reconcile inputs; it never re-runs them).
@@ -1399,6 +1433,121 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
 		return finish(initial);
 	}
+	// Review-in-flight guard (fix-loop-overtake DESIGN §1): before any fix
+	// push, no OTHER Muse Review workflow run for this PR may be queued or
+	// in progress - the push would cancel it via the per-PR concurrency
+	// group. Deferrals poll on an interval and consume this run's deferral
+	// budget (§3.2); exhausting it takes the loop hands-off for the run.
+	// Once quiescent, the expected-head lease (§1.3) is checked: a head that
+	// moved under the round abandons the push for that round.
+	const ownRunId = input.ownRunId ?? (input.env ?? process.env).GITHUB_RUN_ID;
+	const listInFlightReviewRuns =
+		input.inFlightReviewRuns ??
+		((): string[] | undefined => {
+			const listed = run(
+				[
+					"gh",
+					"run",
+					"list",
+					"--workflow",
+					"muse-review.yml",
+					"--branch",
+					headRef,
+					"--limit",
+					"30",
+					"--json",
+					"databaseId,status",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) return undefined;
+			if (!listed.stdout.trim()) return [];
+			try {
+				const parsed = JSON.parse(listed.stdout) as { databaseId?: unknown; status?: unknown }[];
+				if (!Array.isArray(parsed)) return undefined;
+				return parsed
+					.filter((entry) => entry.status === "queued" || entry.status === "in_progress")
+					.map((entry) => String(entry.databaseId));
+			} catch {
+				return undefined;
+			}
+		});
+	const readPrHeadOid =
+		input.prHeadOid ??
+		((): string | undefined => {
+			const view = run(
+				[
+					"gh",
+					"pr",
+					"view",
+					String(input.prNumber),
+					"-R",
+					input.repo,
+					"--json",
+					"headRefOid",
+					"--jq",
+					".headRefOid",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (view.exitCode !== 0) return undefined;
+			const sha = view.stdout.trim();
+			return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+		});
+	let fixLoopDeferredCycles = 0;
+	const loopNotes: string[] = [];
+	const awaitReviewQuiescent = async (
+		baseHead: string,
+	): Promise<{ push: true; deferred: number } | { push: false; reason: string }> => {
+		let deferred = 0;
+		const handsOff = (cause: string): { push: false; reason: string } => ({
+			push: false,
+			reason: `fix loop quiesced: ${FIX_LOOP_MAX_DEFERRED_CYCLES} deferred cycles; hands-off until a review completes on head ${baseHead} (${cause})`,
+		});
+		for (;;) {
+			const inFlight = listInFlightReviewRuns();
+			if (inFlight === undefined) {
+				// Observation failure: the state is unknown, so the guard
+				// defers rather than pushing blind (DESIGN §1.4).
+				fixLoopDeferredCycles++;
+				deferred++;
+				if (fixLoopDeferredCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
+					return handsOff("the in-flight review state could not be observed");
+				}
+				await sleepMs(FIX_LOOP_DEFER_POLL_MS);
+				continue;
+			}
+			const foreign = inFlight.filter((id) => id !== ownRunId);
+			if (foreign.length > 0) {
+				fixLoopDeferredCycles++;
+				deferred++;
+				if (fixLoopDeferredCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
+					return handsOff(
+						`another Muse Review run for this PR is still in flight (${foreign.join(", ")})`,
+					);
+				}
+				await sleepMs(FIX_LOOP_DEFER_POLL_MS);
+				continue;
+			}
+			const currentHead = readPrHeadOid();
+			if (currentHead === undefined) {
+				fixLoopDeferredCycles++;
+				deferred++;
+				if (fixLoopDeferredCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
+					return handsOff("the PR head could not be re-read for the expected-head lease");
+				}
+				await sleepMs(FIX_LOOP_DEFER_POLL_MS);
+				continue;
+			}
+			if (currentHead !== baseHead) {
+				return {
+					push: false,
+					reason: `the PR head moved during the fix round (expected ${baseHead}, observed ${currentHead}): the fix commit was not pushed; the next run starts a fresh round against the new head`,
+				};
+			}
+			return { push: true, deferred };
+		}
+	};
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -1412,11 +1561,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
+			// Self-artifact exclusion (DESIGN §2.3): findings on the driver's
+			// own artifacts never reach the fixer.
+			const scoped = findings.filter((finding) => !isReviewArtifactPath(finding.path));
+			if (scoped.length === 0) return { ok: true, headSha, committed: false };
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
 			const fixed = await fixMuseFindings({
 				run,
 				cwd: input.cwd,
-				findings,
+				findings: scoped,
 				headSha,
 				round,
 				timeoutMs,
@@ -1424,6 +1577,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				...(promptPrefix ? { promptPrefix } : {}),
 			});
 			if (!fixed.ok || !fixed.committed) return fixed;
+			if (fixed.revertedPaths && fixed.revertedPaths.length > 0) {
+				loopNotes.push(
+					`Round ${round}: the fixer edited files outside the round's findings (${fixed.revertedPaths.join(", ")}); those edits were reverted before commit (verified-code freeze).`,
+				);
+			}
 			if (input.bot) {
 				// The checkout persisted the workflow token as an http
 				// extraheader; it would win over the Bot credential helper
@@ -1434,6 +1592,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					cwd: input.cwd,
 					timeoutMs,
 				});
+			}
+			// The guarded push (DESIGN §1): the only push site in the loop,
+			// reached once per round at the round boundary, after the
+			// quiescence guard and the expected-head lease pass.
+			const gate = await awaitReviewQuiescent(headSha);
+			if (!gate.push) return { ok: false, error: gate.reason };
+			if (gate.deferred > 0) {
+				loopNotes.push(
+					`Round ${round}: the fix push was deferred ${gate.deferred} cycle(s) while another Muse Review run for this PR was in flight, and proceeded once it completed.`,
+				);
 			}
 			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
 				cwd: input.cwd,
@@ -1476,6 +1644,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				...(cycling ? { cycling_finding: cycling.finding, recurrences: cycling.recurrences } : {}),
 			},
 		});
+	}
+	// Guard/freeze notes ride the verdict comment's stop-note surface
+	// (DESIGN §1.2/§2.2), on passing and non-passing outcomes alike.
+	if (loopNotes.length > 0) {
+		stopNote = [stopNote, ...loopNotes].filter(Boolean).join(" ");
 	}
 	return finish(loop.rounds.at(-1) ?? initial);
 }

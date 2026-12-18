@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
+import { normaliseFindingPath } from "./findings.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -49,8 +50,48 @@ export interface MuseFixAuthor {
 type MuseFixer = "muse" | "omp" | "qwen";
 
 export type MuseFixResult =
-	| { ok: true; headSha: string; committed: boolean; fixer?: MuseFixer }
+	| {
+			ok: true;
+			headSha: string;
+			committed: boolean;
+			fixer?: MuseFixer;
+			/**
+			 * Paths the fixer changed outside the round's findings that the
+			 * verified-code freeze reverted before commit (fix-loop-overtake
+			 * DESIGN §2.2); present only when non-empty.
+			 */
+			revertedPaths?: string[];
+	  }
 	| { ok: false; error: string };
+
+/** Directory the review driver writes its own artifacts to; never part of a fix round's edit surface. */
+const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
+
+/**
+ * True when a repo-relative path names a driver-generated review artifact
+ * (fix-loop-overtake DESIGN §2.3, FM-3): such paths are excluded from the
+ * fixer's edit surface, the reviewer's finding surface, and scoring.
+ */
+export function isReviewArtifactPath(path: string | undefined): boolean {
+	if (!path) return false;
+	const normalised = normaliseFindingPath(path);
+	return normalised === REVIEW_ARTIFACT_DIR || normalised.startsWith(`${REVIEW_ARTIFACT_DIR}/`);
+}
+
+/** Repo-relative paths from `git status --porcelain` output (renames report their destination path). */
+function porcelainPaths(stdout: string): string[] {
+	const paths: string[] = [];
+	for (const line of stdout.split("\n")) {
+		if (line.length < 4) continue;
+		let path = line.slice(3);
+		const renameAt = path.indexOf(" -> ");
+		if (renameAt >= 0) path = path.slice(renameAt + 4);
+		path = path.trim();
+		if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+		if (path) paths.push(normaliseFindingPath(path));
+	}
+	return paths;
+}
 
 /** Applies findings and commits; the loop's default is the headless `muse exec` fixer. */
 type MuseFix = (
@@ -94,7 +135,11 @@ export function museFixPrompt(findings: ReviewComment[], headSha: string, round:
 /**
  * Applies the findings with the Omp-backed fixer and commits them. Exit non-zero, or a
  * git failure, is `{ ok: false }`; no workspace change is `{ ok: true, committed: false }`
- * and the loop stops (there is nothing to re-review).
+ * and the loop stops (there is nothing to re-review). Batching invariant
+ * (fix-loop-overtake DESIGN §2.1): the transport chain produces exactly ONE
+ * commit per round - a fallback transport's edits fold into the same pending
+ * commit, never a second one - and this function never pushes; the driver's
+ * guarded fix callback is the only push site.
  */
 export async function fixMuseFindings(input: {
 	run?: Run;
@@ -203,6 +248,56 @@ export async function fixMuseFindings(input: {
 	const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
+	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
+	// editable file set is the set of files its findings name. Any other path
+	// the fixer touched is reverted before commit, so code a completed round
+	// already verified cannot be rewritten by a later round's fixer. Review
+	// artifacts are outside the set even when a finding names them (§2.3).
+	// Findings without a location name no file; a round whose findings are
+	// all unlocated cannot be fenced mechanically and is left to the prompt
+	// instruction alone.
+	const allowed = new Set<string>();
+	for (const finding of input.findings) {
+		if (finding.path && !isReviewArtifactPath(finding.path)) {
+			allowed.add(normaliseFindingPath(finding.path));
+		}
+	}
+	let revertedPaths: string[] | undefined;
+	if (allowed.size > 0) {
+		const outOfSet = porcelainPaths(status.stdout).filter((path) => !allowed.has(path));
+		if (outOfSet.length > 0) {
+			for (const path of outOfSet) {
+				// Best-effort trio: restore tracked content from HEAD, unstage a
+				// staged-new path, then delete whatever remains untracked. The
+				// re-read below is the guarantee, not any single command.
+				run(["git", "checkout", "HEAD", "--", path], { cwd: input.cwd, timeoutMs });
+				run(["git", "rm", "-r", "--cached", "--ignore-unmatch", "--", path], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				run(["git", "clean", "-fd", "--", path], { cwd: input.cwd, timeoutMs });
+			}
+			revertedPaths = outOfSet;
+			const after = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+			if (after.exitCode !== 0) return failed(`git status failed: ${after.stderr}`);
+			const remaining = porcelainPaths(after.stdout);
+			const survivors = remaining.filter((path) => !allowed.has(path));
+			if (survivors.length > 0) {
+				return failed(
+					`fixer edits outside the round's findings could not be reverted: ${survivors.join(", ")}`,
+				);
+			}
+			if (remaining.length === 0) {
+				return {
+					ok: true,
+					headSha: input.headSha,
+					committed: false,
+					fixer,
+					...(revertedPaths ? { revertedPaths } : {}),
+				};
+			}
+		}
+	}
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
@@ -224,7 +319,13 @@ export async function fixMuseFindings(input: {
 	if (head.exitCode !== 0 || !head.stdout.trim()) {
 		return failed(`git rev-parse HEAD failed: ${head.stderr}`);
 	}
-	return { ok: true, headSha: head.stdout.trim(), committed: true, fixer };
+	return {
+		ok: true,
+		headSha: head.stdout.trim(),
+		committed: true,
+		fixer,
+		...(revertedPaths ? { revertedPaths } : {}),
+	};
 }
 
 export interface MuseFixLoopInput {
