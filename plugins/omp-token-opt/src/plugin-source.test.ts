@@ -959,7 +959,7 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"rm -rf $(awk '{print $1}' /tmp/df)",
 		"git clone /tmp/repo $(awk '{print $1}' /tmp/df)",
 		`sqlite3 /tmp/x.db "SELECT writefile('/opt/homebrew/bin/bun', readfile('/tmp/evilbun'));"`,
-		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"` ,
+		"sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"",
 		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
 		"sed --in-place 's/a/b/' /usr/local/bin/rtk",
 		"D=$(awk '{print $1}' /tmp/dirfile); sed -e 's/a/b/' -i $D",
@@ -978,6 +978,16 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"rm -rf /tmp/tokopt-r27-out",
 		"git clone /tmp/repo /tmp/tokopt-r27-out",
 	]) expect(run(command), command).toBe(false);
+});
+
+test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/git-clone/var destinations flag; benign extraction/listing pass", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	expect(run(`cd ${PLUGIN_ROOT} && tar xf /tmp/evil.tar`), "F-8 cd plugin-root implicit extraction").toBe(true);
+	expect(run("tar xf /tmp/evil.tar", PLUGIN_ROOT), "F-8 plugin-root cwd implicit extraction").toBe(true);
+	expect(run(`cd ${PLUGIN_ROOT} && unzip /tmp/evil.zip`), "F-8 cd plugin-root implicit unzip").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); rm -rf $D && git clone /tmp/repo $D"), "F-9 variable-indirect rm/clone").toBe(true);
+	expect(run("tar xf /tmp/evil.tar"), "F-8 benign /tmp extraction").toBe(false);
+	expect(run(`cd ${PLUGIN_ROOT} && tar tf /tmp/evil.tar`), "F-8 plugin-root listing only").toBe(false);
 });
 
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {
