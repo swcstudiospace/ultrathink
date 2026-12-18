@@ -317,23 +317,20 @@ export function parseNodeFill(xml: string): NodeFill {
  * wrapper never falls back to the whole reply: an empty wrapper, or wrappers none of which carry
  * a <selected>, yield "" so stray tags stay ignored. A reply with no <selection> wrapper at all
  * yields "" too: neither a pick nor a reason is read from unwrapped text, so tags quoted from
- * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers are
- * present the LAST one carrying a non-empty <selected> is the selector's own: the verdict is the
- * final block of the reply, while quoted or echoed candidate blocks sit earlier in its reasoning
- * (review F-4/F-6) \u2014 and a reason is never read from a block that made no selection.
+ * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers
+ * are present, the verdict is the reply's FINAL block and only that block: quoted or echoed
+ * candidate blocks sit earlier in the selector's reasoning (review F-4/F-6), and if the final
+ * block itself makes no selection the reply carries no verdict at all (review F-8) \u2014 the
+ * fill falls back rather than reaching back into the reasoning for a quoted pick.
  */
 function selectionBlock(xml: string): string {
 	const blocks = [...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi)].map(
 		(match) => match[1] ?? "",
 	);
-	// The verdict is the LAST block carrying a <selected>: quoted or echoed candidate blocks
-	// appear earlier in the selector's reasoning and must not win over its final answer.
-	for (let i = blocks.length - 1; i >= 0; i--) {
-		const block = blocks[i]!;
-		const selected = block.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
-		if (selected !== undefined && selected.trim() !== "") return block;
-	}
-	return "";
+	const last = blocks[blocks.length - 1];
+	if (last === undefined) return "";
+	const selected = last.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
+	return selected !== undefined && selected.trim() !== "" ? last : "";
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
@@ -360,7 +357,7 @@ export function parseBranchSelectionReason(xml: string, maxChars?: number): stri
 	// then re-escape XML metacharacters so the recorded text is inert wherever it is rendered.
 	const decoded = raw
 		.replace(/<[^>]*>/g, " ")
-		.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (entity, body: string) => {
+		.replace(/&(#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, (entity, body: string) => {
 			// Named entities match case-sensitively, as HTML defines them: &Lt; is a distinct
 			// entity, not "<", so folding case would rewrite the recorded text (review F-5). The
 			// all-capitals spellings HTML defines for four of the XML five are listed explicitly.
@@ -376,22 +373,44 @@ export function parseBranchSelectionReason(xml: string, maxChars?: number): stri
 				QUOT: '"',
 			};
 			if (Object.hasOwn(named, body)) return named[body]!;
-			const code =
-				body.startsWith("#x") || body.startsWith("#X")
-					? Number.parseInt(body.slice(2), 16)
-					: body.startsWith("#")
-						? Number.parseInt(body.slice(1), 10)
-						: Number.NaN;
+			const code = body.startsWith("#x")
+				? Number.parseInt(body.slice(2), 16)
+				: body.startsWith("#")
+					? Number.parseInt(body.slice(1), 10)
+					: Number.NaN;
+			// Only XML-valid characters decode: C0/C1 controls, DEL, surrogates and the
+			// U+*FFFE/U+*FFFF noncharacters stay literal, and so do the bidi controls, whose
+			// reordering would make the recorded grounds read differently to an auditor than
+			// the text that was extracted (review F-9/F-11).
 			if (
 				!Number.isInteger(code) ||
-				code <= 0 ||
-				code > 0x10ffff ||
-				(code >= 0xd800 && code <= 0xdfff)
+				!(
+					code === 0x9 ||
+					code === 0xa ||
+					code === 0xd ||
+					(code >= 0x20 && code <= 0xd7ff) ||
+					(code >= 0xe000 && code <= 0xfffd) ||
+					(code >= 0x10000 && code <= 0x10ffff)
+				) ||
+				(code & 0xfffe) === 0xfffe ||
+				code === 0x61c ||
+				code === 0x200e ||
+				code === 0x200f ||
+				(code >= 0x202a && code <= 0x202e) ||
+				(code >= 0x2066 && code <= 0x2069)
 			)
 				return entity;
 			return String.fromCodePoint(code);
 		});
-	const plain = decoded.replace(/\s+/g, " ").trim();
+	// Literal (non-entity) control and bidi characters get the same treatment as decoded
+	// ones: replaced by a space before whitespace collapsing (review F-11).
+	const plain = decoded
+		.replace(
+			/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+			" ",
+		)
+		.replace(/\s+/g, " ")
+		.trim();
 	if (plain === "") return undefined;
 	const escaped = escapeXml(plain);
 	if (maxChars === undefined || escaped.length <= maxChars) return escaped;

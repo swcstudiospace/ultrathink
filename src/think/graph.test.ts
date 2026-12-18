@@ -812,3 +812,44 @@ describe("selection verdict position and entity case (review F-4/F-5/F-6)", () =
 		).toBe("a &lt; b");
 	});
 });
+
+describe("final-block verdict and strict entity decoding (review F-8/F-9/F-11)", () => {
+	test("a selecting block followed by an empty final block is no verdict", () => {
+		const reply =
+			"<selection><selected>1</selected><reason>quoted grounds</reason></selection>" +
+			"<selection><selected> </selected></selection>";
+		expect(parseBranchSelection(reply, 3)).toBeUndefined();
+		expect(parseBranchSelectionReason(reply)).toBeUndefined();
+	});
+
+	test("malformed numeric references stay literal instead of truncating", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>x &#65a; y</reason></selection>",
+			),
+		).toBe("x &amp;#65a; y");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>x &#x41; y</reason></selection>",
+			),
+		).toBe("x A y");
+	});
+
+	test("control, bidi and noncharacter references stay literal; valid astral characters decode", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#x202e; b</reason></selection>",
+			),
+		).toBe("a &amp;#x202e; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#1; b</reason></selection>",
+			),
+		).toBe("a &amp;#1; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#x1f600; b</reason></selection>",
+			),
+		).toBe("a 😀 b");
+	});
+});
