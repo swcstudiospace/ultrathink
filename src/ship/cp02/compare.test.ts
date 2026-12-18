@@ -192,7 +192,7 @@ describe("compareCp02 - demo fixture + compare-level refusals", () => {
 		(c.reviews[1] as { verdict: string }).verdict = "fail";
 		const x = compareCp02(h, b, c);
 		expect(Object.hasOwn(x.families, "__proto__")).toBe(true);
-		expect(x.families["__proto__"]?.tasks).toBe(1);
+		expect(new Map(Object.entries(x.families)).get("__proto__")?.tasks).toBe(1);
 		expect(x.regressed_families).toEqual(["__proto__"]);
 	});
 

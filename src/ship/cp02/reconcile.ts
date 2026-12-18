@@ -217,10 +217,7 @@ export function reconcileCp02(data: Cp02Export): Cp02Reconciliation {
 		subtotal <= BigInt(Number.MAX_SAFE_INTEGER),
 		"billing total exceeds safe integer range",
 	);
-	const knownTokens = [...attempts.values()].reduce(
-		(sum, a) => sum + BigInt(a.tokens ?? 0),
-		0n,
-	);
+	const knownTokens = [...attempts.values()].reduce((sum, a) => sum + BigInt(a.tokens ?? 0), 0n);
 	requireCp02(
 		knownTokens <= BigInt(Number.MAX_SAFE_INTEGER),
 		"token total exceeds safe integer range",

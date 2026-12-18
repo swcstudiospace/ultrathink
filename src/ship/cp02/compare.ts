@@ -78,16 +78,14 @@ export function compareCp02(
 	// Object.fromEntries defines own properties, so a "__proto__" family is
 	// a real key instead of setting the prototype on a plain {}.
 	const families: Record<string, Cp02FamilyResult> = Object.fromEntries(
-		[...new Set([...expected.values()].map((t) => t.family))]
-			.sort()
-			.map((f) => [
-				f,
-				{
-					tasks: [...expected.values()].filter((t) => t.family === f).length,
-					baseline_accepted: [...ba].filter((k) => expected.get(k)?.family === f).length,
-					candidate_accepted: [...ca].filter((k) => expected.get(k)?.family === f).length,
-				},
-			]),
+		[...new Set([...expected.values()].map((t) => t.family))].sort().map((f) => [
+			f,
+			{
+				tasks: [...expected.values()].filter((t) => t.family === f).length,
+				baseline_accepted: [...ba].filter((k) => expected.get(k)?.family === f).length,
+				candidate_accepted: [...ca].filter((k) => expected.get(k)?.family === f).length,
+			},
+		]),
 	);
 	const regressions = Object.keys(families)
 		.filter(
