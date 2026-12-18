@@ -327,10 +327,7 @@ function chargeClaudeApiUsage(input: HierarchyReviewInput, usage?: AnthropicUsag
  * one more quiet skip.
  */
 function anthropicLegError(error: AnthropicApiError): string {
-	const signals = [
-		error.status !== undefined ? `http ${error.status}` : undefined,
-		error.errorType,
-	]
+	const signals = [error.status !== undefined ? `http ${error.status}` : undefined, error.errorType]
 		.filter((part) => part !== undefined)
 		.join(", ");
 	const where = signals ? ` (${signals})` : "";

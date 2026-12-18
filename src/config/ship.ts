@@ -112,7 +112,10 @@ export function mergeShip(
 			: defaults.judge,
 		reviewer: reviewerField(ship.reviewer, defaults.reviewer),
 		openrouterModel: openrouterModelField(ship.openrouterModel, defaults.openrouterModel),
-		claudeApiBudgetTokens: claudeApiBudgetTokensField(ship.claudeApiBudgetTokens, defaults.claudeApiBudgetTokens),
+		claudeApiBudgetTokens: claudeApiBudgetTokensField(
+			ship.claudeApiBudgetTokens,
+			defaults.claudeApiBudgetTokens,
+		),
 		driverScoreGate: driverScoreGateField(ship.driverScoreGate, defaults.driverScoreGate),
 		stages: Object.keys(parsedStages).length > 0 ? parsedStages : defaults.stages,
 	};

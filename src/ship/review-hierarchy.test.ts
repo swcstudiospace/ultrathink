@@ -530,7 +530,11 @@ describe("claude-api leg (P-SPE-21 metered backup)", () => {
 				run,
 				env: envApi,
 				museReview: failedMuse("muse usage exhausted: 429"),
-				providers: { claudeApi: api.complete, qwen: qwen.complete, openrouter: openrouter.complete },
+				providers: {
+					claudeApi: api.complete,
+					qwen: qwen.complete,
+					openrouter: openrouter.complete,
+				},
 			}),
 		);
 		expect(result.status).toBe("completed");
@@ -623,7 +627,11 @@ describe("claude-api leg (P-SPE-21 metered backup)", () => {
 				run,
 				env: envApi,
 				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete, openrouter: openrouter.complete },
+				providers: {
+					claudeApi: api.complete,
+					qwen: qwen.complete,
+					openrouter: openrouter.complete,
+				},
 			}),
 		);
 		expect(result.status).toBe("failed");
@@ -713,9 +721,15 @@ describe("claude-api leg (P-SPE-21 metered backup)", () => {
 describe("claude-api leg configuration", () => {
 	test("resolveClaudeApiBudgetTokens: env wins when present, configured applies when absent, invalid resolves to inert 0", () => {
 		expect(resolveClaudeApiBudgetTokens({}, 5000)).toBe(5000);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" }, 5000)).toBe(2500);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" }, 5000)).toBe(0);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" })).toBe(2500);
+		expect(
+			resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" }, 5000),
+		).toBe(2500);
+		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" }, 5000)).toBe(
+			0,
+		);
+		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" })).toBe(
+			2500,
+		);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" })).toBe(0);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "-5" })).toBe(0);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1.5" })).toBe(0);
@@ -723,7 +737,9 @@ describe("claude-api leg configuration", () => {
 	});
 
 	test("resolveClaudeApiModel: env override > configured > pinned Haiku literal", () => {
-		expect(resolveClaudeApiModel({ ULTRATHINK_CLAUDE_API_MODEL: "claude-haiku-x" }, "other")).toBe("claude-haiku-x");
+		expect(resolveClaudeApiModel({ ULTRATHINK_CLAUDE_API_MODEL: "claude-haiku-x" }, "other")).toBe(
+			"claude-haiku-x",
+		);
 		expect(resolveClaudeApiModel({}, "other")).toBe("other");
 		expect(resolveClaudeApiModel({})).toBe("claude-haiku-5.5");
 	});

@@ -1139,7 +1139,7 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"review-app",
 		"string",
 		"ULTRATHINK_CLAUDE_API_MODEL",
-		"Claude API review leg model override for a run; unset runs the pinned CLAUDE_API_REVIEW_MODEL (claude-haiku-5.5).", 
+		"Claude API review leg model override for a run; unset runs the pinned CLAUDE_API_REVIEW_MODEL (claude-haiku-5.5).",
 	),
 	row(
 		"service",

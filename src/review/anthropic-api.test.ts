@@ -18,7 +18,9 @@ function scriptedFetch(steps: Array<{ status: number; body: unknown } | Error>) 
 	let i = 0;
 	const fetchFn: DecisionsFetch = async (url, init) => {
 		calls.push({ url: String(url), init });
-		const step = steps[Math.min(i++, steps.length - 1)] as { status: number; body: unknown } | Error;
+		const step = steps[Math.min(i++, steps.length - 1)] as
+			| { status: number; body: unknown }
+			| Error;
 		if (step instanceof Error) throw step;
 		return new Response(JSON.stringify(step.body), { status: step.status });
 	};
@@ -39,7 +41,7 @@ const errBody = (type: string, message = "boom") => ({
 	error: { type, message },
 });
 
-const noSleep = async () => {};
+const noSleep = async () => undefined;
 
 describe("classifyAnthropicFailure", () => {
 	test("429 and rate_limit_error are leg-exhausted", () => {
@@ -197,7 +199,10 @@ describe("createAnthropicApiCompleter", () => {
 
 	test("a 200 with no text blocks is a leg failure carrying the response hash, never a verdict", async () => {
 		const { fetchFn } = scriptedFetch([
-			{ status: 200, body: { id: "msg_x", content: [], usage: { input_tokens: 10, output_tokens: 0 } } },
+			{
+				status: 200,
+				body: { id: "msg_x", content: [], usage: { input_tokens: 10, output_tokens: 0 } },
+			},
 		]);
 		const complete = createAnthropicApiCompleter({
 			model: "claude-haiku-5.5",

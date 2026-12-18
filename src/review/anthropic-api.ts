@@ -205,7 +205,9 @@ function completionText(body: unknown): string | undefined {
  * every other failure throws an AnthropicApiError with its classification
  * and the usage billed so far attached.
  */
-export function createAnthropicApiCompleter(opts: AnthropicCompleterOptions = {}): AnthropicCompleter {
+export function createAnthropicApiCompleter(
+	opts: AnthropicCompleterOptions = {},
+): AnthropicCompleter {
 	const model = opts.model?.trim() || CLAUDE_API_REVIEW_MODEL;
 	const maxRetries =
 		typeof opts.maxRetries === "number" && opts.maxRetries >= 0
