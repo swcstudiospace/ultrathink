@@ -2002,16 +2002,37 @@ export function targetsPluginSource(
 					const l = t.toLowerCase();
 					if (l === "-c") {
 						const def = toks[j + 1] ?? "";
-						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
-							defined.add(def.slice("alias.".length, def.indexOf("=")));
-						j = skipEqDup(j + 1);
+						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length) {
+							const name = def.slice("alias.".length, def.indexOf("="));
+							defined.add(name);
+							j = skipEqDup(j + 1);
+							// A quoted alias value is split by shellTokens on whitespace: consume its remaining fragments up to the invocation token (the alias name itself) or the next option, so a fragment is never mistaken for the subcommand.
+							while (
+								j < toks.length &&
+								(toks[j] ?? "") !== name &&
+								!(toks[j] ?? "").startsWith("-")
+							)
+								j++;
+						} else {
+							j = skipEqDup(j + 1);
+						}
 						continue;
 					}
 					if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) {
 						const def = t.slice(2).replace(/^=/, "");
-						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length)
-							defined.add(def.slice("alias.".length, def.indexOf("=")));
-						j = skipEqDup(j);
+						if (def.startsWith("alias.") && def.indexOf("=") > "alias.".length) {
+							const name = def.slice("alias.".length, def.indexOf("="));
+							defined.add(name);
+							j = skipEqDup(j);
+							while (
+								j < toks.length &&
+								(toks[j] ?? "") !== name &&
+								!(toks[j] ?? "").startsWith("-")
+							)
+								j++;
+						} else {
+							j = skipEqDup(j);
+						}
 						continue;
 					}
 					if (
@@ -2749,7 +2770,6 @@ export function targetsPluginSource(
 				if (!probe) return true;
 			}
 		}
-		const strippedIdx = stripWrappers(toks);
 		// True when every token before p is wrapper syntax only (leading assignments, an env/flock/other wrapper with its flags/flag-values, one flock lockfile, or an env -S split-string's env syntax): no ordinary command word precedes the interpreter, so it is in command position. `env FOO=bar grep python3 setup` and `flock lk echo python3 setup` fail (grep/echo is an ordinary command word); `env FOO=bar python3 setup` and `flock lk python3 setup` pass.
 		const hasWrapperOnlyPrefix = (p: number): boolean => {
 			let idx = 0;
@@ -2819,7 +2839,7 @@ export function targetsPluginSource(
 		for (let p = 0; p < toks.length; p++) {
 			const pb = tokenBase((toks[p] ?? "").toLowerCase());
 			if (!isInterpreterBase(pb)) continue;
-			// Do not trust strippedIdx alone: when stripWrappers stops early (env -S split string, flock flag value) it can point at a non-command token. Require a verified wrapper-only prefix (which covers assignments, env/flock/timeout wrappers and -S split words).
+			// Do not trust the stripWrappers index alone: when stripWrappers stops early (env -S split string, flock flag value) it can point at a non-command token. Require a verified wrapper-only prefix (which covers assignments, env/flock/timeout wrappers and -S split words).
 			const ctx = p === 0 || hasWrapperOnlyPrefix(p);
 			if (!ctx) continue;
 			const tail = toks.slice(p + 1);
@@ -3450,7 +3470,6 @@ export function targetsPluginSource(
 					const base = varFragments.get(m[2] ?? "");
 					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
 				}
-				if (false) varFragments.set("", "");
 				// Python f-strings (`f'hooks/muse-{h[::-1]}'`): the literal regex below consumes the whole `'hooks/muse-{h[::-1]}'` as one literal, so fragRe never emits the `h[::-1]` variable-slice fragment and no chain assembles the sensitive path. Resolve each `{...}` interpolation (bound var, bound var slice/index, literal slice, chr/fromCharCode) against varFragments and emit the resolved f-string as its own form.
 				for (const fm of value.matchAll(/\b[fF](?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g)) {
 					const raw = decodeEscapes(fm[1] ?? fm[2] ?? "").replace(/\{\{/g, "\u0000").replace(/\}\}/g, "\u0001");
@@ -4245,8 +4264,9 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				for (let k = j + 1; k < toks.length; k++) {
 					const raw = toks[k] ?? "";
 					const t = raw.toLowerCase();
-					if (t === "-c" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { k++; continue; }
-					if (t === "-C" || t === "--git-dir" || t === "--work-tree") {
+					// Case-sensitive: -c (config) and -C (chdir) are different options; the lowercased comparison lets -C fall into the -c skip and its own branch can never fire, so a -C target repo goes unscanned.
+					if (raw === "-c" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { k++; continue; }
+					if (raw === "-C" || t === "--git-dir" || t === "--work-tree") {
 						const v = toks[k + 1] ?? "";
 						if (v.length > 0) { const r = resolve(curDir, expandShellValue(v, curDir)); extraRoots.push(r); if (t === "--git-dir") gitDirs.push(r); }
 						k++;
@@ -4254,7 +4274,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					}
 					if (t.startsWith("--git-dir=")) { const r = resolve(curDir, expandShellValue(raw.slice("--git-dir=".length), curDir)); extraRoots.push(r); gitDirs.push(r); }
 					else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(curDir, expandShellValue(raw.slice("--work-tree=".length), curDir)));
-					else if (t.startsWith("-C") && t.length > 2 && !t.startsWith("--")) extraRoots.push(resolve(curDir, expandShellValue(raw.slice(2).replace(/^=/, ""), curDir)));
+					else if (raw.startsWith("-C") && raw.length > 2 && !raw.startsWith("--")) extraRoots.push(resolve(curDir, expandShellValue(raw.slice(2).replace(/^=/, ""), curDir)));
 					if (t.startsWith("-")) continue;
 					break;
 				}
