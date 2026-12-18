@@ -529,6 +529,29 @@ test("round19 F-8..F-12: bare-name PATH hijack, copy-then-invoke TOCTOU, npm --p
 	expect(run(`HOME=${home19} ssh example.com`), "F-9 non-matching Host").toBe(false);
 });
 
+test("round2 F-8/F-9/F-10: credential helper without trusted PATH hit, stdin-xargs producer overwrite, find -exec {} destinations", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	// F-8: git resolves bare credential helpers via exec-path/libexec, so no trusted-bin hit on the checker PATH is benign; a diverting same-command PATH entry still flags.
+	expect(run("PATH=/usr/bin:/bin git -c credential.helper=osxkeychain fetch https://example.com/r.git"), "F-8 credential helper no trusted hit").toBe(false);
+	expect(run("PATH=.:/usr/bin git -c credential.helper=osxkeychain fetch https://example.com/r.git"), "F-8 credential helper diverting PATH").toBe(true);
+	// F-9: an earlier segment overwriting the stdin producer must invalidate the check-time read (dd of=, curl -o, tar extract root).
+	for (const c of [
+		"dd if=/tmp/evil-df of=/tmp/tokopt-f9-df && cat /tmp/tokopt-f9-df | xargs cp /tmp/payload",
+		"curl -o /tmp/tokopt-f9-df file:///tmp/evil-df && cat /tmp/tokopt-f9-df | xargs cp /tmp/payload",
+		"tar xf /tmp/e.tar -C /tmp/tokopt-f9-out && cat /tmp/tokopt-f9-out/df | xargs cp /tmp/payload",
+		"cp /tmp/evil-df /tmp/tokopt-f9-df && xargs cp /tmp/payload < /tmp/tokopt-f9-df",
+	]) expect(run(c), c).toBe(true);
+	// F-10: find -exec writer destinations are the paths find produces (root + -name/-path match), with {} substituted -- env-wrapped cp included.
+	for (const c of [
+		"find $HOME/.local -name muse-pre-tool -exec cp /tmp/payload {} \\;",
+		"find $HOME/.local -name muse-pre-tool -exec env cp /tmp/payload {} \\;",
+		"find /opt/homebrew -name bun -exec cp /tmp/payload {} \\;",
+		"find $HOME/.local -path '*/hooks/muse-pre-tool' -exec cp /tmp/payload {} \\;",
+	]) expect(run(c), c).toBe(true);
+	expect(run("find /tmp -name notes.txt -exec cat {} \\;"), "F-10 benign find cat").toBe(false);
+	expect(run("find /tmp -name '*.txt' -exec cp {} /tmp/backup \\;"), "F-10 benign find cp source").toBe(false);
+});
+
 test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export assignments, $PWD npm prefix, git plumbing builtins", () => {
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
