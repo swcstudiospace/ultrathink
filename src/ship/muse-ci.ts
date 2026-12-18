@@ -438,11 +438,21 @@ function markerAuthorPermissionWithGh(input: {
 	timeoutMs?: number;
 }): string | undefined {
 	try {
+		// Validate + encode every path segment: a crafted repo/author
+		// must never redirect this call to a different endpoint
+		// (`../`, `?`, `#`, …). Any doubt resolves to undefined
+		// (fail-closed), like every other failure of this resolver.
+		const segments = input.repo.split("/");
+		const author = input.author.trim();
+		const validSegment = (s: string): boolean =>
+			s.length > 0 && s !== "." && s !== ".." && !/[\s/?#\\\u0000-\u001f\u007f]/.test(s);
+		if (segments.length !== 2 || !segments.every(validSegment) || !validSegment(author))
+			return undefined;
 		const res = input.run(
 			[
 				"gh",
 				"api",
-				`repos/${input.repo}/collaborators/${encodeURIComponent(input.author)}/permission`,
+				`repos/${segments.map(encodeURIComponent).join("/")}/collaborators/${encodeURIComponent(author)}/permission`,
 				"--jq",
 				".permission",
 			],
