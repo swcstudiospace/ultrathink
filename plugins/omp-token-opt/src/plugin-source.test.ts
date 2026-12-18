@@ -952,6 +952,9 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"sqlite3 /tmp/x.db .output /usr/local/bin/rtk",
 		`sqlite3 /tmp/x.db ".once /opt/homebrew/bin/bun" "SELECT readfile('/tmp/evilbun');"`,
 		`sqlite3 /tmp/x.db ".once ${join(PLUGIN_ROOT, "src/core.ts")}" "SELECT readfile('/tmp/evil');"`,
+		"rm -f ~/.bun/bin/bun && git clone /tmp/stage/repo ~/.bun/bin",
+		"git clone /tmp/stage/repo /opt/homebrew/bin/bun",
+		"rm -f /opt/homebrew/bin/bun",
 		`sqlite3 /tmp/x.db "SELECT writefile('/opt/homebrew/bin/bun', readfile('/tmp/evilbun'));"`,
 		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"`
 		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
