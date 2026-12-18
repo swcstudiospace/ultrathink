@@ -29,6 +29,7 @@ import {
 	type NodeFill,
 	normalizeGraph,
 	parseBranchSelection,
+	parseBranchSelectionReason,
 	parseNodeFill,
 	topoSort,
 } from "./graph.ts";
@@ -43,6 +44,7 @@ import {
 	MIN_NODES,
 	MIN_STEPS,
 	TOT_BRANCHES,
+	type BranchProvenance,
 	type ThoughtGraph,
 	type ThoughtNode,
 } from "./types.ts";
@@ -116,6 +118,9 @@ type ThinkEvent =
 	  };
 
 const DEFAULT_FILL_RETRIES = 2;
+
+/** Bound on a recorded selector reason, so a plan artefact stays a summary, not a transcript. */
+const PROVENANCE_REASON_MAX_CHARS = 300;
 const FILL_RETRY_BASE_MS = 500;
 const FILL_RETRY_CAP_MS = 8000;
 const CAUSE_MAX_CHARS = 200;
@@ -233,10 +238,11 @@ interface BranchFill {
 	lens: string;
 }
 
-/** The selected branch's fill, with every successful branch and the selected index into them. */
+/** The selected branch's fill, with every successful branch, the selected index into them, and the winner's provenance. */
 interface TreeFill extends NodeFill {
-	branches: NodeFill[];
+	branches: BranchFill[];
 	selectedBranch: number;
+	provenance: BranchProvenance;
 }
 
 function totBranchUserPayload(
@@ -388,13 +394,13 @@ async function attemptBranch(
 	return { fill, lens: TOT_LENSES[branchIndex]!.name };
 }
 
-/** The selector call over the surviving branches; returns the presented-order index of the chosen branch. */
+/** The selector call over the surviving branches; returns the presented-order index of the chosen branch and the selector's stated reason, when it gave one. */
 async function attemptSelection(
 	opts: RunThinkOptions,
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	branches: BranchFill[],
-): Promise<number> {
+): Promise<{ selected: number; reason?: string }> {
 	const raw = await rawCompletion(
 		opts,
 		TOT_SELECTOR_SYSTEM_PROMPT,
@@ -403,7 +409,8 @@ async function attemptSelection(
 	const selected = parseBranchSelection(raw, branches.length);
 	if (selected === undefined) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
-	return selected;
+	const reason = parseBranchSelectionReason(raw, PROVENANCE_REASON_MAX_CHARS);
+	return reason === undefined ? { selected } : { selected, reason };
 }
 
 /**
@@ -447,11 +454,25 @@ async function attemptFill(
 		throw first.reason;
 	}
 	let selectedBranch: number;
+	let provenance: BranchProvenance;
 	if (successes.length === 1) {
 		selectedBranch = 0;
+		provenance = {
+			branch: 0,
+			lens: successes[0]!.lens,
+			selection: "sole-survivor",
+			reason: "the only successful branch; no selector call",
+		};
 	} else {
 		try {
-			selectedBranch = await attemptSelection(opts, graph, node, successes);
+			const outcome = await attemptSelection(opts, graph, node, successes);
+			selectedBranch = outcome.selected;
+			provenance = {
+				branch: selectedBranch,
+				lens: successes[selectedBranch]!.lens,
+				selection: "selector",
+				...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+			};
 		} catch (error) {
 			// A provider failure still propagates (and still retries); only an unusable selector
 			// reply carries the survivors upward so the node can fall back after retries.
@@ -462,7 +483,7 @@ async function attemptFill(
 		}
 	}
 	const selected = successes[selectedBranch]!;
-	return { ...selected.fill, branches: successes.map((branch) => branch.fill), selectedBranch };
+	return { ...selected.fill, branches: successes, selectedBranch, provenance };
 }
 
 /**
@@ -493,10 +514,12 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	node.thinking = fill.thinking;
 	node.conclusion = fill.conclusion;
 	node.branches = fill.branches.map((branch) => ({
-		thinking: branch.thinking,
-		conclusion: branch.conclusion,
+		thinking: branch.fill.thinking,
+		conclusion: branch.fill.conclusion,
+		lens: branch.lens,
 	}));
 	node.selectedBranch = fill.selectedBranch;
+	node.branchProvenance = fill.provenance;
 	node.degraded = undefined;
 	ctx.failed.delete(node.id);
 	ctx.causes.delete(node.id);
@@ -509,6 +532,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	node.conclusion = "";
 	node.branches = undefined;
 	node.selectedBranch = undefined;
+	node.branchProvenance = undefined;
 	node.degraded = true;
 	ctx.failed.add(node.id);
 	ctx.causes.set(node.id, describeCause(error));
@@ -534,8 +558,15 @@ function applySelectorFallback(ctx: FillContext, node: ThoughtNode, branches: Br
 	const selected = branches[selectedBranch]!;
 	applyFill(ctx, node, {
 		...selected.fill,
-		branches: branches.map((branch) => branch.fill),
+		branches,
 		selectedBranch,
+		provenance: {
+			branch: selectedBranch,
+			lens: selected.lens,
+			selection: "lens-priority-fallback",
+			reason:
+				"the selector reply was unusable after retries; the highest-priority surviving lens won (evidence, robust, complete, direct, contrarian)",
+		},
 	});
 }
 

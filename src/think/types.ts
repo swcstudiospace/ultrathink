@@ -16,6 +16,39 @@ export const MAX_STEPS = 8;
 /** Candidate branches generated per node before selection. */
 export const TOT_BRANCHES = 5;
 
+/** How the winning branch of a node's tree was chosen. */
+export type BranchSelectionMode = "selector" | "sole-survivor" | "lens-priority-fallback";
+
+export const BRANCH_SELECTION_MODES: readonly BranchSelectionMode[] = [
+	"selector",
+	"sole-survivor",
+	"lens-priority-fallback",
+] as const;
+
+const BRANCH_SELECTION_MODE_SET: ReadonlySet<string> = new Set(BRANCH_SELECTION_MODES);
+
+/** Boundary guard: true only for one of the three branch-selection modes. */
+export function isBranchSelectionMode(value: unknown): value is BranchSelectionMode {
+	return typeof value === "string" && BRANCH_SELECTION_MODE_SET.has(value);
+}
+
+/**
+ * GoT branch provenance (feature 7): which branch won a node's tree, through which lens, how the
+ * winner was chosen, and why. Recorded by the fill path on every filled node (see
+ * `ThoughtNode.branchProvenance`), so an emitted plan is an auditable artefact: the winning
+ * branch and lens for every node, with the selector's stated reason when the selector decided.
+ */
+export interface BranchProvenance {
+	/** 0-based index into the node's `branches` (the surviving candidates, in branch order). */
+	branch: number;
+	/** The winning branch's lens (one of the pipeline's fixed TOT lenses). */
+	lens: string;
+	/** How the winner was chosen: a selector call, the only survivor, or the lens-priority fallback. */
+	selection: BranchSelectionMode;
+	/** The selector's stated reason, clipped; on fallback paths, the rule that picked the winner. */
+	reason?: string;
+}
+
 export type NodeKind =
 	| "understand"
 	| "decompose"
@@ -52,10 +85,12 @@ export interface ThoughtNode {
 	dependsOn: string[];
 	thinking?: string;
 	conclusion?: string;
-	/** Every successful branch candidate, in branch order. */
-	branches?: Array<{ thinking: string; conclusion: string }>;
+	/** Every successful branch candidate, in branch order; `lens` names the lens that produced it. */
+	branches?: Array<{ thinking: string; conclusion: string; lens?: string }>;
 	/** 0-based index into branches. */
 	selectedBranch?: number;
+	/** Which branch won, through which lens, how it was chosen, and why (feature 7). Set on every filled node; absent on degraded nodes and on nodes written before feature 7. */
+	branchProvenance?: BranchProvenance;
 	/** Set when every fill attempt failed: thinking and conclusion stay empty and the spec XML marks the node. */
 	degraded?: boolean;
 	/** Where the decision that shaped this node came from (`jev` / `default` / `local-rubric`), set by `attachProvenance`. Absent on nodes written before U2. */
