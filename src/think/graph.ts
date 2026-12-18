@@ -317,21 +317,23 @@ export function parseNodeFill(xml: string): NodeFill {
  * wrapper never falls back to the whole reply: an empty wrapper, or wrappers none of which carry
  * a <selected>, yield "" so stray tags stay ignored. A reply with no <selection> wrapper at all
  * yields "" too: neither a pick nor a reason is read from unwrapped text, so tags quoted from
- * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers are present
- * the first one carrying a non-empty <selected> is the selector's own, so a reason is never read
- * from a selection block that made no selection.
+ * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers are
+ * present the LAST one carrying a non-empty <selected> is the selector's own: the verdict is the
+ * final block of the reply, while quoted or echoed candidate blocks sit earlier in its reasoning
+ * (review F-4/F-6) \u2014 and a reason is never read from a block that made no selection.
  */
 function selectionBlock(xml: string): string {
 	const blocks = [...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi)].map(
 		(match) => match[1] ?? "",
 	);
-	if (blocks.length === 0) return "";
-	return (
-		blocks.find((block) => {
-			const selected = block.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
-			return selected !== undefined && selected.trim() !== "";
-		}) ?? ""
-	);
+	// The verdict is the LAST block carrying a <selected>: quoted or echoed candidate blocks
+	// appear earlier in the selector's reasoning and must not win over its final answer.
+	for (let i = blocks.length - 1; i >= 0; i--) {
+		const block = blocks[i]!;
+		const selected = block.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
+		if (selected !== undefined && selected.trim() !== "") return block;
+	}
+	return "";
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
@@ -359,14 +361,27 @@ export function parseBranchSelectionReason(xml: string, maxChars?: number): stri
 	const decoded = raw
 		.replace(/<[^>]*>/g, " ")
 		.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (entity, body: string) => {
-			const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-			const lower = body.toLowerCase();
-			if (Object.hasOwn(named, lower)) return named[lower]!;
-			const code = lower.startsWith("#x")
-				? Number.parseInt(lower.slice(2), 16)
-				: lower.startsWith("#")
-					? Number.parseInt(lower.slice(1), 10)
-					: Number.NaN;
+			// Named entities match case-sensitively, as HTML defines them: &Lt; is a distinct
+			// entity, not "<", so folding case would rewrite the recorded text (review F-5). The
+			// all-capitals spellings HTML defines for four of the XML five are listed explicitly.
+			const named: Record<string, string> = {
+				lt: "<",
+				gt: ">",
+				amp: "&",
+				quot: '"',
+				apos: "'",
+				LT: "<",
+				GT: ">",
+				AMP: "&",
+				QUOT: '"',
+			};
+			if (Object.hasOwn(named, body)) return named[body]!;
+			const code =
+				body.startsWith("#x") || body.startsWith("#X")
+					? Number.parseInt(body.slice(2), 16)
+					: body.startsWith("#")
+						? Number.parseInt(body.slice(1), 10)
+						: Number.NaN;
 			if (
 				!Number.isInteger(code) ||
 				code <= 0 ||

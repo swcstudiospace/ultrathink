@@ -54,11 +54,7 @@ describe("think vocabulary (ADR-0006)", () => {
 
 describe("branch provenance vocabulary (feature 7)", () => {
 	test("the selection modes are the three recorded ways a branch wins", () => {
-		expect(BRANCH_SELECTION_MODES).toEqual([
-			"selector",
-			"sole-survivor",
-			"lens-priority-fallback",
-		]);
+		expect(BRANCH_SELECTION_MODES).toEqual(["selector", "sole-survivor", "lens-priority-fallback"]);
 		for (const mode of BRANCH_SELECTION_MODES) expect(isBranchSelectionMode(mode)).toBe(true);
 		expect(isBranchSelectionMode("random")).toBe(false);
 		expect(isBranchSelectionMode(undefined)).toBe(false);

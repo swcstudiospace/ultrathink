@@ -788,3 +788,27 @@ describe("selection wrapper scoping (review F-1/F-3)", () => {
 		expect(parseBranchSelectionReason("<reason>quoted grounds</reason>")).toBeUndefined();
 	});
 });
+
+describe("selection verdict position and entity case (review F-4/F-5/F-6)", () => {
+	test("a quoted complete block earlier in the reply does not beat the selector's final block", () => {
+		const reply =
+			"<selection><selected>1</selected><reason>quoted candidate verdict</reason></selection>" +
+			" weighing the candidates " +
+			"<selection><selected>3</selected><reason>final grounds</reason></selection>";
+		expect(parseBranchSelection(reply, 3)).toBe(2);
+		expect(parseBranchSelectionReason(reply)).toBe("final grounds");
+	});
+
+	test("named entities decode case-sensitively: &Lt; is not '<', &LT; is", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &Lt; b</reason></selection>",
+			),
+		).toBe("a &amp;Lt; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &LT; b</reason></selection>",
+			),
+		).toBe("a &lt; b");
+	});
+});
