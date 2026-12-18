@@ -279,7 +279,8 @@ export const TRUSTED_BIN_DIRS = [
 function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): string | null {
 	let fd: number;
 	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
-	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
+	// F-9: no O_NONBLOCK on regular files — it can yield spurious EAGAIN/0 under load and a short read returned as complete content would let callers miss a planted line past the truncation point. Plain blocking open; the fstat size check below rejects any short read.
+	try { fd = openSync(path, constants.O_RDONLY); } catch { return null; }
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) throw new Error("not-regular-file");
@@ -294,7 +295,8 @@ function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): strin
 			if (total > maxBytes) throw new Error("file-too-large");
 			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
-		return Buffer.concat(chunks).toString("utf8");
+		if (total !== st.size) throw new Error("short-read");
+	return Buffer.concat(chunks).toString("utf8");
 	} finally { closeSync(fd); }
 }
 
@@ -935,20 +937,23 @@ const UNIQUE_PLUGIN_BASENAMES: ReadonlySet<string> = new Set([
 	"plugin.json",
 ]);
 
-/** True when a relative path (the part after an unknown `$VAR`, case/`\` folded) names this tree's own layout: a sensitive path, a first segment under the plugin's `hooks/`/`src/`/`.muse-plugin/` dirs, or a sensitive basename. */
+/** True when a relative path (the part after an unknown `$VAR`, case/`\` folded) names this tree's own layout. F-7: only uniquely-plugin paths/basenames count here — generic `src/…` prefixes and generic basenames (`index.ts`, `core.ts`, `types.ts`, `muse.ts`, …) occur in any project, so `src/core.ts` from an unrelated cwd must not flag on the fragment alone; resolution against the actual cwd/base (resolvesUnderPluginRoot) still catches a real plugin-tree target. */
 function isPluginSensitiveRelativePath(rawRest: string): boolean {
-	const rest = rawRest.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+	const rest = rawRest.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "").toLowerCase();
 	if (rest.length === 0) return false;
 	const first = rest.split("/")[0] ?? "";
-	if (first === "hooks" || first === "src" || first === ".muse-plugin") return true;
+	if (first === "hooks" || first === ".muse-plugin") return true;
+	if (first === "src" && (rest.startsWith("src/host/") || rest === "src/host")) return true;
 	if (
 		PLUGIN_SENSITIVE_PATHS.some(
-			(s) => rest === s || rest.startsWith(`${s}/`) || rest.startsWith(`${s}.`),
+			(s) =>
+				UNIQUE_PLUGIN_BASENAMES.has(s.split("/").pop() ?? "") &&
+				(rest === s || rest.startsWith(`${s}/`) || rest.startsWith(`${s}.`)),
 		)
 	)
 		return true;
 	const last = rest.split("/").pop() ?? "";
-	return PLUGIN_SENSITIVE_BASENAMES.has(last);
+	return UNIQUE_PLUGIN_BASENAMES.has(last);
 }
 
 /** Expanded spellings of one path value: `file://` stripped, leading `~`/`~user` expanded (current user via the passwd/home dir, other users under both Linux and macOS home roots), and `$VAR`/`${VAR}` expanded from the environment (`$HOME` falls back to the home dir, `$PWD` to `base`, `$PLUGIN_ROOT` to this tree). An unset variable stays literal in its candidate, so it cannot silently match, but the stripped-variable candidate still catches a suffix planted after it. A variable known to the shell session but not this process (e.g. `$WORKSPACE/hooks/muse-pre-tool`) also yields the plugin-root/cwd-joined suffix after it when that suffix names this tree, so the unknown prefix cannot hide a plugin-internal target. */
@@ -3231,6 +3236,9 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
 				.replace(/\\(.)/g, "$1");
 		const derivedContentForms = (value: string): { forms: string[]; decodedFrom: number } => {
+			// F-13: overall time budget for the synchronous decode scan so attacker-controlled content with many base64 runs cannot burn the hook timeout; past the deadline further decoding is skipped (forms gathered so far are still checked).
+			const deadline = Date.now() + 500;
+			const overBudget = (): boolean => Date.now() > deadline;
 			const forms: string[] = [value];
 			const literals: string[] = [];
 			for (const m of value.matchAll(
@@ -3266,7 +3274,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			};
 			// Iterative base64 decoding (bounded depth, each string decoded once): a double-base64 payload decodes once to inner base64 text, so re-decode the decoded text (whole and any embedded runs) instead of stopping at one layer.
 			const tryB64 = (s: string, depth = 0): void => {
-				if (depth > 4 || b64Seen.has(s)) return; if (++b64Tries > 128 || forms.length > 160) return;
+				if (depth > 4 || b64Seen.has(s) || overBudget()) return; if (++b64Tries > 32 || forms.length > 160) return;
 				b64Seen.add(s);
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
@@ -3850,8 +3858,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						return String.fromCharCode(b + ((((code - b + sh) % 26) + 26) % 26));
 					});
 				for (const s of bases) {
-					if (s.length < 4 || s.length > 512) continue;
-					for (let sh = 1; sh < 26; sh++) forms.push(shiftStr(s, sh));
+					if (s.length < 4 || s.length > 512 || overBudget() || forms.length > 160) continue;
+					for (let sh = 1; sh < 26; sh++) { if (forms.length > 160) break; forms.push(shiftStr(s, sh)); }
 				}
 				const intVars = new Map<string, number>();
 				for (const m of value.matchAll(/\b([A-Za-z_$][\w$]*)\s*=(?!=)\s*(0x[0-9a-fA-F]+|\d+)\b/g)) {
@@ -3906,7 +3914,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (
 					writeCtxRe.test(value) &&
 					(folded.includes(rootFold) ||
-						SENSITIVE.some((s) => folded.includes(s)) ||
+						SENSITIVE.some((s) => UNIQUE_PLUGIN_BASENAMES.has(s.split("/").pop() ?? "") && folded.includes(s)) ||
 						TRUSTED_BIN_RE.test(value))
 				)
 					return true;
@@ -4097,14 +4105,16 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
 		// Scan a PATH list in exec order: benign only when a trusted dir holding the basename is reached before any dir that could divert it (non-trusted/relative/empty entry holding it, or a `$PATH` splice deferring to an unchecked environment). No hit at all is not benign: exec-time resolution may find the name where this checker process's PATH does not.
 		const scanPath = (entries: string[]): boolean => {
+			// F-12: no hit on this (checker-host) PATH is not evidence of danger — the execution host's PATH may legitimately hold the routine binary in a non-trusted dir (e.g. `less`). Benign unless a diverting entry is actually encountered before any trusted hit.
+			let diverting = false;
 			for (const ent of entries) {
 				const e = ent.trim();
-				if (e === "$PATH" || e === "${PATH}") return false;
-				if (e.length === 0 || e === "." || !isAbsolute(e)) return false;
+				if (e === "$PATH" || e === "${PATH}") { diverting = true; continue; }
+				if (e.length === 0 || e === "." || !isAbsolute(e)) { diverting = true; continue; }
 				const trusted = (TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""));
 				try { if (existsSync(join(e, base1))) return trusted; } catch { /* keep scanning */ }
 			}
-			return false;
+			return !diverting;
 		};
 		const pathAssigns = context ? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)] : [];
 		if (pathAssigns.length > 0) {
@@ -4697,6 +4707,16 @@ export function defaultRtkBinary(): string | null {
 		const canonical = canonicalInTrustedDir(candidate);
 		if (canonical) return canonical;
 	}
+	// F-11: PATH fallback for user-installed rtk (e.g. ~/.local/bin) that canonicalInTrustedDir rejects. Only an executable named `rtk`, not group/world-writable, owned by root or the current user — never a relative PATH entry or cwd file.
+	try {
+		const w = typeof Bun !== "undefined" ? Bun.which?.("rtk") : undefined;
+		if (w && isAbsolute(w) && basename(w) === "rtk" && isExecutableFile(w)) {
+			const st = statSync(w);
+			let uid = -1;
+			try { uid = userInfo().uid; } catch { uid = typeof process.getuid === "function" ? process.getuid() : -1; }
+			if ((st.mode & 0o022) === 0 && (st.uid === 0 || (uid >= 0 && st.uid === uid))) return realpathSync(w);
+		}
+	} catch { /* no PATH rtk */ }
 	return null;
 }
 

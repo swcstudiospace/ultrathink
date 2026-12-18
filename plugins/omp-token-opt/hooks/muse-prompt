@@ -12,8 +12,9 @@
 # env scrubbing by the spawner can. Vars are also unset below before any
 # child (bun) is spawned.
 if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then exit 0; fi
-unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
-PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV
+# F-10: HOME is kept (not unset) so bun/rtk discovery can find legitimate per-user installs ($HOME/.local/bin, $HOME/.bun/bin) and Linuxbrew (/home/linuxbrew/.linuxbrew/bin); candidates are still validated by trusted_meta/check_bun ownership+mode, never bare PATH trust.
+PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:${HOME:+$HOME/.local/bin:$HOME/.bun/bin:}${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/bin:}"
 export PATH
 root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || exit 0
 payload=$(/bin/cat)
@@ -76,7 +77,7 @@ trusted_meta() {
 	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
 	while :; do
 		trusted_root_one "$_d" || return 1
-		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin) return 0 ;; esac
 		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
@@ -94,7 +95,7 @@ check_bun() {
 		dir=${canon%/*}
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
-		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
+		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin)
 			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 		*/Cellar/*/bin)
 			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
@@ -136,7 +137,7 @@ check_bun() {
 unset TOKEN_OPT_BUN TOKEN_OPT_RTK
 bun=""
 if [ -z "$bun" ]; then
-	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
+	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun /home/linuxbrew/.linuxbrew/bin/bun "${HOME:+$HOME/.local/bin/bun}" "${HOME:+$HOME/.bun/bin/bun}"; do
 		check_bun "$c"
 		if [ -n "$checked" ]; then bun="$checked"; break; fi
 	done

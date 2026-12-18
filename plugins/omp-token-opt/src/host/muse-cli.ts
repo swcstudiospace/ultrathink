@@ -1,9 +1,10 @@
 /** Entry for Muse hook processes: reads the hook payload on stdin, prints the reply on stdout. */
 import { isKnownNonShellTool, isLikelyShellCall } from "../core.ts";
-import { runMuseHook, type MuseHookOutput } from "./muse.ts";
+import { coreToolName, runMuseHook, type MuseHookOutput } from "./muse.ts";
 
 function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
-	const name = typeof p.tool_name === "string" ? p.tool_name : undefined;
+	// F-14: normalise exactly as muse.ts does (coreToolName("") for a missing name) so the two layers cannot diverge on a shell call with no tool_name.
+	const name = coreToolName(typeof p.tool_name === "string" ? p.tool_name : "");
 	const cwd = typeof p.cwd === "string" && p.cwd.length > 0 ? p.cwd : undefined;
 	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }

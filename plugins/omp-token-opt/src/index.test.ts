@@ -372,7 +372,7 @@ describe("tokenOpt gap fixes", () => {
 		expect(await toolCallInChild({ home, path: empty, cwd, command: "git status" })).toBeNull();
 	});
 
-	test("an rtk on PATH outside the trusted directories is never spawned, so the command passes through", async () => {
+	test("a user-installed rtk found only on PATH is spawned via the entrypoint (F-11 PATH fallback), so the command is rewritten", async () => {
 		const home = tempDir("token-opt-home-");
 		const bin = tempDir("token-opt-bin-");
 		writeFileSync(
@@ -386,7 +386,8 @@ describe("tokenOpt gap fixes", () => {
 		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
 			input: { command: string };
 		} | null;
-		expect(rewritten).toBeNull();
+		// F-11: PATH-only rtk (root/current-user-owned, not group/world-writable) is a legitimate user install and must be honoured through the real entrypoint, not silently dropped.
+		expect(rewritten?.input.command).toBe("rtk fake git status");
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.

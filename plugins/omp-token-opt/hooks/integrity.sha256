@@ -1,16 +1,5 @@
-# Defence-in-depth only, never the sole trust anchor: this file shares the
-# writable plugin tree, so a same-user rewrite can re-pin forged files --
-# ownership/mode, the manifest-launcher parse, and targetsPluginSource
-# remain additional anchors.
+# F-8: NO pins are shipped in this file, so no hash check runs as shipped — this file is NOT currently defence-in-depth and must not be presented as one. The hooks only hash-check entries actually present here; a partial pin set is intentionally fail-closed (every executed module must then be pinned or the hook fails closed), which is brittle by design: populate ALL pins atomically (never a stray single line) or none.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Both hooks require this file to exist and hash-check every entry
-# present here, failing closed on any malformed entry or mismatch.
-# Pins are defence-in-depth: both hooks gate required-pin coverage on
-# a non-empty pin set -- when pins are present every executed module
-# must be pinned below and hash-match, failing closed otherwise; an
-# empty/comment-only set enforces no hash check and must not brick.
-# Regenerate the pins after any pinned-file change.
-# Ownership/mode and targetsPluginSource remain additional anchors.
-# Regenerate pins after any pinned-file change with:
+# Regenerate the complete pin set after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
-# and prepend this header as comments.
+# and prepend this header as comments. Ownership/mode, the manifest-launcher parse, and targetsPluginSource remain the actual anchors.

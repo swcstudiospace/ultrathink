@@ -20,7 +20,7 @@ import type {
 
 /** Fail-closed shell detection shared with the CLI fallback: likely shell calls, and any tool not known to be non-shell, ask on the original input. */
 function shouldAskOnOriginal(payload: MuseHookPayload, input: Record<string, unknown>): boolean {
-	const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
+	const name = coreToolName(typeof payload.tool_name === "string" ? payload.tool_name : "");
 	const cwd = typeof payload.cwd === "string" && payload.cwd.length > 0 ? payload.cwd : undefined;
 	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }
@@ -86,7 +86,7 @@ class CaptureHost implements Host {
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** Muse names tools in title case; the core tokenises camelCase, so split camelCase to snake_case before lower-casing (`RunShell` -> `run_shell`, which `isShellLikeTool` recognises; a plain lower-case `runshell` would lose the token boundary). */
-function coreToolName(name: string): string {
+export function coreToolName(name: string): string {
 	return name
 		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
 		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
@@ -140,7 +140,10 @@ export async function runMuseHook(
 				systemPrompt: base,
 				cwd,
 			});
-			const text = (reply?.systemPrompt.slice(base.length) ?? [])
+			// F-14: don't blindly slice — if the core ever prepends/reorders prompt parts, slice would drop legitimate context. Keep the appended slice only when base is an exact prefix; otherwise emit every reply part that is not a base part.
+			const replyParts = reply?.systemPrompt ?? [];
+			const isPrefix = base.every((p, i) => replyParts[i] === p);
+			const text = (isPrefix ? replyParts.slice(base.length) : replyParts.filter((p) => !base.includes(p as string)))
 				.filter((part): part is string => typeof part === "string")
 				.join("\n");
 			return text
