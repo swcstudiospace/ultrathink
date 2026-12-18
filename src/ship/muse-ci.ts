@@ -493,7 +493,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
-	// Hierarchy default (owner decision): Muse > Qwen > OpenRouter, sticky
+	// Hierarchy default (owner decision): Muse > Claude API > Qwen > OpenRouter, sticky
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
@@ -517,6 +517,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						timeoutMs,
 						env: process.env,
 						openrouterModel: config.openrouterModel,
+						claudeApiBudgetTokens: config.claudeApiBudgetTokens,
 						session: hierarchySession,
 						now,
 						...upliftExtra,
@@ -1509,7 +1510,7 @@ export async function main(
 				repo,
 				prNumber,
 				reason: uncredentialedReason(
-					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no Anthropic API key with a token budget, no qwen auth, and no OpenRouter key)",
 					env.PR_AUTHOR_LOGIN,
 				),
 				...(seams?.run ? { run: seams.run } : {}),

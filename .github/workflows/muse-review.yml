@@ -261,12 +261,16 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Three-bot hierarchy: Muse > Qwen > OpenRouter (via omp), each
-          # replacing the previous on any failure. A leg whose secret is
-          # absent skips cleanly; the Muse leg is unchanged.
+          # Four-bot hierarchy: Muse > Claude API > Qwen > OpenRouter (via
+          # omp), each replacing the previous on any failure. A leg whose
+          # secret is absent skips cleanly; the Muse leg is unchanged. The
+          # Claude API leg is metered: it stays inert until the
+          # ANTHROPIC_API_KEY secret exists AND the budget variable is > 0.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
+          ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: ${{ vars.ULTRATHINK_CLAUDE_API_BUDGET_TOKENS || '0' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"

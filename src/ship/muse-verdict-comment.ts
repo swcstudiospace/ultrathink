@@ -347,6 +347,19 @@ export function buildVerdictComment(input: {
 			`**Findings:** ${addressedCount} addressed, ${outstandingCount} outstanding`,
 		].join(" · "),
 	];
+	// Provenance (P-SPE-21): the verdict names the leg and model that
+	// produced it - a score the metered Claude API leg produced reads as
+	// such, with its token accounting against the run budget.
+	if (last?.signalSource || last?.model) {
+		const who = [...new Set([last.signalSource, last.model].filter((part) => part !== undefined))];
+		lines.push(`**Reviewer:** ${who.join(" · ")}`);
+	}
+	if (last?.tokenUsage) {
+		const usage = last.tokenUsage;
+		lines.push(
+			`**Claude API tokens:** ${usage.usedTokens} of ${usage.budgetTokens} per-run budget (${usage.inputTokens} in, ${usage.outputTokens} out)`,
+		);
+	}
 	if (input.driverScore)
 		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
 	if (input.stages && input.stages.length > 0)

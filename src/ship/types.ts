@@ -50,7 +50,7 @@ export interface ShipConfig {
 	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior;
 	 * deprecated once the App gate is promoted). "claude": a headless `claude -p` review of the PR diff (see
 	 * claude-review.ts). "muse": a headless Muse review of the PR diff via the Muse subscription transport
-	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the three-bot chain Muse > Qwen >
+	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the four-bot chain Muse > Claude API > Qwen >
 	 * OpenRouter, each bot replacing the previous on ANY transport failure, sticky for the run (see
 	 * review/qwen.ts + review/omp-openrouter.ts). "coderabbit": CodeRabbit's native verdict from its open PR
 	 * review threads (see coderabbit-review.ts); it has no 0..5 score. "app": the GitHub App's canonical
@@ -60,12 +60,20 @@ export interface ShipConfig {
 	 */
 	reviewer: Reviewer;
 	/**
-	 * OpenRouter model id (`<vendor/model>[:variant]`) the hierarchy reviewer's third bot runs;
+	 * OpenRouter model id (`<vendor/model>[:variant]`) the hierarchy reviewer's fourth bot runs;
 	 * validated by `isOpenRouterModelId` in config parsing. `ULTRATHINK_REVIEW_MODEL` still
 	 * overrides it for a run (see `resolveReviewModels`); `review model` in chat edits it in the
 	 * user config only. A project layer cannot set it (see `tightenShip`).
 	 */
 	openrouterModel: string;
+	/**
+	 * Per-run token budget for the hierarchy reviewer's metered Claude API leg (P-SPE-21).
+	 * 0 (the default) leaves the leg inert: it engages only when a positive budget is set
+	 * AND the ANTHROPIC_API_KEY secret exists. User-only in config layering (see
+	 * `tightenShip`): a project layer must never raise a metered-spend cap.
+	 * `ULTRATHINK_CLAUDE_API_BUDGET_TOKENS` overrides it for a run in CI.
+	 */
+	claudeApiBudgetTokens: number;
 	/**
 	 * Names allowed to make an owner decision (`ultrathink-ship resolve --owner`, `--owner-override`). User files only; a
 	 * project layer is ignored. Empty means no owner decision is accepted.
@@ -102,7 +110,7 @@ export type DriverScoreGateMode = "gate" | "shadow";
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
 
-/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the three-bot chain: Muse (primary) > Qwen > OpenRouter (via omp), each replacing the previous on any failure. */
+/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the four-bot chain: Muse (primary) > Claude API > Qwen > OpenRouter (via omp), each replacing the previous on any failure. */
 export type Reviewer = "greptile" | "claude" | "muse" | "hierarchy" | "coderabbit" | "app" | "none";
 
 export const REVIEWERS: readonly Reviewer[] = [
@@ -145,6 +153,7 @@ export const DEFAULT_SHIP_CONFIG: ShipConfig = {
 	// on Muse being the default.
 	reviewer: "muse",
 	openrouterModel: OPENROUTER_REVIEW_MODEL,
+	claudeApiBudgetTokens: 0,
 	owners: [],
 	// Wave 2 flip (SPE-47511): the driver-computed score gates by default;
 	// "shadow" is the one-release rollback (config or MUSE_DRIVER_SCORE_SHADOW=on).
@@ -295,6 +304,18 @@ export interface ReviewResult {
 	model?: string;
 	/** Which review core produced this result (Muse: "muse-ember"); absent for providers without one. */
 	signalSource?: string;
+	/**
+	 * Metered-leg token accounting (the Claude API leg, P-SPE-21): the tokens this
+	 * round's review billed, and the per-run budget they counted against (`usedTokens`
+	 * is the run's cumulative total after this round). Recorded so a verdict the
+	 * metered leg produced is auditable run by run; absent for unmetered providers.
+	 */
+	tokenUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		budgetTokens: number;
+		usedTokens: number;
+	};
 	comments: ReviewComment[];
 	headSha?: string;
 	reviewId?: string;
