@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { drainCleanups, tempDir } from "./index-test-helpers.ts";
@@ -34,8 +35,15 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), ["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join("\n"), { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
-		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string } } | null;
-		expect(rewritten?.input.command).toBe("rtk fake git status");
+		// F-10: a PATH/home-bin rtk requires a hash pin, and the rewrite emits its absolute path, never bare `rtk`.
+		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
+		try {
+			const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string } } | null;
+			expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
+		} finally {
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+		}
 	});
 
 	test("a rewrite clipped at the output cap is not applied (fails open to the original)", async () => {

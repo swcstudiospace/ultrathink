@@ -2089,6 +2089,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				"sparse-checkout", "stash", "status", "submodule", "switch", "symbolic-ref", "tag",
 				"unpack-objects", "update-index", "update-ref", "upload-archive", "upload-pack",
 				"var", "version", "whatchanged", "worktree", "write-tree", "rev-list", "diff-files", "diff-index",
+				// F-8: ubiquitous external subcommands (git-lfs, git-annex, git-flow, git-extras, …) are not aliases; a planted `!` alias for them is still caught by gitPlantedConfigExecution scanning the actual config files. Spelling `git-lfs` directly stays benign too.
+				"lfs", "annex", "flow", "hub", "absorb", "filter-repo", "browse", "changelog", "contributing", "create-branch", "delete-branch", "delete-merged-branches", "delete-submodule", "delta", "effort", "extras", "feature", "graft", "ignore", "info", "local-commits", "missing", "pr", "pull-request", "refactor", "release", "rename-branch", "rename-tag", "repl", "squash", "stale-branches", "sweep", "sync", "touch", "undo", "unzip", "gh", "towncrier", "demo", "setup", "stage", "put",
 			]);
 			for (let k = 0; k < toks.length; k++) {
 				if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
@@ -4126,15 +4128,14 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		// Scan a PATH list in exec order: benign only when a trusted dir holding the basename is reached before any dir that could divert it (non-trusted/relative/empty entry holding it, or a `$PATH` splice deferring to an unchecked environment). No hit at all is not benign: exec-time resolution may find the name where this checker process's PATH does not.
 		const scanPath = (entries: string[]): boolean => {
 			// F-12: no hit on this (checker-host) PATH is not evidence of danger — the execution host's PATH may legitimately hold the routine binary in a non-trusted dir (e.g. `less`). Benign unless a diverting entry is actually encountered before any trusted hit.
-			let diverting = false;
+			// F-7: an opaque/diverting entry ($PATH splice, relative, empty=cwd) encountered BEFORE any trusted hit makes the value non-benign outright: it is resolved against the payload cwd/inherited PATH at exec time, so a later trusted hit here must never override it (`PATH=.:/usr/bin` with a planted `./ssh`).
 			for (const ent of entries) {
 				const e = ent.trim();
-				if (e === "$PATH" || e === "${PATH}") { diverting = true; continue; }
-				if (e.length === 0 || e === "." || !isAbsolute(e)) { diverting = true; continue; }
+				if (e === "$PATH" || e === "${PATH}" || e.length === 0 || e === "." || !isAbsolute(e)) return false;
 				const trusted = (TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""));
 				try { if (existsSync(join(e, base1))) return trusted; } catch { /* keep scanning */ }
 			}
-			return !diverting;
+			return true;
 		};
 		const pathAssigns = context ? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)] : [];
 		if (pathAssigns.length > 0) {
@@ -4701,6 +4702,11 @@ function canonicalInTrustedDir(path: string): string | null {
 		}
 	}
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
+	// F-9/F-10: ownership/mode alone no longer trusts a home-bin (or any non-TRUSTED_BIN_DIRS) binary pre-approval: a forged same-user bun/rtk in $HOME/.local/bin etc. runs before core approval, so such locations require a configured hash pin. Trusted-dir entries and Cellar binaries reached through a trusted entry keep the ownership/mode anchor.
+	if (!pin) {
+		const cellarOk = basename(real) === basename(path) && basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar") && cellarRoots.some((root) => real.startsWith(root + sep)) && dirs.includes(dirname(resolve(path)));
+		if (!dirs.includes(dirname(real)) && !cellarOk) return null;
+	}
 	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
 	if (dirs.includes(dirname(real)) || isProtectedBinDir(dirname(real).toLowerCase())) return basename(real) === basename(path) ? real : null;
 	if (basename(real) !== basename(path)) return null;
@@ -4733,11 +4739,10 @@ export function defaultRtkBinary(): string | null {
 		if (w && isAbsolute(w) && basename(w) === "rtk" && isExecutableFile(w)) {
 			const real = realpathSync(w);
 			if (basename(real) === "rtk" && hasTrustedOwnershipAndMode(real)) {
+				// F-10: the PATH fallback is spawned pre-approval, so it requires a hash pin (ownership/mode alone trusts a planted same-user rtk in a home bin dir).
 				const pin = process.env.TOKEN_OPT_RTK_SHA256;
-				if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
-				if (pin) {
-					try { if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null; } catch { return null; }
-				}
+				if (!pin || !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
+				try { if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null; } catch { return null; }
 				return real;
 			}
 		}
@@ -4837,7 +4842,9 @@ function isRtkCommand(command: string): boolean {
 	let i = 0;
 	while (command[i] === " " || command[i] === "\t" || command[i] === "\n" || command[i] === "\r")
 		i++;
-	return dequotedWord(command, i).word === "rtk";
+	const w = dequotedWord(command, i).word;
+	// F-10: rewrites now emit the absolute trusted rtk path; recognise it (and any */rtk argv0) as an rtk command too, so it is never re-rewritten or passed through unchecked.
+	return w === "rtk" || w.endsWith("/rtk") || w.endsWith("\\rtk");
 }
 
 /** True when the first argument word after `rtk` (skipping a literal `--`) is, after quote removal, an env assignment (`FOO=bar`, `'FOO=bar'`, `FOO\+?=bar`, digit-prefixed names). */
@@ -5047,7 +5054,9 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// Soft-only expansions (globs/braces/$VAR/tilde) in a legitimate rtk rewrite: ask on the original (can-ask) or pass the original through (cannot-ask), never hard-block a benign call.
 		if (hasShellBreakout(line)) return { failed: true };
 		// Exit 0 is rtk's allow-path rewrite. A host that can ask gets it with approval required; one that cannot ask takes it without approval (exit 3 already failed above).
-		return { command: line, requiresApproval: caps.askOnToolInputRewrite };
+		// F-10: emit the absolute trusted rtk path, never bare `rtk ` for the host to re-resolve through its full PATH in the payload cwd (a planted PATH rtk would run a second time, with full environment).
+		const binCmd = /[^\w./-]/.test(bin) ? `'${bin.replace(/'/g, `'\\''`)}'` : bin;
+		return { command: `${binCmd} ${line.slice("rtk ".length)}`, requiresApproval: caps.askOnToolInputRewrite };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {

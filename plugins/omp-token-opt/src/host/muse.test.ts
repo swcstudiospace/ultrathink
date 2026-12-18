@@ -420,7 +420,7 @@ describe("muse binding", () => {
 		expect(hookText, `${hook} must not fail closed on an empty pin set`).not.toContain('[ -n "$_seen" ] ||');
 		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned when pins are present`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
-		expect(hookText, `${hook} bun hash pin is enforced only when set for a non-root bun (no pin must not brick Homebrew)`).toContain('[ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
+		expect(hookText, `${hook} F-9 home-bin bun requires a pin; other non-root buns enforce pin when set`).toContain('[ "$_needs_pin" = 1 ] || { [ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; }; then');
 	}
 	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });

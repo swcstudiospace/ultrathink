@@ -249,7 +249,10 @@ _hash256() {
 # Root-owned bun is trusted on the trusted_meta ownership/mode anchor alone. A non-root-owned bun (e.g. a user-owned Homebrew install) is likewise trusted on ownership/mode alone when no pin is configured, so standard Homebrew installs stay reachable; when TOKEN_OPT_BUN_SHA256 is set, a non-root-owned bun must also hash-match it or this hook fails closed.
 _bu=$("$statbin" -c %u "$bun" 2>/dev/null)
 case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-if [ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+# F-9: a bun in a home bin dir ($HOME/.local/bin, $HOME/.bun/bin) or linuxbrew is spawned pre-approval, so it REQUIRES a TOKEN_OPT_BUN_SHA256 pin (ownership/mode alone trusts a forged same-user bun); other non-root buns keep the pin-when-set rule.
+_needs_pin=0
+case "$bun" in */.local/bin/bun|*/.bun/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun) _needs_pin=1 ;; esac
+if [ "$_needs_pin" = 1 ] || { [ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; }; then
 	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
 	[ ${#_pin} -eq 64 ] || exit 0
 	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
@@ -278,7 +281,11 @@ for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) c
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
-# Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
-case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac
+# Never forward arbitrary bun stdout verbatim: only an empty reply or a validated UserPromptSubmit additionalContext object is protocol output; any permissionDecision/updatedInput is forged here and dropped.
+case "$out" in *"
+"*) exit 0 ;; esac
+case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit"'*) ;; *) exit 0 ;; esac
+case "$out" in *'"permissionDecision"'*|*'"updatedInput"'*) exit 0 ;; esac
+case "$out" in *'"additionalContext":'*'}}') ;; *) exit 0 ;; esac
 printf '%s' "$out"
 exit 0

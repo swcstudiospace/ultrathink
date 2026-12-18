@@ -26,6 +26,8 @@ describe("targetsPluginSource", () => {
 		const prevPath = process.env.PATH; const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
 		process.env.PATH = binDir;
 		try {
+			delete process.env.TOKEN_OPT_RTK_SHA256;
+			expect(defaultRtkBinary(), "F-10 PATH-fallback rtk without a pin must not spawn").toBeNull();
 			process.env.TOKEN_OPT_RTK_SHA256 = "0".repeat(64);
 			expect(defaultRtkBinary()).toBeNull();
 			process.env.TOKEN_OPT_RTK_SHA256 = "not-hex";
@@ -364,7 +366,9 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} src coverage loop`).toContain('for _f in "$root"/src/*.ts; do');
 		expect(hookText, `${hook} src/host coverage loop`).toContain('for _f in "$root"/src/host/*.ts; do');
-		expect(hookText, `${hook} bun hash pin is enforced only when set for a non-root bun (no pin must not brick Homebrew)`).toContain('[ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
+		expect(hookText, `${hook} F-9 home-bin bun requires a pin; other non-root buns enforce pin when set`).toContain('[ "$_needs_pin" = 1 ] || { [ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; }; then');
+		expect(hookText, `${hook} F-9 hook output permissionDecision is validated, allow/deny never forwarded`).toContain('"permissionDecision"');
+		expect(hookText, `${hook} F-9 home-bin pin gate`).toContain('*/.local/bin/bun|*/.bun/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
@@ -422,6 +426,12 @@ test("round19 F-8..F-12: bare-name PATH hijack, copy-then-invoke TOCTOU, npm --p
 	expect(run("PATH=.:$PATH GIT_PAGER=less git log"), "F-8 PATH=. GIT_PAGER").toBe(true);
 	expect(run("PATH=/tmp/evil:$PATH git -c core.pager=less log"), "F-8 PATH=/tmp/evil pager").toBe(true);
 	expect(run("git -c core.pager='less -S' log"), "F-8 plain less").toBe(false);
+	// F-7: a diverting PATH entry before a later trusted hit is non-benign (planted ./ssh / inherited PATH dir resolves first).
+	expect(run("PATH=.:/usr/bin git -c core.sshCommand=ssh fetch https://example.com/r.git"), "F-7 PATH=. before trusted ssh").toBe(true);
+	expect(run("PATH=$PATH:/usr/bin git -c core.sshCommand=ssh fetch https://example.com/r.git"), "F-7 $PATH splice before trusted ssh").toBe(true);
+	expect(run("PATH=/usr/bin:$PATH git -c core.sshCommand=ssh fetch https://example.com/r.git"), "F-7 trusted ssh hit before splice").toBe(false);
+	// F-8: ubiquitous external git subcommands are not shell aliases.
+	for (const c of ["git lfs pull", "git annex get .", "git flow feature start x"]) expect(run(c), c).toBe(false);
 	// F-12: case-sensitive sshCommand flags: -vFnone/-J/-D consume correctly; -F <path> and a destination flag.
 	expect(run("git -c core.sshCommand='ssh -vFnone -J bastion -D 1080' fetch https://example.com/r.git"), "F-12 -vFnone -J -D").toBe(false);
 	expect(run("git -c core.sshCommand='ssh -F /tmp/cfg' fetch https://example.com/r.git"), "F-12 -F path").toBe(true);
