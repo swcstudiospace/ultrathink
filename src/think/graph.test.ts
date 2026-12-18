@@ -284,6 +284,22 @@ describe("parseBranchSelection", () => {
 			),
 		).toBe(1);
 	});
+
+	test("an empty <selection> wrapper does not let a stray <selected> outside it pose as the pick", () => {
+		expect(parseBranchSelection("<selection></selection><selected>1</selected>", 3)).toBeUndefined();
+		expect(
+			parseBranchSelection("<selection>  </selection><selected>1</selected>", 3),
+		).toBeUndefined();
+	});
+
+	test("a <selection> block with no <selected> is skipped for the block that selects", () => {
+		expect(
+			parseBranchSelection(
+				"<selection><reason>quoted</reason></selection><selection><selected>2</selected></selection>",
+				3,
+			),
+		).toBe(1);
+	});
 });
 
 describe("parseNodeFill", () => {
@@ -722,6 +738,23 @@ describe("parseBranchSelectionReason", () => {
 		expect(
 			parseBranchSelectionReason(
 				"<reason>stray quoted grounds</reason><selection><selected>2</selected><reason>robust branch wins</reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("an empty <selection> wrapper does not let a stray <reason> pose as the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason("<selection></selection><reason>stray grounds</reason>"),
+		).toBeUndefined();
+	});
+
+	test("a reason is not read from a <selection> block that made no selection", () => {
+		expect(
+			parseBranchSelectionReason("<selection><reason>quoted grounds</reason></selection>"),
+		).toBeUndefined();
+		expect(
+			parseBranchSelectionReason(
+				"<selection><reason>quoted grounds</reason></selection><selection><selected>2</selected><reason>robust branch wins</reason></selection>",
 			),
 		).toBe("robust branch wins");
 	});

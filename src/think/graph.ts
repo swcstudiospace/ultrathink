@@ -313,11 +313,24 @@ export function parseNodeFill(xml: string): NodeFill {
 
 /**
  * The <selection> block of a selector completion, so a stray <selected>/<reason> elsewhere in the
- * reply (quoted candidate text, a misplaced tag) cannot pose as the selector's own. A bare reply
- * with no <selection> wrapper falls back to the whole reply, as before.
+ * reply (quoted candidate text, a misplaced tag) cannot pose as the selector's own. A present
+ * wrapper never falls back to the whole reply: an empty wrapper, or wrappers none of which carry
+ * a <selected>, yield "" so stray tags stay ignored. Only a reply with no <selection> wrapper at
+ * all (a bare reply) falls back to the whole reply, as before. When several wrappers are present
+ * the first one carrying a non-empty <selected> is the selector's own, so a reason is never read
+ * from a selection block that made no selection.
  */
 function selectionBlock(xml: string): string {
-	return extractTag(xml, "selection") || xml;
+	const blocks = [
+		...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi),
+	].map((match) => match[1] ?? "");
+	if (blocks.length === 0) return xml;
+	return (
+		blocks.find((block) => {
+			const selected = block.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
+			return selected !== undefined && selected.trim() !== "";
+		}) ?? ""
+	);
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */

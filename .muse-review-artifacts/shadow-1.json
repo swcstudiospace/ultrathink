@@ -1,10 +1,10 @@
 {
-  "briefHash": "923b0f0e7137a8158657ec550d91fd61268a5dd1c5c1a7f25a91369f63ed33f4",
+  "briefHash": "85867d444605156275a8a2e4b295dc437e4e02e886ad909bef8bff84fe6dbe2f",
   "verdict": {
-    "briefHash": "923b0f0e7137a8158657ec550d91fd61268a5dd1c5c1a7f25a91369f63ed33f4",
+    "briefHash": "85867d444605156275a8a2e4b295dc437e4e02e886ad909bef8bff84fe6dbe2f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 547,
-    "headSha": "365d955dc5b9527e7a2688ec99336d5b087c73fc",
+    "headSha": "3d1abd33b90788846dbadb7650a835a14b3bd9cb",
     "round": 1,
     "score": {
       "score": 4,
@@ -31,8 +31,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 5 confidence 0.88"
       },
       {
         "stage": "claude",
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797573135682,
-    "signature": "17ee600631b12fbf599a9f7c1b6c7ae3e61642c3313cf927ccce0e0728b726b7"
+    "synthesisAt": 1797573478816,
+    "signature": "7b3ea6b188157c41ffe9dc57474d887c871c8315429e898e217c2dfee20f8043"
   },
   "panelScore": {
     "score": 4,
@@ -217,8 +217,8 @@
     "agreed": [],
     "panelOnly": [],
     "incumbentOnly": [
-      "src/think/pipeline.ts|correctness|clip() after escapeXml can split an entity, leaving a bare `&` or truncated entity in the recorded provenance reason — e",
-      "src/think/pipeline.ts|security|Selector-controlled provenance reason is escaped at parse time in parseBranchSelectionReason but then clipped in the pip"
+      "src/think/graph.ts|security|Auto-derived finding (severity set by ceiling enforcement; corroboration not driver-verifiable): selectionBlock() falls ",
+      "src/think/graph.ts|security|Selector reason is decoded from attacker-influenced branch content via selectionBlock fallback + one-pass entity decodin"
     ]
   },
   "perLens": [
@@ -259,7 +259,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-547-365d955dc5b9",
+    "runId": "ci-swcstudiospace/ultrathink-547-3d1abd33b907",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
