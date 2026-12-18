@@ -349,8 +349,8 @@ BEGIN { ins=0; esc=0; inu=0; uc=0; buf=""; depth=0; objs=0; bad=0; pdkey=0; pdba
 		if (ch==" " || ch=="\t" || ch=="\r") continue
 		if (depth==0 && haspend) { bad=1; haspend=0 }
 		if (ch=="\"") { ins=1; buf=""; continue }
-		if (ch=="{") { if (depth==0) objs++; depth++; haspend=0; continue }
-		if (ch=="[") { if (depth==0) bad=1; depth++; haspend=0; continue }
+		if (ch=="{") { if (depth==0) objs++; depth++; haspend=0; expectv=""; continue }
+		if (ch=="[") { if (depth==0) bad=1; depth++; haspend=0; expectv=""; continue }
 		if (ch=="}" || ch=="]") { depth--; if (depth<0) bad=1; haspend=0; expectv=""; continue }
 		if (ch==":") { if (expectv!="") bad=1; if (haspend) { if (pend=="permissionDecision") pdkey++; else if (pend=="hookEventName") hekey++; expectv=pend; pend=""; haspend=0 } continue }
 		if (ch==",") { haspend=0; continue }

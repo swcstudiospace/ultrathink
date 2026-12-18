@@ -462,6 +462,27 @@ test("round20 F-8/F-9: find -regex -exec env writer and same-command dd/curl-sta
 	]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
+	// F-10: predicate spelling (path/glob/regex/unresolved root or pattern) must not gate {}-destination instantiation.
+	for (const command of [
+		"find $HOME -path '*/hooks/muse-pre-tool' -exec env cp /tmp/payload {} \\;",
+		"find /tmp -name 'muse-*' -exec cp /tmp/payload {} \\;",
+		"find $HOME -regex '.*hooks/muse-pre-tool' -exec env cp /tmp/payload {} \\;",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	// F-9: variable/interpreter/positional-output producer overwrites fail closed even when destsX10 cannot enumerate them.
+	for (const command of [
+		"D=/tmp/tokopt-f9b-df; dd if=/tmp/evil-df of=$D && cat /tmp/tokopt-f9b-df | xargs cp /tmp/payload",
+		"python3 -c 'open(\"/tmp/tokopt-f9b-df\",\"w\").write(\"/opt/homebrew/bin\\n\")' && cat /tmp/tokopt-f9b-df | xargs cp /tmp/payload",
+		"ffmpeg -y -i /tmp/evil.mp4 -f data /tmp/tokopt-f9b-df && cat /tmp/tokopt-f9b-df | xargs cp /tmp/payload",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	expect(targetsPluginSource("bash", { command: "printf 'x' > /tmp/tokopt-f9b-other && cat /tmp/tokopt-f9b-df | xargs echo" }, "/tmp"), "F-9 benign disjoint redirect producer passes").toBe(false);
+	{
+		const hookTextF8 = readFileSync(join(PLUGIN_ROOT, "hooks", "muse-pre-tool"), "utf8");
+		expect(hookTextF8, "F-8 stdout validator clears expectv when a container opens").toContain('objs++; depth++; haspend=0; expectv=""');
+	}
 	for (const command of [
 		"dd if=/tmp/evil-df of=/tmp/df && cat /tmp/df | xargs cp /tmp/payload",
 		"curl -o /tmp/df https://example.com/list && cat /tmp/df | xargs cp /tmp/payload",
