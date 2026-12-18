@@ -1419,7 +1419,7 @@ describe("runThink branch provenance (feature 7)", () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (system, user) => {
+			complete: async (system, _user) => {
 				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				return "no usable fill here";
