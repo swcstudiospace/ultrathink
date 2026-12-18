@@ -119,10 +119,7 @@ export function buildCp02ExportForPr(sources: Cp02PrSources): Cp02Export {
 		Number.isSafeInteger(sources.ledgerLastRound) && sources.ledgerLastRound >= 0,
 		"cp02 export: invalid ledger round",
 	);
-	requireCp02(
-		isIdent(cp02ScopeFor(sources.repo, sources.prNumber)),
-		"cp02 export: invalid scope",
-	);
+	requireCp02(isIdent(cp02ScopeFor(sources.repo, sources.prNumber)), "cp02 export: invalid scope");
 	const taskId = cp02TaskIdFor(sources.prNumber);
 	const toAttempt = (s: Cp02AttemptSource): Cp02Attempt => ({
 		attempt_id: s.attemptId,
