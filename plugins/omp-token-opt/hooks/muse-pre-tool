@@ -289,5 +289,14 @@ case "$out" in *"
 case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse"'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
 case "$out" in *'"permissionDecision":"allow"'*|*'"permissionDecision":"deny"'*) printf '%s' "$ask"; exit 0 ;; esac
 case "$out" in ''|*'"permissionDecision":"ask"'*'}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
+# Empty stdout is a legitimate pass-through only for known-non-shell calls (muse-cli.ts exits 1 otherwise); a forged/planted muse-cli can print empty to suppress the ask fallback for shell calls, so empty is accepted only when the payload itself (already in hand) carries no command and no shell-like tool_name (F-9).
+if [ -z "$out" ]; then
+	[ -n "$trbin" ] || { printf '%s' "$ask"; exit 0; }
+	_pl=$("$trbin" 'A-Z' 'a-z' <<EOF
+$payload
+EOF
+) || { printf '%s' "$ask"; exit 0; }
+	case "$_pl" in *'"tool_name":"bash"'*|*'"tool_name":"sh"'*|*'"tool_name":"shell"'*|*'"tool_name":"zsh"'*|*'"tool_name": "bash"'*|*'"tool_name": "sh"'*|*'"tool_name": "shell"'*|*'"tool_name": "zsh"'*|*'"command":'*|*'"command" :'*|*'"command" : '*|*'"command": '*|*'\"command\"'*|*'"cmd":'*|*'"cmd": '*) printf '%s' "$ask"; exit 0 ;; esac
+fi
 printf '%s' "$out"
 exit 0

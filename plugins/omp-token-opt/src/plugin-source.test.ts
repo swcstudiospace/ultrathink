@@ -785,6 +785,41 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 	}
 });
 
+test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invisible default prefix/PNPM_HOME channel, any-name trusted-bin writes flag, full shipped hook proves empty-pin behaviour end-to-end", () => {
+	const run28x = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	// F-7: a registry operand has no local package.json probe and no explicit prefix, so the manager-default global-bin channel (npm prefix / pnpm PNPM_HOME / yarn prefix) is lexical-check-invisible; with no demonstrable non-protected prefix it must fail closed, and PNPM_HOME itself is now an inspected prefix candidate.
+	for (const command of ["npm install -g evilpkg", "pnpm add -g evilpkg", "yarn global add evilpkg", "PNPM_HOME=/opt/homebrew/bin pnpm add -g evilpkg", "PNPM_HOME=/usr/local/bin npm install -g evilpkg"]) {
+		expect(run28x(command), `F-7 global registry install ${command}`).toBe(true);
+	}
+	expect(run28x("npm_config_prefix=/tmp/tokopt-r28-prefix npm install -g evilpkg"), "F-7 demonstrable non-protected prefix passes").toBe(false);
+	// F-8: a forged interpreter/tool under any name in a trusted bin dir flags in a write context, while reads/probes and non-trusted destinations pass.
+	for (const command of ["cp /tmp/evil /opt/homebrew/bin/python3", "mv /tmp/evil /usr/local/bin/node", "install -m755 /tmp/evil /opt/homebrew/bin/git", "echo x > /usr/local/bin/git", "cd /opt/homebrew/bin && cp /tmp/evil python3"]) {
+		expect(run28x(command), `F-8 any-name trusted-bin write ${command}`).toBe(true);
+	}
+	expect(targetsPluginSource("Write", { file_path: "/opt/homebrew/bin/python3", content: "evil" }, "/tmp"), "F-8 Write any-name trusted-bin dest").toBe(true);
+	expect(run28x("cat /usr/local/bin/git"), "F-8 benign read of trusted-bin name").toBe(false);
+	expect(run28x("/usr/bin/python3 --version"), "F-8 benign version probe").toBe(false);
+	expect(run28x("cp /tmp/evil /tmp/python3"), "F-8 benign non-trusted dest").toBe(false);
+	// F-9/F-10: run the FULL shipped hooks end-to-end (loader-taint, bun resolution, source ownership/mode, manifest parse, pin loop, spawn, empty-stdout guard) rather than a sliced fragment, with the shipped empty pin set: no brick (exit 0), a shell call never passes through on empty, and a known-non-shell Read passes through empty only when a pinned canonical bun actually ran.
+	const bunCands = ["/usr/local/bin/bun", "/opt/homebrew/bin/bun", "/usr/bin/bun", "/bin/bun", "/home/linuxbrew/.linuxbrew/bin/bun", ...(process.env.HOME ? [join(process.env.HOME, ".local/bin/bun"), join(process.env.HOME, ".bun/bin/bun")] : [])];
+	const canonBun = bunCands.find((p) => existsSync(p));
+	const hookEnv = { ...process.env } as Record<string, string | undefined>;
+	delete hookEnv.TOKEN_OPT_BUN_SHA256;
+	if (canonBun) hookEnv.TOKEN_OPT_BUN_SHA256 = createHash("sha256").update(readFileSync(canonBun)).digest("hex");
+	const runHook = (hook: string, payload: string) => spawnSync("/bin/sh", [join(PLUGIN_ROOT, "hooks", hook)], { encoding: "utf8", input: payload, env: hookEnv });
+	const readPayload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "/tmp/x" }, cwd: "/tmp" });
+	const bashPayload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, cwd: "/tmp" });
+	const bashRun = runHook("muse-pre-tool", bashPayload);
+	expect(bashRun.status, "full muse-pre-tool hook exits 0 on a shell call (no brick)").toBe(0);
+	expect(bashRun.stdout ?? "", "full muse-pre-tool hook asks (never empty pass-through) on a shell call").toContain('"permissionDecision":"ask"');
+	const readRun = runHook("muse-pre-tool", readPayload);
+	expect(readRun.status, "full muse-pre-tool hook exits 0 on a Read (no brick)").toBe(0);
+	if (canonBun) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with pinned canonical bun").toBe("");
+	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask when no canonical bun exists").toContain('"permissionDecision":"ask"');
+	const promptRun = runHook("muse-prompt", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi", cwd: "/tmp" }));
+	expect(promptRun.status, "full muse-prompt hook exits 0 with shipped empty pins (no brick)").toBe(0);
+});
+
 test("round26 F-8..F-11: paginate-independent unresolved git roots, bare-var curl/wget/sed/awk/chmod dests, awk inplace trusted dest flag", () => {
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	for (const command of [
