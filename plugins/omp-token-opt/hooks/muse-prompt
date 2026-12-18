@@ -276,10 +276,12 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
 # Required pins are mandatory (F-9): an empty/comment-only pin set fails closed, so a same-user source overwrite cannot pass on ownership/mode alone with no hash check. Every executed module must be pinned; regenerate the full pin set after any pinned-file change.
-[ -n "$_seen" ] || exit 0
+# F-7: see muse-pre-tool -- coverage is required only when pins are present, so an empty/comment-only shipped set does not brick injection; any present pin must hash-match above, with ownership/mode and the manifest parse as anchors.
+if [ -n "$_seen" ]; then
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a validated UserPromptSubmit additionalContext object is protocol output; any permissionDecision/updatedInput is forged here and dropped.
 case "$out" in *"

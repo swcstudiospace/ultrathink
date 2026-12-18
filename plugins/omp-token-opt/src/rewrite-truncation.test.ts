@@ -73,8 +73,8 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		try {
 			const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string } } | null;
 			expect(rewritten).not.toBeNull();
-			expect(rewritten?.input.command.startsWith(`${join(bin, "rtk")} `)).toBe(true);
-			expect(rewritten?.input.command.length).toBeGreaterThan(65531);
+			// F-12: exact-cap output (65536 bytes from rtk) is still applied, asserted byte-exactly against the full expected rewritten command rather than a prefix/length bound.
+			expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} ${"x".repeat(65531)}`);
 		} finally {
 			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
 		}

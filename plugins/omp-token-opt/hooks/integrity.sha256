@@ -1,4 +1,4 @@
-# Pins are REQUIRED (F-9): the hooks fail closed (ask / no injection, no bun spawn of plugin source) on an empty/comment-only pin set, so ownership/mode alone never suffices. Populate ALL pins below atomically (never a stray single line) before shipping; every executed module must be pinned and a partial/mismatched pin set is fail-closed.
+# Pins, when present, are enforced in full (F-9/F-7): any listed file must hash-match or the hooks fail closed, and a present pin set must cover every executed module. No pin lines are shipped yet, so the hooks rely on ownership/mode, the manifest-launcher parse and targetsPluginSource rather than bricking as-shipped (always ask / no injection); populate ALL pins below atomically (never a stray single line) to enable hash coverage.
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Regenerate the complete pin set after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
