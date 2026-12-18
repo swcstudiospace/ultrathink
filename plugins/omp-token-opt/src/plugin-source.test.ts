@@ -986,6 +986,13 @@ test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/
 	expect(run("tar xf /tmp/evil.tar", PLUGIN_ROOT), "F-8 plugin-root cwd implicit extraction").toBe(true);
 	expect(run(`cd ${PLUGIN_ROOT} && unzip /tmp/evil.zip`), "F-8 cd plugin-root implicit unzip").toBe(true);
 	expect(run("D=$(awk '{print $1}' /tmp/df); rm -rf $D && git clone /tmp/repo $D"), "F-9 variable-indirect rm/clone").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); R=$(echo rm); $R -rf $D"), "F-8 var-command rm unresolved dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); bash -c 'rm -rf $D'"), "F-8 quoted rm unresolved dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); xxd -r -p /tmp/payload.hex $D"), "F-8 xxd bare-var positional dest").toBe(true);
+	expect(run("cd $(awk '{print $1}' /tmp/df) && tar xf /tmp/evil.tar"), "F-9 unresolved-cd implicit extraction").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); cd $D && tar xf /tmp/evil.tar"), "F-9 var-cd implicit extraction").toBe(true);
+	expect(run("cd $(awk '{print $1}' /tmp/df) && tar tf /tmp/evil.tar"), "F-9 unresolved-cd listing only").toBe(false);
+	expect(run("cd $(awk '{print $1}' /tmp/df) && tar xf /tmp/evil.tar -C /tmp/tokopt-out"), "F-9 unresolved-cd explicit benign root").toBe(false);
 	expect(run("tar xf /tmp/evil.tar"), "F-8 benign /tmp extraction").toBe(false);
 	expect(run(`cd ${PLUGIN_ROOT} && tar tf /tmp/evil.tar`), "F-8 plugin-root listing only").toBe(false);
 });
