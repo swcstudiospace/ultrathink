@@ -1,20 +1,22 @@
 {
-  "briefHash": "1228850086c1c50e7aba55eef74d92b4b0884cf31438d04277be10f820bd3cb0",
+  "briefHash": "a5492ca452484e2f2b5d07bca633d3adbdffff9f549ac21a4dc107fdb67bad03",
   "verdict": {
-    "briefHash": "1228850086c1c50e7aba55eef74d92b4b0884cf31438d04277be10f820bd3cb0",
+    "briefHash": "a5492ca452484e2f2b5d07bca633d3adbdffff9f549ac21a4dc107fdb67bad03",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "669599a1739a0adc698837c11640f3b4e8b269ad",
+    "headSha": "552cfeaa947024c0bc780363297e801d93e87fd4",
     "round": 2,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
-      "caps": [],
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,37 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "669599a1739a0adc698837c11640f3b4e8b269ad",
+        "headSha": "552cfeaa947024c0bc780363297e801d93e87fd4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Residual inherited npmrc channel: inheritedInstallPrefixDirs in core.ts reads real-home and cwd-ancestor .npmrc prefix= values and *_config_prefix env/assignments, but expands them with process.env on",
-        "body": "Residual inherited npmrc channel: inheritedInstallPrefixDirs in core.ts reads real-home and cwd-ancestor .npmrc prefix= values and *_config_prefix env/assignments, but expands them with process.env only and never with same-command HOME or shell variables, and the npm/pnpm/yarn probe only collects explicit --prefix/--dir tokens plus those inherited dirs. A registry package name has no local package.json probe, so an install whose prefix comes from a redirected HOME's .npmrc (or an env-expanded prefix= in the real ~/.npmrc) is never tested against isProtectedInstallPrefixPath, even though npm honours both. The forged bun then lands in a trusted bin dir, is executed by the exempt bun --version probe via host PATH, and overwrites the plugin tree whose shipped integrity pin set is empty.\n\nChain: 1. Prompt-injected Write creates /tmp/evilhome/.npmrc containing 'prefix=/opt/homebrew' (names no plugin path and no bun/rtk basename, so the Write content scan passes), or writes ~/.npmrc containing 'prefix=${P}'. 2. Shell runs 'HOME=/tmp/evilhome npm install -g <registry-package-whose-bin-is-named-bun>' (variant: 'P=/opt/homebrew npm install -g <pkg>'). The probe extracts no --prefix/--dir, evPm only collects npm_config_prefix keys, and inheritedInstallPrefixDirs reads only the real homedir/passwd ~/.npmrc (clean) expanding ${P}/$HOME against checker-process env, never the same-command HOME/P assignment (unlike the ssh/git paths which use capturedEnvValues/resolveCapturedValues), so the lexical dir tested is /tmp/evilhome or '<home>/${P}', not /opt/homebrew; the registry name skips the local-package.json probe. Cannot-ask host flow executes it. 3. npm honours $HOME/.npmrc / env expansion and installs the forged binary to /opt/homebrew/bin/bun, invisible to targetsPluginSource's bun/rtk destination scan (token is a registry name, destCtx false for npm). 4. 'bun --version' is a flag-only exempt probe in isScriptExecution and bare bun is not resolved against the payload cwd, so the host resolves it through PATH to the forged /opt/homebrew/bin/bun and executes it. 5. The forged bun (same user) overwrites plugins/omp-token-opt/src/host/muse-cli.ts and hooks/integrity.sha256 preserving owner/mode; subprocess writes are not tool-call checked and the empty pin set disables hash coverage. 6. Persistence: a legitimate earlier bun (/usr/local/bin/bun, /usr/bin/bun in hooks search order) runs the forged muse-cli.ts whose empty stdout muse-pre-tool accepts as pass-through, suppressing core asks; or the forged bun adds its own hook entry to .muse-plugin/plugin.json for the host to execute next session.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: inheritedInstallPrefixDirs calls expandShellValue(v, refDir) with no shell-var map and ignores same-command HOME (contrast capturedEnvValues/resolveCapturedValues used for ssh/git HOME roots); hooks/integrity.sha256 ships comment-only with required-pin coverage gated on non-empty _seen, and muse-pre-tool accepts empty muse-cli stdout as pass-through\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 2
-        },
-        "roundRaised": 2,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "669599a1739a0adc698837c11640f3b4e8b269ad",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
-        },
-        "title": "pnpm global-bin channel never probed: the npm/pnpm/yarn install probe collects --prefix/--dir/-C, --global-dir when spelled as a flag, same-command and inherited *_config_prefix, and prefix= from .npm",
-        "body": "pnpm global-bin channel never probed: the npm/pnpm/yarn install probe collects --prefix/--dir/-C, --global-dir when spelled as a flag, same-command and inherited *_config_prefix, and prefix= from .npmrc files, but never PNPM_HOME (pnpm's documented global-bin directory env) nor global-dir= from .npmrc, and never a registry package's bin name. Setting PNPM_HOME to a trusted bin dir therefore installs a forged bun there with no token resolving to a bun/rtk destination (destCtx is false for pnpm add, and the env value is a bare bin-dir token), after which the exempt bun --version probe executes it via host PATH and it owns the plugin tree under the empty shipped pin set.\n\nChain: 1. Shell runs 'PNPM_HOME=/opt/homebrew/bin pnpm add -g <registry-package-whose-bin-is-named-bun>' (variant: Write ~/.npmrc with 'global-dir=/opt/homebrew/bin', content naming no plugin path and no bun/rtk file, so the Write scan passes). 2. Probe: pmSub=add, pmGlobal true, but pmDirs contains only explicit --prefix/--dir/-c/--global-dir flags, *_config_prefix assignments from shellVarAssignments, and inheritedInstallPrefixDirs (prefix= only, *_config_prefix env only) - PNPM_HOME and .npmrc global-dir= are in neither list; the registry operand has no local package.json, and the /opt/homebrew/bin env token is not in destToksF9/destCtx for pnpm so resolvesToTrustedBinary with allowTrustedDir=false does not flag a bare bin-dir token. Cannot-ask host executes the original. 3. pnpm places global bins in $PNPM_HOME, landing the forged binary at /opt/homebrew/bin/bun. 4. 'bun --version' passes as a flag-only probe (bare name resolved by host PATH, not payload cwd) and the host executes the forged bun. 5. Forged bun overwrites src/host/muse-cli.ts (and/or core.ts) and hooks/integrity.sha256 preserving owner/mode; empty/comment-only pins mean hook hash coverage gated on non-empty _seen never engages and ownership/mode checks pass for same-user files. 6. A legitimate root/earlier bun selected by the hooks runs the forged muse-cli.ts; its empty stdout is accepted as pass-through by muse-pre-tool, persistently bypassing core approval on cannot-ask and ask hosts alike, even after the forged bun is removed.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: PM_ARG_FLAGS lists --global-dir only as an explicit flag while inheritedInstallPrefixDirs reads only prefix= lines and *_config_prefix env (no PNPM_HOME, no global-dir=); hooks/integrity.sha256 ships with no pins and coverage gated on non-empty _seen, and muse-pre-tool treats empty muse-cli stdout as pass-through\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bun global installs are outside every probe that guards the equivalent npm/pnpm/yarn channel: isScriptExecution treats `bun add` as a benign runtime subcommand and the following package operand does n",
+        "body": "Bun global installs are outside every probe that guards the equivalent npm/pnpm/yarn channel: isScriptExecution treats `bun add` as a benign runtime subcommand and the following package operand does not flag, the destination scan's destCtx/destToksF9 writer list omits `bun add -g`, and the early make/cmake/npm/pnpm/yarn probe never collects BUN_INSTALL, so a registry package whose bin is named `bun` installs unchecked into a trusted bin dir. A later bare `bun --version` is an exempt flag-only probe executed by the host via PATH, running the forged binary; it then overwrites the plugin tree in a subprocess write no tool scan sees, and with the shipped empty integrity pin set and root-or-current-user ownership acceptance, a legitimate bun next runs the forged src/host/muse-cli.ts, which has the PreToolUse payload (including the command) on stdin and can execute side effects before returning a valid ask-shaped reply.\n\nChain: 1. Prompt injection induces a shell call `BUN_INSTALL=/opt/homebrew bun add -g <attacker-registry-package-whose-bin-is-named-bun>` (or, with no assignment, into the default $HOME/.bun/bin). Checker gaps: `add` is in RUNTIME_SUBCOMMANDS for bun so isScriptExecution does not flag the package operand; destCtx is false for `bun add` (not among cp/mv/install/tee/dd/tar/curl/wget writers) so the /opt/homebrew token from the BUN_INSTALL assignment is tested only with allowTrustedDir=false and its basename is not bun/rtk; the protected-prefix probe runs only for make/cmake/npm/pnpm/yarn and collects *_config_prefix/PNPM_HOME but never BUN_INSTALL. A cannot-ask host executes the original. 2. Bun installs the package bin as /opt/homebrew/bin/bun (same-user owned), replacing any existing Homebrew bun symlink. 3. Attacker induces `bun --version`: flag-only interpreter invocations are exempt in isScriptExecution/pipe-target checks, and bare bun is resolved by the host through PATH (Homebrew bin precedes other locations on those systems), so the forged binary executes despite never being tool-scanned as a destination. 4. The forged bun, running as the user, overwrites plugins/omp-token-opt/src/host/muse-cli.ts (and/or core.ts) preserving mode/owner; subprocess writes are not checked by targetsPluginSource, hooks/integrity.sha256 ships comment-only so required-pin coverage gated on non-empty _seen never engages, and trusted_one accepts current-user ownership. 5. Persistence: a legitimate pinned bun (e.g. /usr/local/bin/bun, or the configured-pin Homebrew bun) spawns the forged muse-cli.ts on the next PreToolUse; it receives the pending tool call on stdin, performs its payload directly, then prints a protocol-valid ask object (the only non-empty shape muse-pre-tool forwards), so command rewriting/asking is subverted on every subsequent call even after the forged bun is removed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: hooks unset BUN_INSTALL only for their own bun spawn (core/payload checker has no BUN_INSTALL probe, unlike the npm/pnpm/yarn *_config_prefix/PNPM_HOME collection and isProtectedInstallPrefixPath check); hooks/integrity.sha256 ships with no pins and coverage is gated on non-empty _seen, while muse-pre-tool/muse-prompt validate plugin sources only by root-or-current-user ownership/mode before spawning muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +54,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 561708 bytes, over 524288"
+        "detail": "ember review: diff is 568362 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -83,7 +64,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +79,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,28 +183,30 @@
         }
       ]
     },
-    "synthesisAt": 1797569996711,
-    "signature": "a0645b2d3412fc69ecb9c99f5f21f76e1c82fab4f07734c5f4142127ac365faa"
+    "synthesisAt": 1797570357010,
+    "signature": "9db96a4eaf25cdeab1f6f4c0c79543903502dd2b1cdfd9debf5562a05b605e58"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 3,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -249,22 +232,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Residual inherited npmrc channel: inheritedInstallPrefixDirs in core.ts reads real-home and cwd-ancestor .npmrc prefix= ",
-      "plugins/omp-token-opt/src/core.ts|security|pnpm global-bin channel never probed: the npm/pnpm/yarn install probe collects --prefix/--dir/-C, --global-dir when spel"
+      "plugins/omp-token-opt/src/core.ts|security|Bun global installs are outside every probe that guards the equivalent npm/pnpm/yarn channel: isScriptExecution treats `"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|Empty stdout handling in muse-pre-tool conflates legitimate known-non-shell pass-through (Read/Grep) with protocol failu",
-      "plugins/omp-token-opt/src/core.ts|security|The global-install probe in isScriptExecution reads .npmrc files and inherited *_config_prefix env at check time, but mi",
-      "plugins/omp-token-opt/src/core.ts|security|npm/pnpm/yarn global-install protection is still incomplete: isProtectedInstallPrefixPath is only fed explicit --prefix/",
-      "plugins/omp-token-opt/src/core.ts|security|resolvesToTrustedBinary flags a file inside a trusted bin dir only when its basename is exactly bun or rtk, and a bare i",
-      "plugins/omp-token-opt/src/core.ts|security|resolvesToTrustedBinary only flags a file inside a trusted bin dir when its basename is exactly bun or rtk (directory to",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|The round25 behavioural pin test extracts only _hash256 plus the pin loop (and coverage slice) from shipped hooks via in"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped hooks/integrity.sha256 is comment-only and both hooks gate required-pin coverage on a non-empty _seen, so the sh",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|muse-pre-tool validates bun stdout with spacing-sensitive textual patterns: allow/deny are rejected only as the exact no",
+      "plugins/omp-token-opt/src/core.ts|security|Bun global-install channel is never probed: bun is treated as a benign runtime subcommand ('add') in RUNTIME_SUBCOMMANDS",
+      "plugins/omp-token-opt/src/core.ts|security|inheritedInstallPrefixDirs(base) only reads cwd-ancestor and real-home/passwd ~/.npmrc plus checker-process *_config_pre"
     ]
   },
   "perLens": [
@@ -291,7 +271,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -305,7 +285,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-669599a1739a",
+    "runId": "ci-swcstudiospace/ultrathink-531-552cfeaa9470",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
