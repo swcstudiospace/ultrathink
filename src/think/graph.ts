@@ -332,9 +332,14 @@ export function parseBranchSelection(xml: string, branchCount: number): number |
 /**
  * Reads a selector completion's <reason>: the stated grounds for the pick, whitespace-collapsed.
  * Undefined when the tag is absent or empty (an unusable or terse selector reply never blocks the
- * fill; the provenance record simply carries no reason).
+ * fill; the provenance record simply carries no reason). When `maxChars` is given, the plain text
+ * is clipped to fit it counting each character's escaped width, and only then escaped, so the
+ * recorded text is at most `maxChars` and can never end in a split entity.
  */
-export function parseBranchSelectionReason(xml: string): string | undefined {
+export function parseBranchSelectionReason(
+	xml: string,
+	maxChars?: number,
+): string | undefined {
 	const raw = extractTag(selectionBlock(xml), "reason");
 	if (raw === "") return undefined;
 	// The stored reason is spliced into plan artefacts, so it must never carry live markup: drop
@@ -356,7 +361,21 @@ export function parseBranchSelectionReason(xml: string): string | undefined {
 			return String.fromCodePoint(code);
 		});
 	const plain = decoded.replace(/\s+/g, " ").trim();
-	return plain === "" ? undefined : escapeXml(plain);
+	if (plain === "") return undefined;
+	const escaped = escapeXml(plain);
+	if (maxChars === undefined || escaped.length <= maxChars) return escaped;
+	// Clip the plain text, not the escaped text: slicing after escapeXml could cut inside
+	// &amp;/&lt;/&gt;/&quot;, leaving a bare `&` or truncated entity in the recorded reason.
+	const marker = "…[clipped]";
+	if (maxChars <= marker.length) return marker.slice(0, Math.max(0, maxChars));
+	const budget = maxChars - marker.length;
+	let head = "";
+	for (const ch of plain) {
+		const escapedCh = escapeXml(ch);
+		if (head.length + escapedCh.length > budget) break;
+		head += escapedCh;
+	}
+	return head + marker;
 }
 
 function nodeXml(node: ThoughtNode, correlationId?: string): string {

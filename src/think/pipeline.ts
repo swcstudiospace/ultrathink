@@ -409,7 +409,7 @@ async function attemptSelection(
 	const selected = parseBranchSelection(raw, branches.length);
 	if (selected === undefined) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
-	const reason = parseBranchSelectionReason(raw);
+	const reason = parseBranchSelectionReason(raw, PROVENANCE_REASON_MAX_CHARS);
 	return reason === undefined ? { selected } : { selected, reason };
 }
 
@@ -471,9 +471,7 @@ async function attemptFill(
 				branch: selectedBranch,
 				lens: successes[selectedBranch]!.lens,
 				selection: "selector",
-				...(outcome.reason === undefined
-					? {}
-					: { reason: clip(outcome.reason, PROVENANCE_REASON_MAX_CHARS).text }),
+				...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
 			};
 		} catch (error) {
 			// A provider failure still propagates (and still retries); only an unusable selector

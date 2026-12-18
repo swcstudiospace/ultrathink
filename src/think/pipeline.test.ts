@@ -1391,6 +1391,30 @@ describe("runThink branch provenance (feature 7)", () => {
 		}
 	});
 
+	test("a clipped selector reason never splits an escaped entity at the 300-char bound (F-1)", async () => {
+		// 289 plain chars, then `&`s: escaped, the first `&amp;` starts at the old clip's cut
+		// (290 head chars), so clipping after escaping left a bare `&` before the marker.
+		const longReason = `${"x".repeat(289)}${"&amp;".repeat(40)}`;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return `<selection><selected>2</selected><reason>${longReason}</reason></selection>`;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			const reason = node.branchProvenance?.reason ?? "";
+			expect(reason.length).toBeLessThanOrEqual(300);
+			expect(reason.startsWith("x".repeat(289))).toBe(true);
+			expect(reason.endsWith("…[clipped]")).toBe(true);
+			// Every `&` must open a complete entity: no bare `&`, no truncated `&am` at the cut.
+			expect(reason).not.toMatch(/&(?!(?:amp|lt|gt|quot);)/);
+		}
+	});
+
 	test("a degraded node carries no branch provenance", async () => {
 		const result = await runThink({
 			uplift,
