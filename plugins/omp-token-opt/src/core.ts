@@ -955,6 +955,91 @@ const PLUGIN_ROOT = ((): string => {
 	}
 })();
 
+/** dev+inode identity of `p` (stat follows symlinks), or null when it cannot be stat'ed. */
+function inodeKeyOf(p: string): string | null {
+	try {
+		const s = statSync(p);
+		return `${s.dev}:${s.ino}`;
+	} catch {
+		return null;
+	}
+}
+
+/** Every file inode under PLUGIN_ROOT, built once per process: a hardlink alias outside the tree shares its target's dev+inode while its realpath stays outside, so lexical/realpath/readlink resolution alone never flags a Write through it (F-7). Bounded walk; unreadable entries are skipped. */
+let pluginFileInodesCache: ReadonlySet<string> | null = null;
+function pluginFileInodes(): ReadonlySet<string> {
+	if (pluginFileInodesCache) return pluginFileInodesCache;
+	const keys = new Set<string>();
+	const stack = [PLUGIN_ROOT];
+	let budget = 10_000;
+	while (stack.length > 0 && budget-- > 0) {
+		const dir = stack.pop() ?? "";
+		let entries: ReturnType<typeof readdirSync>;
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (entry.name !== ".git" && entry.name !== "node_modules") stack.push(full);
+			} else if (entry.isFile() || entry.isSymbolicLink()) {
+				const k = inodeKeyOf(full);
+				if (k) keys.add(k);
+			}
+		}
+	}
+	pluginFileInodesCache = keys;
+	return keys;
+}
+
+/** Inodes of the trusted bun/rtk entries (stat follows a trusted-dir symlink into Cellar, so a hardlink to the Cellar file matches too), and with `anyName`, of every file in the trusted/fallback bin dirs (F-7). Built once per process. */
+let trustedBinaryInodesCache: ReadonlySet<string> | null = null;
+let trustedAnyInodesCache: ReadonlySet<string> | null = null;
+function trustedFileInodes(anyName: boolean): ReadonlySet<string> {
+	if (anyName && trustedAnyInodesCache) return trustedAnyInodesCache;
+	if (!anyName && trustedBinaryInodesCache) return trustedBinaryInodesCache;
+	const keys = new Set<string>();
+	const dirs = [...TRUSTED_BIN_DIRS, ...fallbackBinDirs()];
+	if (!anyName) {
+		for (const d of dirs) for (const n of ["bun", "rtk"]) {
+			const k = inodeKeyOf(join(d, n));
+			if (k) keys.add(k);
+		}
+		trustedBinaryInodesCache = keys;
+	} else {
+		let budget = 20_000;
+		for (const d of dirs) {
+			let entries: ReturnType<typeof readdirSync>;
+			try {
+				entries = readdirSync(d, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			for (const entry of entries as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>) {
+				if (budget-- <= 0) break;
+				if (entry.isDirectory()) continue;
+				const k = inodeKeyOf(join(d, entry.name));
+				if (k) keys.add(k);
+			}
+		}
+		trustedAnyInodesCache = keys;
+	}
+	return keys;
+}
+
+/** True when `candidate` is an existing file with more than one link sharing a dev+inode with the plugin tree (`inPlugin`) or a trusted binary (`inPlugin` false): writing through such a hardlink alias outside the tree truncates the shared inode, preserving owner/mode (F-7). */
+function isHardlinkAlias(candidate: string, inPlugin: boolean, anyName = false): boolean {
+	try {
+		const s = statSync(candidate);
+		if (s.nlink <= 1) return false;
+		return (inPlugin ? pluginFileInodes() : trustedFileInodes(anyName)).has(`${s.dev}:${s.ino}`);
+	} catch {
+		return false;
+	}
+}
+
 const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set([
 	"write",
 	"edit",
@@ -1358,6 +1443,10 @@ function resolvesExpandedUnderPluginRoot(value: string, base: string): boolean {
 	for (const candidate of [canon, lexical, manual]) {
 		const folded = candidate.toLowerCase();
 		if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
+	}
+	// F-7: a hardlink outside the tree to a plugin file has an outside realpath but shares the target's dev+inode; a Write through it replaces the executed hook/source preserving owner/mode.
+	for (const candidate of [lexical, canon]) {
+		if (isHardlinkAlias(candidate, true)) return true;
 	}
 	return false;
 }
@@ -3336,6 +3425,10 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (tgt.length > 0) linkCands.push(resolve(dirname(lexical), tgt));
 			} catch {
 				// not a symlink / gone: lexical+canon above stand
+			}
+			// F-7: a hardlink outside the trusted dirs to a bun/rtk (or, with anyBasename, any trusted-dir file) shares its dev+inode while sitting outside; a Write through it forges the spawned binary preserving owner/mode.
+			for (const cand of [lexical, canon]) {
+				if (isHardlinkAlias(cand, false, anyBasename)) return true;
 			}
 			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();

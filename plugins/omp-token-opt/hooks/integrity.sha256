@@ -1,5 +1,6 @@
-# Every executed module SHOULD be pinned below and hash-match; when a pin set is present both hooks enforce it in full (Required pins are mandatory: pre-tool asks on the original, prompt injects nothing) and fail closed on any missing/mismatched pin. An empty/comment-only shipped pin set is a supported as-shipped state: the hooks then rely on ownership/mode, the manifest-launcher parse and targetsPluginSource (pins share this writable tree, so they are defence in depth, never the sole anchor) instead of bricking as-shipped.
+# Shipped integrity pins (F-8): every executed module below MUST hash-match or both hooks fail closed (PreToolUse asks, UserPromptSubmit injects nothing). Coverage is unconditional: an empty/comment-only pin set fails closed, never skips coverage when no pin was seen.
 # Format per entry: "<64-hex-sha256> <relative-path>".
-# Regenerate the complete pin set after any pinned-file change with:
+# Regenerate after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
-# and prepend this header as comments. Populate ALL pins atomically, never a stray single line. Ownership/mode, the manifest-launcher parse and targetsPluginSource remain additional anchors, never substitutes for the pins.
+# and prepend this header as comments. Populate ALL pins atomically. Ownership/mode, the manifest-launcher parse and targetsPluginSource remain additional anchors, never substitutes for the pins.
+# TOKEN_OPT_BUN_SHA256 is optional: when set it must hash-match the selected bun; standard trusted-location installs need no configured pin (F-9).

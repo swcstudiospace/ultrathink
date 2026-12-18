@@ -152,7 +152,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done
-# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): every listed pin must match or this hook fails closed; pins are optional defence in depth as-shipped: Required pins are mandatory when a pin set is present, so an empty/comment-only pin set does not brick the hook; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): every listed pin must match or this hook fails closed; Required pins are mandatory unconditionally (F-8): the shipped pin set is populated, and an empty/comment-only set fails the coverage loops below instead of relying on ownership/mode alone; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one UserPromptSubmit object must exist whose command array is exactly ["/bin/sh", "hooks/muse-prompt"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -246,14 +246,8 @@ _hash256() {
 	done
 	return 1
 }
-# Root-owned bun is trusted on the trusted_meta ownership/mode anchor alone. A non-root-owned bun (e.g. a user-owned Homebrew install) is likewise trusted on ownership/mode alone when no pin is configured, so standard Homebrew installs stay reachable; when TOKEN_OPT_BUN_SHA256 is set, a non-root-owned bun must also hash-match it or this hook fails closed.
-_bu=$("$statbin" -c %u "$bun" 2>/dev/null)
-case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-# F-9: any non-root-owned bun (incl. user-writable /opt/homebrew/bin, /usr/local/bin, Cellar) or a home-bin/linuxbrew bun is spawned pre-approval, so it REQUIRES a TOKEN_OPT_BUN_SHA256 pin (ownership/mode alone trusts a forged same-user bun); a configured pin is enforced for root-owned bun too.
-_needs_pin=0
-[ "$_bu" != "0" ] && _needs_pin=1
-case "$bun" in */.local/bin/bun|*/.bun/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|/opt/homebrew/bin/bun) _needs_pin=1 ;; esac
-if [ "$_needs_pin" = 1 ] || [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+# F-9: bun in a trusted location (TRUSTED_BIN_DIRS incl. /opt/homebrew/bin and Linuxbrew, Cellar via a trusted entry, or a per-user $HOME/.local/bin / $HOME/.bun/bin install) is trusted on the trusted_meta ownership/mode anchor alone, matching core.ts canonicalInTrustedDir accepting user-owned trusted-dir rtk without a pin; requiring TOKEN_OPT_BUN_SHA256 for every non-root bun bricked standard installs (no pin is provisioned by the shipped manifest), so the prompt hook injected nothing. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
+if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
 	[ ${#_pin} -eq 64 ] || exit 0
 	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
@@ -275,12 +269,10 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# F-7: when a pin set is present, Required pins are mandatory and coverage is enforced in full (every executed module pinned and hash-matching, or no injection/no spawn); an empty/comment-only shipped pin set relies on ownership/mode, the manifest parse and targetsPluginSource instead of bricking the hook as-shipped (pins share this writable tree, so they are defence in depth, never the sole anchor).
-if [ -n "$_seen" ]; then
+# F-8: Required pins are mandatory unconditionally (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor); an empty/comment-only pin set fails every coverage loop below and injects nothing instead of skipping coverage when _seen is empty.
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a validated UserPromptSubmit additionalContext object is protocol output; any permissionDecision/updatedInput is forged here and dropped.
 case "$out" in *"
