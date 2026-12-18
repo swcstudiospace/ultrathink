@@ -1373,6 +1373,11 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(replay.ignored).toEqual([]);
 		// Every marker in the comment has now applied: the id is recorded.
 		expect(ledger.appliedDispositionCommentIds).toContain(915);
+		// F-15: the replay did NOT re-apply the F-1 sibling - its
+		// disposition keeps the round-2 provenance of its first
+		// application instead of being re-stamped at round 4.
+		expect(ledger.findings.find((f) => f.id === "F-1")?.disposition.round).toBe(2);
+		expect(replay.applied.map((f) => f.id)).toEqual(["F-2"]);
 	});
 	test("F-3 fence: marker inside a fenced example is documentation, not a disposition; marker after the closing fence applies", () => {
 		const ledger = seeded();
