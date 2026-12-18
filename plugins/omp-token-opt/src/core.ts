@@ -510,8 +510,8 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 		}
 		return out;
 	};
-	// awk/base64/sed/tr/head -c substitutions over a literal file (D=$(awk '{print $1}' dirfile), D=$(base64 -d file), D=$(sed -n p file), D=$(head -c N file)): resolve to the file's first field/line (decoded for base64), so an awk/base64-derived $D resolves like a cat-derived one instead of staying unresolved for an unlisted writer to hide behind.
-	if (["awk", "gawk", "mawk", "nawk", "base64", "sed", "tr", "head"].includes(cmd)) {
+	// base64/head -c substitutions over a literal file (D=$(base64 -d file), D=$(head -c N file)) resolve to the file content (decoded for base64). Selector-dependent awk/sed/tr substitutions (D=$(awk '{print $2}' dirfile), D=$(sed -n '2p' dirfile)) must stay unresolved (whole): evaluating them to the first field/line regardless of the program would hide a trusted-binary destination behind a benign first token.
+	if (["base64", "head"].includes(cmd)) {
 		const cFlag = args.findIndex((a) => /^-c/.test(a ?? ""));
 		const fileArg = [...args].reverse().find((a) => a && !/^-/.test(a) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(a) && !/[{}/]/.test(a) && a !== "-") ?? "";
 		const f2 = stripQ(fileArg);
@@ -521,8 +521,6 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 				if (text !== null) {
 					if (cmd === "head" && cFlag >= 0) { const m2 = /^-c\s*(\d+)$|^-c(\d+)$/.exec(args[cFlag] ?? ""); const n2 = m2 ? Number(m2[1] ?? m2[2]) : 0; if (n2 > 0 && args.every((a) => !/^-/.test(a ?? "") || /^-c\s*\d+$/.test(a ?? "") || /^-c\d+$/.test(a ?? "") || a === "--")) return text.slice(0, n2).replace(/[\r\n]+$/, ""); }
 					else if (cmd === "base64" && args.some((a) => a === "-d" || a === "--decode" || /^-[A-Za-z]*d/.test(a ?? ""))) return Buffer.from(text.replace(/\s+/g, ""), "base64").toString("utf8").replace(/[\r\n]+$/, "");
-					else if (cmd === "awk" || cmd === "gawk" || cmd === "mawk" || cmd === "nawk") { const firstTok = text.split("\n")[0]?.trim().split(/\s+/)[0] ?? ""; if (firstTok.length > 0) return firstTok; }
-					else if (cmd === "sed" || cmd === "tr") { const firstLine = text.split("\n").find((l) => l.trim().length > 0)?.trim() ?? ""; if (firstLine.length > 0) return firstLine.split(/\s+/)[0] ?? firstLine; }
 				}
 			} catch { return whole; }
 		}
@@ -4912,8 +4910,7 @@ function canonicalInTrustedDir(path: string): string | null {
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
 	// F-9/F-10: ownership/mode alone no longer trusts a home-bin (or any non-TRUSTED_BIN_DIRS) binary pre-approval: a forged same-user bun/rtk in $HOME/.local/bin etc. runs before core approval, so such locations require a configured hash pin. Trusted-dir entries and Cellar binaries reached through a trusted entry keep the ownership/mode anchor.
 	if (!pin) {
-		// F-8: a non-root-owned binary requires a pin even inside TRUSTED_BIN_DIRS: /opt/homebrew/bin (and Cellar / linuxbrew) are current-user-writable by design, so ownership/mode alone would trust a forged same-user rtk planted there (e.g. via an npm -g --prefix writer) and emit it as the unsanitized host rewrite path. Root-owned binaries keep the ownership/mode anchor.
-		try { if (statSync(real).uid !== 0) return null; } catch { return null; }
+		// F-9: with no pin, root-or-current-user ownership/mode alone (hasTrustedOwnershipAndMode above) trusts a binary in TRUSTED_BIN_DIRS, or a Cellar binary reached through a trusted entry -- so a normal user-owned /opt/homebrew/bin/rtk (or Cellar rtk) stays reachable on standard Homebrew installs. A home-bin/fallback binary without a pin is not in TRUSTED_BIN_DIRS and fails here.
 		const cellarOk = basename(real) === basename(path) && basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar") && cellarRoots.some((root) => real.startsWith(root + sep)) && dirs.includes(dirname(resolve(path)));
 		if (!dirs.includes(dirname(real)) && !cellarOk) return null;
 	}

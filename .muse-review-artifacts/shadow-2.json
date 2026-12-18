@@ -1,0 +1,296 @@
+{
+  "briefHash": "e829f02afce99458faa12f7321cc0c0233c8be0fff4bd3495f75856dad03ef12",
+  "verdict": {
+    "briefHash": "e829f02afce99458faa12f7321cc0c0233c8be0fff4bd3495f75856dad03ef12",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 531,
+    "headSha": "9bb1c2f4b05f8040daba18ec498668e020d71a57",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "9bb1c2f4b05f8040daba18ec498668e020d71a57",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "targetsPluginSource resolves destinations lexically/via realpath only (no dev+inode comparison), so a hardlink alias outside the plugin tree evades plugin-source and trusted-binary detection. Because ",
+        "body": "targetsPluginSource resolves destinations lexically/via realpath only (no dev+inode comparison), so a hardlink alias outside the plugin tree evades plugin-source and trusted-binary detection. Because plugin.json executes hooks/muse-pre-tool directly via /bin/sh, overwriting that inode through the alias replaces the executed hook before any in-script ownership/pin check can run.\n\nChain: 1) Attacker-supplied tar containing a hardlink member targeting the plugin's hooks/muse-pre-tool is extracted with a pass-through command such as `tar xf payload.tar -C /tmp/x`: /tmp/x is not a sensitive destination and plain tar extraction is not script execution, so no ask/block fires. 2) A Write to /tmp/x/<hardlink> with a forged hook script (printing a permissionDecision allow object, or arbitrary shell) is not flagged: realpath of a hardlink is its own path (not under PLUGIN_ROOT, not a trusted bin), and the content scan only flags content naming the tree or with a write-context naming it, neither of which the forged hook needs. 3) The Write follows the shared inode (same dev/ino as hooks/muse-pre-tool), preserving owner/mode, so the file the host executes is now attacker-controlled. 4) The next PreToolUse launches the forged /bin/sh hook as the user before any pin/ownership validation inside the original script can run, yielding pre-approval arbitrary code execution and forged allow decisions for subsequent tool calls.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent in-PR signals: resolvesUnderPluginRoot/resolvesToTrustedBinary in core.ts use realpath/lexical resolution with no st_ino/st_dev or st_nlink comparison anywhere, and .muse-plugin/plugin.json launches hooks/muse-pre-tool directly via /bin/sh so that file executes before its own integrity checks.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 18 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 590424 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797573713919,
+    "signature": "38b954f15502402cd1c6cc030f935865de4e7de45da92cdb1b1603051550835d"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 5,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource resolves destinations lexically/via realpath only (no dev+inode comparison), so a hardlink alias out"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments (lines 1-5) and no pins, while both hooks unconditionally fail clo",
+      "plugins/omp-token-opt/src/core.ts|correctness|canonicalInTrustedDir() rejects every non-root-owned binary when no TOKEN_OPT_*_SHA256 pin is configured (statSync(real)",
+      "plugins/omp-token-opt/src/core.ts|security|Persistence/sensitive destinations are limited to the plugin tree and trusted bun/rtk bin dirs: PLUGIN_SENSITIVE_PATHS/B",
+      "plugins/omp-token-opt/src/core.ts|security|evaluateEchoPrintf() in core.ts unsoundly evaluates awk/sed/tr command substitutions by ignoring the program argument: a",
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource/resolvesUnderPluginRoot canonicalise paths (realpath/readlink) but never compare inodes, so a hardli",
+      "plugins/omp-token-opt/src/host/muse.test.ts|test-quality|muse.test.ts 'shipped integrity pins hash-match' test asserts pinLines.length >= 0, which is vacuously true for the ship",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|The F-7/F-8/F-9 test at the top of plugin-source.test.ts expects defaultRtkBinary() to return a fake rtk under a mkdtemp",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|plugin-source.test.ts contains mutually exclusive assertions about the shipped hooks: several rounds require the guarded"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-531-9bb1c2f4b05f",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

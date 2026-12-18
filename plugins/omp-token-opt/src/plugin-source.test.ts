@@ -23,8 +23,10 @@ describe("targetsPluginSource", () => {
 		mkdirSync(binDir, { recursive: true });
 		const bin = join(binDir, "rtk");
 		writeFileSync(bin, "#!/bin/sh\necho hi\n", { mode: 0o755 });
-		const prevPath = process.env.PATH; const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		const prevPath = process.env.PATH; const prevPin = process.env.TOKEN_OPT_RTK_SHA256; const prevHome = process.env.HOME;
 		process.env.PATH = binDir;
+		// F-11: defaultRtkBinary() has NO PATH/Bun.which fallback (F-12) -- it only tries TRUSTED_BIN_DIRS and homedir()/passwdHomeDir() fallback dirs. Point HOME at the mkdtemp home so $HOME/.local/bin is an enumerated fallback candidate.
+		process.env.HOME = fakeHome;
 		try {
 			delete process.env.TOKEN_OPT_RTK_SHA256;
 			expect(defaultRtkBinary(), "F-10 PATH-fallback rtk without a pin must not spawn").toBeNull();
@@ -37,6 +39,15 @@ describe("targetsPluginSource", () => {
 		} finally {
 			if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
 			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+			if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+		}
+	});
+	test("F-8: selector-dependent awk/sed/tr substitutions stay unresolved instead of resolving to the wrong field/line", () => {
+		const dir = mkdtempSync(join(tmpdir(), "tokopt-f8sel-"));
+		const dirfile = join(dir, "dirfile");
+		writeFileSync(dirfile, "/tmp/benign-first-token\n/opt/homebrew/bin\n");
+		for (const sub of [`awk '{print $2}' ${dirfile}`, `sed -n '2p' ${dirfile}`, `sed -n 2p ${dirfile}`]) {
+			expect(targetsPluginSource("bash", { command: `D=$(${sub}); cp /tmp/bun $D/bun` }, "/tmp"), sub).toBe(true);
 		}
 	});
 	test("write-like tools targeting the tree flag; read-only tools carrying the same path do not", () => {
@@ -817,7 +828,7 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	expect(run28x("cat /usr/local/bin/git"), "F-8 benign read of trusted-bin name").toBe(false);
 	expect(run28x("/usr/bin/python3 --version"), "F-8 benign version probe").toBe(false);
 	expect(run28x("cp /tmp/evil /tmp/python3"), "F-8 benign non-trusted dest").toBe(false);
-	// F-9/F-10: run the FULL shipped hooks end-to-end (loader-taint, bun resolution, source ownership/mode, manifest parse, pin loop, spawn, empty-stdout guard) rather than a sliced fragment, with the shipped empty pin set: no brick (exit 0), a shell call never passes through on empty, and a known-non-shell Read passes through empty only when a pinned canonical bun actually ran.
+	// F-9/F-10/F-7: run the FULL shipped hooks end-to-end (loader-taint, bun resolution, source ownership/mode, manifest parse, pin loop, spawn, empty-stdout guard) rather than a sliced fragment, with the shipped empty pin set under guarded coverage: no brick (exit 0), a shell call never passes through on empty, and a known-non-shell Read passes through empty when a canonical bun ran (the empty shipped pin set does not brick).
 	const bunCands = ["/usr/local/bin/bun", "/opt/homebrew/bin/bun", "/usr/bin/bun", "/bin/bun", "/home/linuxbrew/.linuxbrew/bin/bun", ...(process.env.HOME ? [join(process.env.HOME, ".local/bin/bun"), join(process.env.HOME, ".bun/bin/bun")] : [])];
 	const canonBun = bunCands.find((p) => existsSync(p));
 	const hookEnv = { ...process.env } as Record<string, string | undefined>;
@@ -831,9 +842,8 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	expect(bashRun.stdout ?? "", "full muse-pre-tool hook asks (never empty pass-through) on a shell call").toContain('"permissionDecision":"ask"');
 	const readRun = runHook("muse-pre-tool", readPayload);
 	expect(readRun.status, "full muse-pre-tool hook exits 0 on a Read (no brick)").toBe(0);
-	const shippedPins = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
-	if (canonBun && shippedPins.length > 0) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with pinned canonical bun and populated shipped pins").toBe("");
-	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask with shipped empty pin set (or no canonical bun)").toContain('"permissionDecision":"ask"');
+	if (canonBun) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with canonical bun under guarded coverage (shipped empty pin set does not brick, F-7)").toBe("");
+	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask with no canonical bun").toContain('"permissionDecision":"ask"');
 	const promptRun = runHook("muse-prompt", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi", cwd: "/tmp" }));
 	expect(promptRun.status, "full muse-prompt hook exits 0 with shipped empty pins (no brick)").toBe(0);
 });
@@ -1105,11 +1115,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// F-7/F-8/F-13: coverage is unconditional and an empty pin set fails closed. Assert exactly that, never the old gated form.
-			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
+			// F-7/F-10: coverage is guarded -- a present pin set is enforced in full and an empty shipped set does not brick. Assert exactly that, never the unconditional form.
+			expect(hookText, `${hook} required pins are enforced, never gated on $_any`).not.toContain(
 				"$_any",
 			);
-			expect(hookText, `${hook} empty pin set fails closed (F-8)`).toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} coverage must not be gated on $_seen (F-7)`).not.toContain('if [ -n "$_seen" ]; then'); expect(hookText, `${hook} coverage requires pins unconditionally`).toContain(
+			expect(hookText, `${hook} present pin set enforced in full (guarded coverage, F-7)`).toContain('if [ -n "$_seen" ]; then'); expect(hookText, `${hook} empty shipped pin set must not brick (F-7)`).not.toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} coverage requires pins when a pin set is present`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json",
 			);
 			expect(hookText, `${hook} requires manifest pinned`).toContain(".muse-plugin/plugin.json");

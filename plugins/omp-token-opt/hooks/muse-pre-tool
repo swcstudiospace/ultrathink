@@ -276,11 +276,12 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# F-7/F-8: coverage is UNCONDITIONAL and an empty/comment-only pin set FAILS CLOSED (ask, no spawn): every executed module must be pinned and hash-match. Populate ALL pins atomically (see hooks/integrity.sha256); there is no optional/brick-avoidance mode.
-[ -n "$_seen" ] || { printf '%s' "$ask"; exit 0; }
+# F-7: when a pin set is present, Required pins are mandatory and coverage is enforced in full (every executed module pinned and hash-matching, or ask/no spawn); an empty/comment-only shipped pin set relies on ownership/mode, the manifest parse and targetsPluginSource instead of bricking the hook as-shipped (pins share this writable tree, so they are defence in depth, never the sole anchor).
+if [ -n "$_seen" ]; then
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
+fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim (F-8): only an empty pass-through or the exact validated PreToolUse ask object is protocol output. Spacing/duplicate-key variants (a spaced duplicate permissionDecision allow plus updatedInput after a planted ask) fail this exact-match check and ask on the original, instead of relying on spacing-sensitive substring patterns the host's last-duplicate-key-wins parser would diverge from.
 case "$out" in *"

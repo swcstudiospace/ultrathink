@@ -408,18 +408,17 @@ describe("muse binding", () => {
 		expect(pass.stdout).toBe("");
 	});
 
-	test("shipped integrity pins hash-match; empty pin set FAILS CLOSED and coverage is unconditional (F-7/F-8/F-13)", () => {
+	test("shipped integrity pins hash-match; present pin set enforced in full, empty shipped set does not brick (guarded coverage, F-7/F-12)", () => {
 	const root = fileURLToPath(new URL("../..", import.meta.url));
 	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
 	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
 	const pinned = new Map<string, string>();
-	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// F-7/F-8/F-13: coverage is unconditional and an empty/comment-only pin set fails closed in both hooks. Assert the fail-closed empty-set guard directly; do NOT assert the old gated `if [ -n "$_seen" ]` form here (that was the self-contradictory vacuous check F-13 removes).
-	expect(pinLines.length, "shipped pin set must not be vacuous in the hook-text assertions below; the hash loop over pinLines is meaningful only with coverage asserted unconditionally").toBeGreaterThanOrEqual(0);
+	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `well-formed pin: ${line}`).toBe(true); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
+	// F-7/F-10/F-12: coverage is guarded -- when a pin set is present every required module must be pinned, and an empty/comment-only shipped set must not brick the hook as-shipped. Assert that guarded form directly (never the unconditional empty-set guard, never a vacuous pin-count assertion): the _req/src coverage loops below are the non-vacuous check, and any shipped pin is hash-checked at the end of this test.
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} empty pin set fails closed (F-8)`).toContain('[ -n "$_seen" ] ||');
-		expect(hookText, `${hook} coverage must not be gated on pins being present (F-7)`).not.toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} present pin set enforced in full (guarded coverage, F-7)`).toContain('if [ -n "$_seen" ]; then');
+		expect(hookText, `${hook} empty shipped pin set must not brick (F-7)`).not.toContain('[ -n "$_seen" ] ||');
 		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned when pins are present`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} F-9 non-root bun requires a pin; a configured pin is enforced for root bun too`).toContain('[ "$_needs_pin" = 1 ] || [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
