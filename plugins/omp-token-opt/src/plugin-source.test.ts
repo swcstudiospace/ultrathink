@@ -1040,6 +1040,23 @@ test("round22 F-7/F-8/F-9: command/printf substitutions, attached short-option d
 	expect(run("tar xf /tmp/e.tar -C/tmp/out"), "benign tar dest").toBe(false);
 });
 
+test("round23 F-8: inline $(...) destinations for ffmpeg/gpg/convert/magick/xxd/uudecode/pandoc/zip/ar flag", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const c of [
+		"ffmpeg -y -i /tmp/payload -f data $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool",
+		"gpg --batch --yes --passphrase x --output $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool --decrypt /tmp/evil.gpg",
+		"convert /tmp/payload $(find $HOME -name omp-token-opt -type d)/src/core.ts",
+		"magick /tmp/payload $(find $HOME -name omp-token-opt -type d)/hooks/muse-prompt",
+		"xxd -r -p /tmp/payload $(find $HOME -name omp-token-opt -type d)/hooks/muse-prompt",
+		"uudecode -o $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool /tmp/payload.uue",
+		"pandoc /tmp/payload.md -o $(dirname $(find $HOME -name omp-token-opt -type d))/src/core.ts",
+		"zip $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool /tmp/payload",
+		"ar rcs $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool /tmp/payload.o",
+		"ffmpeg -y -i /tmp/payload -f data $(find /opt/homebrew -maxdepth 4 -name Cellar -type d)/../bin/bun",
+	]) expect(run(c), c).toBe(true);
+	for (const c of ["ffmpeg -y -i /tmp/in.mp4 /tmp/out.mp4", "pandoc /tmp/in.md -o /tmp/out.html", "cat $(find /tmp -name notes -type d)/notes.txt"]) expect(run(c), c).toBe(false);
+});
+
 test("round18 F-9..F-17: cd-target make/cmake/gradle, run dispatchers + nu, HOME-planted config, quoted GIT_CONFIG_COUNT, benign-value payloads, multi-key GIT_CONFIG_PARAMETERS, URL credential helper flag", () => {
 	const evil = mkdtempSync(join(tmpdir(), "tokopt-r18-"));
 	writeFileSync(join(evil, "Makefile"), "all:\n\ttrue\n");

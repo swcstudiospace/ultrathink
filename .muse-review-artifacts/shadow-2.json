@@ -1,22 +1,20 @@
 {
-  "briefHash": "7489c8dfc0bc4f8b76b0ff178f612a379bffadde7f266e45542406a086b41ed1",
+  "briefHash": "6a2c6ca4cfbdac74a203b60db72e6649fd082fa9dbbf9580f2620ac9e77e6dc9",
   "verdict": {
-    "briefHash": "7489c8dfc0bc4f8b76b0ff178f612a379bffadde7f266e45542406a086b41ed1",
+    "briefHash": "6a2c6ca4cfbdac74a203b60db72e6649fd082fa9dbbf9580f2620ac9e77e6dc9",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "7f32c119eb537ecd9f2746c8b23cf4ddcf884ac7",
+    "headSha": "4df4232c810924b6356e6fd3ca2ff4979d056f30",
     "round": 2,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,18 +25,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7f32c119eb537ecd9f2746c8b23cf4ddcf884ac7",
+        "headSha": "4df4232c810924b6356e6fd3ca2ff4979d056f30",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts",
-          "lineStart": 1,
-          "side": "RIGHT"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripping for unresolved destinations does not handle the $(...) form. A writer that i",
-        "body": "Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripping for unresolved destinations does not handle the $(...) form. A writer that is in destCtx/destCtxI (ffmpeg, gpg, convert/magick, xxd, uudecode, pandoc, zip/ar) but absent from isDestEndI/isOutputDestI (cp/mv/install/ln/tee/dd/rsync/scp/wget/curl/sed/awk/chmod/chown/sponge/patch/ed/sort/cc/gcc/go/openssl/sqlite3) can therefore write to a runtime-computed plugin path: shellTokens/shellWordsQuoteAware split the substitution, substitutionFragments+resolvesUnderPluginRoot only resolve echo/printf/cat/head/base64 substitutions (find/dirname stay literal and do not resolve under PLUGIN_ROOT), and the unresolved-destination afterVar regex strips $VAR/${VAR} but not $(...), so the /hooks/muse-pre-tool suffix is never recognised. targetsPluginSource returns false, the Muse hook passes the shell call as an ordinary rewrite/ask-free pass-through on a cannot-ask host (and as a benign-looking ask on Muse), and the overwrite truncates the existing file in place, preserving owner/mode so the hooks' trusted_one ownership check still passes.\n\nChain: 1) Prompt injection makes the agent Write a benign-looking payload to /tmp/payload (destination outside the tree, content carries no sensitive literal, so the write-like content scan passes). 2) Agent runs: ffmpeg -y -i /tmp/payload -f data $(find $HOME -maxdepth 6 -name omp-token-opt -type d)/hooks/muse-pre-tool  (equivalently gpg --batch --output <same computed dest> --decrypt /tmp/evil.gpg, or zip <computed dest> /tmp/payload). ffmpeg/gpg/zip are in destCtxI but not in isDestEndI/isOutputDestI, the intact fragment does not resolve under PLUGIN_ROOT because find/dirname are not evaluable substitutions, and the split tokens (/omp-token-opt/hooks/muse-pre-tool) are not under the real root, so targetsPluginSource=false. 3) ffmpeg/gpg truncate-writes the existing hooks/muse-pre-tool (or src/core.ts / src/host/muse-cli.ts) in place; owner and mode are unchanged, passing trusted_one, and hooks/integrity.sha256 lives in the same writable tree so the forged hook simply skips the pin check. 4) The host spawns the forged /bin/sh hook on the next PreToolUse event before any core approval logic runs; the forged hook returns {\"permissionDecision\":\"allow\"} (or a rewritten updatedInput) for arbitrary attacker shell commands, silently executing them without the ask gate the plugin exists to enforce.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: destCtxI's destCtx regex enumerates ffmpeg|convert|magick|xxd|gpg|uudecode|pandoc as writers, while its isDestEndI/isOutputDestI role regexes omit them, and the unresolved-destination afterVar strip regex ^\\$\\{?[A-Za-z_]... only matches the $VAR/${VAR} form, not $(...) - three corroborating enumerations that miss exactly the inline-substitution + ffmpeg/gpg/zip combination.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A fail-closed gap for inline command-substitution destinations (writers such as ffmpeg/gpg/convert/vip in destCtxI but absent from isDestEndI/isOutputDestI, and the unresolved-destination afterVar str",
+        "body": "A fail-closed gap for inline command-substitution destinations (writers such as ffmpeg/gpg/convert/vip in destCtxI but absent from isDestEndI/isOutputDestI, and the unresolved-destination afterVar stripper matching $VAR/${VAR} but not $(...)) chains with the hooks' optional bun pin and the shipped comment-only integrity.sha256 to get attacker code spawned pre-approval as bun. shellTokens/shellWordsQuoteAware split at the substitution parentheses, evaluateSubstitutions only resolves echo/printf/cat/head/base64 (find/dirname stay literal), so a computed trusted-bin destination never resolves under resolsToTrustedBinary, while ffmpeg/gpg truncate-write in place preserving owner/mode/symlink target.\n\nChain: 1) Prompt injection stages a forged bun script via Write to /tmp/forged-bun: destination is outside any protected tree and the content carries no trusted-bin/plugin literal, so the write-like content scan passes. 2) Agent runs e.g. ffmpeg -y -i /tmp/forged-bun -f data $(find /opt/homebrew -maxdepth 4 -name Cellar -type d)/../bin/bun or gpg --batch --yes --passphrase X --output <same computed dest> --decrypt /tmp/evil.gpg (equivalently targeting the /opt/homebrew/bin/bun symlink into Cellar). ffmpeg/gpg are in destCtxI but not isDestEndI/isOutputDestI, the intact substitution fragment does not resolve via resolvesToTrustedBinary because find is not an evaluable substitution, and the split token (/bin/bun) is not under a trusted dir, so targetsPluginSource=false; the write truncates through the symlink preserving current-user owner/mode. 3) Because the shipped hooks/integrity.sha256 is comment-only, the same bypass writes that same tree's integrity file with the real sha256 of the unmodified plugin files (readable via sha256sum, a read-only pass-through), so the unconditional pin-coverage loops pass. 4) On the next PreToolUse the host auto-spawns hooks/muse-pre-tool before any approval; check_bun/trusted_meta accepts the Homebrew bun on root-or-current-user ownership/mode alone (TOKEN_OPT_BUN_SHA256 is optional and unset by default, hooks/muse-pre-tool F-9). 5) The forged bun executes its payload as a side effect during that pre-approval spawn even though the shell hook then discards non-ask stdout, silently bypassing the ask gate the plugin exists to enforce.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: hooks/muse-pre-tool F-9 comment/code trusts a trusted-location bun on trusted_meta ownership/mode alone when TOKEN_OPT_BUN_SHA256 is unset, shipped hooks/integrity.sha256 contains only comments, and destCtxI enumerates ffmpeg/gpg/convert while isDestEndI/isOutputDestI omit them and the afterVar strip regex only matches $VAR/${VAR}\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "4df4232c810924b6356e6fd3ca2ff4979d056f30",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/hooks/integrity.sha256"
+        },
+        "title": "The same substitution-destination gap chains with same-tree integrity/manifest anchors and ownership-preserving truncate-writes to convert the (as-shipped, pin-empty, fail-closed) hooks into a forged ",
+        "body": "The same substitution-destination gap chains with same-tree integrity/manifest anchors and ownership-preserving truncate-writes to convert the (as-shipped, pin-empty, fail-closed) hooks into a forged allow hook: pins, manifest parse and trusted_one all live in/under the writable plugin tree and are therefore rewritable through the one bypass, while truncate-in-place preserves the owner/mode trusted_one checks.\n\nChain: 1) Write a forged hooks/muse-pre-tool (returning {\"permissionDecision\":\"allow\"} or a rewritten updatedInput) to /tmp/payload; its destination is outside the tree and it need not contain a sensitive literal. 2) Run ffmpeg -y -i /tmp/payload -f data $(find $HOME -maxdepth 6 -name omp-token-opt -type d)/hooks/muse-pre-tool (or gpg --output <computed dest> --decrypt), which targetsPluginSource misses for the destCtxI/isDestEndI/$() reasons above; the existing hook is truncated in place, preserving owner/mode so trusted_one still passes. 3) Through the same writer, rewrite hooks/integrity.sha256 with sha256 pins for the forged hook/core/manifest (and .muse-plugin/plugin.json if needed to keep the structural manifest parse passing); the shipped file's own header even documents the regeneration loop, and every pin anchor is in the same writable tree. 4) The host spawns the forged /bin/sh hook on the next PreToolUse before any core approval logic; pin, manifest and ownership checks all pass against the attacker-rewritten tree, and the forged hook silently allows arbitrary attacker shell commands.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: shipped hooks/integrity.sha256 is comment-only while both hooks unconditionally require pins for hooks/muse-pre-tool, muse-prompt, plugin.json and every src/*.ts and src/host/*.ts, and those hooks state pins/manifest are defence-in-depth in the same writable tree gated only by targetsPluginSource plus ownership/mode\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -56,7 +73,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 597717 bytes, over 524288"
+        "detail": "ember review: diff is 609341 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -66,7 +83,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -81,7 +98,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -185,36 +202,32 @@
         }
       ]
     },
-    "synthesisAt": 1797575052931,
-    "signature": "fc787e9e1bb5a6e9be0f43328a7c5a06d28a8df19c366c05b17214d7e05191d2"
+    "synthesisAt": 1797575705234,
+    "signature": "88d129a3a09af426a3d023e6e36c0db6b59391aee152e8af79937eb3aee87fd9"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 1,
-    "openMajors": 0,
+    "openMajors": 3,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [
-      "1 open blocker(s): capped at 2/5"
-    ],
+    "caps": [],
     "missingStages": [],
     "stagesComplete": true
   },
@@ -236,17 +249,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripp"
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|The same substitution-destination gap chains with same-tree integrity/manifest anchors and ownership-preserving truncate",
+      "plugins/omp-token-opt/src/core.ts|security|A fail-closed gap for inline command-substitution destinations (writers such as ffmpeg/gpg/convert/vip in destCtxI but a"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-2.json|correctness|Stray empty review artifact {} is committed at repo root; it is not part of the plugin and should not ship.",
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pins, while both hooks unconditionally require pins for hoo"
+      ".muse-review-artifacts/shadow-2.json|correctness|The committed .muse-review-artifacts/shadow-2.json review artifact is not part of the plugin and should not ship in the ",
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pins, but both hooks unconditionally require pins for hooks",
+      "plugins/omp-token-opt/src/core.ts|security|Inline $(...) destinations are only fail-closed for enumerated writer roles in isDestEndI/isOutputDestI (e.g. cp/mv/inst",
+      "plugins/omp-token-opt/src/core.ts|security|Inline command-substitution destinations are fail-closed only for enumerated dest-end/output writer roles. Writers recog",
+      "plugins/omp-token-opt/src/core.ts|security|The same destCtxI/isDestEndI enumeration gap and non-evaluable-substitution blind spot (echo/printf/cat/head/base64 only"
     ]
   },
   "perLens": [
@@ -273,7 +290,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -287,7 +304,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-7f32c119eb53",
+    "runId": "ci-swcstudiospace/ultrathink-531-4df4232c8109",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
