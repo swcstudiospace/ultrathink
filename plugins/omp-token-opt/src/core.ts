@@ -336,7 +336,7 @@ function effectiveInstallPrefix(base: string, text: string): string | null {
 	const ucPrefs = ucVals.filter((v) => v.length > 0).map((v) => npmrcPrefixValue(resolve(base, exp(v)), base, vars)).filter((v): v is string => v !== undefined);
 	if (ucPrefs.length > 0) return ucPrefs.find((p) => isProtectedInstallPrefixPath(p)) ?? ucPrefs[0]!;
 	const homeVar = vars.get("HOME");
-	const homes = [...new Set([...resolveCapturedValues(capturedEnvValues(text, "HOME"), [base]), ...(homeVar ? [resolve(base, exp(homeVar))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0))];
+	const homes = [...new Set([...resolveCapturedValues(capturedEnvValues(scopedText, "HOME"), [base]), ...(homeVar ? [resolve(base, exp(homeVar))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0))];
 	const prefs = homes.map((h) => npmrcPrefixValue(join(h, ".npmrc"), h, vars)).filter((v): v is string => v !== undefined);
 	if (prefs.length > 0) return prefs.find((p) => isProtectedInstallPrefixPath(p)) ?? prefs[0]!;
 	return null;
@@ -400,13 +400,14 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	if (_biCap.length > 0) bunInstall = _biCap[_biCap.length - 1];
 	else bunInstall = process.env.BUN_INSTALL;
 	if (bunInstall && bunInstall.length > 0) {
-		const e = exp(bunInstall);
+		const e = expandShellValue(bunInstall, base, undefined, shellVarAssignments(biScopedText, base));
 		if (hasUnresolvedShellExpansion(e)) return true;
 		const abs = resolve(base, e);
 		return isProtectedInstallPrefixPath(abs) || isProtectedBinDir(join(abs, "bin").toLowerCase());
 	}
-	const homeVar = vars.get("HOME");
-	const homes = [...resolveCapturedValues(capturedEnvValues(text, "HOME"), [base]), ...(homeVar ? [resolve(base, exp(homeVar))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0);
+	const scopedVars = shellVarAssignments(biScopedText, base);
+	const homeVar = scopedVars.get("HOME");
+	const homes = [...resolveCapturedValues(capturedEnvValues(biScopedText, "HOME"), [base]), ...(homeVar ? [resolve(base, expandShellValue(homeVar, base, undefined, scopedVars))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0);
 	if (homes.length === 0) return true;
 	for (const h of homes) {
 		const e = exp(h);
@@ -2903,8 +2904,10 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						}
 					}
 				}
+				// F-8: `pipx install <pkg>` is a global install into ~/.local/bin (a protected bin dir) that builds/runs the package's setup and plants an entrypoint symlink there; a later bare invocation executes it. Flag any package operand (or --spec/-s/--suffix value) after install, like npm/pnpm/yarn/bun global installs.
+				if (dispBase === "pipx") { const restLowP = rest.map((t) => (t ?? "").toLowerCase()); const instAtP = restLowP.indexOf("install"); if (instAtP >= 0) { const tailP = rest.slice(instAtP + 1); const argFlagsP = new Set(["--spec", "-s", "--suffix", "--python", "-p"]); let sawP = false; for (let jP = 0; jP < tailP.length; jP++) { const tp = (tailP[jP] ?? "").toLowerCase(); if (tp === "--") { if ((tailP[jP + 1] ?? "").length > 0) sawP = true; break; } if (tp.startsWith("-")) { if (tp.includes("=") || tp === "-e" || tp === "--editable") sawP = true; else if (argFlagsP.has(tp) && (tailP[jP + 1] ?? "").length > 0) { sawP = true; jP++; } continue; } sawP = true; break; } if (sawP) return true; } }
 				if (dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
-					// Non-run subcommands of these dispatchers execute nothing here (install/list/version); the run/exec suffix above is the only launch shape.
+					// Non-run, non-pipx-install subcommands of these dispatchers execute nothing here (install/list/version); the run/exec suffix above is the only launch shape.
 				} else {
 				// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
@@ -3111,6 +3114,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			const firstPositional = tail.find(
 				(t) => t.length > 0 && !t.startsWith("-") && !isAssignment(t),
 			);
+			// F-9: `bun x <pkg> ...` fetches and executes the package binary; a package operand after x flags regardless of trailing --version/--help/-v/-h tokens (forwarded to the package, which may ignore them), matching npm/pnpm/yarn exec/dlx. Only `bun x` with no operand is a probe.
+			if (pb === "bun" && firstPositional !== undefined && firstPositional.toLowerCase() === "x") { const afterXB = tail.slice(tail.indexOf(firstPositional) + 1); if (afterXB.some((t) => t.length > 0 && !t.startsWith("-"))) return true; }
 			if (
 				firstPositional !== undefined &&
 				!RUNTIME_SUBCOMMANDS[pb]?.has(firstPositional.toLowerCase())

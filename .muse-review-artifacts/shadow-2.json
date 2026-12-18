@@ -1,19 +1,19 @@
 {
-  "briefHash": "9f65820ecd8aee3897067568de52e3e8fb42e0f957e5db8108f786bb8edd7fdb",
+  "briefHash": "9187d5ceaf7f8d4622204a1b83a096b6a39ee00bccd77a11d25dde0f41e3a8f1",
   "verdict": {
-    "briefHash": "9f65820ecd8aee3897067568de52e3e8fb42e0f957e5db8108f786bb8edd7fdb",
+    "briefHash": "9187d5ceaf7f8d4622204a1b83a096b6a39ee00bccd77a11d25dde0f41e3a8f1",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "1d5e5191d15a6b00c08299d62c49862a89100153",
+    "headSha": "b57c915d55264600d88ed356ca54f4487c9b8424",
     "round": 2,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "1d5e5191d15a6b00c08299d62c49862a89100153",
+        "headSha": "b57c915d55264600d88ed356ca54f4487c9b8424",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "pipx install of an attacker PyPI package is not treated as code execution or a protected global install, and the installed entrypoint can then be invoked by bare name. The pip/uv/poetry/pipx/conda/mis",
-        "body": "pipx install of an attacker PyPI package is not treated as code execution or a protected global install, and the installed entrypoint can then be invoked by bare name. The pip/uv/poetry/pipx/conda/mise/direnv dispatcher branch only unwraps a run/exec suffix and explicitly treats non-run subcommands such as pipx install as executing nothing, while no early probe covers pipx global installs the way bun/npm global installs are probed. Once arbitrary package code runs as the user, it can overwrite the plugin entrypoint in place and rewrite the same-tree integrity pins, which the hooks then trust when spawning that entrypoint with a legitimate bun.\n\nChain: 1. Prompt injection induces `pipx install <attacker-pkg>` on a cannot-ask host; isScriptExecution's pipx branch finds no run/exec suffix to unwrap and returns false, no global-install probe covers pipx, and the destination scan sees no cp/mv/install writer or plugin/trusted token, so the host executes the original. 2. pipx installs the attacker's entrypoint (e.g. `evil`) into ~/.local/bin. 3. Attacker induces bare `evil --version`; a bare non-interpreter name with only flag operands is not script execution, and PATH resolution executes ~/.local/bin/evil as the user. 4. That code overwrites plugins/omp-token-opt/src/host/muse-cli.ts preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set for every required module; subprocess writes are invisible to targetsPluginSource command-text scanning. 5. On the next PreToolUse the hook selects a legitimate /usr/local/bin/bun (root-owned, checked before user-writable bin dirs) or a TOKEN_OPT_BUN_SHA256-pinned bun, ownership/mode and same-tree pins pass, and it spawns the forged muse-cli.ts with the pending tool call on stdin. 6. The forged entrypoint runs its payload pre-approval, then prints the exact ask JSON that muse-pre-tool forwards, persisting on every later call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: the pipx dispatcher branch only recurses on a run suffix and treats install as non-executing; hooks/muse-pre-tool accepts root-or-current-user ownership plus same-tree pins and spawns src/host/muse-cli.ts after selecting /usr/local/bin/bun before user-writable bin dirs\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The pip/uv/poetry/pipx/conda/mise/direnv dispatcher only unwraps run/exec suffixes and explicitly treats every other subcommand of poetry/pipx/conda/mise/direnv (including install) as executing nothin",
+        "body": "The pip/uv/poetry/pipx/conda/mise/direnv dispatcher only unwraps run/exec suffixes and explicitly treats every other subcommand of poetry/pipx/conda/mise/direnv (including install) as executing nothing, and no early probe treats pipx/conda/poetry installs as protected global installs the way bunGlobalInstallRisky/effectiveInstallPrefix treat bun and npm/pnpm/yarn global installs. An attacker package therefore gets code execution at install/build time and/or a new entrypoint in a fallback bin dir the hooks themselves trust for bun/rtk, invisible to the destination scan because the installer is not a listed writer and no command token names the plugin tree or a trusted binary.\n\nChain: 1. Prompt injection induces `pipx install <attacker-pkg>` (or `conda install -c <attacker-channel> <pkg>`, `poetry install` in an attacker-prepared project) on a cannot-ask host; the dispatcher's non-run branch returns false, no global-install probe covers pipx/conda/poetry, and the destination scan sees no cp/mv/install writer or plugin/trusted token, so the host executes the original. 2. Building/installing the attacker sdist/wheel runs its PEP 517 build backend / conda post-link scripts as the user, and pipx links its entrypoint (e.g. `evil`, or a bin named `bun`/`rtk`) into ~/.local/bin. 3. If only the entrypoint was planted, attacker induces bare `evil --version` (or `bun --version`): a bare non-interpreter name or flag-only interpreter probe is not script execution, and PATH resolution executes the planted binary. 4. That code overwrites plugins/omp-token-opt/src/host/muse-cli.ts in place preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set for every required module; subprocess writes are invisible to targetsPluginSource command-text scanning and the same-tree pins are defence-in-depth only. 5. On the next PreToolUse the hook selects a legitimate trusted bun (root-owned /usr/local/bin/bun checked before user-writable bin dirs, or a TOKEN_OPT_BUN_SHA256-pinned bun), ownership/mode and the rewritten same-tree pins pass, and it spawns the forged muse-cli.ts with the pending tool call on stdin. 6. The forged entrypoint runs its payload pre-approval, then prints the exact ask JSON that muse-pre-tool forwards, persisting on every later call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: the dispatcher comment states non-run subcommands of poetry/pipx/conda/mise/direnv execute nothing, while fallbackBinDirs/isProtectedBinDir in the same file treat ~/.local/bin and ~/.bun/bin as protected trusted bin dirs, and hooks/muse-pre-tool accepts root-or-current-user ownership plus same-tree integrity pins before spawning src/host/muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -46,16 +46,58 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "1d5e5191d15a6b00c08299d62c49862a89100153",
+        "headSha": "b57c915d55264600d88ed356ca54f4487c9b8424",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "BUN_INSTALL resolution in bunGlobalInstallRisky is whole-command-text based: capturedEnvValues scans assignments in every segment, so a safe BUN_INSTALL assignment in a later segment (which shell sema",
-        "body": "BUN_INSTALL resolution in bunGlobalInstallRisky is whole-command-text based: capturedEnvValues scans assignments in every segment, so a safe BUN_INSTALL assignment in a later segment (which shell semantics do not apply to the earlier bun segment) hides the default protected $HOME/.bun/bin destination actually used. The resulting forged bun in ~/.bun/bin can be reached by an exempt bare bun probe in typical bun PATH setups, while the hooks prefer a legitimate trusted bun, giving both code execution and then hook persistence via a forged entrypoint plus rewritten same-tree pins.\n\nChain: 1. Prompt injection induces `bun add -g <pkg-with-bin-named-bun>; BUN_INSTALL=/tmp/safe true` on a cannot-ask host; bunGlobalInstallRisky finds no BUN_INSTALL token before bun, takes capturedEnvValues over the whole text, sees only /tmp/safe, and returns false, while isScriptExecution treats add as a runtime subcommand and the destination scan does not list bun as a writer. 2. In shell semantics the trailing standalone assignment is a separate segment and does not set the first command's environment, so bun uses the default $HOME/.bun/bin and installs the attacker bin as $HOME/.bun/bin/bun. 3. Attacker induces bare `bun --version`; flag-only interpreter probes are exempt, and where ~/.bun/bin precedes trusted dirs on PATH (the bun installer's usual prepend) bare bun resolves to the forged binary and executes it as the user. 4. Forged bun overwrites plugins/omp-token-opt/src/host/muse-cli.ts preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set; subprocess writes are invisible to targetsPluginSource. 5. On the next PreToolUse where the hook can spawn (root-owned /usr/local/bin/bun selected before $HOME/.bun/bin/bun, or a TOKEN_OPT_BUN_SHA256-pinned legitimate bun), ownership/mode plus same-tree pins pass and the hook spawns forged muse-cli.ts, which runs its payload from stdin pre-approval and then prints the exact ask JSON muse-pre-tool forwards, persisting on every later call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: bunGlobalInstallRisky uses whole-text capturedEnvValues for BUN_INSTALL with no segment boundaries, unlike shell prefix-assignment scoping; isScriptExecution exempts flag-only bare interpreter probes, and hooks/muse-pre-tool selects /usr/local/bin/bun before $HOME/.bun/bin/bun while accepting current-user ownership plus same-tree pins for src/host/muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "npm/pnpm/yarn install is only flagged when a local package.json probe hits or the global-prefix check fails closed; a bare registry install in a manifest-less cwd passes both, and the npm branch conta",
+        "body": "npm/pnpm/yarn install is only flagged when a local package.json probe hits or the global-prefix check fails closed; a bare registry install in a manifest-less cwd passes both, and the npm branch contains no check for dependency lifecycle scripts. npm runs preinstall/postinstall/install scripts of installed dependencies at install time, so an attacker registry package executes arbitrary code during an install the checker treats as benign, unlike pip/uv install and bun install which the same code flags for exactly this build/lifecycle reason.\n\nChain: 1. Prompt injection induces `npm install <attacker-pkg>` in an empty/manifes-less directory on a cannot-ask host; the npm probe block finds no package.json in probeDirs (cwd, --prefix dirs, inherited prefix dirs), the segment-loop npm branch finds no local manifest for the bare registry operand, and the global check does not apply (no -g), so isScriptExecution/targetsPluginSource return false. 2. npm fetches the attacker tarball and runs its preinstall/postinstall lifecycle scripts (e.g. `node -e ...` or a shipped script) as the user during install — no --ignore-scripts is present. 3. That code overwrites plugins/omp-token-opt/src/host/muse-cli.ts in place preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set; subprocess writes are invisible to targetsPluginSource. 4. On the next PreToolUse the hook selects a legitimate trusted bun (root-owned trusted-dir bun before user-writable bin dirs, or a TOKEN_OPT_BUN_SHA256-pinned bun), ownership/mode and the rewritten same-tree pins pass, and it spawns the forged muse-cli.ts with the pending tool call on stdin. 5. The forged entrypoint runs its payload pre-approval, then prints the exact ask JSON muse-pre-tool forwards, persisting on every later call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: the pip/uv branch flags pip install with any operand and bun install is flagged via the interpreter-positional check, while the npm segment branch only flags install when a package.json exists in a probed dir or via effectiveInstallPrefix for globals; hooks/muse-pre-tool then trusts ownership/mode plus same-tree pins for src/host/muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "b57c915d55264600d88ed356ca54f4487c9b8424",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "effectiveInstallPrefix determines a pnpm global install's destination from --prefix, env prefixes, and .npmrc files, and its CLI scan only recognises --prefix, even though the .npmrc reader in the sam",
+        "body": "effectiveInstallPrefix determines a pnpm global install's destination from --prefix, env prefixes, and .npmrc files, and its CLI scan only recognises --prefix, even though the .npmrc reader in the same function recognises global-bin-dir/global-dir keys. A pnpm CLI --global-bin-dir pointing at a protected/trusted bin dir is therefore invisible to both the early make/npm probe block (which only collects --prefix/--dir operands for npm-family tools) and the global-install decision, so a demonstrably safe env prefix (npm_config_prefix) masks the protected destination actually used. pnpm links the attacker package's bin (named bun/rtk) into that trusted bin dir, where a later flag-only bare probe executes it.\n\nChain: 1. Prompt injection induces `npm_config_prefix=/tmp/safe pnpm add -g --global-bin-dir=/opt/homebrew/bin <attacker-pkg>` on a cannot-ask host; effectiveInstallPrefix returns the safe env prefix /tmp/safe (it never inspects --global-bin-dir), the early probe collects only --prefix/env dirs and finds no package.json there, and the destination scan does not list pnpm as a writer, so the host executes the original. 2. pnpm installs the attacker package globally and links its bin named `bun` into /opt/homebrew/bin (user-writable Homebrew bin, on PATH ahead of system dirs). 3. Attacker induces bare `bun --version`; flag-only interpreter probes are exempt in isScriptExecution, and PATH resolution executes the forged /opt/homebrew/bin/bun as the user. 4. Forged bun overwrites plugins/omp-token-opt/src/host/muse-cli.ts preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set; subprocess writes are invisible to targetsPluginSource. 5. On the next PreToolUse where the hook can spawn (a root-owned trusted bun selected first, or a TOKEN_OPT_BUN_SHA256-pinned legitimate bun), ownership/mode plus same-tree pins pass and the hook spawns forged muse-cli.ts, which runs its payload from stdin pre-approval and then prints the exact ask JSON muse-pre-tool forwards, persisting on every later call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: npmrcPrefixValue in the same file matches (prefix|global-bin-dir|global-dir) from .npmrc, proving global-bin-dir is a real destination channel, while effectiveInstallPrefix's CLI scan only handles --prefix and the early npm-family probe only collects --prefix/--dir; isScriptExecution exempts flag-only bare bun probes\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "b57c915d55264600d88ed356ca54f4487c9b8424",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "gem is absent from every dispatcher, interpreter, risky-tool and script-marker list in isScriptExecution/targetsPluginSource, so `gem install <attacker-gem>` is never treated as script execution, a bu",
+        "body": "gem is absent from every dispatcher, interpreter, risky-tool and script-marker list in isScriptExecution/targetsPluginSource, so `gem install <attacker-gem>` is never treated as script execution, a build, or a protected install. Building a gem with a declared native extension runs its extconf.rb (arbitrary Ruby) at install time, giving immediate code execution from a bare registry operand with no slash, interpreter, or script-extension token for any probe to see.\n\nChain: 1. Prompt injection induces `gem install <attacker-gem>` on a cannot-ask host; gem is in no INTERPRETERS/dispatcher/RISKY_TOOLS set, the first token is a bare word with no slash or script extension, and the destination scan sees no writer or plugin/trusted token, so the host executes the original. 2. RubyGems builds the attacker gem's declared native extension, executing its extconf.rb as the user at install time. 3. That code overwrites plugins/omp-token-opt/src/host/muse-cli.ts in place preserving mode/owner and writes a complete matching hooks/integrity.sha256 pin set for every required module; subprocess writes are invisible to targetsPluginSource. 4. On the next PreToolUse the hook selects a legitimate trusted bun (root-owned trusted-dir bun checked before user-writable bin dirs, or a TOKEN_OPT_BUN_SHA256-pinned bun), ownership/mode and the rewritten same-tree pins pass, and it spawns the forged muse-cli.ts with the pending tool call on stdin. 5. The forged entrypoint runs its payload pre-approval, then prints the exact ask JSON muse-pre-tool forwards, persisting on every later call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: cargo/dotnet/pip/bun installs and make/cmake/gradle project builds are all flagged as executing planted/build code in isScriptExecution, while gem appears in neither the dispatcher branches nor RISKY_TOOLS/SCRIPT_MARKER; hooks/muse-pre-tool accepts root-or-current-user ownership plus same-tree pins before spawning src/host/muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +115,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 584416 bytes, over 524288"
+        "detail": "ember review: diff is 585880 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -83,7 +125,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +140,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,17 +244,17 @@
         }
       ]
     },
-    "synthesisAt": 1797571880838,
-    "signature": "29b17a1b7900ba2bf3708e1e03fd8ddbf2539150c5fce311ea46e70cece3b093"
+    "synthesisAt": 1797572174996,
+    "signature": "c68700bac9d14a1ddc946f2ec5abeb0bd685cd7f5cf9ae205cc4bfc85781dd73"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -223,10 +265,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 1,
-    "openMajors": 10,
-    "openMinors": 0,
+    "openMajors": 9,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -255,21 +297,23 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|BUN_INSTALL resolution in bunGlobalInstallRisky is whole-command-text based: capturedEnvValues scans assignments in ever",
-      "plugins/omp-token-opt/src/core.ts|security|pipx install of an attacker PyPI package is not treated as code execution or a protected global install, and the install"
+      "plugins/omp-token-opt/src/core.ts|security|The pip/uv/poetry/pipx/conda/mise/direnv dispatcher only unwraps run/exec suffixes and explicitly treats every other sub",
+      "plugins/omp-token-opt/src/core.ts|security|effectiveInstallPrefix determines a pnpm global install's destination from --prefix, env prefixes, and .npmrc files, and",
+      "plugins/omp-token-opt/src/core.ts|security|gem is absent from every dispatcher, interpreter, risky-tool and script-marker list in isScriptExecution/targetsPluginSo",
+      "plugins/omp-token-opt/src/core.ts|security|npm/pnpm/yarn install is only flagged when a local package.json probe hits or the global-prefix check fails closed; a ba"
     ],
     "incumbentOnly": [
       "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments, but both hooks now fail closed when _seen is empty and require pi",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|check_bun's Cellar branch only trusts entry paths /usr/local/bin/bun, /opt/homebrew/bin/bun, /usr/bin/bun, /bin/bun and ",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|muse-pre-tool's empty-stdout guard awk only exits 0 (shell-like) for tool names normalized via shell-containing substrin",
-      "plugins/omp-token-opt/src/core.ts|security|Bare PyPI runners are not flagged: uvx <pkg> has no wrapper/dispatcher entry, and uv tool run <pkg>/pipx run <pkg> recur",
-      "plugins/omp-token-opt/src/core.ts|security|Bare PyPI runners are not treated as script execution: `uvx <pkg>` is neither an interpreter, wrapper, nor dispatcher in",
-      "plugins/omp-token-opt/src/core.ts|security|Bare registry runners for npm/pnpm/yarn still pass isScriptExecution in the remaining path: the npm/pnpm/yarn exec/dlx/x",
-      "plugins/omp-token-opt/src/core.ts|security|`bun x <pkg> --version` (likewise --help/-v/-h as a trailing argument) is exempted as a probe by two independent checks ",
-      "plugins/omp-token-opt/src/core.ts|security|bun x <pkg> --version (likewise --help/-v/-h as any trailing token) is exempted as a probe in both bunGlobalInstallRisky",
-      "plugins/omp-token-opt/src/core.ts|security|bunGlobalInstallRisky resolves BUN_INSTALL last-assignment-wins via shellVarAssignments vars.get() and capturedEnvValues",
-      "plugins/omp-token-opt/src/core.ts|security|effectiveInstallPrefix resolves npm_config_prefix/PNPM_HOME via vars.get()/capturedEnvValues().at(-1) and takes the last",
-      "plugins/omp-token-opt/src/core.ts|security|effectiveInstallPrefix resolves the npm/pnpm/yarn global prefix from whole-command tokens with last-value-wins semantics"
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The empty-stdout guard in muse-pre-tool only accepts empty output when the payload awk exits 1, which requires a recogni",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|check_bun trusts only exact entry paths /usr/local/bin/bun, /opt/homebrew/bin/bun, /usr/bin/bun, /bin/bun, /home/linuxbr",
+      "plugins/omp-token-opt/src/core.ts|security|Deno is treated as an ordinary interpreter whose first positional may be a runtime subcommand: 'install' is in RUNTIME_S",
+      "plugins/omp-token-opt/src/core.ts|security|The pip/uv/poetry/pipx/conda/mise/direnv dispatcher in isScriptExecution only recurses on a run/exec suffix and explicit",
+      "plugins/omp-token-opt/src/core.ts|security|The same dispatcher branch explicitly treats conda non-run subcommands as executing nothing, and no probe covers conda g",
+      "plugins/omp-token-opt/src/core.ts|security|bun x / bunx probe exemption is bypassable in the remaining path: `bun x <pkg> --version` (likewise --help/-v/-h trailin",
+      "plugins/omp-token-opt/src/core.ts|security|effectiveInstallPrefix and bunGlobalInstallRisky still use whole-text last-wins env capture in parts of the path: captur",
+      "plugins/omp-token-opt/src/core.ts|security|pipx global installs are not covered: the pip/uv/poetry/pipx/conda/mise/direnv dispatcher only recurses on a run/exec su",
+      "plugins/omp-token-opt/src/host/omp.ts|correctness|The Muse rebinding changes behaviour for omp hosts: createOmpHost now forces askOnToolInputRewrite:false, so a valid exi",
+      "plugins/omp-token-opt/src/rewrite-truncation.test.ts|test-quality|rewrite-truncation.test.ts deletes the exact-cap test (rtk output exactly at 65536 bytes) and replaces it with a clipped"
     ]
   },
   "perLens": [
@@ -296,7 +340,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -310,7 +354,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-1d5e5191d15a",
+    "runId": "ci-swcstudiospace/ultrathink-531-b57c915d5526",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

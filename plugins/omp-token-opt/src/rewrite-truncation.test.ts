@@ -51,7 +51,32 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		const bin = tempDir("token-opt-bin-");
 		writeFileSync(join(bin, "rtk"), "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf 'rtk '; head -c 70000 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\n", { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
-		const result = await toolCallInChild({ home, path: bin, cwd, command: "git status" });
-		expect(result).toBeNull();
+		// F-14: pin the fake rtk (as in the PATH-only test) so defaultRtkBinary resolves it; without the pin the null result would only prove "no binary", not truncation handling.
+		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
+		try {
+			const result = await toolCallInChild({ home, path: bin, cwd, command: "git status" });
+			expect(result).toBeNull();
+		} finally {
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+		}
+	});
+
+	test("a rewrite exactly at the output cap is applied through the real entrypoint (F-14)", async () => {
+		const home = tempDir("token-opt-home-");
+		const bin = tempDir("token-opt-bin-");
+		// "rtk " (4) + 65531 x's + newline = 65536 bytes, exactly at the cap.
+		writeFileSync(join(bin, "rtk"), "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf 'rtk '; head -c 65531 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\n", { mode: 0o755 });
+		const cwd = tempDir("token-opt-bare-");
+		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
+		try {
+			const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string } } | null;
+			expect(rewritten).not.toBeNull();
+			expect(rewritten?.input.command.startsWith(`${join(bin, "rtk")} `)).toBe(true);
+			expect(rewritten?.input.command.length).toBeGreaterThan(65531);
+		} finally {
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+		}
 	});
 });

@@ -77,7 +77,7 @@ trusted_meta() {
 	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
 	while :; do
 		trusted_root_one "$_d" || return 1
-		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin) return 0 ;; esac
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin}) return 0 ;; esac
 		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar|/home/linuxbrew/.linuxbrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
@@ -95,14 +95,14 @@ check_bun() {
 		dir=${canon%/*}
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
-		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin)
+		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin})
 			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 		*/Cellar/*/bin)
 			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|*/.local/bin/bun|*/.bun/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|${HOME:+$HOME/.local/bin/bun}|${HOME:+$HOME/.bun/bin/bun})
 				case "$canon" in
 				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
@@ -301,11 +301,14 @@ if [ -z "$out" ]; then
 		if [ ! -L "$_c" ]; then _awk2="$_c"; break; fi
 	done
 	[ -n "$_awk2" ] || { printf '%s' "$ask"; exit 0; }
-	printf '%s' "$payload" | "$_awk2" '
+	# F-11: the known-non-shell set is read from core.ts (KNOWN_NON_SHELL_TOOLS, the same set muse-cli.ts uses via isKnownNonShellTool), never a re-implemented list here, so the hook and core cannot diverge; an unreadable/empty set fails closed.
+	_known=$("$_awk2" 'BEGIN{f=0} /KNOWN_NON_SHELL_TOOLS/{f=1;next} f&&/\]/{f=0} f{n=split($0,a,","); for(i=1;i<=n;i++){gsub(/[^A-Za-z0-9_-]/,"",a[i]); if(a[i]!="") printf "%s ", a[i]}}' "$root/src/core.ts" 2>/dev/null)
+	[ -n "$_known" ] || { printf '%s' "$ask"; exit 0; }
+	printf '%s' "$payload" | "$_awk2" -v known="$_known" '
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
 function low(s,   o,i,c) { o=""; for (i=1;i<=length(s);i++) o=o tolower(substr(s,i,1)); return o }
 function norm(s,   t) { t=s; gsub(/[_-]/, "", t); return low(t) }
-BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=""; shell=0; err=0 }
+BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=""; shell=0; err=0; nk=split(known, KN0, " "); for (ki=1; ki<=nk; ki++) if (KN0[ki] != "") KN[norm(KN0[ki])]=1 }
 {
 	for (i=1;i<=length($0);i++) {
 		ch=substr($0,i,1)
@@ -321,7 +324,7 @@ BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=
 		if (ch==",") { expectv=""; continue }
 	}
 }
-END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; if (tool=="") exit 2; tn=norm(tool); if (tn=="read" || tn=="write" || tn=="edit" || tn=="multiedit" || tn=="notebookedit" || tn=="notebookread" || tn=="grep" || tn=="glob" || tn=="webfetch" || tn=="websearch" || tn=="task" || tn=="agent" || tn=="todowrite" || tn=="todoread" || tn=="exitplanmode" || tn=="enterplanmode" || tn=="skill" || tn=="askuserquestion" || tn=="subagent" || tn=="memory" || tn=="search" || tn=="find" || tn=="ls" || tn=="readspan" || tn=="graphquery" || tn=="graphpath" || tn=="graphexplain") exit 1; exit 0 }
+END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; if (tool=="") exit 2; tn=norm(tool); if (tn in KN) exit 1; exit 0 }
 ' 2>/dev/null
 	[ "$?" = 1 ] || { printf '%s' "$ask"; exit 0; }
 fi

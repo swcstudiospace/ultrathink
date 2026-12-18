@@ -178,10 +178,9 @@ export function ompCoreDeps(): CoreDeps {
  * omp itself supports all of them.
  */
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
-	// omp cannot ask by default; an explicit caller override is honoured (spread last).
+	// F-13: omp hosts default to FULL_CAPABILITIES (askOnToolInputRewrite:true) as before; a caller that cannot ask must opt in explicitly via `capabilities`. Forcing false here silently dropped the approval gate on valid rewrites for existing callers.
 	const caps: HostCapabilities = {
 		...FULL_CAPABILITIES,
-		askOnToolInputRewrite: false,
 		...capabilities,
 	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {

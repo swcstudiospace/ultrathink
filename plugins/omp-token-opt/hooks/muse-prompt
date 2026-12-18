@@ -77,7 +77,7 @@ trusted_meta() {
 	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
 	while :; do
 		trusted_root_one "$_d" || return 1
-		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin) return 0 ;; esac
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin}) return 0 ;; esac
 		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar|/home/linuxbrew/.linuxbrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
@@ -95,14 +95,14 @@ check_bun() {
 		dir=${canon%/*}
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
-		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin)
+		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin})
 			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 		*/Cellar/*/bin)
 			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|*/.local/bin/bun|*/.bun/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|${HOME:+$HOME/.local/bin/bun}|${HOME:+$HOME/.bun/bin/bun})
 				case "$canon" in
 				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
