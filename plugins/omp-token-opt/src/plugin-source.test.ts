@@ -971,7 +971,7 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"openssl -out /tmp/tokopt-r27.pem /tmp/p.pem",
 		"sqlite3 /tmp/x.db .output /tmp/tokopt-r27-out",
 		`sqlite3 /tmp/x.db ".once /tmp/tokopt-r27-out" "SELECT readfile('/tmp/evil');"`,
-		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));`",
+		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));"`,
 		"sed --in-place 's/a/b/' /tmp/tokopt-r27.txt",
 		"gawk --in-place 'BEGIN{print \"x\"}' /tmp/tokopt-r27.txt",
 		"sed -e 's/a/b/' -i /tmp/tokopt-r27.txt",
@@ -1010,6 +1010,8 @@ test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/
 	expect(run("git clone -- $D"), "F-13 clone sole var dest after --").toBe(true);
 	expect(run("awk '{print $1}' /tmp/tokopt-no-such-df-xyz | xargs cp /tmp/payload"), "F-12 awk-producer xargs stdin dest").toBe(true);
 	expect(run("xargs cp /tmp/payload < /tmp/tokopt-no-such-argfile-xyz"), "F-12 xargs stdin redirect argfile").toBe(true);
+	expect(run("cd /tmp/x9 && find $HOME/.local -name muse-pre-tool -exec cp /tmp/payload {} \\;"), "F-8 find -exec cp {} write dest").toBe(true);
+	expect(run("cp /tmp/evil-df /tmp/df && cat /tmp/df | xargs cp /tmp/payload"), "F-10 stdin xargs producer overwritten same-command").toBe(true);
 	{
 		const linkDir = mkdtempSync(join(tmpdir(), "tokopt-link-"));
 		const linkPath = join(linkDir, "link");
