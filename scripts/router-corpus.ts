@@ -3,14 +3,17 @@
 /**
  * Runs the pre-recorded router corpus through the core and writes the
  * guardrail report (actual vs expected per case + the Wonder trace) to the
- * path given as argv[2], or stdout when no path is given.
- * Usage: bun scripts/router-corpus.ts [report-path]
+ * path given as argv[2], or stdout when no path is given. When a
+ * receipts path is given as argv[3], the run's escalation receipts
+ * (feature 14: one per NEW Wonder escalation) are written there as JSON.
+ * Usage: bun scripts/router-corpus.ts [report-path [receipts-path]]
  */
 import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readlinkSync, realpathSync, writeSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { buildGuardrailReport, RouterAccounting } from "../src/router/accounting.ts";
 import corpusCases from "../src/router/corpus-cases.json";
 import { buildCorpusReport, runCorpus, validateCorpusCases } from "../src/router/corpus.ts";
+import { EscalationReceiptLedger } from "../src/router/escalation-receipts.ts";
 
 const cases = validateCorpusCases(corpusCases);
 
@@ -36,11 +39,11 @@ function canonicalize(p: string, depth = 0): string {
  * alone is not enough (F-4): an in-tree symlink can redirect within the
  * tree onto a different trusted document, so no component of the path at
  * or below the work tree may be a symlink. */
-function validatedOutPath(arg: string): string {
+function validatedOutPath(arg: string, ext: RegExp = /\.(md|markdown|txt)$/i, extName = ".md/.txt"): string {
 	const cwd = canonicalize(process.cwd());
 	const out = canonicalize(resolve(process.cwd(), arg));
 	if (out !== cwd && !out.startsWith(cwd + sep)) throw new Error(`report path escapes work tree: ${arg}`);
-	if (!/\.(md|markdown|txt)$/i.test(out)) throw new Error(`report path must be .md/.txt: ${arg}`);
+	if (!ext.test(out)) throw new Error(`report path must be ${extName}: ${arg}`);
 	const relParts = relative(process.cwd(), resolve(process.cwd(), arg))
 		.split(sep)
 		.filter((part) => part !== "" && part !== ".");
@@ -78,8 +81,8 @@ function validatedOutPath(arg: string): string {
  * to a trusted document is never truncated. No path-based fallback:
  * if the fd-relative walk is unavailable the write fails closed (F-2).
  */
-function writeReport(dest: string, report: string): void {
-	const validated = validatedOutPath(dest);
+function writeReport(dest: string, report: string, ext?: RegExp, extName?: string): void {
+	const validated = validatedOutPath(dest, ext, extName);
 	const cwd = canonicalize(process.cwd());
 	const relParts = relative(cwd, validated).split(sep).filter((p) => p !== "" && p !== ".");
 	if (relParts.length === 0 || relParts.some((p) => p === ".." || p === "." || p.includes("/") || p.includes("\\") || p.includes("\0"))) {
@@ -186,6 +189,8 @@ function writeReport(dest: string, report: string): void {
 const decisions = runCorpus(cases);
 const accounting = new RouterAccounting();
 for (const decision of decisions.values()) accounting.record(decision);
+const receiptLedger = new EscalationReceiptLedger();
+for (const decision of decisions.values()) receiptLedger.record(decision);
 const report = buildCorpusReport(
 	cases,
 	decisions,
@@ -199,10 +204,18 @@ if (guardrail.violations.length > 0) {
 	console.error(`guardrail violations: ${guardrail.violations.length}`);
 	process.exit(1);
 }
+const receiptsOut = process.argv[3];
 if (out) {
 	const dest = validatedOutPath(out);
 	writeReport(dest, report);
 	console.log(`corpus report written to ${dest}`);
+	if (receiptsOut) {
+		const rdest = validatedOutPath(receiptsOut, /\.json$/i, ".json");
+		writeReport(rdest, `${JSON.stringify(receiptLedger.list(), null, 2)}
+`, /\.json$/i, ".json");
+		console.log(`escalation receipts written to ${rdest}`);
+	}
 } else {
 	console.log(report);
 }
+console.log(`escalation receipts filed: ${receiptLedger.size} (${receiptLedger.list().map((r) => r.id).join(", ")})`);
