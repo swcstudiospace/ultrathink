@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -383,11 +385,17 @@ describe("tokenOpt gap fixes", () => {
 			{ mode: 0o755 },
 		);
 		const cwd = tempDir("token-opt-bare-");
-		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
-			input: { command: string };
-		} | null;
-		// F-11: PATH-only rtk (root/current-user-owned, not group/world-writable) is a legitimate user install and must be honoured through the real entrypoint, not silently dropped.
-		expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
+		// F-7/F-10: a PATH-only rtk is spawned pre-approval only with a valid TOKEN_OPT_RTK_SHA256 pin (defaultRtkBinary returns null without one), so the child inherits the pin for the fake binary.
+		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
+		try {
+			const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
+				input: { command: string };
+			} | null;
+			expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
+		} finally {
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+		}
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.

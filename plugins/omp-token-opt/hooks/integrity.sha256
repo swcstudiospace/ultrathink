@@ -1,4 +1,4 @@
-# F-8: NO pins are shipped in this file, so no hash check runs as shipped — this file is NOT currently defence-in-depth and must not be presented as one. The hooks only hash-check entries actually present here; a partial pin set is intentionally fail-closed (every executed module must then be pinned or the hook fails closed), which is brittle by design: populate ALL pins atomically (never a stray single line) or none.
+# F-8/F-9: NO pins are shipped in this file, so the hooks fail closed (ask / no injection) until the complete pin set is populated here. The hooks hash-check entries actually present here and require every executed module to be pinned; a partial pin set is fail-closed. Populate ALL pins atomically (never a stray single line) before relying on the hooks.
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Regenerate the complete pin set after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done
