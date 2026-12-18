@@ -752,7 +752,12 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			expect(loopStart, `${hook} pin loop present`).toBeGreaterThanOrEqual(0);
 			expect(loopEnd, `${hook} pin loop end present`).toBeGreaterThan(loopStart);
 			expect(covEnd, `${hook} required-pin coverage loops present after pin loop`).toBeGreaterThan(loopEnd);
-			const script = hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, covEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
+			const trStart = hookText.indexOf('trbin=""');
+			const lowerStart = hookText.indexOf("_lower() {", trStart);
+			const lowerEnd = hookText.indexOf("\n", lowerStart);
+			expect(trStart, `${hook} trbin present`).toBeGreaterThanOrEqual(0);
+			expect(lowerEnd, `${hook} _lower definition present`).toBeGreaterThan(lowerStart);
+			const script = hookText.slice(trStart, lowerEnd + 1) + "\n" + hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, covEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
 			if (integrityText !== null) writeFileSync(join(rootArg, "hooks/integrity.sha256"), integrityText);
 			const pr = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", env: { ...process.env, root: rootArg } });
 			return pr.stdout ?? "";

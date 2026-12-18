@@ -288,6 +288,6 @@ case "$out" in *"
 "*) printf '%s' "$ask"; exit 0 ;; esac
 case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse"'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
 case "$out" in *'"permissionDecision":"allow"'*|*'"permissionDecision":"deny"'*) printf '%s' "$ask"; exit 0 ;; esac
-case "$out" in *'"permissionDecision":"ask"'*'}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
+case "$out" in ''|*'"permissionDecision":"ask"'*'}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
 printf '%s' "$out"
 exit 0
