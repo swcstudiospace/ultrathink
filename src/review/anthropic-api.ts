@@ -33,19 +33,19 @@ import { redactSecrets } from "../redact.ts";
 export const ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY";
 
 /** Anthropic Messages endpoint the leg posts to (overridable for tests/proofs via ANTHROPIC_BASE_URL). */
-export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
 /** Anthropic API version header the leg pins. */
-export const ANTHROPIC_VERSION = "2023-06-01";
+const ANTHROPIC_VERSION = "2023-06-01";
 
 /** The model the leg reviews with: Claude Haiku 5.5, per the owner ruling (P-SPE-21). */
 export const CLAUDE_API_REVIEW_MODEL = "claude-haiku-5.5";
 
 /** Output cap per review call: the verdict JSON for a capped diff fits comfortably; the diff itself is already byte-capped upstream. */
-export const CLAUDE_API_MAX_TOKENS = 16384;
+const CLAUDE_API_MAX_TOKENS = 16384;
 
 /** Bounded retries for transient failures only (429/auth/billing never retry: they cannot heal inside one run). */
-export const CLAUDE_API_MAX_RETRIES = 2;
+const CLAUDE_API_MAX_RETRIES = 2;
 
 /** Token usage of one or more billed API attempts. */
 export interface AnthropicUsage {
