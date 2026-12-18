@@ -34,6 +34,12 @@ for c in /usr/bin/id /bin/id; do
 done
 me_uid=""
 [ -n "$idbin" ] && me_uid=$("$idbin" -u 2>/dev/null)
+# tr resolved by validated absolute path only (like stat/id): a bare PATH `tr` could rewrite an expected pin to match a forged file, defeating the pin check.
+trbin=""
+for c in /usr/bin/tr /bin/tr; do
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then trbin="$c"; break; fi
+done
+_lower() { [ -n "$trbin" ] || return 1; printf '%s' "$1" | "$trbin" 'A-Z' 'a-z'; }
 case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
 # Reject group/world-writable paths and any path owned by anyone other than root or the current user. Root-or-current-user is required for standard Homebrew installs, where /opt/homebrew, its bin, and Cellar files are user-owned by design; root-only ownership would make those trusted roots unreachable. A same-user prompt-injected overwrite of the plugin source itself is closed separately (targetsPluginSource asks on write-like tools aimed at this tree, and the source check below re-validates ownership/mode before spawning bun).
 trusted_one() {
@@ -71,7 +77,7 @@ trusted_meta() {
 	while :; do
 		trusted_root_one "$_d" || return 1
 		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
-		[ "${_d##*/}" = Cellar ] && return 0
+		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
 	done
@@ -112,7 +118,16 @@ check_bun() {
 		esac
 		case "$rest" in ''|.*|*/*) return ;; esac
 		[ "$rest" = bun ] || return
-		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && trusted_meta "$1" && checked="$1"
+		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return
+		# No realpath: trusted_meta stops at the bin-dir name and never validates a symlinked bin dir's real target/ancestors, unlike the realpath branch. Walk every ancestor to / here, rejecting any symlink component.
+		_d=${1%/*}; case "$_d" in '') _d=/ ;; esac
+		while :; do
+			[ ! -L "$_d" ] || return
+			trusted_root_one "$_d" || return
+			[ "$_d" = / ] && break
+			_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
+		done
+		trusted_meta "$1" && checked="$1"
 	fi
 }
 # TOKEN_OPT_BUN/TOKEN_OPT_RTK are never honoured here: inherited from the
@@ -233,13 +248,15 @@ _hash256() {
 # Root-owned bun is trusted on the trusted_meta ownership/mode anchor alone. A non-root-owned bun (e.g. a user-owned Homebrew install, overwritable by same-user prompt injection) additionally requires a TOKEN_OPT_BUN_SHA256 pin matching its hash, or this hook fails closed.
 _bu=$("$statbin" -c %u "$bun" 2>/dev/null)
 case "$_bu" in ''|*[!0-9]*) _bu=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-if [ "$_bu" != "0" ] || [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
-	[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] || exit 0
-	_pin=$(printf '%s' "$TOKEN_OPT_BUN_SHA256" | tr 'A-Z' 'a-z')
+if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
+	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
 	[ ${#_pin} -eq 64 ] || exit 0
 	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
 	_got=$(_hash256 "$bun") || exit 0
 	[ "$_got" = "$_pin" ] || exit 0
+elif [ "$_bu" != "0" ]; then
+	# Stock Homebrew bun is current-user-owned by design and reached via a trusted-bin symlink into a genuine Cellar prefix: trust it on trusted_meta alone, or every prompt fails closed on a stock Homebrew Mac. A user-owned regular file directly in a trusted bin dir still requires a pin (above).
+	case "$bun" in /usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun) ;; *) exit 0 ;; esac
 fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || exit 0
@@ -251,18 +268,16 @@ while read -r _h _p _r; do
 	case "$_h" in *[!0-9a-fA-F]*) exit 0 ;; esac
 	case "$_p" in ''|/*|*../*|../*|*/..) exit 0 ;; esac
 	case "$_p" in *'|'*) exit 0 ;; esac
-	_h=$(printf '%s' "$_h" | tr 'A-Z' 'a-z')
+	_h=$(_lower "$_h") || exit 0
 	_got=$(_hash256 "$root/$_p") || exit 0
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# Required-pin coverage is gated on a non-empty _seen: an empty/comment-only pin set enforces no hash check and must not brick the hook; when pins are present every executed module must appear in _seen. Regenerate pins in hooks/integrity.sha256 after any pinned-file change.
-if [ -n "$_seen" ]; then
+# Required-pin coverage is unconditional: the shipped pin set must cover every executed module, or this hook fails closed. Regenerate pins in hooks/integrity.sha256 after any pinned-file change.
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 case "|$_seen|" in *"| .muse-plugin/plugin.json|"*|*"|.muse-plugin/plugin.json|"*) ;; *) exit 0 ;; esac
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
 # Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
 case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac

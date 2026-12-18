@@ -15,10 +15,9 @@ function isNonShellPassThrough(payload: unknown): boolean {
 	if (p.hook_event_name === "UserPromptSubmit") return true;
 	if (p.hook_event_name !== "PreToolUse") return false;
 	const input = p.tool_input;
-	const rec =
-		typeof input === "object" && input !== null && !Array.isArray(input)
-			? (input as Record<string, unknown>)
-			: {};
+	// A non-object tool_input is malformed, never a legitimate non-shell pass-through.
+	if (typeof input !== "object" || input === null || Array.isArray(input)) return false;
+	const rec = input as Record<string, unknown>;
 	return !shouldAsk(p, rec);
 }
 
@@ -32,6 +31,15 @@ function askOnOriginal(payload: unknown): MuseHookOutput | null {
 	const input = p.tool_input;
 	const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 	const rec = isObj ? (input as Record<string, unknown>) : {};
+	// Malformed (non-object) tool_input fails closed for every tool name: shouldAsk on {} would silently pass a known non-shell name.
+	if (!isObj) {
+		return {
+			hookSpecificOutput: {
+				hookEventName: "PreToolUse",
+				permissionDecision: "ask" as const,
+			},
+		};
+	}
 	if (!shouldAsk(p, rec)) return null;
 	return {
 		hookSpecificOutput: {

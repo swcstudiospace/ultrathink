@@ -318,7 +318,23 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 	let args = words.slice(wi + 1);
 	if ((args[0] ?? "") === "--") args = args.slice(1);
 	// Full printf/echo -e escape decoding: octal (\057, \0NNN), hex (\xHH), unicode, \a\b\e\f\v etc, and \c termination for %b. dequotedValue would strip backslashes first, so strip only surrounding quotes here.
-	const stripQ = (s: string): string => s.trim().replace(/^['"]+/, "").replace(/['"]+$/, "");
+	// Segment-aware dequoting: remove only quote delimiters, preserving characters quoted inside the opposite quote type (`'"/opt/homebrew/bin/"bun'`, `'a'"b"'`). Greedy leading/trailing stripping mangles such operands before destination resolution.
+	const stripQ = (s: string): string => {
+		const t = s.trim();
+		let out = "";
+		let q = "";
+		for (let i = 0; i < t.length; i++) {
+			const c = t[i] ?? "";
+			if (q) {
+				if (c === q) q = "";
+				else out += c;
+				continue;
+			}
+			if (c === "'" || c === '"') { q = c; continue; }
+			out += c;
+		}
+		return out;
+	};
 	const unesc = (s: string, stopAtC = false): string => {
 		let out = "";
 		for (let i = 0; i < s.length; i++) {
@@ -4016,8 +4032,23 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	if ((first.includes("/") || first.includes("\\")) && (!isAbsolute(first) || !TRUSTED_BIN_DIRS.includes(dirname(resolve(first)).toLowerCase() as typeof TRUSTED_BIN_DIRS[number]))) return false;
 	// F-8: a bare basename is resolved by the shell/git via PATH at exec time, so it is benign only when neither the command text nor the inherited PATH can divert it to a planted binary: a PATH assignment in the command with any non-trusted/relative/empty entry, or a non-trusted PATH dir ahead of the trusted hit holding this basename, makes it dangerous.
 	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
-		if (context) for (const pm of context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const pv = pm[1] ?? pm[2] ?? pm[3] ?? ""; for (const ent of pv.split(":")) { const e = ent.trim(); if (e === "$PATH" || e === "${PATH}") continue; if (e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""))) return false; } }
-		for (const dir of (process.env.PATH ?? "").split(":")) { const d = dir.trim(); if (d.length === 0 || d === ".") return false; if ((TRUSTED_BIN_DIRS as readonly string[]).includes(d.replace(/\/+$/, ""))) { if (existsSync(join(d, base1))) break; continue; } try { if (existsSync(join(d, base1))) return false; } catch { /* keep scanning */ } }
+		// Scan a PATH list in exec order: benign only when a trusted dir holding the basename is reached before any dir that could divert it (non-trusted/relative/empty entry holding it, or a `$PATH` splice deferring to an unchecked environment). No hit at all is not benign: exec-time resolution may find the name where this checker process's PATH does not.
+		const scanPath = (entries: string[]): boolean => {
+			for (const ent of entries) {
+				const e = ent.trim();
+				if (e === "$PATH" || e === "${PATH}") return false;
+				if (e.length === 0 || e === "." || !isAbsolute(e)) return false;
+				const trusted = (TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""));
+				try { if (existsSync(join(e, base1))) return trusted; } catch { /* keep scanning */ }
+			}
+			return false;
+		};
+		const pathAssigns = context ? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)] : [];
+		if (pathAssigns.length > 0) {
+			// A same-command PATH assignment (even one expandShellValue already consumed) overrides the checker process PATH git/ssh will not inherit; judge only it.
+			const last = pathAssigns[pathAssigns.length - 1];
+			if (!scanPath((last?.[1] ?? last?.[2] ?? last?.[3] ?? "").split(":"))) return false;
+		} else if (!scanPath((process.env.PATH ?? "").split(":"))) return false;
 	}
 	if (key === "protocol.ext.allow") return ["never", "user"].includes(v.toLowerCase());
 	if (key === "core.askpass") return toks.length === 1 && has(["ssh-askpass", "ksshaskpass", "pinentry", "pinentry-qt", "lxqt-pinentry", "gpg-agent", "false", "true"]);
@@ -4490,12 +4521,13 @@ function hasTrustedOwnershipAndMode(real: string): boolean {
 			const st = statSync(dir);
 			if ((st.mode & 0o022) !== 0 || !owns(st.uid)) return false;
 			if (
-				basename(dir) === "Cellar" ||
+				dir === "/usr/local/Cellar" ||
+				dir === "/opt/homebrew/Cellar" ||
 				TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])
 			)
 				break;
 			const parent = dirname(dir);
-			if (parent === dir) break;
+			if (parent === dir) return false;
 			dir = parent;
 		}
 		return true;
@@ -4519,7 +4551,10 @@ function canonicalInTrustedDir(path: string): string | null {
 	try { ownerUid = statSync(real).uid; } catch { return null; }
 	const pin =
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
-	if (ownerUid !== 0 && !pin) return null;
+	// Only the two genuine Homebrew Cellar roots anchor trust for derived Cellar paths: dirname-derived roots for /bin and /usr/bin (/Cellar, /usr/Cellar) are attacker-creatable and never trusted.
+	const cellarRoots = ["/usr/local/Cellar", "/opt/homebrew/Cellar"];
+	// A non-root-owned binary needs a pin, except a stock Homebrew Cellar install (user-owned by design, reached via a trusted-bin symlink): without this exemption both hooks fail closed on every call on a stock Homebrew Mac. A user-owned regular file directly in a trusted bin dir still requires a pin.
+	if (ownerUid !== 0 && !pin && !cellarRoots.some((root) => real.startsWith(root + sep))) return null;
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {
@@ -4536,7 +4571,6 @@ function canonicalInTrustedDir(path: string): string | null {
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
 	// A direct entry in a trusted dir symlinking into a Cellar bin: trust anchors on BOTH the exact trusted entry AND a Cellar root under a trusted prefix. A Cellar-shaped path under a user-writable prefix (e.g. /tmp/.../Cellar/...) is attacker-creatable and never trusted on shape alone.
-	const cellarRoots = TRUSTED_BIN_DIRS.map((dir) => join(dirname(dir), "Cellar"));
 	if (!cellarRoots.some((root) => real.startsWith(root + sep))) return null;
 	return dirs.includes(dirname(resolve(path))) ? real : null;
 }

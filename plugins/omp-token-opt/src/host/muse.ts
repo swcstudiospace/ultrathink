@@ -109,8 +109,8 @@ export async function runMuseHook(
 		if (event === "PreToolUse") {
 			const input = payload.tool_input;
 			if (typeof input !== "object" || input === null || Array.isArray(input)) {
-				// Malformed tool_input on a shell-like (or unknown) PreToolUse fails closed, never silent allow.
-				return shouldAskOnOriginal(payload, {}) ? askOutput() : null;
+				// Malformed (non-object) tool_input is itself the fail-closed case: ask regardless of tool name, never silent allow. Evaluating shouldAskOnOriginal on {} would pass a known non-shell name through.
+				return askOutput();
 			}
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
 				toolName: coreToolName(str(payload.tool_name)),
@@ -154,7 +154,7 @@ export async function runMuseHook(
 		const input = p.tool_input;
 		const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 		const rec = isObj ? (input as Record<string, unknown>) : {};
-		if (str(p.hook_event_name) === "PreToolUse" && shouldAskOnOriginal(p, rec))
+		if (str(p.hook_event_name) === "PreToolUse" && (!isObj || shouldAskOnOriginal(p, rec)))
 			return isObj ? askOutput(rec) : askOutput();
 		return null;
 	}
