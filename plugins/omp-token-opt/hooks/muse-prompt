@@ -78,7 +78,7 @@ trusted_meta() {
 	while :; do
 		trusted_root_one "$_d" || return 1
 		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin) return 0 ;; esac
-		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar) return 0 ;; esac
+		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar|/home/linuxbrew/.linuxbrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
 	done
@@ -102,9 +102,9 @@ check_bun() {
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun)
 				case "$canon" in
-				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun)
+				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 				esac ;;
 			esac ;;

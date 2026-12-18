@@ -373,7 +373,12 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	}
 	// F-12: an explicit demonstrably-safe --install-dir decides the destination; do not fall through to the protected default ~/.bun/bin check.
 	if (sawSafeInstallDir) return false;
-	const bunInstall = vars.get("BUN_INSTALL") ?? capturedEnvValues(text, "BUN_INSTALL").at(-1) ?? process.env.BUN_INSTALL;
+	const _biToks = toks.slice(0, bunAt + 1).map((t) => /^BUN_INSTALL(?:\+?=)(.*)$/.exec(t ?? "")).filter((m): m is RegExpExecArray => m !== null).map((m) => (m[1] ?? "").replace(/^["']|["']$/g, ""));
+	const _biCap = capturedEnvValues(text, "BUN_INSTALL");
+	let bunInstall: string | undefined;
+	if (_biToks.length > 0) bunInstall = _biToks[_biToks.length - 1];
+	else if (_biCap.length > 0) { for (const cv of _biCap) { const ce = exp(cv); if (hasUnresolvedShellExpansion(ce) || isProtectedInstallPrefixPath(resolve(base, ce)) || isProtectedBinDir(join(resolve(base, ce), "bin").toLowerCase())) return true; } bunInstall = _biCap[_biCap.length - 1]; }
+	else bunInstall = vars.get("BUN_INSTALL") ?? process.env.BUN_INSTALL;
 	if (bunInstall && bunInstall.length > 0) {
 		const e = exp(bunInstall);
 		if (hasUnresolvedShellExpansion(e)) return true;
@@ -2755,7 +2760,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						break;
 					}
 					const suffix = rest.slice(s).join(" ").trim();
-					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
+					if (suffix.length > 0) { const sufLow = rest.slice(s).map((t) => (t ?? "").toLowerCase()); const probeOnly = sufLow.every((t) => t.startsWith("-")) && sufLow.some((t) => t === "--version" || t === "-v" || t === "--help" || t === "-h"); if (!probeOnly) return true; if (isScriptExecution(suffix, depth + 1, budget)) return true; }
 				}
 			} else if (dispBase === "rsync") {
 				// rsync -e/--rsh=<command> (F-11): rsync launches <command> locally as its remote-shell transport, so the payload is an option value after an ordinary command word, never the first token. Unwrap the value plus following operands and recurse (tar/ssh-proxy pattern); an interpreter-first value flags even with no following operand.

@@ -793,7 +793,7 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	}
 	expect(run28x("npm_config_prefix=/tmp/tokopt-r28-prefix npm install -g evilpkg"), "F-7 demonstrable non-protected prefix passes").toBe(false);
 	// F-7 round29: bun global installs land in $BUN_INSTALL/bin or the default ~/.bun/bin (both protected) and must flag like npm/pnpm/yarn; an explicit safe BUN_INSTALL passes, local bun install stays benign.
-	for (const command of ["bun add -g evilpkg", "bun install -g evilpkg", "BUN_INSTALL=/opt/homebrew bun add -g evilpkg", "BUN_INSTALL=/usr/local bun add -g evilpkg", "bun add -g --install-dir /opt/homebrew/bin evilpkg"]) {
+	for (const command of ["bun add -g evilpkg", "bun install -g evilpkg", "BUN_INSTALL=/opt/homebrew bun add -g evilpkg", "BUN_INSTALL=/usr/local bun add -g evilpkg", "bun add -g --install-dir /opt/homebrew/bin evilpkg", "BUN_INSTALL=/opt/homebrew bun add -g evilpkg # BUN_INSTALL=/tmp/safe"]) {
 		expect(run28x(command), `F-7 bun global install ${command}`).toBe(true);
 	}
 	expect(run28x("BUN_INSTALL=/tmp/tokopt-bun-safe bun add -g evilpkg"), "F-7 bun explicit safe BUN_INSTALL passes").toBe(false);
@@ -821,8 +821,9 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	expect(bashRun.stdout ?? "", "full muse-pre-tool hook asks (never empty pass-through) on a shell call").toContain('"permissionDecision":"ask"');
 	const readRun = runHook("muse-pre-tool", readPayload);
 	expect(readRun.status, "full muse-pre-tool hook exits 0 on a Read (no brick)").toBe(0);
-	if (canonBun) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with pinned canonical bun").toBe("");
-	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask when no canonical bun exists").toContain('"permissionDecision":"ask"');
+	const shippedPins = readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
+	if (canonBun && shippedPins.length > 0) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with pinned canonical bun and populated shipped pins").toBe("");
+	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask with shipped empty pin set (or no canonical bun)").toContain('"permissionDecision":"ask"');
 	const promptRun = runHook("muse-prompt", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi", cwd: "/tmp" }));
 	expect(promptRun.status, "full muse-prompt hook exits 0 with shipped empty pins (no brick)").toBe(0);
 });

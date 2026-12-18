@@ -78,7 +78,7 @@ trusted_meta() {
 	while :; do
 		trusted_root_one "$_d" || return 1
 		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|*/.local/bin|*/.bun/bin) return 0 ;; esac
-		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar) return 0 ;; esac
+		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar|/home/linuxbrew/.linuxbrew/Cellar) return 0 ;; esac
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
 	done
@@ -102,9 +102,9 @@ check_bun() {
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun)
 				case "$canon" in
-				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun)
+				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 				esac ;;
 			esac ;;
@@ -304,6 +304,7 @@ if [ -z "$out" ]; then
 	printf '%s' "$payload" | "$_awk2" '
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
 function low(s,   o,i,c) { o=""; for (i=1;i<=length(s);i++) o=o tolower(substr(s,i,1)); return o }
+function norm(s,   t) { t=s; gsub(/[_-]/, "", t); return low(t) }
 BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=""; shell=0; err=0 }
 {
 	for (i=1;i<=length($0);i++) {
@@ -316,11 +317,11 @@ BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=
 			buf=buf ch; continue
 		}
 		if (ch=="\"") { ins=1; buf=""; continue }
-		if (ch==":") { if (hasp) { k=low(pend); if (k=="command" || k=="cmd") shell=1; expectv=k; hasp=0 } continue }
+		if (ch==":") { if (hasp) { k=low(pend); nk=norm(k); if (nk=="command" || nk=="cmd" || nk=="commandline" || nk=="script" || nk=="shellcommand" || nk=="runcommand") shell=1; expectv=k; hasp=0 } continue }
 		if (ch==",") { expectv=""; continue }
 	}
 }
-END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; if (tool=="bash" || tool=="sh" || tool=="shell" || tool=="zsh") exit 0; if (tool=="") exit 2; exit 1 }
+END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; tn=norm(tool); if (tn=="bash" || tn=="sh" || tn=="shell" || tn=="zsh" || tn=="exec" || tn=="runcommand" || tn=="terminal" || tn=="runshellcommand" || tn=="shellcommand" || tn=="executecommand" || tn=="execcommand" || tn=="terminalcommand" || tn=="bashtool" || tn=="command" || tn=="runshell" || tn=="shellexec" || tn=="execshell" || tn=="shellscript" || tn=="runscript" || tn=="execute" || tn=="run" || tn=="runner" || index(tool, "shell") > 0 || index(tool, "bash") > 0 || index(tool, "zsh") > 0) exit 0; if (tool=="") exit 2; exit 1 }
 ' 2>/dev/null
 	[ "$?" = 1 ] || { printf '%s' "$ask"; exit 0; }
 fi
