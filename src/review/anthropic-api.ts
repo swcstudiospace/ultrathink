@@ -139,8 +139,8 @@ export type AnthropicCompleter = (
 ) => Promise<AnthropicCompletion>;
 
 export interface AnthropicCompleterOptions {
-	/** Anthropic model id (the leg pins CLAUDE_API_REVIEW_MODEL). */
-	model: string;
+	/** Anthropic model id; defaults to CLAUDE_API_REVIEW_MODEL (the leg pins it). */
+	model?: string;
 	/** Env the key (and optional ANTHROPIC_BASE_URL) resolves from; defaults to `process.env`. */
 	env?: Record<string, string | undefined>;
 	/** Fetch implementation; defaults to the global `fetch` at call time. */
@@ -205,7 +205,8 @@ function completionText(body: unknown): string | undefined {
  * every other failure throws an AnthropicApiError with its classification
  * and the usage billed so far attached.
  */
-export function createAnthropicApiCompleter(opts: AnthropicCompleterOptions): AnthropicCompleter {
+export function createAnthropicApiCompleter(opts: AnthropicCompleterOptions = {}): AnthropicCompleter {
+	const model = opts.model?.trim() || CLAUDE_API_REVIEW_MODEL;
 	const maxRetries =
 		typeof opts.maxRetries === "number" && opts.maxRetries >= 0
 			? Math.floor(opts.maxRetries)
@@ -236,7 +237,7 @@ export function createAnthropicApiCompleter(opts: AnthropicCompleterOptions): An
 						"Content-Type": "application/json",
 					},
 					body: JSON.stringify({
-						model: opts.model,
+						model,
 						max_tokens: CLAUDE_API_MAX_TOKENS,
 						system,
 						messages: [{ role: "user", content: user }],

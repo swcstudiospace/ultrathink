@@ -92,6 +92,10 @@ describe("createAnthropicApiCompleter", () => {
 		expect(sent.system).toBe("system-prompt");
 	});
 
+	test("constructs with no options (the hierarchy's default completer)", () => {
+		expect(typeof createAnthropicApiCompleter()).toBe("function");
+	});
+
 	test("missing key throws an auth-classified error before any request", async () => {
 		const { fetchFn, calls } = scriptedFetch([{ status: 200, body: okBody("x") }]);
 		const complete = createAnthropicApiCompleter({ model: "claude-haiku-5.5", env: {}, fetchFn });
