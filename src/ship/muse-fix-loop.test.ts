@@ -558,7 +558,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 		// Porcelain -z rename form: destination field first, source field next.
 		// Restoring the source undoes the deletion half of the rename; the
 		// destination remains as an added file at the allowed path and the
-		// round commits exactly that — the verified file itself survives.
+		// round commits exactly that - the verified file itself survives.
 		const { run } = freezeRun({ statuses: ["R  src/x.ts\0src/verified.ts\0", "A  src/x.ts\0"] });
 		const result = await fixMuseFindings({
 			...freezeInput,

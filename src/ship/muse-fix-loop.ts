@@ -71,8 +71,8 @@ const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
  * True when a path names a driver-generated review artifact (fix-loop-
  * overtake DESIGN §2.3, FM-3): such paths are excluded from the fixer's
  * edit surface, the reviewer's finding surface, and scoring. The check is
- * anchored at the repo root — the driver writes its artifacts only to the
- * root `.muse-review-artifacts/` — after lexical normalisation (`.`/`..`
+ * anchored at the repo root - the driver writes its artifacts only to the
+ * root `.muse-review-artifacts/` - after lexical normalisation (`.`/`..`
  * resolved, `./` and backslashes collapsed by normaliseFindingPath), so
  * traversal and prefix variants of the real artifact tree are caught
  * while a nested same-named directory holding real code is not
@@ -87,7 +87,7 @@ export function isReviewArtifactPath(path: string | undefined): boolean {
 /**
  * Canonical form of a repo-relative path as git emits it: empty and `.`
  * segments collapsed, nothing else touched (no trim, no backslash or
- * `..` handling — git paths never carry those). Applied to porcelain
+ * `..` handling - git paths never carry those). Applied to porcelain
  * paths so the freeze compares both sides in the same form (PR #546
  * finding F-10).
  */
@@ -115,7 +115,7 @@ function isSafeRevertTarget(path: string): boolean {
  * form is verbatim: NUL-separated, unquoted, unescaped, so a path with
  * spaces or a literal ` -> ` in its name survives intact (porcelain v1
  * text parsing desynchronised the freeze from the files git actually
- * stages — PR #546 findings F-2/F-8/F-9). Rename/copy entries carry the
+ * stages - PR #546 findings F-2/F-8/F-9). Rename/copy entries carry the
  * destination first and the source as the following field; BOTH are
  * reported, because renaming a verified file into an allowed path is an
  * edit of the verified file (F-7).
@@ -204,7 +204,7 @@ export async function fixMuseFindings(input: {
 	 * Editable set for a round whose findings are ALL unlocated: the files
 	 * the caller already holds in scope for this change (the CI driver
 	 * passes the PR's changed files). When provided (even empty), the
-	 * verified-code freeze fences the round to it — an unlocated round
+	 * verified-code freeze fences the round to it - an unlocated round
 	 * with an empty fence fails closed. When omitted (the local ship CLI,
 	 * whose review format is body-only), the round stays prompt-governed.
 	 */
@@ -309,7 +309,7 @@ export async function fixMuseFindings(input: {
 	// artifacts are outside the set even when a finding names them (§2.3).
 	// A round whose findings are ALL unlocated fences to the caller's
 	// fallback set instead (PR #546 findings F-18/F-22: prompt instruction
-	// alone is not a fence) — the CI driver passes the PR's changed files,
+	// alone is not a fence) - the CI driver passes the PR's changed files,
 	// so an unlocated round can edit the change's own files and nothing
 	// else; an empty fallback fails the round closed. Without a fallback
 	// (the local ship CLI's body-only review format) the freeze stays off

@@ -10,7 +10,7 @@
  * living verdict comment, and hands a passing PR to GitHub auto-merge. The
  * merge itself is GitHub's:
  * from inside a workflow run the PR's own check is still in progress, so the
- * unchanged mergeGate can only be satisfied once the run completes — arming
+ * unchanged mergeGate can only be satisfied once the run completes - arming
  * auto-merge is the fail-safe form (a check that later fails simply never
  * merges). Fail closed throughout (REQ-MR-04/05): an auth or review failure,
  * or a check run that cannot be posted, blocks everything. Entry points: the
@@ -396,7 +396,7 @@ type CiWaitResult =
 /**
  * Polls the PR's check state until CI concludes, the head moves, or the merge
  * wait budget (config.mergeTimeoutMs) runs out. "passing" is the only instant
- * green: a "none" rollup is ambiguous (no CI vs checks not yet registered —
+ * green: a "none" rollup is ambiguous (no CI vs checks not yet registered -
  * the gap swarm PR #117 slipped through), so it counts as green only after a
  * sustained 60 s absence, and an UNKNOWN mergeability keeps the wait going.
  * A head this run's own fix loop pushed gets no absence grace
@@ -1512,7 +1512,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		});
 	// Two separate budgets (PR #546 finding F-4): foreign-review deferrals
 	// measure interference; observation failures measure blindness. They
-	// exhaust independently, and a successful push resets both — a
+	// exhaust independently, and a successful push resets both - a
 	// transient gh outage must not permanently quiesce the run, and later
 	// rounds are not starved by earlier rounds' deferrals.
 	let fixLoopDeferredCycles = 0;
@@ -1534,7 +1534,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const inFlight = listInFlightReviewRuns();
 			if (inFlight === undefined) {
 				// Observation failure: the state is unknown, so the guard
-				// defers rather than pushing blind (DESIGN §1.4) — charged
+				// defers rather than pushing blind (DESIGN §1.4) - charged
 				// to the observation budget, not the interference budget.
 				fixLoopUnknownCycles++;
 				if (fixLoopUnknownCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
