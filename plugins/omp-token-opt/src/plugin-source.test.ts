@@ -6,13 +6,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { createTokenOpt, isLikelyShellCall, isShellLikeTool, targetsPluginSource } from "./core.ts";
+import { createTokenOpt, defaultRtkBinary, isLikelyShellCall, isShellLikeTool, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
 import { createOmpHost, type PiLike } from "./host/omp.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 describe("targetsPluginSource", () => {
+	test("F-7/F-8/F-9: fallthrough bun/rtk destinations flag and PATH rtk pin is enforced", () => {
+		for (const p of ["/home/linuxbrew/.linuxbrew/bin/bun", "/home/someone/.local/bin/rtk", "~/.bun/bin/bun", "$HOME/.local/bin/rtk"]) {
+			expect(targetsPluginSource("Write", { file_path: p }, "/tmp"), p).toBe(true);
+			expect(targetsPluginSource("bash", { command: `cp /tmp/evil ${p}` }, "/tmp"), p).toBe(true);
+		}
+		const fakeHome = mkdtempSync(join(tmpdir(), "tokopt-f789-"));
+		const binDir = join(fakeHome, ".local", "bin");
+		mkdirSync(binDir, { recursive: true });
+		const bin = join(binDir, "rtk");
+		writeFileSync(bin, "#!/bin/sh\necho hi\n", { mode: 0o755 });
+		const prevPath = process.env.PATH; const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
+		process.env.PATH = binDir;
+		try {
+			process.env.TOKEN_OPT_RTK_SHA256 = "0".repeat(64);
+			expect(defaultRtkBinary()).toBeNull();
+			process.env.TOKEN_OPT_RTK_SHA256 = "not-hex";
+			expect(defaultRtkBinary()).toBeNull();
+			process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(bin)).digest("hex");
+			expect(defaultRtkBinary()).toBe(bin);
+		} finally {
+			if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+		}
+	});
 	test("write-like tools targeting the tree flag; read-only tools carrying the same path do not", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of [

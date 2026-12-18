@@ -273,7 +273,27 @@ export const TRUSTED_BIN_DIRS = [
 	"/usr/bin",
 	"/bin",
 	"/opt/homebrew/bin",
+	"/home/linuxbrew/.linuxbrew/bin",
 ] as const;
+
+/** Per-user fallback bin dirs the hooks also trust for bun/rtk ($HOME/.local/bin, $HOME/.bun/bin, Linuxbrew, $XDG_CONFIG_HOME/bin): writes there must ask (F-7/F-8), so they are protected destinations exactly like TRUSTED_BIN_DIRS. */
+function fallbackBinDirs(): string[] {
+	const dirs = new Set<string>(["/home/linuxbrew/.linuxbrew/bin"]);
+	for (const home of [homedir(), passwdHomeDir()]) {
+		if (home.length > 0) { dirs.add(join(home, ".local", "bin")); dirs.add(join(home, ".bun", "bin")); }
+	}
+	const xdg = process.env.XDG_CONFIG_HOME;
+	if (typeof xdg === "string" && xdg.length > 0 && isAbsolute(xdg)) dirs.add(join(xdg, "bin"));
+	return [...dirs];
+}
+/** True for TRUSTED_BIN_DIRS, the fallback bin dirs above, or any .local/bin or .bun/bin dir (the shape the hooks' trusted_meta accepts), so a write to a forged bun/rtk in any of them flags before the next hook spawns it (F-7/F-8). Input is a lowercased dir. */
+function isProtectedBinDir(dirLower: string): boolean {
+	const d = dirLower.replace(/\/+$/, "");
+	if ((TRUSTED_BIN_DIRS as readonly string[]).includes(d)) return true;
+	if (d === "/home/linuxbrew/.linuxbrew/bin") return true;
+	if (/(?:^|\/)\.local\/bin$/.test(d) || /(?:^|\/)\.bun\/bin$/.test(d)) return true;
+	return fallbackBinDirs().some((f) => f.toLowerCase().replace(/\/+$/, "") === d);
+}
 
 /** Bounded regular-file read on an opened fd (O_NONBLOCK + fstat on the fd, so a FIFO/device planted at `path` or swapped in after a path-based check never blocks, and an oversized file is rejected instead of OOMing): returns null when the path cannot be opened, throws when it exists but is not a bounded regular file -- callers fail closed on the throw. */
 function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): string | null {
@@ -3091,7 +3111,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		for (const value of expandedPathValues(raw, baseDir, commandText)) {
 			if (value.length === 0) continue;
 			const substAt = value.search(/\$\(|`/);
-			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); const pBase = prefix.split("/").pop()?.toLowerCase() ?? ""; if ((pBase === "bun" || pBase === "rtk") && ((TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; if (allowTrustedDir && ((TRUSTED_BIN_DIRS as readonly string[]).includes(foldedP) || (TRUSTED_BIN_DIRS as readonly string[]).includes(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; }
+			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); const pBase = prefix.split("/").pop()?.toLowerCase() ?? ""; if ((pBase === "bun" || pBase === "rtk") && (isProtectedBinDir(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; if (allowTrustedDir && (isProtectedBinDir(foldedP) || isProtectedBinDir(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; }
 			const lexical = resolve(baseDir, value);
 			let canon = lexical;
 			try {
@@ -3114,25 +3134,25 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();
 				// Directory destination (cp into a trusted bin dir, tar/unzip -C/-d into it): the destination is the trusted dir itself, so an archive/copy landing there forges bun/rtk inside it even though the token basename is the dir, not the binary.
-				if (allowTrustedDir && ((TRUSTED_BIN_DIRS as readonly string[]).includes(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded))) return true;
+				if (allowTrustedDir && (isProtectedBinDir(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded))) return true;
 				// Glob destinations the shell expands onto a trusted binary (`/opt/homebrew/bin/bu[n]`, `/opt/homebrew/*/bun`): match the pattern against representative trusted paths (and any real expansion) before the exact-basename test below.
 				if (/[*?[]/.test(folded)) {
 					const globRe = (pat: string): RegExp => new RegExp("^" + pat.replace(/\[[^\]]*\]|[*?]|[^*?[\]]/g, (c: string) => c === "*" ? "[^/]*" : c === "?" ? "[^/]" : c.startsWith("[") ? c : c.replace(/[.+^${}()|\\]/g, "\\$&")) + "$");
 					const reps: string[] = [];
-					for (const d of TRUSTED_BIN_DIRS) { reps.push(`${d}/bun`, `${d}/rtk`); if (allowTrustedDir) reps.push(d); }
+					for (const d of [...TRUSTED_BIN_DIRS, ...fallbackBinDirs(), "/home/user/.local/bin", "/home/user/.bun/bin"]) { reps.push(`${d}/bun`, `${d}/rtk`); if (allowTrustedDir) reps.push(d); }
 					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun"); if (allowTrustedDir) reps.push("/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
 					if (reps.some((r) => globRe(folded).test(r))) return true;
 					for (const e of expandGlobPath(cand)) {
 						const ef = e.toLowerCase();
-						if (allowTrustedDir && (TRUSTED_BIN_DIRS as readonly string[]).includes(ef)) return true;
+						if (allowTrustedDir && isProtectedBinDir(ef)) return true;
 						const eb = basename(ef);
-						if (eb === "bun" || eb === "rtk") { const ed = dirname(ef); if ((TRUSTED_BIN_DIRS as readonly string[]).includes(ed) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)) return true; }
+						if (eb === "bun" || eb === "rtk") { const ed = dirname(ef); if (isProtectedBinDir(ed) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)) return true; }
 					}
 				}
 				const binName = basename(folded);
 				if (binName !== "bun" && binName !== "rtk") continue;
 				const dir = dirname(folded);
-				if ((TRUSTED_BIN_DIRS as readonly string[]).includes(dir)) return true;
+				if (isProtectedBinDir(dir)) return true;
 				if (/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(dir)) return true;
 			}
 		}
@@ -4643,7 +4663,7 @@ function hasTrustedOwnershipAndMode(real: string): boolean {
 			if (
 				dir === "/usr/local/Cellar" ||
 				dir === "/opt/homebrew/Cellar" ||
-				TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])
+				isProtectedBinDir(dir.toLowerCase())
 			)
 				break;
 			const parent = dirname(dir);
@@ -4682,7 +4702,7 @@ function canonicalInTrustedDir(path: string): string | null {
 	}
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
 	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
-	if (dirs.includes(dirname(real))) return basename(real) === basename(path) ? real : null;
+	if (dirs.includes(dirname(real)) || isProtectedBinDir(dirname(real).toLowerCase())) return basename(real) === basename(path) ? real : null;
 	if (basename(real) !== basename(path)) return null;
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
@@ -4701,20 +4721,25 @@ export function defaultRtkBinary(): string | null {
 		if (canonicalOverride && basename(canonicalOverride) === "rtk") return canonicalOverride;
 	}
 	const candidates: string[] = [];
-	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
+	for (const dir of [...TRUSTED_BIN_DIRS, ...fallbackBinDirs()]) candidates.push(`${dir}/rtk`);
 	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
 	for (const candidate of candidates) {
 		const canonical = canonicalInTrustedDir(candidate);
 		if (canonical) return canonical;
 	}
-	// F-11: PATH fallback for user-installed rtk (e.g. ~/.local/bin) that canonicalInTrustedDir rejects. Only an executable named `rtk`, not group/world-writable, owned by root or the current user — never a relative PATH entry or cwd file.
+	// PATH fallback for user-installed rtk (e.g. ~/.local/bin): same ancestor ownership/mode walk and TOOL_OPT_RTK pin check as canonicalInTrustedDir (F-8/F-9) — a configured pin must hash-match or this fails closed, never silently spawn a mismatched binary.
 	try {
 		const w = typeof Bun !== "undefined" ? Bun.which?.("rtk") : undefined;
 		if (w && isAbsolute(w) && basename(w) === "rtk" && isExecutableFile(w)) {
-			const st = statSync(w);
-			let uid = -1;
-			try { uid = userInfo().uid; } catch { uid = typeof process.getuid === "function" ? process.getuid() : -1; }
-			if ((st.mode & 0o022) === 0 && (st.uid === 0 || (uid >= 0 && st.uid === uid))) return realpathSync(w);
+			const real = realpathSync(w);
+			if (basename(real) === "rtk" && hasTrustedOwnershipAndMode(real)) {
+				const pin = process.env.TOKEN_OPT_RTK_SHA256;
+				if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
+				if (pin) {
+					try { if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null; } catch { return null; }
+				}
+				return real;
+			}
 		}
 	} catch { /* no PATH rtk */ }
 	return null;

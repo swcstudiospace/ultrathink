@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { drainCleanups, tempDir } from "./index-test-helpers.ts";
@@ -30,7 +30,8 @@ async function toolCallInChild(opts: { home: string; path: string; cwd: string; 
 describe("rewrite through the real entrypoint (F-15)", () => {
 	test("PATH-only rtk rewrites via Bun.which/defaultRtkBinary in a child process", async () => {
 		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
+		const bin = join(home, ".local", "bin");
+		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), ["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join("\n"), { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
 		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string } } | null;

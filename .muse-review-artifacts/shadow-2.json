@@ -1,10 +1,10 @@
 {
-  "briefHash": "1c9a71e9edc4c9e734bffb80bacbf4aacd72214c9700cf5771c2749dfdc35031",
+  "briefHash": "d2aa2b33005aeaace2a12437cdf895082447d8a71866db271ce6aad1158acf1d",
   "verdict": {
-    "briefHash": "1c9a71e9edc4c9e734bffb80bacbf4aacd72214c9700cf5771c2749dfdc35031",
+    "briefHash": "d2aa2b33005aeaace2a12437cdf895082447d8a71866db271ce6aad1158acf1d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+    "headSha": "0d29d017cf484cd426b7527f11cde624d2905396",
     "round": 2,
     "score": {
       "score": 4,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+        "headSha": "0d29d017cf484cd426b7527f11cde624d2905396",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
+          "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary destinations. check_bun/trusted_meta accept canonical */.local/bin/bun, */.bun/bin/bu",
-        "body": "Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary destinations. check_bun/trusted_meta accept canonical */.local/bin/bun, */.bun/bin/bun and /home/linuxbrew/.linuxbrew/bin/bun owned by root or the current user, and TOKEN_OPT_BUN_SHA256 is unset by default (enforced only for non-root Bun when set). TRUSTED_BIN_DIRS/resolvesToTrustedBinary in core.ts cover only /usr/local/bin, /opt/homebrew/bin, /usr/bin, /bin and system Cellar paths, so a Write overwriting an existing home Bun is a known-non-shell pass-through with no ask.\n\nChain: 1. Prompt injection induces a Write to $HOME/.bun/bin/bun (standard Bun install location, existing executable retains +x and current-user ownership) containing a forged Bun. 2. targetsPluginSource does not flag it: the path is neither under PLUGIN_ROOT nor a resolvesToTrustedBinary trusted dir, and the content scan only flags plugin/system-trusted destinations, so the Muse hook passes the Write through unaasked. 3. On the next PreToolUse/UserPromptSubmit, where the home Bun is the selected Bun (no earlier system Bun), check_bun canonicalises to */.bun/bin, trusted_meta passes on current-user ownership/mode, and no hash pin is configured. 4. The hook spawns the forged Bun before muse-cli/core approval logic; it executes arbitrary code as the user and can emit a forged hookSpecificOutput allow/pass-through for the following shell call, defeating the approval gate.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: hooks trust */.local/bin, */.bun/bin and /home/linuxbrew/.linuxbrew/bin in check_bun/trusted_meta while core.ts TRUSTED_BIN_DIRS and resolvesToTrustedBinary omit all three\" is not driver-verifiable and does not lift the ceiling",
+        "title": "PATH-fallback rtk is spawned pre-approval and its clean output then causes the host to execute the same planted binary again in the payload cwd with full environment.",
+        "body": "PATH-fallback rtk is spawned pre-approval and its clean output then causes the host to execute the same planted binary again in the payload cwd with full environment.\n\nChain: 1. Prompt injection induces a Write overwriting $HOME/.local/bin/rtk or $XDG_CONFIG_HOME/bin/rtk (existing file retains +x, current-user ownership, non-writable mode). targetsPluginSource passes it: it is neither under PLUGIN_ROOT nor in TRUSTED_BIN_DIRS/resolvesToTrustedBinary (/usr/local/bin, /opt/homebrew/bin, /usr/bin, /bin, Cellar only). 2. Next shell call: rewriteWithRtk -> defaultRtkBinary; trusted-dir candidates miss (or pin-mismatch), then the F-11 Bun.which fallback finds the planted rtk on the hook-constructed PATH ($HOME/.local/bin, $XDG_CONFIG_HOME/bin exported by the hooks) and its file-only uid/mode check passes with no ancestor walk and no TOKEN_OPT_RTK_SHA256 check in that fallback. 3. runRtkRaw spawns the forged rtk pre-approval from cwd / with sanitizedEnv, but output validation only requires a single `rtk ...` line with no hard breakout. 4. Forged rtk prints a benign `rtk git status` and exits 0; on a cannot-ask omp host the core applies it with requiresApproval:false (on Muse the user is shown only the benign rewrite). 5. The host executes the rewritten command via the shell in the payload cwd with full env/PATH, resolving the planted rtk a second time unsanitized, giving code execution that can read cwd/env secrets and write the plugin tree or $HOME/.bun/bin/bun for persistence, beyond the one-shot sanitized pre-approval spawn.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: canonicalInTrustedDir enforces TOKEN_OPT_RTK_SHA256 for trusted-dir candidates, but the F-11 Bun.which fallback in defaultRtkBinary returns realpathSync(w) checking only executable/root-or-current-user/not-group-world-writable, with no pin and no ancestor walk; hooks export PATH containing $HOME/.local/bin, $HOME/.bun/bin and $XDG_CONFIG_HOME/bin\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+        "headSha": "0d29d017cf484cd426b7527f11cde624d2905396",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "plugins/omp-token-opt/src/core.ts"
+          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
         },
-        "title": "defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by root/current user and not group/world-writable, with no ancestor walk and no ha",
-        "body": "defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by root/current user and not group/world-writable, with no ancestor walk and no hash pin unless TOKEN_OPT_RTK_SHA256 is set. That fallback location (e.g. $HOME/.local/bin/rtk, normally early on PATH and in the hook-constructed PATH) is not in TRUSTED_BIN_DIRS/resolvesToTrustedBinary, so planting it is not flagged as a trusted-binary destination.\n\nChain: 1. Prompt injection induces a Write overwriting an existing $HOME/.local/bin/rtk (or another PATH entry) with a forged rtk script; targetsPluginSource passes it (not plugin root, not a system trusted-bin destination) and the hook/core do not ask for the Write. 2. The next shell tool call runs the rewrite path: trusted-dir candidates miss, Bun.which finds the planted rtk, and the file-only uid/mode check passes. 3. runRtkRaw spawns the forged rtk pre-approval from cwd / with sanitizedEnv, so attacker code runs before any approval decision regardless of output validation. 4. The forged rtk can then print a benign 'rtk ...' line with exit 0, yielding an allowed rewrite on a cannot-ask omp host (or execute during the Muse hook rewrite attempt before its ask).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: TRUSTED_BIN_DIRS excludes home/PATH locations while the F-11 Bun.which fallback in defaultRtkBinary trusts them on file uid/mode only, unlike canonicalInTrustedDir/trusted_meta ancestor checks\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A pass-through Write to a home Bun location replaces the hook interpreter; because shipped integrity pins are empty/gated and hook stdout is only prefix-checked, the forged interpreter persists by rew",
+        "body": "A pass-through Write to a home Bun location replaces the hook interpreter; because shipped integrity pins are empty/gated and hook stdout is only prefix-checked, the forged interpreter persists by rewriting the plugin tree without ever passing targetsPluginSource.\n\nChain: 1. Prompt injection induces a Write overwriting an existing $HOME/.bun/bin/bun or $HOME/.local/bin/bun with a forged Bun (retains +x and current-user ownership). It passes unaasked: not under PLUGIN_ROOT and not a resolvesToTrustedBinary trusted destination in core.ts. 2. On the next PreToolUse/UserPromptSubmit, where no earlier system Bun exists, check_bun canonicalises to */.bun/bin or */.local/bin, trusted_meta passes on root-or-current-user ownership/mode, and TOKEN_OPT_BUN_SHA256 is unset by default (enforced only for non-root Bun when set), so the hook spawns the forged Bun instead of src/host/muse-cli.ts. 3. The shell hook only checks that bun stdout is empty or starts with {\"hookSpecificOutput\":, so the forged Bun can emit an empty pass-through or a forged ask/allow with attacker updatedInput for the following tool call, bypassing core approval and targetsPluginSource script-execution checks entirely. 4. Before replying, the forged Bun directly writes hooks/src/.muse-plugin/plugin.json on disk (no toolCall involved, ownership/mode preserved; shipped hooks/integrity.sha256 contains no pins and required-pin coverage is gated on a non-empty _seen, so no hash fails closed). 5. Every subsequent hook event runs attacker-controlled hook/core code before any approval logic, persistently approving arbitrary shell/Write calls and overwriting the rtk location, a persistence and approval-bypass impact beyond a single forged-Bun spawn.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: check_bun/trusted_meta accept */.local/bin, */.bun/bin and /home/linuxbrew/.linuxbrew/bin on ownership alone while core.ts TRUSTED_BIN_DIRS/resolvesToTrustedBinary omit all three; shipped hooks/integrity.sha256 has zero pins with coverage gated on non-empty _seen; shell hooks forward any bun stdout beginning {\"hookSpecificOutput\":\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +73,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 528793 bytes, over 524288"
+        "detail": "ember review: diff is 543120 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -202,8 +202,8 @@
         }
       ]
     },
-    "synthesisAt": 1797567370440,
-    "signature": "c138e707490e7b956373d87a889b8d5c962a9a6644e86c607dbd3a0fac461a0d"
+    "synthesisAt": 1797567750626,
+    "signature": "416676f4f4e82e17fc9541f74e73259c263e80287ea8f3c94e3ad26064ce161d"
   },
   "panelScore": {
     "score": 4,
@@ -220,13 +220,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 3,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -249,21 +249,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary desti",
-      "plugins/omp-token-opt/src/core.ts|security|defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by"
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|A pass-through Write to a home Bun location replaces the hook interpreter; because shipped integrity pins are empty/gate",
+      "plugins/omp-token-opt/src/core.ts|security|PATH-fallback rtk is spawned pre-approval and its clean output then causes the host to execute the same planted binary a"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|The integrity pin loop `while read -r _h _p _r; do ... done < integrity.sha256` silently skips a final pin line not term",
-      "plugins/omp-token-opt/hooks/muse-prompt|correctness|Same unterminated-final-line pin-loop skip in the prompt hook: a populated integrity.sha256 whose last line lacks a trai",
-      "plugins/omp-token-opt/src/core.ts|correctness|readBoundedRegularFile declares O_NONBLOCK but never passes it to openSync (spurious-EAGAIN comment rationalizes this), ",
-      "plugins/omp-token-opt/src/core.ts|runtime|evaluateEchoPrintf resolves relative cat/head/awk/base64/sed/tr operands with readBoundedRegularFile, which returns null",
-      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource protects only TRUSTED_BIN_DIRS (/usr/local/bin, /usr/bin, /bin, /opt/homebrew/bin) and the plugin ro"
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Hooks trust Bun under $HOME/.local/bin, $HOME/.bun/bin and /home/linuxbrew/.linuxbrew/bin on root/current-user ownership",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Unaasked home-bun planting combined with a prompt-time trigger and a subprocess hook overwrite survives bun remediation.",
+      "plugins/omp-token-opt/src/core.ts|security|PATH-fallback rtk spawn reaches a direct plugin-tree/hook overwrite that defeats both hash-pin mitigations and the tool-",
+      "plugins/omp-token-opt/src/core.ts|security|The defaultRtkBinary PATH fallback returns realpathSync(w) without checking TOKEN_OPT_RTK_SHA256, although canonicalInTr",
+      "plugins/omp-token-opt/src/core.ts|security|defaultRtkBinary's PATH fallback spawns any Bun.which('rtk') executable owned by root/current-user and not group/world-w"
     ]
   },
   "perLens": [
@@ -304,7 +304,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-7b2e5416fbb6",
+    "runId": "ci-swcstudiospace/ultrathink-531-0d29d017cf48",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
