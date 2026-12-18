@@ -979,6 +979,7 @@ export function applyDispositionMarkers(
 		// so the ignored marker stays consumable on a later run. The
 		// applied sibling simply re-judges to its existing disposition.
 		let appliedFromComment = false;
+		let satisfiedFromComment = false;
 		const ignoredBefore = ignored.length;
 		const visibleLines = linesOutsideFences(comment.body);
 		// The bot's own verdict comments render finding text verbatim; a
@@ -1042,6 +1043,19 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
+			// Idempotence for replayed mixed comments (F-15): a marker that
+			// already produced this finding's current disposition - same
+			// comment, same status - is satisfied, not re-applied, so the
+			// disposition keeps its original round/head provenance instead
+			// of being re-stamped by every replay of an un-burned comment.
+			if (
+				finding.disposition.status === status &&
+				finding.disposition.evidence ===
+					`disposition marker in comment ${comment.id} by ${comment.author}`
+			) {
+				satisfiedFromComment = true;
+				continue;
+			}
 			// Latest allowlisted marker wins among open/disputed/waived/
 			// false-positive (F-5): a corrective owner marker (e.g. disputed
 			// after a waived) must not be ignored forever just because an
@@ -1062,7 +1076,11 @@ export function applyDispositionMarkers(
 			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
 		}
-		if (appliedFromComment && ignored.length === ignoredBefore && !appliedIds.has(comment.id)) {
+		if (
+			(appliedFromComment || satisfiedFromComment) &&
+			ignored.length === ignoredBefore &&
+			!appliedIds.has(comment.id)
+		) {
 			appliedIds.add(comment.id);
 			ledger.appliedDispositionCommentIds?.push(comment.id);
 		}
