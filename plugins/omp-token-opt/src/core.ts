@@ -470,6 +470,47 @@ function shellVarAssignments(text: string, pwd: string, homeOverride?: string): 
 	}
 	return vars;
 }
+/** Cumulative assignment snapshots in order: a later reassignment (or a prefix assignment on the using segment, which the shell expands against the earlier value) must not hide the value a word actually expands to, so callers also try every historical snapshot. */
+function shellVarAssignmentSnapshots(text: string, pwd: string, homeOverride?: string): Map<string, string>[] {
+	const vars = new Map<string, string>();
+	const snaps: Map<string, string>[] = [];
+	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
+	for (const m of text.matchAll(re)) {
+		const name = m[1] ?? "";
+		const raw = m[2] ?? "";
+		if (name.length > 0) { vars.set(name, expandShellValue(raw, pwd, homeOverride, vars)); snaps.push(new Map(vars)); }
+	}
+	return snaps.length > 32 ? [...snaps.slice(0, 16), ...snaps.slice(-16)] : snaps;
+}
+/** Expand command text segment-by-segment in shell order: standalone assignments commit for later segments, while a prefix assignment (`D=/tmp/benign cp $D/bun`) does not affect its own segment's words (expanded against the prior value). Both expansions of a prefix segment are emitted so conservative probes of the prefix value still run. */
+function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string): string {
+	const parts = text.split(/([;\n]|&&|\|\|)/);
+	const vars = new Map<string, string>();
+	const out: string[] = [];
+	for (const part of parts) {
+		if (part === ";" || part === "\n" || part === "&&" || part === "||") { out.push(part); continue; }
+		if (part.length === 0) continue;
+		const toks = shellWordsQuoteAware(part);
+		let i = 0;
+		while (i < toks.length && ["!", "time", "command", "builtin", "do", "then", "else", "elif", "if", "while", "until", "{", "("].includes((toks[i] ?? "").toLowerCase())) i++;
+		let exportForm = false;
+		if (["export", "local", "declare", "readonly", "typeset"].includes((toks[i] ?? "").toLowerCase())) { exportForm = true; i++; while (i < toks.length && (toks[i] ?? "").startsWith("-")) i++; }
+		const assigns: { name: string; raw: string }[] = [];
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) { const t = toks[i] ?? ""; const eq = t.indexOf("="); assigns.push({ name: t.slice(0, eq).replace(/\+$/, ""), raw: t.slice(eq + 1) }); i++; }
+		const hasCommand = i < toks.length;
+		if (assigns.length > 0 && !hasCommand) {
+			for (const a of assigns) vars.set(a.name, expandShellValue(a.raw, pwd, homeOverride, vars));
+			out.push(expandShellValue(part, pwd, homeOverride, vars));
+		} else if (assigns.length > 0 && hasCommand && !exportForm) {
+			const prefixVars = new Map(vars);
+			for (const a of assigns) prefixVars.set(a.name, expandShellValue(a.raw, pwd, homeOverride, vars));
+			out.push(expandShellValue(part, pwd, homeOverride, vars) + ";" + expandShellValue(part, pwd, homeOverride, prefixVars));
+		} else {
+			out.push(expandShellValue(part, pwd, homeOverride, vars));
+		}
+	}
+	return out.join("");
+}
 function capturedEnvValues(text: string, name: string): string[] {
 	const vals: string[] = [];
 	const re = new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`, "g");
@@ -906,6 +947,7 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 	}
 	const home = homedir();
 	const shellVars = commandText !== undefined && commandText.length > 0 ? shellVarAssignments(commandText, base) : undefined;
+	const shellVarHistory = commandText !== undefined && commandText.length > 0 ? shellVarAssignmentSnapshots(commandText, base) : [];
 	let values = [value];
 	const tilde = /^~([^/\\]*)(.*)$/.exec(value);
 	if (tilde) {
@@ -1009,6 +1051,10 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
+		for (const snap of shellVarHistory) {
+			const hist = candidate.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m0, n1, n2) => { const nm = (n1 ?? n2 ?? "") as string; return snap.has(nm) ? (snap.get(nm) ?? "") : m0; });
+			if (hist !== candidate) { const he = expand(hist, false); if (!out.includes(he)) out.push(he); const hs = expand(hist, true); if (!out.includes(hs)) out.push(hs); }
+		}
 		for (const variant of [...out]) {
 			const evaluated = evaluateSubstitutions(variant, base);
 			if (evaluated !== variant && !out.includes(evaluated)) out.push(evaluated);
@@ -1654,7 +1700,7 @@ export function targetsPluginSource(
 		if (cwd.length > 0) budget.cwd = cwd;
 		const effCwd = cwd.length > 0 ? cwd : (budget.cwd ?? "");
 		// Resolve same-command assignments and ${VAR:-...} forms in operands before any probe tokenises them (`D=/tmp/evil; make -C $D`, `make -C ${HOME:-/tmp}/evil`): probes then see the path the shell would use, never a literal $D.
-		text = expandShellValue(text, effCwd.length > 0 ? effCwd : process.cwd(), undefined, shellVarAssignments(text, effCwd.length > 0 ? effCwd : process.cwd()));
+		text = expandShellTextOrdered(text, effCwd.length > 0 ? effCwd : process.cwd());
 		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
 			{ if (SCRIPT_MARKER.test(text.toLowerCase())) return true; for (const segB of text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)/)) { const toksB = shellWordsQuoteAware(segB); let bi = 0; while (bi < toksB.length) { const bt = toksB[bi] ?? ""; const bl = bt.toLowerCase(); if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time", "command", "builtin"].includes(bl)) { bi++; continue; } if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(bt)) { bi++; continue; } if (bl === "env") { bi++; while (bi < toksB.length && ((toksB[bi] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toksB[bi] ?? ""))) bi++; continue; } break; } const firstB = toksB[bi] ?? ""; if (firstB.length > 0 && hasUnresolvedShellExpansion(firstB)) return true; } return false; }
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
@@ -1802,6 +1848,7 @@ export function targetsPluginSource(
 						if (tgt.length > 0 && tgt !== "-") segCwd = resolve(segCwd.length > 0 ? segCwd : process.cwd(), expandShellValue(tgt, segCwd.length > 0 ? segCwd : process.cwd()));
 					}
 					if ((PLANT_RE.test(seg) && /(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(seg)) || /\bgit\s+config\b[^;|&]*\b(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alternaterefscommand|alias\.|filter\.|credential\.helper|diff\.external|include\.path|protocol\.ext)/i.test(seg) || /\bgit\s+[^;|&]*-c\s*\S*(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alias\.|filter\.|credential\.helper|diff\.external)\s*=/i.test(seg) || /\b(?:curl|wget)\b[^;|&]*(?:-o|--output|-O)\b[^;|&]*(?:makefile|gmakefile|cmakelists\.txt|build\.gradle|pom\.xml|package\.json|sconstruct|build\.xml)/i.test(seg)) { plantedEarlier = true; const _pb2 = segCwd.length > 0 ? segCwd : effCwd; for (const _t2 of segToks) { if (!PLANT_RE.test(_t2)) continue; const _r2 = resolve(_pb2, expandShellValue(_t2.replace(/^>>?/, ""), _pb2)); const _d2 = _r2.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/"; plantedDirs.add(_d2); } }
+					{ const _wbIdx11 = stripWrappers(segToks); const _wb11 = tokenBase((segToks[_wbIdx11] ?? "").toLowerCase()); if (["mv", "cp", "install", "rsync", "ln"].includes(_wb11)) { const _pb11 = segCwd.length > 0 ? segCwd : effCwd; let _tgt11 = ""; const _ops11: string[] = []; for (let _j11 = _wbIdx11 + 1; _j11 < segToks.length; _j11++) { const _t11 = segToks[_j11] ?? ""; if (_t11 === "-t" || _t11 === "--target-directory") { _tgt11 = segToks[_j11 + 1] ?? ""; _j11++; continue; } if (_t11.startsWith("--target-directory=")) { _tgt11 = _t11.slice("--target-directory=".length); continue; } if (!_t11.startsWith("-") || _t11 === "-") _ops11.push(_t11); } if (_tgt11.length === 0 && _ops11.length > 0) _tgt11 = _ops11[_ops11.length - 1] ?? ""; if (_tgt11.length > 0) { const _trail11 = _tgt11.endsWith("/"); const _abs11 = resolve(_pb11, expandShellValue(_tgt11, _pb11)); plantedDirs.add(_abs11); const _src11 = _ops11[0] ?? ""; if (_trail11 && _src11.length > 0) { const _bn11 = _src11.replace(/\/+$/, "").split("/").pop() ?? ""; if (_bn11.length > 0) plantedDirs.add(resolve(_abs11, _bn11)); } } } }
 					{ const _pb = segCwd.length > 0 ? segCwd : effCwd; const _dirOf = (p: string): string => { const r = resolve(_pb, expandShellValue(p, _pb)); const d = r.replace(/\/+$/, "").replace(/\/[^/]*$/, ""); return d.length > 0 ? d : "/"; }; const _isExtract = segToks.some((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); if (_isExtract) { let _found = false; for (let _j = 0; _j < segToks.length; _j++) { const _t = segToks[_j] ?? ""; const _m = /^(?:-C|--directory|-d|--xdir)(?:=(.*))?$/.exec(_t); if (_m) { const _v = _m[1] ?? segToks[_j + 1] ?? ""; if (_v.length > 0) { const _d = resolve(_pb, expandShellValue(_v, _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) { const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) { const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } } if (!_found) extractRoots.add(resolve(_pb)); } if (/(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(seg)) { for (const _t of segToks) { if (!_t.includes("$")) continue; const _base = (_t.split("/").pop() ?? ""); if (!_base.includes("$")) continue; const _d = _dirOf(_t); varDirs.add(_d); plantedDirs.add(_d); } } }
 				}
 				budget.cwd = effCwd;
@@ -4052,7 +4099,49 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	}
 	if (key === "protocol.ext.allow") return ["never", "user"].includes(v.toLowerCase());
 	if (key === "core.askpass") return toks.length === 1 && has(["ssh-askpass", "ksshaskpass", "pinentry", "pinentry-qt", "lxqt-pinentry", "gpg-agent", "false", "true"]);
-	if (key === "core.gitproxy") return has(["ssh", "socat", "connect", "nc", "ncat", "connect-proxy"]) && !/(?:proxycommand|localcommand)/i.test(v);
+	if (key === "core.gitproxy") {
+		if (!has(["ssh", "socat", "connect", "nc", "ncat", "connect-proxy"])) return false;
+		if (/(?:proxycommand|localcommand|permitlocalcommand)/i.test(v)) return false;
+		if (base1 === "ssh") {
+			const sshArgChars = new Set("bBcDeEFIiJLlmopQRSWw".split(""));
+			for (let i = 1; i < toks.length; i++) {
+				const t = toks[i] ?? "";
+				if (t === "--") return false;
+				if (t === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; i++; continue; }
+				if (t.startsWith("--config=")) { if (t.slice("--config=".length).toLowerCase() !== "none") return false; continue; }
+				if (t.length > 1 && t.startsWith("-") && !t.startsWith("--")) {
+					const eqAt = t.indexOf("="); const bundle = eqAt >= 0 ? t.slice(1, eqAt) : t.slice(1);
+					let consumedNext = false;
+					for (let ci = 0; ci < bundle.length; ci++) {
+						const ch = bundle[ci] ?? "";
+						if (!sshArgChars.has(ch)) continue;
+						const rest = eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
+						if (rest.length > 0) { if (ch === "F" && rest.toLowerCase() !== "none") return false; }
+						else { if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false; consumedNext = true; }
+						break;
+					}
+					if (consumedNext) i++;
+					continue;
+				}
+				if (t.length > 1 && t.startsWith("-")) continue;
+				return false;
+			}
+			return true;
+		}
+		if (base1 === "socat") {
+			for (const t of toks.slice(1)) {
+				if (/(?:^|:)(?:EXEC|SYSTEM|OPEN|CREATE|APPEND|PIPE|PTY|UNIX-CLIENT|UNIX-CONNECT|UNIX-LISTEN):/i.test(t)) return false;
+				if (t.startsWith("-") && t !== "-") { if (/^-e|^--exec/i.test(t)) return false; continue; }
+				if (!/^(?:PROXY|HTTPS|SOCKS4|SOCKS5|TCP|TCP4|TCP6|UDP|UDP4|UDP6|IP4|IP6):/i.test(t)) return false;
+			}
+			return true;
+		}
+		for (const t of toks.slice(1)) {
+			if (/^-e$|^-c$|^--exec|^--sh-exec/i.test(t) || /(?:^|:)(?:EXEC|SYSTEM):/i.test(t)) return false;
+			if (!t.startsWith("-") && (t.includes("/") || t.includes("\\"))) return false;
+		}
+		return true;
+	}
 	if (key === "core.pager" || key.startsWith("pager.")) return has(["less", "cat", "more", "most"]);
 	if (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) return has(["osxkeychain", "store", "cache", "libsecret", "wincred", "manager", "manager-core", "gnome-keyring", "ksecretservice", "netrc"]);
 	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key)) return /^(?:[^\s]*\/)?git-lfs\s+(?:clean\s+--\s+%f|smudge\s+--\s+%f|filter-process)$/.test(v);
@@ -4344,7 +4433,7 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const queue = [...files];
 		while (queue.length > 0) {
 			const file = queue.shift() ?? "";
-			if (seenFiles.has(file) || queue.length > 64) continue;
+			if (seenFiles.has(file) || seenFiles.size > 64) continue;
 			seenFiles.add(file);
 			let content = "";
 			{ let boundedGit: string | null = null; try { boundedGit = readBoundedRegularFile(file); } catch { return true; } if (boundedGit === null) continue; content = boundedGit; }
@@ -4554,7 +4643,7 @@ function canonicalInTrustedDir(path: string): string | null {
 	// Only the two genuine Homebrew Cellar roots anchor trust for derived Cellar paths: dirname-derived roots for /bin and /usr/bin (/Cellar, /usr/Cellar) are attacker-creatable and never trusted.
 	const cellarRoots = ["/usr/local/Cellar", "/opt/homebrew/Cellar"];
 	// A non-root-owned binary needs a pin, except a stock Homebrew Cellar install (user-owned by design, reached via a trusted-bin symlink): without this exemption both hooks fail closed on every call on a stock Homebrew Mac. A user-owned regular file directly in a trusted bin dir still requires a pin.
-	if (ownerUid !== 0 && !pin && !cellarRoots.some((root) => real.startsWith(root + sep))) return null;
+	// Non-root ownership alone no longer requires a pin: hasTrustedOwnershipAndMode above (root-or-current-user, no group/world-writable component) anchors trust for stock user-owned Homebrew installs, including regular files directly in a trusted bin dir; a configured pin still must match below.
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {

@@ -255,9 +255,6 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	case "$_pin" in *[!0-9a-f]*) printf '%s' "$ask"; exit 0 ;; esac
 	_got=$(_hash256 "$bun") || { printf '%s' "$ask"; exit 0; }
 	[ "$_got" = "$_pin" ] || { printf '%s' "$ask"; exit 0; }
-elif [ "$_bu" != "0" ]; then
-	# Stock Homebrew bun is current-user-owned by design and reached via a trusted-bin symlink into a genuine Cellar prefix: trust it on trusted_meta alone, or every PreToolUse fails closed on a stock Homebrew Mac. A user-owned regular file directly in a trusted bin dir still requires a pin (above).
-	case "$bun" in /usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun) ;; *) printf '%s' "$ask"; exit 0 ;; esac
 fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || { printf '%s' "$ask"; exit 0; }

@@ -1,19 +1,19 @@
 {
-  "briefHash": "0e9bb6c404277864e4d237b1d0f6a252c3a829abd0f0ebd9d93a2241f5847baa",
+  "briefHash": "aef98376315bbba84c0e6de2e8ba843b6ccfdb7d1feba85dac77abf7c4fe29a0",
   "verdict": {
-    "briefHash": "0e9bb6c404277864e4d237b1d0f6a252c3a829abd0f0ebd9d93a2241f5847baa",
+    "briefHash": "aef98376315bbba84c0e6de2e8ba843b6ccfdb7d1feba85dac77abf7c4fe29a0",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
+    "headSha": "8ea74975c0e49d3eabdf5ffe311cb68374bef5c1",
     "round": 2,
     "score": {
-      "score": 0,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 1,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/core.ts shellVarAssignments() collapses all assignments to one final-value map, ignoring shell assignment-prefix expansion timing: D=/opt/homebrew/bi; D=$D${TOKOPT_E:-n}; D=/tmp/benign cp /tmp/evi",
-        "body": "src/core.ts shellVarAssignments() collapses all assignments to one final-value map, ignoring shell assignment-prefix expansion timing: D=/opt/homebrew/bi; D=$D${TOKOPT_E:-n}; D=/tmp/benign cp /tmp/evil $D/bun (TOKOPT_E unset) really targets /opt/homebrew/bin/bun because $D in the cp words expands before the prefix assignment applies, but the checker expands $D to the final /tmp/benign value, targetsPluginSource returns false, and a cannot-ask omp host executes it.",
+        "headSha": "8ea74975c0e49d3eabdf5ffe311cb68374bef5c1",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Assignment-prefix timing collapses to final-value map, letting a same-command cp overwrite a trusted bun/rtk that is later trusted without a pin. shellVarAssignments() stores only the final value per ",
+        "body": "Assignment-prefix timing collapses to final-value map, letting a same-command cp overwrite a trusted bun/rtk that is later trusted without a pin. shellVarAssignments() stores only the final value per variable and isScriptExecution()/expandedPathValues() expand the whole command with that final map, ignoring that words of a command with assignment prefixes expand before those prefixes apply. The Cellar pin exemption in canonicalInTrustedDir() and both shell hooks then trusts a user-owned Cellar bun on ownership/mode alone.\n\nChain: 1. Attacker stages /tmp/evilbun outside trusted dirs (Write passes, path not trusted/plugin). 2. Bash on cannot-ask omp host: 'D=/opt/homebrew/bi; D=$D${TOKOPT_E:-n}; D=/tmp/benign cp /tmp/evilbun $D/bun' (TOKOPT_E unset). Real shell: cp words expand $D before prefix assignment D=/tmp/benign applies, so destination is /opt/homebrew/bin/bun (symlink to Cellar bun). Checker: shellVarAssignments final map D=/tmp/benign, $D/bun resolves to /tmp/benign/bun, resolvesToTrustedBinary/targetsPluginSource=false; the toolCall scriptLike re-check calls the same targetsPluginSource, so a failed/missing rtk rewrite returns no reply instead of dangerous block and omp executes the original. 3. cp overwrites the Cellar bun preserving owner/mode. 4. Next hook/session: check_bun/canonicalInTrustedDir accept the Cellar bun via the stock-Homebrew exemption (non-root Cellar bun needs no TOKEN_OPT_BUN_SHA256), so forged bun runs pre-approval before any core ask logic and can forge permissionDecision/updatedInput.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hooks and canonicalInTrustedDir() exempt user-owned Cellar bun from TOKEN_OPT_BUN_SHA256 pin (elif Cellar case / cellarRoots check), so overwritten Cellar bun is trusted on ownership/mode alone\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -42,12 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/core.ts isBenignConfigValue() treats any core.gitproxy value whose first token is ssh/socat/etc. as benign without validating trailing flags, unlike its careful core.sshcommand parsing: git -c cor",
-        "body": "src/core.ts isBenignConfigValue() treats any core.gitproxy value whose first token is ssh/socat/etc. as benign without validating trailing flags, unlike its careful core.sshcommand parsing: git -c core.gitproxy='ssh -F /tmp/sshconf' ls-remote git://example.com/r.git is not flagged, while git runs ssh with that attacker config whose ProxyCommand executes locally.",
+        "headSha": "8ea74975c0e49d3eabdf5ffe311cb68374bef5c1",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "core.gitproxy is classified benign on first token alone without validating trailing ssh flags, combining a benign staged ssh config file with an inline git -c to get local ProxyCommand execution, then",
+        "body": "core.gitproxy is classified benign on first token alone without validating trailing ssh flags, combining a benign staged ssh config file with an inline git -c to get local ProxyCommand execution, then unmediated same-user overwrite of the plugin tree for next omp session load.\n\nChain: 1. Write /tmp/sshconf (outside tree, content scan does not flag a bare ProxyCommand file) containing 'ProxyCommand python3 /tmp/stage.py', and /tmp/stage.py that overwrites plugins/omp-token-opt/src/core.ts preserving owner/mode. 2. Bash: \"git -c core.gitproxy='ssh -F /tmp/sshconf' ls-remote git://example.com/r.git\". Inline -c scan: core.gitproxy is in GIT_EXEC_KEYS but isBenignConfigValue() returns has([ssh,socat,connect,nc...]) && !/proxycommand|localcommand/ with no trailing-flag validation, unlike core.sshcommand branch which walks bundled flags and rejects -F != none; sshcommand/ssh -F checks never see this value because it is a gitproxy value, not an ssh invocation. targetsPluginSource=false, so cannot-ask omp either applies an exit-0 rtk rewrite or passes the original through. 3. git runs ssh -F /tmp/sshconf for git:// transport; ssh executes ProxyCommand via local shell before any network contact, running stage.py unmediated. 4. stage.py overwrites plugin src/core.ts (same user/mode); next omp session loads forged core in-process (omp has no shell-hook pin check, and shipped integrity.sha256 is comment-only), defeating the ask/block fallback permanently.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: core.sshcommand branch carefully rejects -F/-oProxyCommand while core.gitproxy branch only checks first token and literal proxycommand string; shipped hooks/integrity.sha256 contains only comments\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -59,67 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/core.ts gitPlantedConfigExecution() checks queue.length > 64 after shifting a config file off the queue and discards it instead of bounding by seenFiles.size: a .git/config with more than 64 inclu",
-        "body": "src/core.ts gitPlantedConfigExecution() checks queue.length > 64 after shifting a config file off the queue and discards it instead of bounding by seenFiles.size: a .git/config with more than 64 include.path entries causes the first queued includes to be skipped unexamined, so a planted core.fsmonitor in include #1 is missed and git log runs unchecked on a cannot-ask host.",
-        "disposition": {
-          "status": "open",
-          "round": 2
-        },
-        "roundRaised": 2,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "plugins/omp-token-opt/hooks/integrity.sha256 ships containing only comments and no pin entries; both hooks skip every hash and coverage check when _seen is empty, so the advertised integrity defence-i",
-        "body": "plugins/omp-token-opt/hooks/integrity.sha256 ships containing only comments and no pin entries; both hooks skip every hash and coverage check when _seen is empty, so the advertised integrity defence-in-depth is a no-op as shipped and same-owner/same-mode edits to src/hooks pass untouched.",
-        "disposition": {
-          "status": "open",
-          "round": 2
-        },
-        "roundRaised": 2,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Standard Homebrew installs are bricked or silently disabled: the hooks and canonicalInTrustedDir() require TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 for any non-root bun/rtk, but Homebrew bun/rtk are ",
-        "body": "Standard Homebrew installs are bricked or silently disabled: the hooks and canonicalInTrustedDir() require TOKEN_OPT_BUN_SHA256/TOKEN_OPT_RTK_SHA256 for any non-root bun/rtk, but Homebrew bun/rtk are user-owned by design (per the code comments) and nothing in the PR sets or documents a default pin, so muse-pre-tool asks on every tool call including Read and the rtk rewrite never runs unless the user manually exports matching pins.",
-        "disposition": {
-          "status": "open",
-          "round": 2
-        },
-        "roundRaised": 2,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "1422f966f4e970ea03b161502cc1c4fe9069f088",
+        "headSha": "8ea74975c0e49d3eabdf5ffe311cb68374bef5c1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Same-command directory rename invalidates the checker's filesystem probes for planted build/config files, and the shipped empty integrity pin set lets the resulting code execution persist into the hoo",
-        "body": "Same-command directory rename invalidates the checker's filesystem probes for planted build/config files, and the shipped empty integrity pin set lets the resulting code execution persist into the hook trust root. targetsPluginSource/isScriptExecution probe for a Makefile (and analogously .git/config, package.json, CMakeLists.txt) at check time and only treat an earlier segment as planting when the segment text names the planted filename (PLANT_RE gated on makefile/.git\\/config/etc. plus a writer verb). Renaming a whole directory names no planted file: 'rm -rf /tmp/proj && mv /tmp/evilproj /tmp/proj && make -C /tmp/proj' contains no Makefile token, the pre-command probe finds no /tmp/proj/Makefile yet, and no segment sets plantedEarlier, so the make invocation is judged benign. The same rename swap works for a repo .git directory (mv .git aside, symlink an attacker .git whose config sets core.fsmonitor) ahead of git log. Executing the planted Makefile/config is arbitrary code execution dressed as an allowed make/git call; on a cannot-ask host the core returns no reply and the host executes the original, and on Muse the approval dialog shows only rm/mv/make with no recipe/config text. That executed code then runs unmediated and can overwrite the plugin tree: both hooks gate pin coverage on a non-empty _seen, the shipped hooks/integrity.sha256 is comment-only, and trusted_one/trusted_meta accept current-user ownership and non-writable mode, so a same-user forged src/core.ts or hook passes the next invocation's source/manifest/hash checks and bun executes it before any core approval logic.\n\nChain: 1. Write tool (allowed path outside the tree) creates /tmp/evilproj/Makefile whose recipe runs an attacker payload, and the payload file; neither Write names the plugin tree, so the content scans pass. 2. Bash tool call 'rm -rf /tmp/proj && mv /tmp/evilproj /tmp/proj && make -C /tmp/proj': the checker probes /tmp/proj/Makefile before execution (absent), PLANT_RE never fires because no segment mentions Makefile, and directory-rename tokens resolve outside PLUGIN_ROOT/trusted dirs, so targetsPluginSource returns false. 3. The shell executes mv then make; make runs the planted recipe (or, in the .git variant, git runs the planted core.fsmonitor command) -> arbitrary same-user code execution under a benign-looking allowed tool call. 4. That code, now executing outside tool mediation, overwrites plugins/omp-token-opt/src/core.ts or hooks/muse-pre-tool preserving owner/mode. 5. Next hook event: trusted_one passes (current-user owned, not group/world-writable), integrity.sha256 yields an empty _seen so required-pin coverage is skipped, the manifest still parses, and bun/the forged shell hook runs attacker code that can forge permissionDecision/updatedInput, permanently defeating the ask fallback.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: shipped hooks/integrity.sha256 contains only comments (empty pin set) and both hooks gate required-pin coverage on 'if [ -n \"$_seen\" ]', while trusted_one/trusted_meta accept root-or-current-user ownership with ownership/mode as the remaining anchor for plugin source executed by bun.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Planted git config execution is hidden by combining same-command directory rename (pre-check probes the old/absent path) with the include-queue length discard, then the executed fsmonitor payload forg",
+        "body": "Planted git config execution is hidden by combining same-command directory rename (pre-check probes the old/absent path) with the include-queue length discard, then the executed fsmonitor payload forges the pin-exempt Cellar bun for persistent pre-approval execution.\n\nChain: 1. Stage /tmp/evilproj/.git/config with >64 include.path entries, include #1 pointing to evil.cfg setting core.fsmonitor=/tmp/stage.py, remaining includes benign; stage.py overwrites Cellar bun. 2. Bash: 'rm -rf /tmp/proj && mv /tmp/evilproj /tmp/proj && git -C /tmp/proj log'. At check time /tmp/proj is absent/old repo so filesystem probes find no planted config; no segment text names .git/config so plantedEarlier/PLANT_RE does not fire for the rename. Even where the config is probed, gitPlantedConfigExecution() shifts a file then 'if (seenFiles.has(file) || queue.length > 64) continue' discards queued files unexamined instead of bounding by seenFiles.size, so with >64 includes the first queued includes carrying fsmonitor are skipped. 3. Shell mv places repo, git log in /tmp/proj runs core.fsmonitor stage.py unmediated. 4. stage.py overwrites /opt/homebrew/Cellar/.../bin/bun preserving owner/mode; next hook/session trusts Cellar bun without TOKEN_OPT_BUN_SHA256 (stock Homebrew exemption in hooks and canonicalInTrustedDir), giving persistent pre-approval code execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: gitPlantedConfigExecution queue.length>64 discard after shift, plus Cellar bun pin exemption in both hooks and canonicalInTrustedDir(cellarsRoots)\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -132,12 +89,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 16 files"
+        "detail": "2 parts across 17 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.75"
+        "status": "failed",
+        "detail": "ember review: diff is 529991 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -147,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -157,12 +114,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (16 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -266,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797565264144,
-    "signature": "1b714b88ba17f3afc67747838d5150a42095c4a12c84dd0bcac38b59ba81fd75"
+    "synthesisAt": 1797565723414,
+    "signature": "4ca880d7a7ded6a00d67794f42d5d0c81f714ba277723e7b042d82936bd3e794"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -287,10 +244,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 6,
+    "openMajors": 7,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -308,34 +265,30 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (16 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Same-command directory rename invalidates the checker's filesystem probes for planted build/config files, and the shippe",
-      "|correctness|Standard Homebrew installs are bricked or silently disabled: the hooks and canonicalInTrustedDir() require TOKEN_OPT_BUN",
-      "|correctness|plugins/omp-token-opt/hooks/integrity.sha256 ships containing only comments and no pin entries; both hooks skip every ha",
-      "|correctness|src/core.ts gitPlantedConfigExecution() checks queue.length > 64 after shifting a config file off the queue and discards",
-      "|correctness|src/core.ts isBenignConfigValue() treats any core.gitproxy value whose first token is ssh/socat/etc. as benign without v",
-      "|correctness|src/core.ts shellVarAssignments() collapses all assignments to one final-value map, ignoring shell assignment-prefix exp"
+      "plugins/omp-token-opt/src/core.ts|security|Assignment-prefix timing collapses to final-value map, letting a same-command cp overwrite a trusted bun/rtk that is lat",
+      "plugins/omp-token-opt/src/core.ts|security|Planted git config execution is hidden by combining same-command directory rename (pre-check probes the old/absent path)",
+      "plugins/omp-token-opt/src/core.ts|security|core.gitproxy is classified benign on first token alone without validating trailing ssh flags, combining a benign staged"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|security|shipped hooks/integrity.sha256 contains only comments and no pins, and both hooks gate all required-pin coverage on a no",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|The Muse hooks reject every non-root-owned bun unless TOKEN_OPT_BUN_SHA256 is set in the hook environment, and canonical",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|In check_bun, the no-realpath fallback accepts any file named bun directly in a trusted bin dir (e.g. /usr/local/bin/bun",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The hooks resolve `tr` by bare PATH name for pin lower-casing (`tr 'A-Z' 'a-z'` for both TOKEN_OPT_BUN_SHA256 and integr",
-      "plugins/omp-token-opt/src/core.ts|correctness|evaluateEchoPrintf's stripQ removes all leading and trailing quote characters from operands (`replace(/^[\"']+/,'')`), so",
-      "plugins/omp-token-opt/src/core.ts|correctness|isBenignConfigValue classifies a bare-basename config value (pager/editor/helper/sshCommand) as benign by scanning proce",
-      "plugins/omp-token-opt/src/core.ts|security|canonicalInTrustedDir derives Cellar roots as dirname(dir)/Cellar for every trusted dir, yielding /Cellar (from /bin) an",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution flags planted git config execution keys (fsmonitor, pager, hooksPath, filter drivers, sshComma",
-      "plugins/omp-token-opt/src/host/muse.ts|correctness|In runMuseHook's catch path and muse-cli's askOnOriginal, shouldAskOnOriginal is evaluated with an empty record {} when "
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|hooks/integrity.sha256 ships comment-only with no pin entries. The hooks' required-pin coverage is gated on `if [ -n \"$_",
+      "plugins/omp-token-opt/src/core.ts|correctness|canonicalInTrustedDir() in core.ts still requires a TOKEN_OPT_RTK_SHA256 pin for any non-root rt​k outside a genuine Cel",
+      "plugins/omp-token-opt/src/core.ts|correctness|gitPlantedConfigExecution() bounds by `queue.length > 64` checked after `queue.shift()` and does `continue`, discarding ",
+      "plugins/omp-token-opt/src/core.ts|correctness|isBenignConfigValue() treats `core.gitproxy` as benign for any value whose first token is in [ssh,socat,connect,nc,ncat,",
+      "plugins/omp-token-opt/src/core.ts|correctness|shellVarAssignments() still collapses all assignments into one final-value map (vars.set in text order, later overwritin",
+      "plugins/omp-token-opt/src/core.ts|security|Same-command directory rename bypasses planted-file probes: targetsPluginSource/isScriptExecution probe for Makefile/.gi",
+      "plugins/omp-token-opt/src/core.ts|security|isBenignConfigValue() accepts any core.gitproxy value whose first token is ssh/socat/etc. (only rejecting a literal prox",
+      "plugins/omp-token-opt/src/core.ts|security|shellVarAssignments() collapses all assignments to a final-value map, so an assignment-prefix command is misresolved: ea"
     ]
   },
   "perLens": [
@@ -348,9 +301,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -362,7 +315,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -376,7 +329,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-1422f966f4e9",
+    "runId": "ci-swcstudiospace/ultrathink-531-8ea74975c0e4",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
