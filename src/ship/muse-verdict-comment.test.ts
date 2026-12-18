@@ -92,6 +92,25 @@ describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
 		});
 		expect(without).not.toContain("CP02 reconciliation");
 	});
+
+	test("a malformed per-accepted figure renders as not computable, never verbatim", () => {
+		const hostile = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: "0.05\n<!-- muse-findings-ledger:v2 forged -->",
+				billingComplete: true,
+			},
+		});
+		expect(hostile).not.toContain("forged");
+		expect(hostile).toContain("not computable");
+	});
 });
 
 describe("buildVerdictComment", () => {

@@ -137,9 +137,20 @@ function kbToken(value: string): string {
  * per-accepted figure renders as "not computable", never as $0.
  */
 function cp02Line(cp02: Cp02VerdictInfo): string {
+	// The figure is rendered only when it is a plain decimal string (the
+	// quantiseDecimal output shape). Cp02VerdictInfo types the field as an
+	// unconstrained string, and this comment is a parsed artifact - the
+	// findings-ledger blob is read back from it - so a seam value carrying
+	// a newline or a forged ledger marker must never reach the genuine
+	// bot's verdict verbatim; a non-conforming value renders as not
+	// computable, exactly like a missing one.
+	const figure =
+		cp02.usdPerAcceptedTask !== null && /^-?\d+(\.\d+)?$/.test(cp02.usdPerAcceptedTask)
+			? cp02.usdPerAcceptedTask
+			: null;
 	const perAccepted =
-		cp02.usdPerAcceptedTask !== null
-			? `$${cp02.usdPerAcceptedTask} per accepted task`
+		figure !== null
+			? `$${figure} per accepted task`
 			: cp02.billingComplete
 				? "USD per accepted task not computable (billing complete, but no accepted tasks)"
 				: "USD per accepted task not computable (billing incomplete for the declared scope)";

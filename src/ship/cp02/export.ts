@@ -35,7 +35,7 @@ import type {
 	Cp02Reconciliation,
 	Cp02Review,
 } from "./types.ts";
-import { requireCp02 } from "./validate.ts";
+import { isIdent, requireCp02 } from "./validate.ts";
 
 /** One enumerated attempt from the caller's sources, pre-envelope. */
 interface Cp02AttemptSource {
@@ -101,14 +101,27 @@ function cp02TaskIdFor(prNumber: number): string {
 }
 
 /**
- * Assemble the envelope for one PR. Pure assembly: no validation beyond
- * shape - reconcileCp02 is the validator, and callers who want the
+ * Assemble the envelope for one PR. The PR-source scalars are validated
+ * here - repo as an ident, the ledger round as a non-negative safe
+ * integer, and the composed scope as an ident - so a bad source refuses
+ * at assembly with an accurate error instead of surfacing later inside
+ * reconcileCp02 as a misleading scope/revision refusal. Row-level
+ * validation remains reconcileCp02's, and callers who want the full
  * fail-closed check run it on the result (the verdict hook does).
  */
 export function buildCp02ExportForPr(sources: Cp02PrSources): Cp02Export {
 	requireCp02(
 		Number.isSafeInteger(sources.prNumber) && sources.prNumber >= 1,
 		"cp02 export: invalid PR number",
+	);
+	requireCp02(isIdent(sources.repo), "cp02 export: invalid repo");
+	requireCp02(
+		Number.isSafeInteger(sources.ledgerLastRound) && sources.ledgerLastRound >= 0,
+		"cp02 export: invalid ledger round",
+	);
+	requireCp02(
+		isIdent(cp02ScopeFor(sources.repo, sources.prNumber)),
+		"cp02 export: invalid scope",
 	);
 	const taskId = cp02TaskIdFor(sources.prNumber);
 	const toAttempt = (s: Cp02AttemptSource): Cp02Attempt => ({

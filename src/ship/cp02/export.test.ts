@@ -140,6 +140,16 @@ describe("buildCp02ExportForPr", () => {
 		);
 	});
 
+	test("a repo outside the ident charset or a bad ledger round refuses at assembly", () => {
+		expect(() => buildCp02ExportForPr(sources({ repo: "owner/re po" }))).toThrow(Cp02Invalid);
+		expect(() => buildCp02ExportForPr(sources({ repo: "owner/re#po" }))).toThrow(Cp02Invalid);
+		expect(() => buildCp02ExportForPr(sources({ ledgerLastRound: 1.5 }))).toThrow(Cp02Invalid);
+		expect(() => buildCp02ExportForPr(sources({ ledgerLastRound: Number.NaN }))).toThrow(
+			Cp02Invalid,
+		);
+		expect(() => buildCp02ExportForPr(sources({ ledgerLastRound: -1 }))).toThrow(Cp02Invalid);
+	});
+
 	test("a running attempt makes the inventory incomplete whatever the caller declared", () => {
 		const running = sources({
 			reviewAttempts: [

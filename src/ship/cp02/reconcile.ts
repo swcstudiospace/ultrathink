@@ -36,6 +36,10 @@ import {
  * decimal places, never via float division.
  */
 export function quantiseDecimal(numerator: bigint, denominator: bigint, dp: number): string {
+	requireCp02(
+		Number.isSafeInteger(dp) && dp >= 0,
+		"decimal: dp must be a non-negative integer",
+	);
 	requireCp02(denominator > 0n, "decimal: denominator must be positive");
 	const negative = numerator < 0n;
 	const absNum = negative ? -numerator : numerator;

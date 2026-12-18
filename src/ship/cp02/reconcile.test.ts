@@ -28,6 +28,12 @@ describe("quantiseDecimal - exact dp rendering", () => {
 		expect(quantiseDecimal(5n, 1n, 2)).toBe("5.00");
 		expect(quantiseDecimal(1n, 3n, 6)).toBe("0.333333");
 	});
+
+	test("negative, fractional or NaN dp refuses with Cp02Invalid, never a raw RangeError", () => {
+		expect(() => quantiseDecimal(5n, 1n, -1)).toThrow(Cp02Invalid);
+		expect(() => quantiseDecimal(5n, 1n, 1.5)).toThrow(Cp02Invalid);
+		expect(() => quantiseDecimal(5n, 1n, Number.NaN)).toThrow(Cp02Invalid);
+	});
 });
 
 describe("reconcileCp02 - CP02 example fixture", () => {
