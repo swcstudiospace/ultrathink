@@ -1690,6 +1690,7 @@ test("round17 F-8..F-12: git env exec keys, inline diff/merge/credential/alterna
 	}
 });
 
+// Bounded at 60s against bun 5s default test timeout (cf. the 00-skim precedent): this round spawns real git/hook subprocesses, and under load the 5s cap kills the spawned hook mid-flight, making its stdout read empty instead of the ask JSON.
 test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/alternateRefs/alias config, indented [pager] and --config-env, GIT_DIR/deep walks flag; pins populated", () => {
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-git16-"));
 	mkdirSync(join(repo, ".git"));
@@ -1761,11 +1762,11 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 		const copyRoot = join(mkdtempSync(join(tmpdir(), "tokopt-pin16-")), "plugin");
 		cpSync(PLUGIN_ROOT, copyRoot, { recursive: true });
 		writeFileSync(join(copyRoot, "hooks/integrity.sha256"), "# truncated to comments\n");
-		const pr = Bun.spawnSync(["/bin/sh", join(copyRoot, "hooks/muse-prompt")], { input: "{}", stdout: "pipe", stderr: "pipe" });
-		expect(new TextDecoder().decode(pr.stdout), "comment-only pins: muse-prompt emits nothing").toBe("");
+		const pr = spawnSync("/bin/sh", [join(copyRoot, "hooks/muse-prompt")], { encoding: "utf8", input: "{}" });
+		expect(pr.stdout ?? "", "comment-only pins: muse-prompt emits nothing").toBe("");
 	}
 	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);
 		expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
 	}
-});
+}, 60_000);
