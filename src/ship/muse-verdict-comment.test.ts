@@ -93,6 +93,32 @@ describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
 		expect(without).not.toContain("CP02 reconciliation");
 	});
 
+	test("a figure inconsistent with billing/acceptance state renders as not computable", () => {
+		const base = {
+			attemptCount: 4,
+			acceptedTasks: 1,
+			contestedTasks: 0,
+			missingBilling: 1,
+			missingTokens: 0,
+			runningAttempts: 0,
+			usdPerAcceptedTask: "0.055000",
+		};
+		const incompleteBilling = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: { ...base, billingComplete: false },
+		});
+		expect(incompleteBilling).not.toContain("$0.055000 per accepted task");
+		expect(incompleteBilling).toContain("billing incomplete for the declared scope");
+		const noAccepted = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: { ...base, acceptedTasks: 0, missingBilling: 0, billingComplete: true },
+		});
+		expect(noAccepted).not.toContain("$0.055000 per accepted task");
+		expect(noAccepted).toContain("billing complete, but no accepted tasks");
+	});
+
 	test("a malformed per-accepted figure renders as not computable, never verbatim", () => {
 		const hostile = buildVerdictComment({
 			rounds: [result({})],
