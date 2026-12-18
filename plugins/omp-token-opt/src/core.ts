@@ -348,6 +348,10 @@ function effectiveInstallPrefix(base: string, text: string): string | null {
 	return null;
 }
 /** True when `text` runs a bun global install (`bun add/install -g|--global`) whose binaries land in a protected dir: `--install-dir` (itself a bin dir), `$BUN_INSTALL/bin` (same-command/captured/inherited BUN_INSTALL, else the default `$HOME/.bun/bin` honouring same-command HOME). An explicit demonstrably-safe BUN_INSTALL/--install-dir passes; unresolved expansions and the protected default fail closed (F-7). */
+function tokenBase(t: string): string {
+	return t.toLowerCase().split("/").pop() ?? "";
+}
+
 function bunGlobalInstallRisky(base: string, text: string): boolean {
 	// F-9: only a bun/bunx token in command position (after wrapper stripping per segment) counts; a benign mention (`echo bunx evil`, `echo bun add -g ...`) after an ordinary command word is not script execution, mirroring interpreter-mention handling elsewhere.
 	const bunSegsAll = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!\&)|(?<!\|)\|(?!\|)/);
@@ -1788,7 +1792,6 @@ export function targetsPluginSource(
 		"expect",
 		"nu",
 	]);
-	const tokenBase = (t: string): string => t.toLowerCase().split("/").pop() ?? "";
 	// Runtimes whose first bare word can be a built-in subcommand rather than a script file: `bun test src` / `deno test` run the runtime's own test runner, never a cwd file named `test`, so that word is not script execution (a following script-shaped operand still is).
 	const RUNTIME_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
 		bun: new Set([
