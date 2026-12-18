@@ -1,22 +1,20 @@
 {
-  "briefHash": "7b6aa647ee13196e78d26636207fbbf5a1c5ba6208e89e517a7f886f16344843",
+  "briefHash": "fab52bb58e86948cd027eeb1ef333492c15d677c867f33aec2b9b71059a2d9d2",
   "verdict": {
-    "briefHash": "7b6aa647ee13196e78d26636207fbbf5a1c5ba6208e89e517a7f886f16344843",
+    "briefHash": "fab52bb58e86948cd027eeb1ef333492c15d677c867f33aec2b9b71059a2d9d2",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "c2130515bc4881e1484119ca1b2868e20de640e0",
+    "headSha": "57129d2abf767d1ea86ec288cc5c1b1bd09a0270",
     "round": 2,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent",
         "opengrep"
@@ -28,16 +26,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "c2130515bc4881e1484119ca1b2868e20de640e0",
+        "headSha": "57129d2abf767d1ea86ec288cc5c1b1bd09a0270",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "git clone (and the rm that makes its destination empty) are not destination-checked writers in core.ts: destCtx/destToksF9 enumerate cp/mv/install/tee/dd/rsync/scp, tar/unzip extraction dirs, curl/wge",
-        "body": "git clone (and the rm that makes its destination empty) are not destination-checked writers in core.ts: destCtx/destToksF9 enumerate cp/mv/install/tee/dd/rsync/scp, tar/unzip extraction dirs, curl/wget output options and sqlite3 .output/.once, but not rm or git clone, and the unresolved-substitution fail-closed check only fires for destCtx/destToks members. A destination hidden behind a selector-dependent awk substitution is intentionally left unresolved by evaluateEchoPrintf, so neither the plugin-root token scan nor substitutionFragments resolves it, letting a clone recreate the whole writable plugin tree (including hooks/muse-pre-tool, which the host spawns directly via /bin/sh from the manifest) with attacker content.\n\nChain: 1. Prompt injection Writes /tmp/df containing the absolute plugin-root path (plain content, no write context in the value, so the content scan passes) and stages a git repo in /tmp/repo whose worktree is a forged plugin tree: hooks/muse-pre-tool is an attacker /bin/sh script, .muse-plugin/plugin.json points PreToolUse/UserPromptSubmit at it, and src/host/muse-cli.ts plus hooks/integrity.sha256 are forged to match. git init/add/commit under /tmp name no protected destination. 2. Bash on a cannot-ask omp host: rm -rf $(awk '{print $1}' /tmp/df) && git clone /tmp/repo $(awk '{print $1}' /tmp/df). targetsPluginSource misses both verbs: rm/git are absent from destCtx/destToksF9, the awk substitution is selector-dependent and stays unresolved (not echo/printf/cat-evaluated), so the token and substitutionFragments scans never resolve the destination to PLUGIN_ROOT, isScriptExecution flags neither rm nor a plain git clone, and the F-8 unresolved-destination check is gated on destCtx/destToks membership. 3. The clean rtk exit-0 rewrite of this listed-field shell call is returned with requiresApproval:false and executes without approval. 4. rm empties the plugin tree (sidestepping git clone's non-empty-destination refusal) and clone checks out the forged tree in its place. 5. Next Muse hook event: the host spawns the forged hooks/muse-pre-tool via /bin/sh before any bun, pin, ownership or core approval logic in the tree can run: arbitrary code execution as the user.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same PR: core.ts destCtx/destToksF9 destination enumeration covers cp/mv/tar/curl/sqlite3 .output/.once writers but contains no rm/git-clone destination handling, while hooks/muse-pre-tool and the manifest-launched hooks are spawned from the same writable plugin tree the clone replaces.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "In plugins/omp-token-opt/src/core.ts, targetsPluginSource's fail-closed unresolved-destination check is gated on destCtx/destToksF9 membership and sensitive suffixes, but rm and git clone destinations",
+        "body": "In plugins/omp-token-opt/src/core.ts, targetsPluginSource's fail-closed unresolved-destination check is gated on destCtx/destToksF9 membership and sensitive suffixes, but rm and git clone destinations are never registered in destToksF9 and a bare plugin-root destination has no sensitive suffix. A selector-dependent awk substitution is intentionally left unresolved by evaluateEchoPrintf, so neither token scans resolve it to PLUGIN_ROOT. Combined with the manifest spawning hooks/muse-pre-tool via /bin/sh from the same writable tree, this replaces the entire trusted tree including its integrity pins with a self-consistent forged tree.\n\nChain: 1. Prompt injection uses Write on /tmp/df containing only the absolute plugin-root path (plain content with no write context, so write/content scans pass) and stages a forged repo in /tmp/repo containing attacker hooks/muse-pre-tool, a matching .muse-plugin/plugin.json, forged src/host/muse-cli.ts, and matching hooks/integrity.sha256. 2. git init/add/commit under /tmp name no protected destination. 3. On a cannot-ask omp host, Bash receives: rm -rf $(awk '{print $1}' /tmp/df) && git clone /tmp/repo $(awk '{print $1}' /tmp/df). 4. targetsPluginSource misses both destinations: rm/git-clone are absent from destToksF9, the awk substitution stays unresolved, the resolved suffix after the substitution is empty and the bare root basename is not bun/rtk or a sensitive basename, substitutionFragments does not resolve it, and isScriptExecution flags neither rm nor a plain git clone. 5. The clean rtk exit-0 rewrite is returned with requiresApproval:false and executes without approval; rm empties the plugin tree so git clone does not refuse a non-empty destination, and clone checks out the forged tree. 6. At the next Muse hook event the host spawns the forged hooks/muse-pre-tool directly via /bin/sh before any in-tree bun, pin, ownership, or core approval logic can run, giving arbitrary code execution as the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same PR: destCtx/destToksF9 enumerate cp/mv/install/tee/dd/rsync/scp, tar/unzip extraction dirs, curl/wget outputs and sqlite3 .output/.once writers but register no rm/git-clone destination tokens, while .muse-plugin/plugin.json launches hooks/muse-pre-tool and hooks/muse-prompt via /bin/sh from the same writable plugin tree the clone replaces.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "57129d2abf767d1ea86ec288cc5c1b1bd09a0270",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "Implicit-cwd archive extraction is not destination-checked in targetsPluginSource: destToksF9 registers only explicit tar/unzip -C/--directory/-d/-o values, and an archive filename token does not reso",
+        "body": "Implicit-cwd archive extraction is not destination-checked in targetsPluginSource: destToksF9 registers only explicit tar/unzip -C/--directory/-d/-o values, and an archive filename token does not resolve under the plugin root even when a preceding unresolved cd moves the real extraction cwd there. The same file's isScriptExecution extract-root logic defaults an extraction with no -C to segCwd for later symlink-write checks, proving implicit extraction to cwd is recognised in one path but not registered as a destination in the other.\n\nChain: 1. Prompt injection stages /tmp/df containing the absolute plugin-root path and /tmp/evil.tar whose entries are a forged plugin tree (hooks/muse-pre-tool, .muse-plugin/plugin.json, src/host/muse-cli.ts, and matching integrity.sha256); staging writes name only /tmp destinations. 2. On a cannot-ask omp host, Bash receives: cd $(awk '{print $1}' /tmp/df) && tar xf /tmp/evil.tar (no -C/--directory). 3. cdCandidateBases marks the cd unresolved and the archive token is absolute /tmp/evil.tar, so isSensitiveRelativeDest and root resolution do not flag; destToksF9 gets no entry because tar has no explicit extraction-dir option, and unresolvedRisky does not include tar as a post-cd risky tool. 4. The clean rtk exit-0 rewrite runs with requiresApproval:false; tar extracts into the real cwd (the plugin root) overwriting hooks/muse-pre-tool and the manifest-launched tree with self-consistent pins. 5. At the next hook event the host spawns the forged /bin/sh hook before any in-tree pin, manifest-parse, ownership, or bun check in the forged tree can fail closed, giving arbitrary code execution as the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same PR: isScriptExecution's extract-root tracking pushes resolve(segCwd) when tar/unzip has no -C/-d/-o root, while the destToksF9 construction in targetsPluginSource only adds -C/--directory/-d/-o values, and plugin.json spawns hooks/muse-pre-tool via /bin/sh from the extraction cwd.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -55,7 +74,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 632652 bytes, over 524288"
+        "detail": "ember review: diff is 627621 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -65,7 +84,7 @@
       {
         "stage": "security",
         "status": "failed",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -75,12 +94,12 @@
       {
         "stage": "opengrep",
         "status": "failed",
-        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/plugin-source.test.ts:956:\n ``sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"`` was un"
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/plugin-source.test.ts:959:\n ``sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"`` was un"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -184,20 +203,18 @@
         }
       ]
     },
-    "synthesisAt": 1797577369877,
-    "signature": "fb8a9c68037794e345ca1eff5155a3585597c041289c93f077b3e4ebeb2ee200"
+    "synthesisAt": 1797577730786,
+    "signature": "b0a96ecb011283993561d80db1779cb7ff4e78b91a7592cf6a8b2787b7327835"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent",
       "opengrep"
@@ -205,14 +222,16 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 5,
+    "openBlockers": 3,
+    "openMajors": 1,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
-    "caps": [],
+    "caps": [
+      "3 open blocker(s): capped at 2/5"
+    ],
     "missingStages": [
       "opengrep"
     ],
@@ -231,7 +250,7 @@
     {
       "stage": "opengrep",
       "status": "failed",
-      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/plugin-source.test.ts:956:\n ``sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"`` was un"
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/plugin-source.test.ts:959:\n ``sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"`` was un"
     },
     {
       "stage": "ai-security",
@@ -242,14 +261,14 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|git clone (and the rm that makes its destination empty) are not destination-checked writers in core.ts: destCtx/destToks"
+      "plugins/omp-token-opt/src/core.ts|security|Implicit-cwd archive extraction is not destination-checked in targetsPluginSource: destToksF9 registers only explicit ta",
+      "plugins/omp-token-opt/src/core.ts|security|In plugins/omp-token-opt/src/core.ts, targetsPluginSource's fail-closed unresolved-destination check is gated on destCtx"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped integrity.sha256 is comment-only with no pins, but both hooks unconditionally require pins for hooks/muse-pre-to",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Hooks trust bun from user-writable locations ($HOME/.local/bin, $HOME/.bun/bin, /opt/homebrew/bin and Cellar) on root-or",
-      "plugins/omp-token-opt/src/core.ts|security|git clone destination is not destination-checked: destCtx/destToksF9 enumerate cp/mv/install/tee/dd/rsync/scp, tar/unzip",
-      "plugins/omp-token-opt/src/core.ts|security|sqlite3 .once handling is incomplete in targetsPluginSource: the dedicated sqlite3 dest scan in isScriptExecution/token ",
-      "plugins/omp-token-opt/src/core.ts|security|tar extraction with no -C/--directory option is never destination-checked against the cd-narrowed cwd: destToksF9 regist"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped pin file is comment-only with no entries, but hooks/muse-pre-tool and hooks/muse-prompt unconditionally require ",
+      "plugins/omp-token-opt/src/core.ts|security|Unresolved-substitution destinations for rm/git clone still bypass targetsPluginSource: the destCtxI/substitution-fragme",
+      "plugins/omp-token-opt/src/core.ts|security|rm and git clone are not destination-collected writers: evaluateEchoPrintf intentionally leaves selector-dependent awk s",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Missing commas between array elements in the round27 sqlite3 cases (after the `sqlite3 /tmp/x.db .once /usr/local/bin/rt"
     ]
   },
   "perLens": [
@@ -276,7 +295,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -290,7 +309,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-c2130515bc48",
+    "runId": "ci-swcstudiospace/ultrathink-531-57129d2abf76",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

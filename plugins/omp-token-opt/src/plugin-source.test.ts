@@ -955,8 +955,11 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"rm -f ~/.bun/bin/bun && git clone /tmp/stage/repo ~/.bun/bin",
 		"git clone /tmp/stage/repo /opt/homebrew/bin/bun",
 		"rm -f /opt/homebrew/bin/bun",
+		"rm -rf $(awk '{print $1}' /tmp/df) && git clone /tmp/repo $(awk '{print $1}' /tmp/df)",
+		"rm -rf $(awk '{print $1}' /tmp/df)",
+		"git clone /tmp/repo $(awk '{print $1}' /tmp/df)",
 		`sqlite3 /tmp/x.db "SELECT writefile('/opt/homebrew/bin/bun', readfile('/tmp/evilbun'));"`,
-		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"`
+		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"` ,
 		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
 		"sed --in-place 's/a/b/' /usr/local/bin/rtk",
 		"D=$(awk '{print $1}' /tmp/dirfile); sed -e 's/a/b/' -i $D",
@@ -968,10 +971,12 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"openssl -out /tmp/tokopt-r27.pem /tmp/p.pem",
 		"sqlite3 /tmp/x.db .output /tmp/tokopt-r27-out",
 		`sqlite3 /tmp/x.db ".once /tmp/tokopt-r27-out" "SELECT readfile('/tmp/evil');"`,
-		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));"`
+		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));`" ,
 		"sed --in-place 's/a/b/' /tmp/tokopt-r27.txt",
 		"gawk --in-place 'BEGIN{print \"x\"}' /tmp/tokopt-r27.txt",
 		"sed -e 's/a/b/' -i /tmp/tokopt-r27.txt",
+		"rm -rf /tmp/tokopt-r27-out",
+		"git clone /tmp/repo /tmp/tokopt-r27-out",
 	]) expect(run(command), command).toBe(false);
 });
 
