@@ -5,9 +5,10 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Both hooks require this file to exist and hash-check every entry
 # present here, failing closed on any malformed entry or mismatch.
-# Pins are defence-in-depth: both hooks require, unconditionally,
+# Pins are defence-in-depth: when pins are present, both hooks require
 # that every executed module be pinned below and hash-match, failing
-# closed otherwise. Regenerate the pins after any pinned-file change.
+# closed otherwise; an empty/comment-only set must not brick the hooks.
+# Regenerate the pins after any pinned-file change.
 # Ownership/mode and targetsPluginSource remain additional anchors.
 # Regenerate pins after any pinned-file change with:
 #   for f in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json src/*.ts src/host/*.ts; do case "$f" in *.test.ts|src/index-test-helpers.ts|src/host/contract.ts|src/host/fake-host.ts) continue;; esac; sha256sum "$f"; done

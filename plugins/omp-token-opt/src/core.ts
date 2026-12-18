@@ -462,11 +462,12 @@ function hasUnresolvedShellExpansion(v: string): boolean {
 /** Assignments (`D=/tmp/evil`, `export D=...`) anywhere in `text`, in order, expanded against prior assignments, so operands through same-command variables resolve to the path the shell would use. */
 function shellVarAssignments(text: string, pwd: string, homeOverride?: string): Map<string, string> {
 	const vars = new Map<string, string>();
-	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
+	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
 	for (const m of text.matchAll(re)) {
 		const name = m[1] ?? "";
-		const raw = m[2] ?? "";
-		if (name.length > 0) vars.set(name, expandShellValue(raw, pwd, homeOverride, vars));
+		const append = (m[2] ?? "") === "+";
+		const raw = m[3] ?? "";
+		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); }
 	}
 	return vars;
 }
@@ -474,11 +475,12 @@ function shellVarAssignments(text: string, pwd: string, homeOverride?: string): 
 function shellVarAssignmentSnapshots(text: string, pwd: string, homeOverride?: string): Map<string, string>[] {
 	const vars = new Map<string, string>();
 	const snaps: Map<string, string>[] = [];
-	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
+	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
 	for (const m of text.matchAll(re)) {
 		const name = m[1] ?? "";
-		const raw = m[2] ?? "";
-		if (name.length > 0) { vars.set(name, expandShellValue(raw, pwd, homeOverride, vars)); snaps.push(new Map(vars)); }
+		const append = (m[2] ?? "") === "+";
+		const raw = m[3] ?? "";
+		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); snaps.push(new Map(vars)); }
 	}
 	return snaps.length > 32 ? [...snaps.slice(0, 16), ...snaps.slice(-16)] : snaps;
 }
@@ -495,15 +497,15 @@ function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string
 		while (i < toks.length && ["!", "time", "command", "builtin", "do", "then", "else", "elif", "if", "while", "until", "{", "("].includes((toks[i] ?? "").toLowerCase())) i++;
 		let exportForm = false;
 		if (["export", "local", "declare", "readonly", "typeset"].includes((toks[i] ?? "").toLowerCase())) { exportForm = true; i++; while (i < toks.length && (toks[i] ?? "").startsWith("-")) i++; }
-		const assigns: { name: string; raw: string }[] = [];
-		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) { const t = toks[i] ?? ""; const eq = t.indexOf("="); assigns.push({ name: t.slice(0, eq).replace(/\+$/, ""), raw: t.slice(eq + 1) }); i++; }
+		const assigns: { name: string; raw: string; append: boolean }[] = [];
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) { const t = toks[i] ?? ""; const eq = t.indexOf("="); const lhs = t.slice(0, eq); assigns.push({ name: lhs.replace(/\+$/, ""), raw: t.slice(eq + 1), append: lhs.endsWith("+") }); i++; }
 		const hasCommand = i < toks.length;
 		if (assigns.length > 0 && !hasCommand) {
-			for (const a of assigns) vars.set(a.name, expandShellValue(a.raw, pwd, homeOverride, vars));
+			for (const a of assigns) { const expanded = expandShellValue(a.raw, pwd, homeOverride, vars); vars.set(a.name, a.append ? `${vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}` : expanded); }
 			out.push(expandShellValue(part, pwd, homeOverride, vars));
 		} else if (assigns.length > 0 && hasCommand && !exportForm) {
 			const prefixVars = new Map(vars);
-			for (const a of assigns) prefixVars.set(a.name, expandShellValue(a.raw, pwd, homeOverride, vars));
+			for (const a of assigns) { const expanded = expandShellValue(a.raw, pwd, homeOverride, vars); prefixVars.set(a.name, a.append ? `${prefixVars.get(a.name) ?? vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}` : expanded); }
 			out.push(expandShellValue(part, pwd, homeOverride, vars) + ";" + expandShellValue(part, pwd, homeOverride, prefixVars));
 		} else {
 			out.push(expandShellValue(part, pwd, homeOverride, vars));
@@ -2462,9 +2464,10 @@ export function targetsPluginSource(
 						{ const aFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]); for (let k = dispIdx + 1; k < toks.length; k++) { const t = toks[k] ?? ""; if (t === "--") { destHost = toks[k + 1] ?? ""; break; } if (t.length > 1 && t.startsWith("-")) { const eq = t.indexOf("="); if (eq < 0 && aFlags.has(t)) k++; else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++; continue; } destHost = t; break; } destHost = (destHost.split("@").pop() ?? "").replace(/^\[([^\]]+)\].*$/, "$1").split(":")[0]?.toLowerCase() ?? ""; }
 						const queue: string[] = [...homes.map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"];
 						const seen = new Set<string>();
-						while (queue.length > 0 && seen.size <= 64) {
+						while (queue.length > 0) {
 							const f = queue.shift() ?? "";
 							if (seen.has(f)) continue;
+							if (seen.size > 64) return true;
 							seen.add(f);
 							let content = "";
 							{ let boundedF: string | null = null; try { boundedF = readBoundedRegularFile(f); } catch { return true; } if (boundedF === null) continue; content = boundedF; }
@@ -4433,7 +4436,8 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const queue = [...files];
 		while (queue.length > 0) {
 			const file = queue.shift() ?? "";
-			if (seenFiles.has(file) || seenFiles.size > 64) continue;
+			if (seenFiles.has(file)) continue;
+			if (seenFiles.size > 64) return true;
 			seenFiles.add(file);
 			let content = "";
 			{ let boundedGit: string | null = null; try { boundedGit = readBoundedRegularFile(file); } catch { return true; } if (boundedGit === null) continue; content = boundedGit; }
@@ -4642,8 +4646,7 @@ function canonicalInTrustedDir(path: string): string | null {
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
 	// Only the two genuine Homebrew Cellar roots anchor trust for derived Cellar paths: dirname-derived roots for /bin and /usr/bin (/Cellar, /usr/Cellar) are attacker-creatable and never trusted.
 	const cellarRoots = ["/usr/local/Cellar", "/opt/homebrew/Cellar"];
-	// A non-root-owned binary needs a pin, except a stock Homebrew Cellar install (user-owned by design, reached via a trusted-bin symlink): without this exemption both hooks fail closed on every call on a stock Homebrew Mac. A user-owned regular file directly in a trusted bin dir still requires a pin.
-	// Non-root ownership alone no longer requires a pin: hasTrustedOwnershipAndMode above (root-or-current-user, no group/world-writable component) anchors trust for stock user-owned Homebrew installs, including regular files directly in a trusted bin dir; a configured pin still must match below.
+	if (ownerUid !== 0 && !pin) return null;
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {
