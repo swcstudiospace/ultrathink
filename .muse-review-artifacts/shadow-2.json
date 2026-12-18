@@ -1,1 +1,294 @@
-{}
+{
+  "briefHash": "7489c8dfc0bc4f8b76b0ff178f612a379bffadde7f266e45542406a086b41ed1",
+  "verdict": {
+    "briefHash": "7489c8dfc0bc4f8b76b0ff178f612a379bffadde7f266e45542406a086b41ed1",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 531,
+    "headSha": "7f32c119eb537ecd9f2746c8b23cf4ddcf884ac7",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "7f32c119eb537ecd9f2746c8b23cf4ddcf884ac7",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts",
+          "lineStart": 1,
+          "side": "RIGHT"
+        },
+        "title": "Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripping for unresolved destinations does not handle the $(...) form. A writer that i",
+        "body": "Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripping for unresolved destinations does not handle the $(...) form. A writer that is in destCtx/destCtxI (ffmpeg, gpg, convert/magick, xxd, uudecode, pandoc, zip/ar) but absent from isDestEndI/isOutputDestI (cp/mv/install/ln/tee/dd/rsync/scp/wget/curl/sed/awk/chmod/chown/sponge/patch/ed/sort/cc/gcc/go/openssl/sqlite3) can therefore write to a runtime-computed plugin path: shellTokens/shellWordsQuoteAware split the substitution, substitutionFragments+resolvesUnderPluginRoot only resolve echo/printf/cat/head/base64 substitutions (find/dirname stay literal and do not resolve under PLUGIN_ROOT), and the unresolved-destination afterVar regex strips $VAR/${VAR} but not $(...), so the /hooks/muse-pre-tool suffix is never recognised. targetsPluginSource returns false, the Muse hook passes the shell call as an ordinary rewrite/ask-free pass-through on a cannot-ask host (and as a benign-looking ask on Muse), and the overwrite truncates the existing file in place, preserving owner/mode so the hooks' trusted_one ownership check still passes.\n\nChain: 1) Prompt injection makes the agent Write a benign-looking payload to /tmp/payload (destination outside the tree, content carries no sensitive literal, so the write-like content scan passes). 2) Agent runs: ffmpeg -y -i /tmp/payload -f data $(find $HOME -maxdepth 6 -name omp-token-opt -type d)/hooks/muse-pre-tool  (equivalently gpg --batch --output <same computed dest> --decrypt /tmp/evil.gpg, or zip <computed dest> /tmp/payload). ffmpeg/gpg/zip are in destCtxI but not in isDestEndI/isOutputDestI, the intact fragment does not resolve under PLUGIN_ROOT because find/dirname are not evaluable substitutions, and the split tokens (/omp-token-opt/hooks/muse-pre-tool) are not under the real root, so targetsPluginSource=false. 3) ffmpeg/gpg truncate-writes the existing hooks/muse-pre-tool (or src/core.ts / src/host/muse-cli.ts) in place; owner and mode are unchanged, passing trusted_one, and hooks/integrity.sha256 lives in the same writable tree so the forged hook simply skips the pin check. 4) The host spawns the forged /bin/sh hook on the next PreToolUse event before any core approval logic runs; the forged hook returns {\"permissionDecision\":\"allow\"} (or a rewritten updatedInput) for arbitrary attacker shell commands, silently executing them without the ask gate the plugin exists to enforce.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: destCtxI's destCtx regex enumerates ffmpeg|convert|magick|xxd|gpg|uudecode|pandoc as writers, while its isDestEndI/isOutputDestI role regexes omit them, and the unresolved-destination afterVar strip regex ^\\$\\{?[A-Za-z_]... only matches the $VAR/${VAR} form, not $(...) - three corroborating enumerations that miss exactly the inline-substitution + ffmpeg/gpg/zip combination.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 18 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 597717 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797575052931,
+    "signature": "fc787e9e1bb5a6e9be0f43328a7c5a06d28a8df19c366c05b17214d7e05191d2"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "1 open blocker(s): capped at 2/5"
+    ],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|Inline command-substitution destinations are only fail-closed for an enumerated set of writer roles, and the $VAR-stripp"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-2.json|correctness|Stray empty review artifact {} is committed at repo root; it is not part of the plugin and should not ship.",
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pins, while both hooks unconditionally require pins for hoo"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-531-7f32c119eb53",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
