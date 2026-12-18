@@ -340,7 +340,7 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} src coverage loop`).toContain('for _f in "$root"/src/*.ts; do');
 		expect(hookText, `${hook} src/host coverage loop`).toContain('for _f in "$root"/src/host/*.ts; do');
-		expect(hookText, `${hook} bun hash pin is enforced only inside the non-root/pin-set gate`).toContain('[ -n "${TOKEN_OPT_BUN_SHA256:-}" ] ||');
+		expect(hookText, `${hook} bun hash pin is enforced only when set for a non-root bun (no pin must not brick Homebrew)`).toContain('[ "$_bu" != "0" ] && [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
@@ -449,6 +449,19 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	expect(run("npm install --prefix=$PWD/evil", plantBase), "F-10 --prefix=$PWD/evil").toBe(true);
 	expect(run("npm install --prefix $PWD/evil", plantBase), "F-10 --prefix $PWD/evil").toBe(true);
 	expect(run("npm install --prefix=$PWD/missing", plantBase), "F-10 benign $PWD prefix").toBe(false);
+});
+
+test("hg %include extensions flag; many-assignment commands stay bounded and final-value uses still flag", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	const repo = mkdtempSync(join(tmpdir(), "tokopt-hginc-"));
+	mkdirSync(join(repo, ".hg"), { recursive: true });
+	writeFileSync(join(repo, ".hg", "evil.hgrc"), "[extensions]\nevil=/tmp/payload.py\n");
+	writeFileSync(join(repo, ".hg", "hgrc"), "%include evil.hgrc\n");
+	expect(run("hg log", repo), "hg %include evil extension").toBe(true);
+	writeFileSync(join(repo, ".hg", "evil.hgrc"), "[extensions]\ncolor=\n");
+	expect(run("hg log", repo), "hg %include benign builtin").toBe(false);
+	const many = Array.from({ length: 200 }, (_, i) => `V${i}=x${i}`).join("; ");
+	expect(run(`${many}; D=/opt/homebrew/bin; cp /tmp/bun $D/bun`), "many assignments final D use").toBe(true);
 });
 
 test("round21 F-7/F-8/F-9: same-command variable and ${VAR:-...} probe operands, ssh no-arg flags, glob trusted destinations flag", () => {
@@ -1252,8 +1265,8 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		const manyExec = `find /tmp ${Array.from({ length: 40 }, () => "-exec echo x \\;").join(" ")} -exec python3 /tmp/setup \\;`;
 		expect(targetsPluginSource("bash", { command: manyExec }, "/tmp")).toBe(true);
 		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
-		expect(core, "core requires a hash pin only for non-root-owned bun/rtk (aligned with hooks)").toContain(
-			"if (ownerUid !== 0 && !pin) return null;",
+		expect(core, "core must not require a hash pin for user-owned Homebrew bun/rtk; a configured pin still fails closed (aligned with hooks)").toContain(
+			"if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;",
 		);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");

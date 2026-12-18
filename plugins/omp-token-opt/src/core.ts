@@ -480,9 +480,20 @@ function shellVarAssignmentSnapshots(text: string, pwd: string, homeOverride?: s
 		const name = m[1] ?? "";
 		const append = (m[2] ?? "") === "+";
 		const raw = m[3] ?? "";
-		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); snaps.push(new Map(vars)); }
+		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); if (snaps.length < 64) snaps.push(new Map(vars)); }
 	}
 	return snaps;
+}
+/** Bounded memo for assignment/snapshot scans of one command text: `expandedPathValues` runs per candidate token with the same text, so rescanning it per token (with a whole-Map copy per assignment, capped in `shellVarAssignmentSnapshots`) is quadratic on attacker-controlled input. */
+const shellVarScanCache = new Map<string, { vars: Map<string, string>; snaps: Map<string, string>[] }>();
+function shellVarScan(text: string, pwd: string): { vars: Map<string, string>; snaps: Map<string, string>[] } {
+	const key = `${pwd}\0${text}`;
+	const hit = shellVarScanCache.get(key);
+	if (hit) { shellVarScanCache.delete(key); shellVarScanCache.set(key, hit); return hit; }
+	const scan = { vars: shellVarAssignments(text, pwd), snaps: shellVarAssignmentSnapshots(text, pwd) };
+	if (shellVarScanCache.size >= 4) { const first = shellVarScanCache.keys().next().value; if (first !== undefined) shellVarScanCache.delete(first); }
+	shellVarScanCache.set(key, scan);
+	return scan;
 }
 /** Expand command text segment-by-segment in shell order: standalone assignments commit for later segments, while a prefix assignment (`D=/tmp/benign cp $D/bun`) does not affect its own segment's words (expanded against the prior value). Both expansions of a prefix segment are emitted so conservative probes of the prefix value still run. */
 function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string): string {
@@ -948,8 +959,9 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		if (value.startsWith("localhost/")) value = value.slice("localhost".length);
 	}
 	const home = homedir();
-	const shellVars = commandText !== undefined && commandText.length > 0 ? shellVarAssignments(commandText, base) : undefined;
-	const shellVarHistory = commandText !== undefined && commandText.length > 0 ? shellVarAssignmentSnapshots(commandText, base) : [];
+	const scan = commandText !== undefined && commandText.length > 0 ? shellVarScan(commandText, base) : undefined;
+	const shellVars = scan?.vars;
+	const shellVarHistory = scan?.snaps ?? [];
 	let values = [value];
 	const tilde = /^~([^/\\]*)(.*)$/.exec(value);
 	if (tilde) {
@@ -1053,7 +1065,7 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
-		for (const snap of shellVarHistory) {
+		if (candidate.includes("$")) for (const snap of shellVarHistory) {
 			const hist = candidate.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m0, n1, n2) => { const nm = (n1 ?? n2 ?? "") as string; return snap.has(nm) ? (snap.get(nm) ?? "") : m0; });
 			if (hist !== candidate) { const he = expand(hist, false); if (!out.includes(he)) out.push(he); const hs = expand(hist, true); if (!out.includes(hs)) out.push(hs); }
 		}
@@ -4244,7 +4256,8 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 		try { const bases = [cwd, ...roots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = [...new Set([homedir(), ...cmdHomes])]; for (const h of homes) { const h1 = join(h, ".hgrc"); if (existsSync(h1)) files.push(h1); } const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])]; for (const xd of xdgs) { const h2 = join(xd, "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } } catch { /* no home */ }
 		const builtins = new Set(["color", "convert", "evolve", "extdiff", "fetch", "graphlog", "histedit", "hgk", "lfs", "mq", "patchbomb", "progress", "prune", "purge", "rebase", "record", "relink", "strip", "transplant", "undo", "unshelve", "amend", "destined", "uncommit", "view"]);
 		const seen = new Set<string>();
-		for (const file of files) {
+		for (let fi = 0; fi < files.length; fi++) {
+			const file = files[fi] ?? "";
 			if (seen.has(file)) continue;
 			seen.add(file); if (seen.size > 64) return true;
 			let content = "";
@@ -4253,6 +4266,8 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 			for (const line of content.split("\n")) {
 				const sec = /^\s*\[([^\]]+)\]/.exec(line);
 				if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
+				const inc = /^\s*%include\s+(.+?)\s*$/.exec(line);
+				if (inc) { const rawInc = (inc[1] ?? "").trim().replace(/^['"]|['"]$/g, ""); if (rawInc.length > 0) { if (hasUnresolvedShellExpansion(rawInc)) return true; const expInc = rawInc.startsWith("~/") ? join(homedir(), rawInc.slice(2)) : rawInc === "~" ? homedir() : rawInc; const cands = isAbsolute(expInc) ? [resolve(expInc)] : [resolve(dirname(file), expInc), resolve(cwd.length > 0 ? cwd : process.cwd(), expInc)]; for (const cand of cands) { try { if (existsSync(cand) && !seen.has(cand)) files.push(cand); } catch { return true; } } } continue; }
 				if (section !== "extensions") continue;
 				const em = /^\s*(!?)([A-Za-z0-9_.-]+)\s*(?:=(.*))?$/.exec(line);
 				if (!em || (em[1] ?? "") === "!") continue;
@@ -4641,14 +4656,11 @@ function canonicalInTrustedDir(path: string): string | null {
 	}
 	if (!isExecutableFile(real)) return null;
 	if (!hasTrustedOwnershipAndMode(real)) return null;
-	// A non-root-owned bun/rtk (e.g. user-owned Homebrew, overwritable by same-user prompt injection while preserving ownership/mode) is trusted only with a matching TOKEN_OPT_*_SHA256 pin; root-owned binaries trust on ownership/mode alone. A malformed pin or hash mismatch fails closed.
-	let ownerUid = -1;
-	try { ownerUid = statSync(real).uid; } catch { return null; }
+	// A configured TOKEN_OPT_*_SHA256 pin must hash-match (any owner); a malformed pin or hash mismatch fails closed. With no pin configured, ownership/mode alone trusts the binary -- root-or-current-user via hasTrustedOwnershipAndMode -- so standard user-owned Homebrew installs stay reachable instead of bricking when no pin-provisioning path exists.
 	const pin =
 		process.env[basename(path) === "bun" ? "TOKEN_OPT_BUN_SHA256" : "TOKEN_OPT_RTK_SHA256"];
 	// Only the two genuine Homebrew Cellar roots anchor trust for derived Cellar paths: dirname-derived roots for /bin and /usr/bin (/Cellar, /usr/Cellar) are attacker-creatable and never trusted.
 	const cellarRoots = ["/usr/local/Cellar", "/opt/homebrew/Cellar"];
-	if (ownerUid !== 0 && !pin) return null;
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
 		try {
