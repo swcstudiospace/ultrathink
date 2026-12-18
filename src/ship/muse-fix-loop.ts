@@ -70,15 +70,44 @@ const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
 /**
  * True when a path names a driver-generated review artifact (fix-loop-
  * overtake DESIGN §2.3, FM-3): such paths are excluded from the fixer's
- * edit surface, the reviewer's finding surface, and scoring. The path is
- * lexically normalised first (`.`/`..` resolved, `./` and backslashes
- * collapsed by normaliseFindingPath), and the artifact directory counts
- * wherever it appears as a whole segment — over-exclusion is the safe
- * direction for a security fence.
+ * edit surface, the reviewer's finding surface, and scoring. The check is
+ * anchored at the repo root — the driver writes its artifacts only to the
+ * root `.muse-review-artifacts/` — after lexical normalisation (`.`/`..`
+ * resolved, `./` and backslashes collapsed by normaliseFindingPath), so
+ * traversal and prefix variants of the real artifact tree are caught
+ * while a nested same-named directory holding real code is not
+ * suppressed (PR #546 findings F-1/F-21).
  */
 export function isReviewArtifactPath(path: string | undefined): boolean {
 	if (!path) return false;
-	return normaliseFindingPath(path).split("/").includes(REVIEW_ARTIFACT_DIR);
+	const normalised = normaliseFindingPath(path);
+	return normalised === REVIEW_ARTIFACT_DIR || normalised.startsWith(`${REVIEW_ARTIFACT_DIR}/`);
+}
+
+/**
+ * Canonical form of a repo-relative path as git emits it: empty and `.`
+ * segments collapsed, nothing else touched (no trim, no backslash or
+ * `..` handling — git paths never carry those). Applied to porcelain
+ * paths so the freeze compares both sides in the same form (PR #546
+ * finding F-10).
+ */
+function canonicalRepoPath(path: string): string {
+	return path
+		.split("/")
+		.filter((segment) => segment !== "" && segment !== ".")
+		.join("/");
+}
+
+/**
+ * A porcelain path is safe to restore/clean only as a plain repo-relative
+ * target: never empty, `.`/`..`, absolute, or containing a `..` segment
+ * (PR #546 finding F-12). An unsafe path is left untouched; the freeze's
+ * re-read then fails the round closed.
+ */
+function isSafeRevertTarget(path: string): boolean {
+	if (!path || path === "." || path === "..") return false;
+	if (path.startsWith("/") || path.startsWith("../") || path.endsWith("/..")) return false;
+	return !path.split("/").includes("..");
 }
 
 /**
@@ -98,11 +127,11 @@ function porcelainZPaths(stdout: string): string[] {
 		const field = fields[i];
 		if (!field || field.length < 4) continue;
 		const path = field.slice(3);
-		if (path) paths.push(path);
+		if (path) paths.push(canonicalRepoPath(path));
 		const status = field.slice(0, 2);
 		if ((status.includes("R") || status.includes("C")) && i + 1 < fields.length) {
 			const source = fields[i + 1];
-			if (source) paths.push(source);
+			if (source) paths.push(canonicalRepoPath(source));
 			i++;
 		}
 	}
@@ -171,6 +200,15 @@ export async function fixMuseFindings(input: {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to the fix prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/**
+	 * Editable set for a round whose findings are ALL unlocated: the files
+	 * the caller already holds in scope for this change (the CI driver
+	 * passes the PR's changed files). When provided (even empty), the
+	 * verified-code freeze fences the round to it — an unlocated round
+	 * with an empty fence fails closed. When omitted (the local ship CLI,
+	 * whose review format is body-only), the round stays prompt-governed.
+	 */
+	fallbackEditablePaths?: readonly string[];
 }): Promise<MuseFixResult> {
 	const run = input.run ?? defaultRun;
 	const timeoutMs = input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS;
@@ -269,20 +307,34 @@ export async function fixMuseFindings(input: {
 	// the fixer touched is reverted before commit, so code a completed round
 	// already verified cannot be rewritten by a later round's fixer. Review
 	// artifacts are outside the set even when a finding names them (§2.3).
-	// Findings without a location name no file; a round whose findings are
-	// all unlocated cannot be fenced mechanically and is left to the prompt
-	// instruction alone.
+	// A round whose findings are ALL unlocated fences to the caller's
+	// fallback set instead (PR #546 findings F-18/F-22: prompt instruction
+	// alone is not a fence) — the CI driver passes the PR's changed files,
+	// so an unlocated round can edit the change's own files and nothing
+	// else; an empty fallback fails the round closed. Without a fallback
+	// (the local ship CLI's body-only review format) the freeze stays off
+	// for such rounds, as before.
 	const allowed = new Set<string>();
 	for (const finding of input.findings) {
 		if (finding.path && !isReviewArtifactPath(finding.path)) {
-			allowed.add(normaliseFindingPath(finding.path));
+			allowed.add(canonicalRepoPath(normaliseFindingPath(finding.path)));
 		}
 	}
+	if (allowed.size === 0 && input.fallbackEditablePaths !== undefined) {
+		for (const path of input.fallbackEditablePaths) {
+			if (!isReviewArtifactPath(path)) {
+				allowed.add(canonicalRepoPath(normaliseFindingPath(path)));
+			}
+		}
+	}
+	const freezeActive =
+		input.findings.length > 0 && (allowed.size > 0 || input.fallbackEditablePaths !== undefined);
 	let revertedPaths: string[] | undefined;
-	if (allowed.size > 0) {
+	if (freezeActive) {
 		const outOfSet = porcelainZPaths(status.stdout).filter((path) => !allowed.has(path));
 		if (outOfSet.length > 0) {
 			for (const path of outOfSet) {
+				if (!isSafeRevertTarget(path)) continue;
 				// Restore tracked state (staged + worktree, including renames
 				// and deletions) from HEAD, then remove whatever is left
 				// untracked (a formerly staged-new file becomes untracked
@@ -316,7 +368,12 @@ export async function fixMuseFindings(input: {
 		}
 	}
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
-	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
+	// With the freeze active, stage exactly the round's editable set
+	// (PR #546 finding F-19); the legacy whole-tree add remains only for
+	// the no-findings direct-caller path.
+	const add = freezeActive
+		? run(["git", "add", "-A", "--", ...allowed], { cwd: input.cwd, timeoutMs })
+		: run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
 	const commit = run(
 		[

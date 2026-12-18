@@ -1955,6 +1955,11 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN ยง1/ย
 						path: "src/../.muse-review-artifacts/shadow-3.json",
 						line: 1,
 					},
+					{
+						body: "backslash artifact",
+						path: ".muse-review-artifacts\\shadow-4.json",
+						line: 1,
+					},
 				],
 				headSha,
 			});

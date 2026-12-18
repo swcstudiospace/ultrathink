@@ -1469,9 +1469,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			try {
 				const parsed = JSON.parse(listed.stdout) as { databaseId?: unknown; status?: unknown }[];
 				if (!Array.isArray(parsed)) return undefined;
-				return parsed
-					.filter((entry) => entry.status === "queued" || entry.status === "in_progress")
-					.map((entry) => String(entry.databaseId));
+				return (
+					parsed
+						.filter((entry) => entry.status === "queued" || entry.status === "in_progress")
+						.map((entry) => entry.databaseId)
+						// Entries without a usable id are not runs this guard can
+						// reason about; String(undefined) would otherwise pose as
+						// a foreign run (PR #546 finding F-15).
+						.filter(
+							(id) =>
+								(typeof id === "number" && Number.isFinite(id)) ||
+								(typeof id === "string" && /^\d+$/.test(id)),
+						)
+						.map((id) => String(id))
+				);
 			} catch {
 				return undefined;
 			}
@@ -1496,7 +1507,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			);
 			if (view.exitCode !== 0) return undefined;
 			const sha = view.stdout.trim();
-			return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+			// SHA-1 (40) or SHA-256 (64) object ids, either case (PR #546 F-16).
+			return /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) ? sha.toLowerCase() : undefined;
 		});
 	// Two separate budgets (PR #546 finding F-4): foreign-review deferrals
 	// measure interference; observation failures measure blindness. They
@@ -1577,7 +1589,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// Self-artifact exclusion (DESIGN §2.3): findings on the driver's
 			// own artifacts never reach the fixer.
 			const scoped = findings.filter((finding) => !isReviewArtifactPath(finding.path));
-			if (scoped.length === 0) return { ok: true, headSha, committed: false };
+			if (scoped.length === 0) {
+				// Stated on the verdict, never silent (PR #546 finding F-17).
+				loopNotes.push(
+					`Round ${round}: every finding targeted the driver's own review artifacts and was excluded (FM-3); no fix was attempted.`,
+				);
+				return { ok: true, headSha, committed: false };
+			}
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
 			const fixed = await fixMuseFindings({
 				run,
@@ -1586,6 +1604,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				headSha,
 				round,
 				timeoutMs,
+				// An all-unlocated round fences to the PR's own changed
+				// files (PR #546 F-18/F-22); a failed listing yields [],
+				// which fails such a round closed.
+				fallbackEditablePaths: getPrFiles(),
 				...(input.bot ? { author: input.bot.author } : {}),
 				...(promptPrefix ? { promptPrefix } : {}),
 			});
