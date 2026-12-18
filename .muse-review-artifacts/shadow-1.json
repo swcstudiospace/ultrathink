@@ -1,23 +1,22 @@
 {
-  "briefHash": "7dbb95918f04186f719aafacfd38809088edcb2e4e5be6f9b77d6579e7bdfa3b",
+  "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
   "verdict": {
-    "briefHash": "7dbb95918f04186f719aafacfd38809088edcb2e4e5be6f9b77d6579e7bdfa3b",
+    "briefHash": "de833b95c487d470aeb5afd0dad51a92917cad7ae961260cc9d0433b064a6ddd",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 531,
-    "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
+    "pr": 538,
+    "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 0,
+      "openMajors": 0,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
-        "incumbent",
-        "ai-security"
+        "incumbent"
       ],
       "stagesComplete": false
     },
@@ -25,13 +24,19 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "hooks/muse-pre-tool and hooks/muse-prompt unconditionally fail when _seen is empty ('[ -n \"$_seen\" ] || ... exit'), but shipped hooks/integrity.sha256 contains only comments and no pins, so both hooks",
-        "body": "hooks/muse-pre-tool and hooks/muse-prompt unconditionally fail when _seen is empty ('[ -n \"$_seen\" ] || ... exit'), but shipped hooks/integrity.sha256 contains only comments and no pins, so both hooks always fail closed as shipped (PreToolUse always asks, UserPromptSubmit never injects); this also directly contradicts added tests in muse.test.ts/plugin-source.test.ts expecting 'if [ -n \"$_seen\" ]; then' gating and forbidding '[ -n \"$_seen\" ] ||', so those tests fail by string match",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 1151,
+          "side": "RIGHT"
+        },
+        "title": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite ",
+        "body": "Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger planted in reviewer-controlled text rendered by the genuine bot verdict can cite a future genuine owner marker id, survive parse because that id is cited, and—once the owner posts the marker—pass rederiveImportedDispositions verification (present comment, allowlisted author, by==author, appliedIds has the cited id, same marker line via the same linesOutsideFences classifier) long before applyDispositionMarkers would legitimately record it. The bot then re-emits the forged disposition as its own genuine trailing ledger, permanently converting attacker-planted provenance into trusted history and suppressing a later corrective marker as already-applied/resolved.\n\nChain: 1) Attacker influences a finding title/body/path/summary rendered in the bot verdict (or otherwise gets a muse-findings-ledger:v2 blob placed last in the adopted verdict comment; parseLedgerFromComment trusts only the last blob and muse-ci adopts on repo/pr match). 2) Blob contains a waived/false-positive F-1 with fabricated evidence 'disposition marker in comment <N> by <owner>', sufficient reason, and appliedDispositionCommentIds=[N], where N is predicted/known as the id the owner's forthcoming corrective marker will receive (comment ids are sequential/observable) or is a genuine marker the owner has already posted but the bot has not yet applied in this run. 3) parseLedgerFromComment keeps N because it is cited by finding evidence (uncited-id filtering does not remove it), validates the reason/evidence shape, and recomputes nextId/lastRound from the forged records. 4) muse-ci reads live comments, then rederiveImportedDispositions finds comment N allowlisted, by==author, appliedIds.has(N), and a matching visible marker line—verification checks presence/match, not that the bot ever applied N—and keeps the closure waived. 5) applyDispositionMarkers later skips N as already applied, and buildVerdictComment re-serialises the adopted ledger as the bot's genuine trailing blob. 6) computeDriverScore arms on the forged-but-laundered disposition; a subsequent genuine owner disputed/corrective marker is the only recourse and must fight the permanent one-shot record.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: parse-time cited-id retention in parseLedgerFromComment converging with rederiveImportedDispositions appliedIds.has(commentId) verification and last-blob-only adoption in muse-ci.ts/SHADOW F-1 in diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,13 +47,19 @@
       {
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "isScriptExecution in src/core.ts misses 'coproc python3 /tmp/p.py' and 'f(){ python3 /tmp/p.py; }; f': coproc/function-name are not in KEYWORDS/WRAPPERS and hasWrapperOnlyPrefix rejects python3 after ",
-        "body": "isScriptExecution in src/core.ts misses 'coproc python3 /tmp/p.py' and 'f(){ python3 /tmp/p.py; }; f': coproc/function-name are not in KEYWORDS/WRAPPERS and hasWrapperOnlyPrefix rejects python3 after them, first token is not interpreter/script/dynamic, so targetsPluginSource returns false and a cannot-ask host with failing/missing rtk gets no dangerous reply and executes the original unchecked",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 348,
+          "side": "RIGHT"
+        },
+        "title": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopt",
+        "body": "Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing stop a lone forged blob inside one verdict field from winning, but a forged adopted ledger that contains only benign decoy findings (or a single finding at a candidate relocation path) passes strict validation, replaces the genuine ledger wholesale on repo/pr match, and—combined with reconcileRound's silence+changed-line addressing and readjudicateLedger's priorPaths aliasing—lets the attacker close the decoy on a benign touch while the real defect, present only in the erased genuine ledger or at a non-aliased moved path, scores nothing and the bot re-emits the replacement as genuine history.\n\nChain: 1) Genuine ledger has open major F-1 at src/old/util.ts. 2) Attacker deletes/moves it, adding benign same-basename decoys and placing the defect at a differently-named path never aliased. 3) A last-position forged blob (via any remaining unsanitised rendered field or a stale genuine verdict the attacker can get adopted) replaces the ledger with only decoy-path records or a record whose priorPaths alias the decoys; priorPaths are accepted from the blob after only string/non-empty and not-current filtering, and findings are validated individually, not against the genuine prior ledger. 4) readjudicateLedger aliases every same-basename candidate into priorPaths and sets unverified-relocation evidence; a reviewer re-raise at any decoy binds the same id via aliasByKey and reconcileRound deletes the unverified-relocation evidence because the path differs. 5) Attacker makes a benign commit touching the decoy's cited line; reviewer is silent next round; reconcileRound addresses F-1 on changed-line evidence at the decoy. 6) isOpenForScoring false, computeDriverScore reaches 5, verdict re-emits the adopted/closed ledger, and the live defect at src/z/other.ts was never in openByKey/aliasByKey, so no later round binds it to F-1.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: priorPaths accepted on import in parseLedgerFromComment plus alias binding and unverified-relocation evidence deletion in reconcileRound, converging with readjudicateLedger candidate aliasing in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,13 +70,19 @@
       {
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Process-substitution patch delivery evades the patch scan: for 'cat <(cat /tmp/evil.patch) | git apply -' the segsQ/segP split on '|' puts <( in the producer segment not the git-apply segment so the <",
-        "body": "Process-substitution patch delivery evades the patch scan: for 'cat <(cat /tmp/evil.patch) | git apply -' the segsQ/segP split on '|' puts <( in the producer segment not the git-apply segment so the <(/<<< test misses, and stdin producer lookup on shellWordsQuoteAware('cat <(cat /tmp/evil.patch)')=['cat','cat','/tmp/evil.patch'] picks prodQ='cat', reads a nonexistent file named cat, and never scans /tmp/evil.patch for +++ b/hooks/muse-pre-tool",
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 700,
+          "side": "RIGHT"
+        },
+        "title": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every",
+        "body": "Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical classifier: a marker GitHub renders as quoted code can be applied once, then every later import re-verifies the closure against live comments with the same misclassifier, so the forged/misread closure is laundered instead of reopened, and the one-shot applied id plus waived/false-positive terminality blocks the owner's corrective marker.\n\nChain: 1) Attacker-influenced finding text supplies a muse-disposition example; owner quotes it in a comment using a construction linesOutsideFences misclassifies versus GitHub/CommonMark (e.g. closing fence indented past 3 spaces, container/indented-code edge), where GitHub renders the marker as code/quoted but the classifier exits fence mode early and returns it as visible. 2) applyDispositionMarkers sees allowlisted owner author and sufficient reason, marks F-1 waived/false-positive, records the comment id one-shot. 3) Bot verdict re-emits the ledger; on later runs rederiveImportedDispositions re-checks the cited comment with the same linesOutsideFences, so the misread marker matches id/status/reason and verifies as genuine—no independent rendering oracle ever reopens it. 4) Waived/false-positive is terminal for scoring and the comment id is in appliedDispositionCommentIds, so a later corrective owner marker (disputed/waived reversal) is either skipped as replay or must overcome latest-wins only if a new comment id is used, while the misattributed closure already armed computeDriverScore in intervening runs. 5) Inverse divergence likewise hides a genuine marker inside a fence the classifier thinks is still open, and one-shot recording of the ignored comment prevents its replay once the fence semantics are fixed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: single shared linesOutsideFences used by both applyDispositionMarkers and rederiveImportedDispositions verification, plus one-shot appliedDispositionCommentIds recording in findings.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,30 +93,19 @@
       {
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "writesToQ same-command overwrite invalidation in targetsPluginSource omits ed from its wb writer list (ex/vim/nvim/vi present, ed absent) and collects no ed in-place operand, so 'printf ... | ed /tmp/",
-        "body": "writesToQ same-command overwrite invalidation in targetsPluginSource omits ed from its wb writer list (ex/vim/nvim/vi present, ed absent) and collects no ed in-place operand, so 'printf ... | ed /tmp/p.patch && git apply /tmp/p.patch' scans the benign on-disk patch, ed overwrites it, and git apply applies the evil patch unchecked",
-        "disposition": {
-          "status": "open",
-          "round": 1
+        "pr": 538,
+        "headSha": "6b1b92170223e885ff28c90bdccf1a3f3f620bf9",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts",
+          "lineStart": 1500,
+          "side": "RIGHT"
         },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 531,
-        "headSha": "b3cf48172b289ab1a8a72db92d8a6ce3ad116a0c",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Round24 test expects targetsPluginSource('bash',{command:'D=$(cat dirfile); cp /tmp/bun $D/bun'},'/') to be false, but the unresolved-destination fallback flags it: destToksF9 contains '$D/bun' from c",
-        "body": "Round24 test expects targetsPluginSource('bash',{command:'D=$(cat dirfile); cp /tmp/bun $D/bun'},'/') to be false, but the unresolved-destination fallback flags it: destToksF9 contains '$D/bun' from cp, expandShellValue leaves '$(cat dirfile)/bun' unresolved with lastT='bun' (and the fallback's trailing '|| destToksF9.has(token)' makes the suffix check vacuous), so it returns true and the added test cannot pass",
+        "title": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), di",
+        "body": "Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genuine marker is evaluated: when the gh comment read fails (comments=undefined), disputed closures are kept and score open, but waived/false-positive closures reopen while ALL applied ids are cleared—so a genuine owner marker already consumed in a prior run can be replayed, and conversely a forged ledger whose cited ids are cleared passes with its findings reopened only to be re-closed the same run by silence-addressing/readjudication on attacker-chosen changed lines, then re-emitted as genuine.\n\nChain: 1) Attacker induces or waits for a disposition-read failure (gh exit!=0/exception => comments undefined in muse-ci) on a run adopting a forged-or-stale ledger. 2) rederiveImportedDispositions clears every imported applied id and reopens waived/false-positive/superseded/addressed closures, but keeps imported disputed findings as-is. 3) In the same run, pendingDispositionComments is undefined so no marker application corrects state, yet readjudicateLedger and reconcileRound still run: a finding whose location the attacker touches (changed line between forged headSha and current head, headSha strings in the blob are only shape-validated, priorHeads fetching is gated but reconcile addressing uses changedSince on stored heads) is addressed on reviewer silence. 4) computeDriverScore arms on that same-run re-earned closure. 5) The verdict re-emits the ledger with the cleared applied-id set as genuine history. 6) Next successful read, the owner's genuine corrective marker—whose id was cleared—replays and can flip state arbitrarily late, or, if the attacker also plants a decoy marker with that id in preserved evidence, the replay overwrites the legitimate disposition; either way merge already armed on unverified state.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: comments===undefined branch in rederiveImportedDispositions (clear-all applied ids, keep disputed) converging with deferred marker application and fail-open readjudicate/reconcile in muse-ci.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -112,12 +118,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 17 files"
+        "detail": "4 parts across 10 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 0 confidence 0.85"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -126,8 +132,8 @@
       },
       {
         "stage": "security",
-        "status": "failed",
-        "detail": "0 trio findings"
+        "status": "ran",
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -137,12 +143,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (16 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
-        "status": "failed",
-        "detail": "the AI security pass did not return JSON"
+        "status": "ran",
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -246,32 +252,31 @@
         }
       ]
     },
-    "synthesisAt": 1797485457064,
-    "signature": "add2a177bfd1f77d07db413b08a72367369e3d01d804b0a1eebf278daa8e8810"
+    "synthesisAt": 1797504696863,
+    "signature": "47d48ecb67fd1c5b87a4602df46a7ee27b70791661c51abbd5abf4a4127aca04"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 0,
+    "openMajors": 0,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
-      "incumbent",
-      "ai-security"
+      "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 9,
-    "openMinors": 0,
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 5,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -289,34 +294,33 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (16 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "|correctness|Process-substitution patch delivery evades the patch scan: for 'cat <(cat /tmp/evil.patch) | git apply -' the segsQ/segP",
-      "|correctness|Round24 test expects targetsPluginSource('bash',{command:'D=$(cat dirfile); cp /tmp/bun $D/bun'},'/') to be false, but t",
-      "|correctness|hooks/muse-pre-tool and hooks/muse-prompt unconditionally fail when _seen is empty ('[ -n \"$_seen\" ] || ... exit'), but ",
-      "|correctness|isScriptExecution in src/core.ts misses 'coproc python3 /tmp/p.py' and 'f(){ python3 /tmp/p.py; }; f': coproc/function-n",
-      "|correctness|writesToQ same-command overwrite invalidation in targetsPluginSource omits ed from its wb writer list (ex/vim/nvim/vi pr"
+      "src/ship/findings.ts|security|Empty/wholesale ledger replacement + silence-addressing chain: disposition/evidence sanitisation and last-blob parsing s",
+      "src/ship/findings.ts|security|Failed/partial comment-read + rederive fail-closed asymmetry chained with cited-id laundering arms merge before any genu",
+      "src/ship/findings.ts|security|Fence-classifier divergence chained with terminal/one-shot semantics and rederive re-verification using the identical cl",
+      "src/ship/findings.ts|security|Trailing-blob trust + cited-only applied-id retention + rederive verification form a laundering chain: a forged ledger p"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|Shipped hooks/integrity.sha256 contains only comments and zero pin entries, but both hooks unconditionally fail closed w",
-      "plugins/omp-token-opt/src/core.ts|security|Process-substitution patch delivery evades the stdin-patch scan and, combined with the same-writable-tree integrity file",
-      "plugins/omp-token-opt/src/core.ts|security|Process-substitution patch delivery through a pipe evades the patch scan: for cat <(cat /tmp/evil.patch) | git apply -, ",
-      "plugins/omp-token-opt/src/core.ts|security|The expect interpreter is not in INTERPRETERS, isInterpreterBase, or SCRIPT_MARKER, and has no dispatcher branch in isSc",
-      "plugins/omp-token-opt/src/core.ts|security|The writesToQ same-command overwrite invalidation omits the ed writer (wb includes ex/vim/nvim/vi but not ed, and no des",
-      "plugins/omp-token-opt/src/core.ts|security|globPathResolvesUnderPluginRoot requires an anchored glob segment or a literal plugin-root segment in the prefix before ",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution misses bash coproc and function-definition bodies, and on OMP (askOnToolInputRewrite:false) the non-da",
-      "plugins/omp-token-opt/src/core.ts|security|isScriptExecution misses bash launch forms coproc and function-definition bodies: in coproc python3 /tmp/p.py and f(){ p",
-      "plugins/omp-token-opt/src/core.ts|security|writesToQ same-command overwrite invalidation omits the ed writer: its wb list includes ex/vim/nvim/vi but not ed, and n",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|round24 test expects D=$(cat dirfile); cp /tmp/bun $D/bun with cwd / to be false, but the unresolved-destination fallbac"
+      "src/ship/findings.ts|correctness|parseLedgerFromComment recomputes lastRound/maxRound from records only, and muse-ci rejects empty ledgers, but a legacy ",
+      "src/ship/findings.ts|correctness|rederiveImportedDispositions on failed read (comments===undefined) clears ALL imported applied ids, contradicting the mu",
+      "src/ship/findings.ts|security|Ambiguous delete+add relocation: readjudicate aliases every same-basename candidate into priorPaths and sets unverified-",
+      "src/ship/findings.ts|security|Chained disposition suppression: a forged cited appliedDispositionCommentIds entry plus linesOutsideFences divergence pl",
+      "src/ship/findings.ts|security|Imported appliedDispositionCommentIds that are uncited are dropped at parse (cited-only filter), contradicting the F-4/F",
+      "src/ship/findings.ts|security|Relocation-alias plus silence-addressing chain survives the F-4/F-5 deferral because reconcileRound clears the unverifie",
+      "src/ship/findings.ts|security|Residual forged-blob adoption chain remains when a bot verdict comment is the adoption source and attacker-controlled re",
+      "src/ship/findings.ts|security|linesOutsideFences closing-fence detection accepts any indentation (stripContainers + /^\\s*(`{3,}|~{3,})/) including >3 ",
+      "src/ship/muse-ci.ts|security|Empty imported ledger is rejected in muse-ci only when findings.length===0, but parseLedgerFromComment still accepts it ",
+      "src/ship/muse-ci.ts|security|Failed-read fail-open chain: muse-ci wraps rederiveImportedDispositions and applyDispositionMarkers in fail-open catches"
     ]
   },
   "perLens": [
@@ -329,9 +333,9 @@
     },
     {
       "lens": "ember",
-      "raised": 5,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -343,9 +347,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -357,7 +361,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-b3cf48172b28",
+    "runId": "ci-swcstudiospace/ultrathink-538-6b1b92170223",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
