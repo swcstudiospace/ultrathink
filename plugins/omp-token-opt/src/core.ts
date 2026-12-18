@@ -311,18 +311,28 @@ function isProtectedInstallPrefixPath(absDir: string): boolean {
 function npmrcPrefixValue(file: string, refDir: string, vars?: ReadonlyMap<string, string>): string | undefined { let txt: string | null = null; try { txt = readBoundedRegularFile(file, 65536); } catch { return undefined; } if (!txt) return undefined; let last: string | undefined; for (const ln of txt.split(/\r?\n/)) { const m = /^\s*(prefix|global-bin-dir|global-dir)\s*=\s*(.+?)\s*$/.exec(ln); const v = m?.[2]?.trim().replace(/^["']|["']$/g, ""); if (v) last = resolve(refDir, expandShellValue(v, refDir, refDir, vars)); } return last; }
 /** Effective global install prefix by npm precedence (cli --prefix > env *_config_prefix/PNPM_HOME > project .npmrc > --userconfig/~/.npmrc honouring same-command HOME); null when no source proves one, so global installs fail closed instead of passing on any safe candidate (F-7). */
 function effectiveInstallPrefix(base: string, text: string): string | null {
-	const vars = shellVarAssignments(text, base);
+	// Per-segment/first-command scope (F-8): only the segment of the first npm/pnpm/yarn command, its leading env assignments, and standalone assignment/export segments before it determine the prefix; trailing segments/assignments (after `;`) and whole-text last-wins must not hide the prefix actually used.
+	const segs8 = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
+	let toolSegIdx = -1; let toolTokIdx = -1; let toolSegToks: string[] = [];
+	for (let si = 0; si < segs8.length; si++) { const st = shellWordsQuoteAware(segs8[si] ?? ""); const tj = st.findIndex((t) => ["npm", "pnpm", "yarn"].includes(tokenBase((t ?? "").toLowerCase()))); if (tj >= 0) { toolSegIdx = si; toolTokIdx = tj; toolSegToks = st; break; } }
+	const scopedParts: string[] = [];
+	if (toolSegIdx >= 0) {
+		for (let si = 0; si < toolSegIdx; si++) { const st = shellWordsQuoteAware(segs8[si] ?? ""); let j = 0; while (j < st.length && ["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())) j++; while (j < st.length && (st[j] ?? "").startsWith("-") && j + 1 < st.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(st[j + 1] ?? "")) j++; if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? ""))) scopedParts.push(segs8[si] ?? ""); }
+		scopedParts.push(toolSegToks.slice(0, toolTokIdx).join(" "));
+	} else if (segs8.length > 0) scopedParts.push(segs8[0] ?? "");
+	const scopedText = scopedParts.join("; ");
+	const vars = shellVarAssignments(scopedText, base);
 	const exp = (v: string): string => expandShellValue(v, base, undefined, vars);
-	const toks = shellWordsQuoteAware(text);
+	const toks = toolSegIdx >= 0 ? toolSegToks.slice(toolTokIdx + 1) : shellWordsQuoteAware(scopedText);
 	let cli = "";
 	for (let i = 0; i < toks.length; i++) { const t = toks[i] ?? ""; if (t === "--prefix") cli = toks[i + 1] ?? cli; else if (t.toLowerCase().startsWith("--prefix=")) cli = t.slice("--prefix=".length); }
 	if (cli) return exp(cli);
-	for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const v = vars.get(ek) ?? capturedEnvValues(text, ek).at(-1) ?? process.env[ek]; if (v) return exp(v); }
+	for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek]; if (v) return exp(v); }
 	let cur = resolve(base);
 	for (;;) { const pv = npmrcPrefixValue(join(cur, ".npmrc"), cur, vars); if (pv) return pv; const p = dirname(cur); if (p === cur) break; cur = p; }
 	const ucVals: string[] = [];
 	for (let i = 0; i < toks.length; i++) { const t = toks[i] ?? ""; if (t === "--userconfig") ucVals.push(toks[i + 1] ?? ""); else if (t.toLowerCase().startsWith("--userconfig=")) ucVals.push(t.slice("--userconfig=".length)); }
-	for (const ek of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) { const v = vars.get(ek) ?? capturedEnvValues(text, ek).at(-1) ?? process.env[ek]; if (v) ucVals.push(v); }
+	for (const ek of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) { const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek]; if (v) ucVals.push(v); }
 	const ucPrefs = ucVals.filter((v) => v.length > 0).map((v) => npmrcPrefixValue(resolve(base, exp(v)), base, vars)).filter((v): v is string => v !== undefined);
 	if (ucPrefs.length > 0) return ucPrefs.find((p) => isProtectedInstallPrefixPath(p)) ?? ucPrefs[0]!;
 	const homeVar = vars.get("HOME");
@@ -339,7 +349,8 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	const bunxAt = low.findIndex((t) => tokenBase(t) === "bunx");
 	if (bunxAt >= 0) {
 		const bRest = low.slice(bunxAt + 1);
-		if (bRest.some((t) => t.length > 0 && !t.startsWith("-")) && !bRest.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+		// F-10: a bare package operand executes registry code even if a later --version/--help token is present (passed to the package bin, which may ignore it); only bunx with no operand is a probe.
+		if (bRest.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
 	}
 	const bunAt = low.findIndex((t) => tokenBase(t) === "bun" || t === "bun");
 	if (bunAt < 0) return false;
@@ -348,7 +359,8 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	const firstPos = restLow.find((t) => t.length > 0 && !t.startsWith("-"));
 	if (firstPos === "x") {
 		const afterX = restLow.slice(restLow.indexOf("x") + 1);
-		if (afterX.some((t) => t.length > 0 && !t.startsWith("-")) && !afterX.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+		// F-10: bare package operand after x flags regardless of trailing version/help tokens.
+		if (afterX.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
 		return false;
 	}
 	if (firstPos !== "add" && firstPos !== "install" && firstPos !== "i") return false;
@@ -373,12 +385,20 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	}
 	// F-12: an explicit demonstrably-safe --install-dir decides the destination; do not fall through to the protected default ~/.bun/bin check.
 	if (sawSafeInstallDir) return false;
-	const _biToks = toks.slice(0, bunAt + 1).map((t) => /^BUN_INSTALL(?:\+?=)(.*)$/.exec(t ?? "")).filter((m): m is RegExpExecArray => m !== null).map((m) => (m[1] ?? "").replace(/^["']|["']$/g, ""));
-	const _biCap = capturedEnvValues(text, "BUN_INSTALL");
+	// F-9: per-segment/first-command scope: only BUN_INSTALL from leading assignments of the bun segment itself or standalone assignment/export segments before it; trailing assignments after `;`/in comments must not hide the protected prefix actually used.
+	const bunSegs = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
+	let bunSegIdx = -1; let bunSegToks: string[] = []; let bunSegTokIdx = -1;
+	for (let si = 0; si < bunSegs.length; si++) { const st = shellWordsQuoteAware(bunSegs[si] ?? ""); const tj = st.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "bun"); if (tj >= 0) { bunSegIdx = si; bunSegToks = st; bunSegTokIdx = tj; break; } }
+	const biScopedParts: string[] = [];
+	if (bunSegIdx >= 0) {
+		for (let si = 0; si < bunSegIdx; si++) { const st = shellWordsQuoteAware(bunSegs[si] ?? ""); let j = 0; while (j < st.length && ["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())) j++; if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? ""))) biScopedParts.push(bunSegs[si] ?? ""); }
+		biScopedParts.push(bunSegToks.slice(0, bunSegTokIdx).join(" "));
+	}
+	const biScopedText = biScopedParts.join("; ");
+	const _biCap = capturedEnvValues(biScopedText, "BUN_INSTALL");
 	let bunInstall: string | undefined;
-	if (_biToks.length > 0) bunInstall = _biToks[_biToks.length - 1];
-	else if (_biCap.length > 0) { for (const cv of _biCap) { const ce = exp(cv); if (hasUnresolvedShellExpansion(ce) || isProtectedInstallPrefixPath(resolve(base, ce)) || isProtectedBinDir(join(resolve(base, ce), "bin").toLowerCase())) return true; } bunInstall = _biCap[_biCap.length - 1]; }
-	else bunInstall = vars.get("BUN_INSTALL") ?? process.env.BUN_INSTALL;
+	if (_biCap.length > 0) bunInstall = _biCap[_biCap.length - 1];
+	else bunInstall = process.env.BUN_INSTALL;
 	if (bunInstall && bunInstall.length > 0) {
 		const e = exp(bunInstall);
 		if (hasUnresolvedShellExpansion(e)) return true;
@@ -1696,6 +1716,7 @@ export function targetsPluginSource(
 		// Package-runner launchers (`npx tsx file`, `bunx tsx file`): the launched command follows, like a wrapper.
 		npx: new Set(["-p", "--package", "--shell"]),
 		bunx: new Set(["-p", "--package"]),
+		uvx: new Set(["-p", "--package", "--from", "--with", "--with-editable", "--spec"]),
 		parallel: new Set(["-j", "--jobs", "--joblog", "--colsep", "-a", "--argfile", "--header"]),
 		watch: new Set(["-n", "--interval"]),
 		ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
@@ -2760,7 +2781,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						break;
 					}
 					const suffix = rest.slice(s).join(" ").trim();
-					if (suffix.length > 0) { const sufLow = rest.slice(s).map((t) => (t ?? "").toLowerCase()); const probeOnly = sufLow.every((t) => t.startsWith("-")) && sufLow.some((t) => t === "--version" || t === "-v" || t === "--help" || t === "-h"); if (!probeOnly) return true; if (isScriptExecution(suffix, depth + 1, budget)) return true; }
+					// F-12: any non-probe package operand after exec/dlx/x flags directly (bare registry pkg executes code); only a flag-only suffix with a version/help probe stays benign.
+					if (suffix.length > 0) { const sufLow = rest.slice(s).map((t) => (t ?? "").toLowerCase()); const probeOnly = sufLow.every((t) => t.startsWith("-")) && sufLow.some((t) => t === "--version" || t === "-v" || t === "--help" || t === "-h"); if (sufLow.some((t) => t.length > 0 && !t.startsWith("-"))) return true; if (!probeOnly) return true; if (isScriptExecution(suffix, depth + 1, budget)) return true; }
 				}
 			} else if (dispBase === "rsync") {
 				// rsync -e/--rsh=<command> (F-11): rsync launches <command> locally as its remote-shell transport, so the payload is an option value after an ordinary command word, never the first token. Unwrap the value plus following operands and recurse (tar/ssh-proxy pattern); an interpreter-first value flags even with no following operand.
@@ -2849,9 +2871,11 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 										l === "--show" || l === "--dry" || l === "--init" && false,
 								);
 				if (!probe && !listOnly) return true;
-			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv" || dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
+			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv" || dispBase === "uvx" || dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
 				// Run dispatchers launch a command after an ordinary subcommand word: `uv run CMD`, `poetry run CMD`, `pipx run CMD`, `conda run CMD`, `mise exec CMD`, `direnv exec <dir> CMD`. The launched command is never in command position, so unwrap the suffix after run/exec (skipping the dispatcher's arg-taking flags and `--`) and recurse; an interpreter-first suffix flags even with no operand. Version/help probes carry no run/exec word and stay benign below.
 				const rest = toks.slice(dispIdx + 1);
+				// F-11: `uvx <pkg>` is a bare PyPI runner like bunx/npx: any package operand flags directly; only a flag-only version/help probe stays benign.
+				if (dispBase === "uvx") { const uvxFlags = new Set(["--from", "--with", "--with-editable", "--spec", "-p", "--package", "--python", "-r", "--requirement"]); let ui = 0; while (ui < rest.length) { const ut = rest[ui] ?? ""; if (ut === "--") { ui++; break; } if (ut.length > 1 && ut.startsWith("-")) { const ueq = ut.indexOf("="); ui += ueq < 0 && uvxFlags.has(ut.toLowerCase()) ? 2 : 1; continue; } break; } if ((rest[ui] ?? "").length > 0) return true; }
 				if (dispBase !== "pip" && dispBase !== "pip3") {
 					const restLow0 = rest.map((t) => (t ?? "").toLowerCase());
 					const runAt0 = restLow0.indexOf(dispBase === "mise" || dispBase === "direnv" ? "exec" : "run");
@@ -2871,6 +2895,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						}
 						const suffix0 = rest.slice(s0).join(" ").trim();
 						if (suffix0.length > 0) {
+							// F-11: `uv tool run <pkg>`/`pipx run <pkg>` fetch and execute registry code; a bare package operand flags directly regardless of interpreter/script/slash shape.
+							if (dispBase === "pipx" || (dispBase === "uv" && restLow0.slice(0, runAt0).includes("tool"))) return true;
 							if (isInterpreterBase(tokenBase((rest[s0] ?? "").toLowerCase()))) return true;
 							if (SCRIPT_EXT.test((rest[s0] ?? "").toLowerCase())) return true;
 							if (isScriptExecution(suffix0, depth + 1, budget)) return true;
@@ -3095,7 +3121,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
 		// F-9: bunx/npx are only wrapper prefixes: the bare package they land on is registry-code execution even with no interpreter/script-extension/slash shape.
-		if (first.length > 0 && !first.startsWith("-") && toks.slice(0, i).some((t) => ["bunx", "npx"].includes(tokenBase((t ?? "").toLowerCase())))) return true;
+		if (first.length > 0 && !first.startsWith("-") && toks.slice(0, i).some((t) => ["bunx", "npx", "uvx"].includes(tokenBase((t ?? "").toLowerCase())))) return true;
 		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
 		if (first.includes("$") || first.includes("`")) return true;
 		if (
@@ -3176,9 +3202,9 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (t.includes("$") || t.includes("`")) return true;
 				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
 				if (!seenPositional && firstBase === "bun" && low === "x") {
-					// F-10: `bun x <pkg>` runs the registry package after x; x marking seenPositional must not hide the following bare package operand.
+					// F-10: `bun x <pkg>` runs the registry package after x; x marking seenPositional must not hide the following bare package operand. A bare operand flags regardless of trailing version/help tokens (passed to the package bin); only `bun x` with no operand is a probe.
 					const afterX = toks.slice(j + 1).map((t) => (t ?? "").toLowerCase());
-					if (afterX.some((t) => t.length > 0 && !t.startsWith("-")) && !afterX.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+					if (afterX.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
 					seenPositional = true;
 					continue;
 				}

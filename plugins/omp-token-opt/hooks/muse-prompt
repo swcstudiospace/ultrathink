@@ -102,7 +102,7 @@ check_bun() {
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|*/.local/bin/bun|*/.bun/bin/bun)
 				case "$canon" in
 				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;

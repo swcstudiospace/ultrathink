@@ -102,7 +102,7 @@ check_bun() {
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun)
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|*/.local/bin/bun|*/.bun/bin/bun)
 				case "$canon" in
 				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
@@ -313,15 +313,15 @@ BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=
 		if (ins) {
 			if (esc) { esc=0; if (ch=="u") { inu=4; ucode=0 } else if (ch=="n") buf=buf "\n" else if (ch=="t") buf=buf "\t" else if (ch=="r") buf=buf "\r" else if (ch=="b") buf=buf "\b" else if (ch=="f") buf=buf "\f" else buf=buf ch; continue }
 			if (ch=="\\") { esc=1; continue }
-			if (ch=="\"") { ins=0; if (expectv!="") { if (expectv=="tool_name") tool=low(buf); expectv="" } else { pend=buf; hasp=1 } buf=""; continue }
+			if (ch=="\"") { ins=0; if (expectv!="") { if (norm(expectv)=="toolname" || low(expectv)=="tool") tool=low(buf); expectv="" } else { pend=buf; hasp=1 } buf=""; continue }
 			buf=buf ch; continue
 		}
 		if (ch=="\"") { ins=1; buf=""; continue }
-		if (ch==":") { if (hasp) { k=low(pend); nk=norm(k); if (nk=="command" || nk=="cmd" || nk=="commandline" || nk=="script" || nk=="shellcommand" || nk=="runcommand") shell=1; expectv=k; hasp=0 } continue }
+		if (ch==":") { if (hasp) { k=low(pend); nk=norm(k); if (nk=="command" || nk=="cmd" || nk=="commandline" || nk=="script" || nk=="shellcommand" || nk=="runcommand" || nk=="argv" || nk=="args" || nk=="arguments" || nk=="argument" || nk=="exec" || nk=="executable" || index(nk,"command")>0 || index(nk,"shell")>0 || index(nk,"argv")>0) shell=1; expectv=k; hasp=0 } continue }
 		if (ch==",") { expectv=""; continue }
 	}
 }
-END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; tn=norm(tool); if (tn=="bash" || tn=="sh" || tn=="shell" || tn=="zsh" || tn=="exec" || tn=="runcommand" || tn=="terminal" || tn=="runshellcommand" || tn=="shellcommand" || tn=="executecommand" || tn=="execcommand" || tn=="terminalcommand" || tn=="bashtool" || tn=="command" || tn=="runshell" || tn=="shellexec" || tn=="execshell" || tn=="shellscript" || tn=="runscript" || tn=="execute" || tn=="run" || tn=="runner" || index(tool, "shell") > 0 || index(tool, "bash") > 0 || index(tool, "zsh") > 0) exit 0; if (tool=="") exit 2; exit 1 }
+END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; if (tool=="") exit 2; tn=norm(tool); if (tn=="read" || tn=="write" || tn=="edit" || tn=="multiedit" || tn=="notebookedit" || tn=="notebookread" || tn=="grep" || tn=="glob" || tn=="webfetch" || tn=="websearch" || tn=="task" || tn=="agent" || tn=="todowrite" || tn=="todoread" || tn=="exitplanmode" || tn=="enterplanmode" || tn=="skill" || tn=="askuserquestion" || tn=="subagent" || tn=="memory" || tn=="search" || tn=="find" || tn=="ls" || tn=="readspan" || tn=="graphquery" || tn=="graphpath" || tn=="graphexplain") exit 1; exit 0 }
 ' 2>/dev/null
 	[ "$?" = 1 ] || { printf '%s' "$ask"; exit 0; }
 fi
