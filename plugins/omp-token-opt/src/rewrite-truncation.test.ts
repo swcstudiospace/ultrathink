@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { drainCleanups, tempDir } from "./index-test-helpers.ts";
 
-// F-15: child-process tests through the real index.ts entrypoint (not injected rtkBinary deps), covering PATH-only rtk resolution (Bun.which / defaultRtkBinary) and exact-cap truncation of the rewrite output.
+// F-15/F-12: child-process tests through the real index.ts entrypoint (not injected rtkBinary deps), covering home-bin rtk resolution via trusted fallback candidates + pin (no Bun.which/PATH fallback) and exact-cap/clipped truncation of the rewrite output.
 afterEach(drainCleanups);
 
 async function toolCallInChild(opts: { home: string; path: string; cwd: string; command: string }): Promise<unknown> {
@@ -29,13 +29,13 @@ async function toolCallInChild(opts: { home: string; path: string; cwd: string; 
 }
 
 describe("rewrite through the real entrypoint (F-15)", () => {
-	test("PATH-only rtk rewrites via Bun.which/defaultRtkBinary in a child process", async () => {
+	test("home-bin rtk rewrites via trusted fallback candidates + pin, with no Bun.which/PATH fallback (F-12)", async () => {
 		const home = tempDir("token-opt-home-");
 		const bin = join(home, ".local", "bin");
 		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), ["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join("\n"), { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
-		// F-10: a PATH/home-bin rtk requires a hash pin, and the rewrite emits its absolute path, never bare `rtk`.
+		// F-10/F-12: a home-bin rtk requires a hash pin and resolves via the enumerated fallback candidates ($HOME/.local/bin) in canonicalInTrustedDir -- NOT via Bun.which/PATH (that fallback was removed: a same-user pin cannot authenticate its source). `path: bin` below is therefore incidental; PATH absence would still resolve. The rewrite emits its absolute path, never bare `rtk`.
 		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
 		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
 		try {
@@ -46,9 +46,9 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		}
 	});
 
-	test("a rewrite clipped at the output cap is not applied (fails open to the original)", async () => {
+	test("a rewrite clipped at the output cap is not applied and fails closed on the original (F-15)", async () => {
 		const home = tempDir("token-opt-home-");
-		// F-9: the fake rtk must live in a protected bin dir ($HOME/.local/bin, like the PATH-only test above): hasTrustedOwnershipAndMode only trusts a binary whose ancestors reach a protected bin/Cellar root before a world-writable ancestor such as /tmp, so a bare mkdtemp dir resolves to null regardless of the pin and the result would pass vacuously for missing-binary, not truncation.
+		// F-15: placement note corrected -- hasTrustedOwnershipAndMode walks up from dirname(real)=$HOME/.local/bin, which is itself a protected bin dir, and stops there, so the mkdtemp /tmp (world-writable) ancestors are never checked. This test therefore proves TRUNCATION handling for a pinned home-bin rtk, not ancestor trust for a normally-located rtk; the pin + protected-dir placement is what lets defaultRtkBinary resolve it at all.
 		const bin = join(home, ".local", "bin");
 		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf 'rtk '; head -c 70000 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\n", { mode: 0o755 });
@@ -57,8 +57,12 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
 		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
 		try {
-			const result = await toolCallInChild({ home, path: bin, cwd, command: "git status" });
-			expect(result).toBeNull();
+			const result = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as { input: { command: string }; requiresApproval?: boolean; dangerous?: boolean; block?: boolean } | null;
+			// F-15: a clipped rewrite must fail CLOSED, observed through the real omp entrypoint: the core's {failed-truncated} branch asks on the untouched original (index.ts is a can-ask host, so omp forwards requiresApproval rather than {block}; a cannot-ask host would translate this same dangerous reply to {block:true}). Asserting null here would mask whether truncation failed closed or merely fell through.
+			expect(result).not.toBeNull();
+			expect(result?.input.command).toBe("git status");
+			expect(result?.requiresApproval).toBe(true);
+			expect(result?.dangerous).toBe(true);
 		} finally {
 			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
 		}

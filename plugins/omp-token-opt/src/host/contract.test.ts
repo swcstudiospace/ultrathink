@@ -183,15 +183,16 @@ describe("omp binding", () => {
 		return captured;
 	}
 
-	test("claims every capability except asking on a rewritten input, unless told otherwise", () => {
+	test("claims every capability by default (FULL_CAPABILITIES incl. asking on a rewritten input), unless told otherwise (F-14)", () => {
 		const pi = { setLabel() {}, zod: {}, registerTool() {}, registerCommand() {}, on() {} };
-		expect(createOmpHost(pi as unknown as PiLike).capabilities).toEqual({
-			...FULL_CAPABILITIES,
-			askOnToolInputRewrite: false,
-		});
+		expect(createOmpHost(pi as unknown as PiLike).capabilities).toEqual({ ...FULL_CAPABILITIES });
+		expect(createOmpHost(pi as unknown as PiLike).capabilities.askOnToolInputRewrite).toBe(true);
 		expect(
 			createOmpHost(pi as unknown as PiLike, { providerRequestHook: false }).capabilities,
-		).toEqual({ ...FULL_CAPABILITIES, askOnToolInputRewrite: false, providerRequestHook: false });
+		).toEqual({ ...FULL_CAPABILITIES, providerRequestHook: false });
+		expect(
+			createOmpHost(pi as unknown as PiLike, { askOnToolInputRewrite: false }).capabilities,
+		).toEqual({ ...FULL_CAPABILITIES, askOnToolInputRewrite: false });
 	});
 
 	test("builds tool schemas from the plain parameter description", () => {

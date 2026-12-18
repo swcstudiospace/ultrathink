@@ -1068,7 +1068,7 @@ describe("toolCall catch (F-4)", () => {
 			},
 			events: { emit() {} },
 		};
-		const host = createOmpHost(pi as unknown as PiLike); // askOnToolInputRewrite: false
+		const host = createOmpHost(pi as unknown as PiLike, { askOnToolInputRewrite: false }); // explicit cannot-ask host (F-14 default is FULL_CAPABILITIES): requiresApproval replies block below
 		createTokenOpt(host, {
 			flags: ALL_FLAGS_OFF,
 			rtkBinary: () => {
@@ -1105,11 +1105,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Any present entry must hash-match (checked below); pins are optional defence in depth as-shipped, so an empty/comment-only set relies on ownership/mode+manifest rather than bricking the hooks (F-7/F-12).
+			// F-7/F-8/F-13: coverage is unconditional and an empty pin set fails closed. Assert exactly that, never the old gated form.
 			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 				"$_any",
 			);
-			expect(hookText, `${hook} empty shipped pin set must not brick (guarded coverage, F-7)`).not.toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} present pin set enforced in full (guarded coverage, F-7)`).toContain('if [ -n "$_seen" ]; then'); expect(hookText, `${hook} coverage requires pins when present`).toContain(
+			expect(hookText, `${hook} empty pin set fails closed (F-8)`).toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} coverage must not be gated on $_seen (F-7)`).not.toContain('if [ -n "$_seen" ]; then'); expect(hookText, `${hook} coverage requires pins unconditionally`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json",
 			);
 			expect(hookText, `${hook} requires manifest pinned`).toContain(".muse-plugin/plugin.json");

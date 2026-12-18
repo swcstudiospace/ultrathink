@@ -276,13 +276,11 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# Pins are optional defence in depth as-shipped (F-9/F-7): Required pins are mandatory when a pin set is present — every executed module must then be pinned and hash-match — but an empty/comment-only shipped set relies on ownership/mode, the manifest parse and targetsPluginSource rather than bricking as-shipped. Regenerate the full pin set after any pinned-file change to enable coverage.
-# F-7: the shipped pin set is populated when present and then enforced in full below; an empty/comment-only shipped set must not brick the plugin as-shipped (always-ask/no-injection), so coverage is required only when pins are present, while ownership/mode, the manifest parse and targetsPluginSource remain the anchors. Any present pin must still hash-match (above).
-if [ -n "$_seen" ]; then
+# F-7/F-8: coverage is UNCONDITIONAL and an empty/comment-only pin set FAILS CLOSED (ask, no spawn): every executed module must be pinned and hash-match. Populate ALL pins atomically (see hooks/integrity.sha256); there is no optional/brick-avoidance mode.
+[ -n "$_seen" ] || { printf '%s' "$ask"; exit 0; }
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
-fi
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim (F-8): only an empty pass-through or the exact validated PreToolUse ask object is protocol output. Spacing/duplicate-key variants (a spaced duplicate permissionDecision allow plus updatedInput after a planted ask) fail this exact-match check and ask on the original, instead of relying on spacing-sensitive substring patterns the host's last-duplicate-key-wins parser would diverge from.
 case "$out" in *"

@@ -178,10 +178,9 @@ export function ompCoreDeps(): CoreDeps {
  * omp itself supports all of them.
  */
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
-	// F-8: omp hosts default to cannot-ask (askOnToolInputRewrite:false); a caller that can ask (the real omp entrypoint in index.ts) must opt in explicitly via `capabilities: { askOnToolInputRewrite: true }`. Defaulting to true forwarded requiresApproval/dangerous replies instead of blocking on a host that cannot ask.
+	// F-14: omp hosts default to FULL_CAPABILITIES (askOnToolInputRewrite:true, the documented contract): a caller that cannot ask must opt OUT explicitly via `capabilities: { askOnToolInputRewrite: false }`, which makes the tool_call handler below block requiresApproval replies. Defaulting to cannot-ask silently suppressed benign rewrites for every createOmpHost(pi) caller that omitted the opt-in.
 	const caps: HostCapabilities = {
 		...FULL_CAPABILITIES,
-		askOnToolInputRewrite: false,
 		...capabilities,
 	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {

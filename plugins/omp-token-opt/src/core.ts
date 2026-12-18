@@ -2982,7 +2982,13 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					) &&
 					!hasPositional;
 				if (!probe) return true;
-			} else if (["pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild"].includes(dispBase)) {
+			} else if (dispBase === "go" || dispBase === "deno") {
+				// F-10: `go install <pkg>@version` / `deno install [-g|--global] <pkg>` fetch, build and LINK an executable into a bin dir (GOBIN/$HOME/.local/bin, deno install dir) that later bare probes (`bun --version`-style) execute unchecked. Flag ANY install positional in any spelling (flags before/after, -g/--global clusters, attached values); never a benign RUNTIME_SUBCOMMANDS word. Version/help probes carry no install token.
+				const restGD = toks.slice(dispIdx + 1);
+				const restLowGD = restGD.map((t) => (t ?? "").toLowerCase());
+				if (restLowGD.some((l) => l === "install" || l.startsWith("install=") || l.startsWith("-g") && l.includes("g") && restLowGD.includes("install"))) return true;
+				if (dispBase === "deno" && restLowGD.includes("--global") && restGD.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && (t ?? "").toLowerCase() !== "install")) return true;
+			} else if (["pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "jest", "vitest", "mocha", "ava", "tap", "cypress", "playwright", "grunt", "gulp", "rake", "rails", "phpunit", "mix", "sbt", "mill", "rebar3", "stack", "cabal", "dune", "flutter", "dart"].includes(dispBase)) {
 				// F-10: cwd build/test runners load and execute planted cwd config/code (conftest.py/tox.ini, vite/eslint config, BUILD/WORKSPACE, playbooks, Gemfile/Podfile, Xcode projects) with no interpreter/script/slash token in command position, so a bare invocation (`pytest`, `vite build`, `eslint .`, `bazel build //...`, `ansible-playbook site.yml`) flags like bare make. Only a version/help probe with no positional operand stays benign (-v is verbose for pytest/tox, so it never counts as a probe here).
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
@@ -2995,8 +3001,11 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const sub = restLow.find((l) => l.length > 0 && !l.startsWith("-"));
 				const MUTATING = new Set(["install", "tap", "reinstall", "upgrade", "uninstall", "remove", "rm", "link", "unlink", "bundle", "create", "edit", "fetch", "services", "livecheck", "outdated", "deps", "uses", "doctor"]);
-				if (sub !== undefined && MUTATING.has(sub)) return true;
-				if (restLow.includes("install")) return true;
+				// F-10: fail closed on ANY brew spelling that is not a read-only probe: `brew install --cask x` (flag after subcommand), `brew --cask install x` / options before the subcommand, `brew services run x` (action after services), and any other positional subcommand. Only list/ls/info/search/desc as the first positional (with no later mutating token) and flag-only probes stay benign.
+				const BENIGN_BREW = new Set(["list", "ls", "info", "search", "desc"]);
+				if (restLow.some((l) => MUTATING.has(l) || l === "--cask" && restLow.includes("install"))) return true;
+				if (sub !== undefined && !BENIGN_BREW.has(sub)) return true;
+				if (sub !== undefined && restLow.slice(restLow.indexOf(sub) + 1).some((l) => MUTATING.has(l))) return true;
 			} else if (
 				dispBase === "gradle" ||
 				dispBase === "gradlew" ||
@@ -3047,6 +3056,19 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					!hasLocator;
 				if (!probe && !hasLocator) { const gradleBase = effCwd.length > 0 ? effCwd : process.cwd(); return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].some((n) => existsSync(join(gradleBase, n))); }
 				if (!probe) return true;
+			} else if (dispBase.length > 0) {
+				// F-11: generic fail-closed fallback for cwd runners NOT enumerated above: any non-probe invocation of a tool outside the read-only safe set, in a cwd carrying a known project/build manifest, flags -- planted cwd config/code is loaded by construction (Makefile, package.json, pyproject, Cargo/go.mod, Gemfile, composer.json, CMakeLists, BUILD/WORKSPACE, justfile/Taskfile, .csproj/.sln, dune, *.sbt, mix.exs, rebar.config, stack.yaml/cabal), so coverage no longer depends on enumerating every runner name. Version/help probes (flag-only, no positional) and read-only utilities stay benign; no manifest in cwd = no flag.
+				const restG = toks.slice(dispIdx + 1);
+				const restLowG = restG.map((t) => (t ?? "").toLowerCase());
+				const hasPosG = restG.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				const probeG = restLowG.some((l) => l === "--version" || l.startsWith("--version=") || l === "--help" || l.startsWith("--help=") || l === "-h" || l === "-V" || l === "-version" || l.startsWith("-version=")) && !hasPosG;
+				const SAFE_G = new Set(["git", "ls", "cat", "echo", "printf", "pwd", "head", "tail", "wc", "sort", "uniq", "diff", "stat", "file", "which", "env", "printenv", "true", "false", "test", "date", "whoami", "hostname", "uname", "id", "ps", "df", "du", "cd", "clear", "history", "jobs", "type", "command", "builtin", "hash", "umask", "ulimit", "alias", "unalias", "source", "exit", "return", "break", "continue", "shift", "set", "unset", "export", "readonly", "local", "declare", "typeset", "trap", "wait", "sleep", "yes", "basename", "dirname", "realpath", "readlink", "expr", "seq", "tac", "rev", "tr", "cut", "fold", "expand", "unexpand", "cksum", "md5sum", "sha256sum", "shasum", "base64", "xxd", "od", "hexdump", "strings", "nm", "objdump", "ldd", "strace", "ltrace"]);
+				if (!probeG && !SAFE_G.has(dispBase)) {
+					const gBase = effCwd.length > 0 ? effCwd : process.cwd();
+					const markers = ["Makefile", "makefile", "GNUmakefile", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "Cargo.toml", "go.mod", "Gemfile", "composer.json", "CMakeLists.txt", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "justfile", "Justfile", "Taskfile.yml", "Taskfile.yaml", "Taskfile", "dune-project", "mix.exs", "rebar.config", "stack.yaml", "build.sbt", "build.sc", "SConstruct", "wscript", "meson.build", "build.ninja", "rules.ninja"];
+					if (markers.some((n) => existsSync(join(gBase, n)))) return true;
+					try { if (readdirSync(gBase).some((n) => /\.(csproj|fsproj|vcxproj|sln|cabal)$/i.test(n))) return true; } catch { /* unreadable cwd: no marker proof */ }
+				}
 			}
 		}
 		// True when every token before p is wrapper syntax only (leading assignments, an env/flock/other wrapper with its flags/flag-values, one flock lockfile, or an env -S split-string's env syntax): no ordinary command word precedes the interpreter, so it is in command position. `env FOO=bar grep python3 setup` and `flock lk echo python3 setup` fail (grep/echo is an ordinary command word); `env FOO=bar python3 setup` and `flock lk python3 setup` pass.
@@ -4312,7 +4334,7 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
 		// Scan a PATH list in exec order: benign only when a trusted dir holding the basename is reached before any dir that could divert it (non-trusted/relative/empty entry holding it, or a `$PATH` splice deferring to an unchecked environment). No hit at all is not benign: exec-time resolution may find the name where this checker process's PATH does not.
 		const scanPath = (entries: string[]): boolean => {
-			// F-12: no hit on this (checker-host) PATH is not evidence of danger — the execution host's PATH may legitimately hold the routine binary in a non-trusted dir (e.g. `less`). Benign unless a diverting entry is actually encountered before any trusted hit.
+			// F-9: no hit on this (checker-host) PATH is NOT benign: the execution host may resolve the bare name to a planted binary ahead of any checked hit (diverting PATH / planted ./less or PATH-planted ssh), and this checker seeing no holder proves nothing about that resolution. Benign only when a trusted dir holding the basename is reached before any diverting entry; no trusted hit = fail closed (return false at the end).
 			// F-7: an opaque/diverting entry ($PATH splice, relative, empty=cwd) encountered BEFORE any trusted hit makes the value non-benign outright: it is resolved against the payload cwd/inherited PATH at exec time, so a later trusted hit here must never override it (`PATH=.:/usr/bin` with a planted `./ssh`).
 			for (const ent of entries) {
 				const e = ent.trim();
@@ -4320,7 +4342,8 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 				const trusted = (TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""));
 				try { if (existsSync(join(e, base1))) return trusted; } catch { /* keep scanning */ }
 			}
-			return true;
+			// F-9: no trusted hit on this PATH -- not benign (see above); the exec host may resolve it elsewhere, including to a planted binary.
+			return false;
 		};
 		const pathAssigns = context ? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)] : [];
 		if (pathAssigns.length > 0) {
@@ -4920,20 +4943,7 @@ export function defaultRtkBinary(): string | null {
 		const canonical = canonicalInTrustedDir(candidate);
 		if (canonical) return canonical;
 	}
-	// PATH fallback for user-installed rtk (e.g. ~/.local/bin): same ancestor ownership/mode walk and TOOL_OPT_RTK pin check as canonicalInTrustedDir (F-8/F-9) — a configured pin must hash-match or this fails closed, never silently spawn a mismatched binary.
-	try {
-		const w = typeof Bun !== "undefined" ? Bun.which?.("rtk") : undefined;
-		if (w && isAbsolute(w) && basename(w) === "rtk" && isExecutableFile(w)) {
-			const real = realpathSync(w);
-			if (basename(real) === "rtk" && hasTrustedOwnershipAndMode(real)) {
-				// F-10: the PATH fallback is spawned pre-approval, so it requires a hash pin (ownership/mode alone trusts a planted same-user rtk in a home bin dir).
-				const pin = process.env.TOKEN_OPT_RTK_SHA256;
-				if (!pin || !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
-				try { if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase()) return null; } catch { return null; }
-				return real;
-			}
-		}
-	} catch { /* no PATH rtk */ }
+	// F-12: NO Bun.which/PATH fallback. hasTrustedOwnershipAndMode accepts same-user ownership and stops at any protected bin dir, and TOKEN_OPT_RTK_SHA256 is self-writable by the same planted code that plants rtk in $HOME/.local/bin -- a matching pin therefore does not authenticate the pin source. Only the enumerated trusted/fallback candidates above (via canonicalInTrustedDir, which requires a pin for non-root/home-bin binaries) may be spawned pre-approval.
 	return null;
 }
 
@@ -5231,7 +5241,8 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		const bin = rtkBinary();
 		if (!bin) return { failed: true };
 		const result = await runRtkRaw([bin, "rewrite", command]);
-		if (result.failed) return { failed: true };
+		// F-15: truncated/timed-out/spawn-failed rtk output is untrustworthy (no valid exit/text separation) -- dangerous, so a can-ask host asks on the original and a cannot-ask host blocks ({block}) instead of silently falling through.
+		if (result.failed) return { failed: true, dangerous: true };
 		// Exit 3 is rtk's no-rewrite signal: never accept its stdout as a rewrite (it may be the original or diagnostics); only exit 0 produces a trusted rewrite line.
 		if (result.exitCode !== 0) return { failed: true };
 		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
