@@ -315,16 +315,17 @@ export function parseNodeFill(xml: string): NodeFill {
  * The <selection> block of a selector completion, so a stray <selected>/<reason> elsewhere in the
  * reply (quoted candidate text, a misplaced tag) cannot pose as the selector's own. A present
  * wrapper never falls back to the whole reply: an empty wrapper, or wrappers none of which carry
- * a <selected>, yield "" so stray tags stay ignored. Only a reply with no <selection> wrapper at
- * all (a bare reply) falls back to the whole reply, as before. When several wrappers are present
+ * a <selected>, yield "" so stray tags stay ignored. A reply with no <selection> wrapper at all
+ * yields "" too: neither a pick nor a reason is read from unwrapped text, so tags quoted from
+ * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers are present
  * the first one carrying a non-empty <selected> is the selector's own, so a reason is never read
  * from a selection block that made no selection.
  */
 function selectionBlock(xml: string): string {
-	const blocks = [
-		...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi),
-	].map((match) => match[1] ?? "");
-	if (blocks.length === 0) return xml;
+	const blocks = [...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi)].map(
+		(match) => match[1] ?? "",
+	);
+	if (blocks.length === 0) return "";
 	return (
 		blocks.find((block) => {
 			const selected = block.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
@@ -349,10 +350,7 @@ export function parseBranchSelection(xml: string, branchCount: number): number |
  * is clipped to fit it counting each character's escaped width, and only then escaped, so the
  * recorded text is at most `maxChars` and can never end in a split entity.
  */
-export function parseBranchSelectionReason(
-	xml: string,
-	maxChars?: number,
-): string | undefined {
+export function parseBranchSelectionReason(xml: string, maxChars?: number): string | undefined {
 	const raw = extractTag(selectionBlock(xml), "reason");
 	if (raw === "") return undefined;
 	// The stored reason is spliced into plan artefacts, so it must never carry live markup: drop
@@ -369,7 +367,12 @@ export function parseBranchSelectionReason(
 				: lower.startsWith("#")
 					? Number.parseInt(lower.slice(1), 10)
 					: Number.NaN;
-			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+			if (
+				!Number.isInteger(code) ||
+				code <= 0 ||
+				code > 0x10ffff ||
+				(code >= 0xd800 && code <= 0xdfff)
+			)
 				return entity;
 			return String.fromCodePoint(code);
 		});

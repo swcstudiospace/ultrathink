@@ -286,7 +286,9 @@ describe("parseBranchSelection", () => {
 	});
 
 	test("an empty <selection> wrapper does not let a stray <selected> outside it pose as the pick", () => {
-		expect(parseBranchSelection("<selection></selection><selected>1</selected>", 3)).toBeUndefined();
+		expect(
+			parseBranchSelection("<selection></selection><selected>1</selected>", 3),
+		).toBeUndefined();
 		expect(
 			parseBranchSelection("<selection>  </selection><selected>1</selected>", 3),
 		).toBeUndefined();
@@ -730,7 +732,9 @@ describe("parseBranchSelectionReason", () => {
 		expect(
 			parseBranchSelectionReason("<selection><selected>2</selected></selection>"),
 		).toBeUndefined();
-		expect(parseBranchSelectionReason("<selection><reason>   </reason></selection>")).toBeUndefined();
+		expect(
+			parseBranchSelectionReason("<selection><reason>   </reason></selection>"),
+		).toBeUndefined();
 		expect(parseBranchSelectionReason("no tags at all")).toBeUndefined();
 	});
 
@@ -766,5 +770,21 @@ describe("parseBranchSelectionReason", () => {
 		expect(reason).toBe("robust &amp; &lt;safe&gt; wins");
 		expect(reason).not.toContain("<injected");
 		expect(reason).not.toMatch(/<(?!&)/);
+	});
+});
+
+describe("selection wrapper scoping (review F-1/F-3)", () => {
+	test("a bare <selected> with no <selection> wrapper is not a pick", () => {
+		expect(parseBranchSelection("<selected>2</selected>", 3)).toBeUndefined();
+		expect(
+			parseBranchSelection("the reply quotes <selected>1</selected> from a candidate", 3),
+		).toBeUndefined();
+	});
+
+	test("a bare <reason> with no <selection> wrapper is not the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason("<selected>2</selected><reason>bare grounds</reason>"),
+		).toBeUndefined();
+		expect(parseBranchSelectionReason("<reason>quoted grounds</reason>")).toBeUndefined();
 	});
 });
