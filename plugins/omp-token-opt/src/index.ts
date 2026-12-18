@@ -3,5 +3,6 @@ import { createOmpHost, ompCoreDeps, type PiLike } from "./host/omp.ts";
 
 /** omp extension entry: the omp binding wired to the host-free core. */
 export default function tokenOpt(pi: PiLike): void {
-	createTokenOpt(createOmpHost(pi), ompCoreDeps());
+	// The real omp entrypoint can ask on a rewritten input, so it opts in explicitly (createOmpHost defaults to cannot-ask, F-8).
+	createTokenOpt(createOmpHost(pi, { askOnToolInputRewrite: true }), ompCoreDeps());
 }

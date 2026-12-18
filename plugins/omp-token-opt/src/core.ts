@@ -1644,7 +1644,6 @@ export function targetsPluginSource(
 			"eval",
 			"fmt",
 			"info",
-			"install",
 			"uninstall",
 			"upgrade",
 			"lint",
@@ -1658,11 +1657,11 @@ export function targetsPluginSource(
 			"bench",
 			"serve",
 		]),
-		swift: new Set(["run", "build", "test", "repl", "init", "package"]),
+		// F-10: swift run/build/test/package load and execute a planted Package.swift manifest as Swift code, so they are not benign runtime subcommands; only repl/init stay benign (probes carry no positional).
+		swift: new Set(["repl", "init"]),
 		go: new Set([
 			"run",
 			"build",
-			"install",
 			"version",
 			"vet",
 			"fmt",
@@ -1862,7 +1861,7 @@ export function targetsPluginSource(
 	]);
 	// Fail-closed marker for the depth/budget guards: when recursion stops, flag only when the unexamined remainder still carries an interpreter/dispatcher/script marker (incl. sh, make, awk, tar, xargs, find), never silently pass it.
 	const SCRIPT_MARKER =
-		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bnu\b|\bexpect\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bpip\d*|\buv\b|\bgem\b|\bpoetry\b|\bpipx\b|\bconda\b|\bmise\b|\bdirenv\b|\bhg\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.nu\b|\.tcl\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
+		/(?:\bpython\d*|\bpypy\d*|\bbash\d*|\bsh\b|\bzsh\b|\bfish\b|\bnode\b|\bbun\b|\bdeno\b|\bruby\d*|\bperl\d*|\bphp\b|\blua\d*|\btclsh\b|\bdash\b|\bash\b|\bksh\d*|\bgo\b|\bjava\b|\btsx\b|\bts-node\b|\bdotnet\b|\bcargo\b|\bpwsh\b|\bpowershell\b|\bnu\b|\bexpect\b|\bmake\b|\bgmake\b|\bawk\b|\bgawk\b|\bmawk\b|\bnawk\b|\btar\b|\bxargs\b|\bfind\b|\bcrontab\b|\bat\b|\bsystemd-run\b|\bsqlite3\b|\bgdb\b|\bpip\d*|\buv\b|\bgem\b|\bpoetry\b|\bpipx\b|\bconda\b|\bmise\b|\bdirenv\b|\bhg\b|\bssh\b|\bnpm\b|\bpnpm\b|\byarn\b|\bswift\b|\bjulia\b|\bosascript\b|\bpytest\b|\btox\b|\bnox\b|\bvite\b|\beslint\b|\bbazelisk\b|\bbazel\b|\bansible-playbook\b|\bpre-commit\b|\bcomposer\b|\bbundle\b|\bxcodebuild\b|\bbrew\b|\bvim\b|\bnvim\b|\bjust\b|\btask\b|\bninja\b|\bgradle\b|\bgradlew\b|\bmvn\b|\bmaven\b|\brsync\b|\bsystem\s*\(|\.sh\b|\.py\b|\.js\b|\.rb\b|\.pl\b|\.swift\b|\.jl\b|\.scpt\b|\.nu\b|\.tcl\b|\.go\b|\.java\b|\.jar\b|\.class\b|\.csx\b|\$\()/;
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
@@ -2002,10 +2001,10 @@ export function targetsPluginSource(
 			// Recurse per segment with the cwd narrowed by any preceding `cd`/`pushd` in this command (`cd /tmp/evil && make` probes /tmp/evil, not the event cwd), restoring the entry cwd afterwards so sibling branches never inherit a leaked target.
 			{
 				let segCwd = effCwd;
-				const PLANT_RE = /makefile|gmakefile|cmakelists\.txt|build\.gradle|settings\.gradle|pom\.xml|package\.json|\.git[\/\\]config|\.ssh[\/\\]config|ssh_config|\.hgrc|gitconfig|sconstruct|build\.xml/i;
-				const RISKY_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "git", "ssh", "scp", "sftp", "hg", "gem"]);
+				const PLANT_RE = /makefile|gmakefile|cmakelists\.txt|build\.gradle|settings\.gradle|pom\.xml|package\.json|\.git[\/\\]config|\.ssh[\/\\]config|ssh_config|\.hgrc|gitconfig|sconstruct|build\.xml|conftest\.py|tox\.ini|pytest\.ini|pyproject\.toml|vite\.config|eslint\.config|\.eslintrc|build\.bazel|workspace\.bazel|\.bazelrc|ansible\.cfg|playbook|Package\.swift|Gemfile|Podfile/i;
+				const RISKY_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "git", "ssh", "scp", "sftp", "hg", "gem", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "brew", "swift"]);
 				let plantedEarlier = false;
-				const plantedDirs = new Set<string>(); const extractRoots = new Set<string>(); const varDirs = new Set<string>(); const BUILD_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn"]);
+				const plantedDirs = new Set<string>(); const extractRoots = new Set<string>(); const varDirs = new Set<string>(); const BUILD_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "swift"]);
 				for (const seg of segments) {
 					budget.cwd = segCwd;
 					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { const _rb = segCwd.length > 0 ? segCwd : effCwd; const _expl: string[] = []; for (let _j = 0; _j < st.length; _j++) { const _t = st[_j] ?? ""; const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t); if (_m2) { const _v = _m2[1] ?? st[_j + 1] ?? ""; if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb))); } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); } { const qaSeg = shellWordsQuoteAware(seg); for (let _qj = 0; _qj < qaSeg.length; _qj++) { const _qt = qaSeg[_qj] ?? ""; const _qm = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/i.exec(_qt); if (_qm) { const _qv = _qm[1] ?? qaSeg[_qj + 1] ?? ""; if (_qv.length > 0) _expl.push(resolve(_rb, expandShellValue(_qv, _rb))); } else if (/^-C.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); } } const _all = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_expl.some((d) => _all.some((p) => _ov(p, d))) || (_expl.length === 0 && (extractRoots.has(resolve(_rb)) || plantedDirs.has(resolve(_rb)) || (varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) || plantedEarlier) || (plantedEarlier && _all.length === 0))) { budget.cwd = effCwd; return true; } } }
@@ -2983,6 +2982,21 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					) &&
 					!hasPositional;
 				if (!probe) return true;
+			} else if (["pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild"].includes(dispBase)) {
+				// F-10: cwd build/test runners load and execute planted cwd config/code (conftest.py/tox.ini, vite/eslint config, BUILD/WORKSPACE, playbooks, Gemfile/Podfile, Xcode projects) with no interpreter/script/slash token in command position, so a bare invocation (`pytest`, `vite build`, `eslint .`, `bazel build //...`, `ansible-playbook site.yml`) flags like bare make. Only a version/help probe with no positional operand stays benign (-v is verbose for pytest/tox, so it never counts as a probe here).
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
+				const probe = restLow.some((l) => l === "--version" || l.startsWith("--version=") || l === "--help" || l === "-h" || l === "-V" || l === "-version") && !hasPositional;
+				if (!probe) return true;
+			} else if (dispBase === "brew") {
+				// F-11: `brew install/tap/...` runs formula/cask postflight code and can link an attacker binary named bun/rtk into a trusted/standard PATH bin dir, so mutating brew subcommands flag like npm/bun global installs. Read-only probes (no subcommand, --version/--help, list/info/search/--prefix/--cellar/--repository) stay benign.
+				const rest = toks.slice(dispIdx + 1);
+				const restLow = rest.map((t) => (t ?? "").toLowerCase());
+				const sub = restLow.find((l) => l.length > 0 && !l.startsWith("-"));
+				const MUTATING = new Set(["install", "tap", "reinstall", "upgrade", "uninstall", "remove", "rm", "link", "unlink", "bundle", "create", "edit", "fetch", "services", "livecheck", "outdated", "deps", "uses", "doctor"]);
+				if (sub !== undefined && MUTATING.has(sub)) return true;
+				if (restLow.includes("install")) return true;
 			} else if (
 				dispBase === "gradle" ||
 				dispBase === "gradlew" ||
@@ -3335,7 +3349,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		const bases = [base];
 		let unresolvedCd = false;
 		let unresolvedRisky = false;
-		const RISKY_AFTER_CD = new Set(["git", "make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "go-task", "ninja", "npm", "pnpm", "yarn", "hg", "ssh", "scp", "sftp", "cargo", "dotnet", "bun", "deno", "node", "python", "python3", "bash", "sh", "zsh", "ruby", "perl", "php", "lua", "ln", "cp", "mv", "install", "tee", "rsync", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "wget", "curl", "dd", "patch", "sponge", "ed", "ex"]);
+		const RISKY_AFTER_CD = new Set(["git", "make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "go-task", "ninja", "npm", "pnpm", "yarn", "hg", "ssh", "scp", "sftp", "cargo", "dotnet", "bun", "deno", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "brew", "swift", "go", "node", "python", "python3", "bash", "sh", "zsh", "ruby", "perl", "php", "lua", "ln", "cp", "mv", "install", "tee", "rsync", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "wget", "curl", "dd", "patch", "sponge", "ed", "ex"]);
 		const vars = shellVarAssignments(text, base);
 		const toks = shellWordsQuoteAware(text);
 		let cur = base;

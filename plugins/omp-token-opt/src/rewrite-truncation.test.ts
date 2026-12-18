@@ -48,7 +48,9 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 
 	test("a rewrite clipped at the output cap is not applied (fails open to the original)", async () => {
 		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
+		// F-9: the fake rtk must live in a protected bin dir ($HOME/.local/bin, like the PATH-only test above): hasTrustedOwnershipAndMode only trusts a binary whose ancestors reach a protected bin/Cellar root before a world-writable ancestor such as /tmp, so a bare mkdtemp dir resolves to null regardless of the pin and the result would pass vacuously for missing-binary, not truncation.
+		const bin = join(home, ".local", "bin");
+		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf 'rtk '; head -c 70000 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\n", { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
 		// F-14: pin the fake rtk (as in the PATH-only test) so defaultRtkBinary resolves it; without the pin the null result would only prove "no binary", not truncation handling.
@@ -64,7 +66,9 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 
 	test("a rewrite exactly at the output cap is applied through the real entrypoint (F-14)", async () => {
 		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
+		// F-9: same protected-bin-dir placement as the clipped test above, so defaultRtkBinary resolves the pinned binary instead of returning null.
+		const bin = join(home, ".local", "bin");
+		mkdirSync(bin, { recursive: true });
 		// "rtk " (4) + 65531 x's + newline = 65536 bytes, exactly at the cap.
 		writeFileSync(join(bin, "rtk"), "#!/bin/sh\nif [ \"$1\" = rewrite ]; then printf 'rtk '; head -c 65531 /dev/zero | tr '\\0' 'x'; echo; exit 0; fi\n", { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");

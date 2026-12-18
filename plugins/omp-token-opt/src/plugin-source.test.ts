@@ -485,6 +485,16 @@ test("round20 F-7..F-11: gated pin coverage, tar/unzip/variable plants, export a
 	expect(run("npm install --prefix=$PWD/missing", plantBase), "F-10 benign $PWD prefix").toBe(false);
 });
 
+test("F-10/F-11: cwd runners, brew installs, and go/deno installs flag; version/help probes stay benign", () => {
+	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
+	for (const command of ["pytest", "pytest tests", "tox", "nox -s tests", "vite build", "vite", "eslint .", "eslint src", "bazel build //...", "bazelisk build //...", "ansible-playbook site.yml", "ansible-playbook", "pre-commit run", "composer install", "bundle exec rake", "xcodebuild", "swift build", "swift run", "swift test", "brew install evil/tap/evil", "brew tap evil/tap && brew install evil/tap/evil", "go install example.com/evil/cmd@latest", "deno install -g npm:evil", "deno install --global jsr:@evil/pkg"]) {
+		expect(run(command), command).toBe(true);
+	}
+	for (const command of ["pytest --version", "tox --version", "vite --version", "eslint --version", "bazel --version", "ansible-playbook --version", "brew --version", "brew list", "go version", "deno --version", "swift --version"]) {
+		expect(run(command), command).toBe(false);
+	}
+});
+
 test("hg %include extensions flag; many-assignment commands stay bounded and final-value uses still flag", () => {
 	const run = (command: string, cwd = "/tmp"): boolean => targetsPluginSource("bash", { command }, cwd);
 	const repo = mkdtempSync(join(tmpdir(), "tokopt-hginc-"));
@@ -1095,11 +1105,11 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		// F-5/F-6: hooks must require the five critical pins and fail closed on a missing/malformed entry -- assert that enforcement directly (not a vacuous loop over shipped lines), and any shipped entry must hash-match.
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			// Any present entry must hash-match (checked below); required pins are unconditional, so an empty pin set fails closed in the hooks.
+			// Any present entry must hash-match (checked below); pins are optional defence in depth as-shipped, so an empty/comment-only set relies on ownership/mode+manifest rather than bricking the hooks (F-7/F-12).
 			expect(hookText, `${hook} required pins are enforced unconditionally, never gated on $_any`).not.toContain(
 				"$_any",
 			);
-			expect(hookText, `${hook} empty pin set fails closed; pins are required unconditionally`).toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} coverage requires pins`).toContain(
+			expect(hookText, `${hook} empty shipped pin set must not brick (guarded coverage, F-7)`).not.toContain('[ -n "$_seen" ] ||'); expect(hookText, `${hook} present pin set enforced in full (guarded coverage, F-7)`).toContain('if [ -n "$_seen" ]; then'); expect(hookText, `${hook} coverage requires pins when present`).toContain(
 				"for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json",
 			);
 			expect(hookText, `${hook} requires manifest pinned`).toContain(".muse-plugin/plugin.json");
