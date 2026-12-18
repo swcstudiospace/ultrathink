@@ -178,7 +178,7 @@ fi
 # hook scripts, and the plugin manifest) with the same ownership/mode rule,
 # or a planted overwrite in a user-writable install would run before the
 # core's approval logic.
-for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/hooks/integrity.sha256" "$root/.muse-plugin/plugin.json"; do
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done

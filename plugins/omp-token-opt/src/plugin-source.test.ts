@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -971,7 +971,7 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"openssl -out /tmp/tokopt-r27.pem /tmp/p.pem",
 		"sqlite3 /tmp/x.db .output /tmp/tokopt-r27-out",
 		`sqlite3 /tmp/x.db ".once /tmp/tokopt-r27-out" "SELECT readfile('/tmp/evil');"`,
-		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));`" ,
+		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));`",
 		"sed --in-place 's/a/b/' /tmp/tokopt-r27.txt",
 		"gawk --in-place 'BEGIN{print \"x\"}' /tmp/tokopt-r27.txt",
 		"sed -e 's/a/b/' -i /tmp/tokopt-r27.txt",
@@ -1002,6 +1002,20 @@ test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/
 	expect(run(`ln -s ${PLUGIN_ROOT} /tmp/tokopt-link && tar xf /tmp/evil.tar -C /tmp/tokopt-link`), "F-10 same-command symlink extraction root").toBe(true);
 	expect(run("tar xf /tmp/evil.tar -C /tmp/tokopt-out && cp /tmp/payload /tmp/tokopt-out/src/core.ts"), "F-10 write through extraction root").toBe(true);
 	expect(run("read D < /tmp/df; rm -rf $D"), "F-11 read-var rm dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); vim $D -c 'wq'"), "F-9 vim file-before-c bare-var dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); vim -cwq $D"), "F-9 vim attached-c bare-var dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); nvim +wq $D"), "F-9 nvim +cmd bare-var dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); ex $D -c 'wq'"), "F-9 ex file-first bare-var dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); G=$(echo git); $G clone /tmp/repo $D"), "F-13 var-command git clone dest").toBe(true);
+	expect(run("git clone -- $D"), "F-13 clone sole var dest after --").toBe(true);
+	expect(run("awk '{print $1}' /tmp/tokopt-no-such-df-xyz | xargs cp /tmp/payload"), "F-12 awk-producer xargs stdin dest").toBe(true);
+	expect(run("xargs cp /tmp/payload < /tmp/tokopt-no-such-argfile-xyz"), "F-12 xargs stdin redirect argfile").toBe(true);
+	{
+		const linkDir = mkdtempSync(join(tmpdir(), "tokopt-link-"));
+		const linkPath = join(linkDir, "link");
+		symlinkSync(PLUGIN_ROOT, linkPath);
+		expect(run(`cp /tmp/payload ${linkPath}/hooks/muse-pre-tool`), "F-11 on-disk symlink write-through (later call)").toBe(true);
+	}
 });
 
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {

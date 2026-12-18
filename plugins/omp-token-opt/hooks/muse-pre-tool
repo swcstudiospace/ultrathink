@@ -179,7 +179,7 @@ if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
 # or a planted overwrite in a user-writable install would run before the
 # core's approval logic and could forge permissionDecision/updatedInput or
 # suppress the ask fallback.
-for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/hooks/integrity.sha256" "$root/.muse-plugin/plugin.json"; do
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
