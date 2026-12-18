@@ -275,6 +275,15 @@ describe("parseBranchSelection", () => {
 	test("accepts a whitespace-padded selection", () => {
 		expect(parseBranchSelection("<selection><selected> 2 </selected></selection>", 3)).toBe(1);
 	});
+
+	test("a stray <selected> outside the <selection> block is ignored", () => {
+		expect(
+			parseBranchSelection(
+				"<selected>1</selected><selection><selected>2</selected></selection>",
+				3,
+			),
+		).toBe(1);
+	});
 });
 
 describe("parseNodeFill", () => {
@@ -707,5 +716,22 @@ describe("parseBranchSelectionReason", () => {
 		).toBeUndefined();
 		expect(parseBranchSelectionReason("<selection><reason>   </reason></selection>")).toBeUndefined();
 		expect(parseBranchSelectionReason("no tags at all")).toBeUndefined();
+	});
+
+	test("a stray <reason> outside the <selection> block is not the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<reason>stray quoted grounds</reason><selection><selected>2</selected><reason>robust branch wins</reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("XML metacharacters and nested markup in the reason are neutralised, not stored live", () => {
+		const reason = parseBranchSelectionReason(
+			"<selection><selected>2</selected><reason>robust &amp; &lt;safe&gt; <injected/>wins</reason></selection>",
+		);
+		expect(reason).toBe("robust &amp; &lt;safe&gt; wins");
+		expect(reason).not.toContain("<injected");
+		expect(reason).not.toMatch(/<(?!&)/);
 	});
 });

@@ -311,10 +311,19 @@ export function parseNodeFill(xml: string): NodeFill {
 	};
 }
 
+/**
+ * The <selection> block of a selector completion, so a stray <selected>/<reason> elsewhere in the
+ * reply (quoted candidate text, a misplaced tag) cannot pose as the selector's own. A bare reply
+ * with no <selection> wrapper falls back to the whole reply, as before.
+ */
+function selectionBlock(xml: string): string {
+	return extractTag(xml, "selection") || xml;
+}
+
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
 	if (branchCount <= 0) return undefined;
-	const raw = extractTag(xml, "selected").trim();
+	const raw = extractTag(selectionBlock(xml), "selected").trim();
 	if (!/^\d+$/.test(raw)) return undefined;
 	const value = Number(raw);
 	return value >= 1 && value <= branchCount ? value - 1 : undefined;
@@ -326,8 +335,28 @@ export function parseBranchSelection(xml: string, branchCount: number): number |
  * fill; the provenance record simply carries no reason).
  */
 export function parseBranchSelectionReason(xml: string): string | undefined {
-	const raw = extractTag(xml, "reason").replace(/\s+/g, " ").trim();
-	return raw === "" ? undefined : raw;
+	const raw = extractTag(selectionBlock(xml), "reason");
+	if (raw === "") return undefined;
+	// The stored reason is spliced into plan artefacts, so it must never carry live markup: drop
+	// nested tags, decode entities to their plain characters in one pass (no double-decoding),
+	// then re-escape XML metacharacters so the recorded text is inert wherever it is rendered.
+	const decoded = raw
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (entity, body: string) => {
+			const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+			const lower = body.toLowerCase();
+			if (Object.hasOwn(named, lower)) return named[lower]!;
+			const code = lower.startsWith("#x")
+				? Number.parseInt(lower.slice(2), 16)
+				: lower.startsWith("#")
+					? Number.parseInt(lower.slice(1), 10)
+					: Number.NaN;
+			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+				return entity;
+			return String.fromCodePoint(code);
+		});
+	const plain = decoded.replace(/\s+/g, " ").trim();
+	return plain === "" ? undefined : escapeXml(plain);
 }
 
 function nodeXml(node: ThoughtNode, correlationId?: string): string {
