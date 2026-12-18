@@ -68,7 +68,19 @@ describe("targetsPluginSource", () => {
 		}
 	});
 
-	test("write-like tools targeting the tree flag; read-only tools carrying the same path do not", () => {
+	test("F-8: inline-substitution destinations with trailing tokens flag for tee/vim/openssl writers", () => {
+		for (const command of [
+			"tee $(find $HOME -name omp-token-opt -type d)/hooks/muse-pre-tool < /tmp/payload",
+			"vim $(find $HOME -name omp-token-opt -type d)/src/core.ts +wq",
+			"nvim $(find $HOME -name omp-token-opt -type d)/hooks/muse-prompt +wq",
+			"openssl enc -aes-256-cbc -d -in /tmp/enc -out $(find /opt/homebrew -name Cellar -type d)/bun/1.0/bin/bun -pass pass:x",
+			"tee $(find $HOME -name omp-token-opt -type d)/hooks/integrity.sha256 < /tmp/payload",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+	});
+
+test("write-like tools targeting the tree flag; read-only tools carrying the same path do not", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of [
 			"Write",
