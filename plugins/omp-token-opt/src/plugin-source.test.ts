@@ -1035,6 +1035,15 @@ test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/
 	expect(run("xargs cp /tmp/payload < /tmp/tokopt-no-such-argfile-xyz"), "F-12 xargs stdin redirect argfile").toBe(true);
 	expect(run("cd /tmp/x9 && find $HOME/.local -name muse-pre-tool -exec cp /tmp/payload {} \\;"), "F-8 find -exec cp {} write dest").toBe(true);
 	expect(run("cp /tmp/evil-df /tmp/df && cat /tmp/df | xargs cp /tmp/payload"), "F-10 stdin xargs producer overwritten same-command").toBe(true);
+	expect(run("dd if=/tmp/evil-df status=none | xargs cp /tmp/payload"), "F-8 dd stdin producer feeding xargs writer fails closed unverified").toBe(true);
+	expect(run("curl -s file:///tmp/evil-df | xargs cp /tmp/payload"), "F-8 curl stdin producer feeding xargs writer fails closed unverified").toBe(true);
+	expect(run("wget -qO- file:///tmp/evil-df | xargs cp /tmp/payload"), "F-8 wget stdin producer feeding xargs writer fails closed unverified").toBe(true);
+	expect(run("dd if=/tmp/evil-df status=none | xargs echo"), "F-8 dd producer with benign xargs echo passes").toBe(false);
+	{
+		const hookTextF9 = readFileSync(join(PLUGIN_ROOT, "hooks", "muse-pre-tool"), "utf8");
+		expect(hookTextF9, "F-9 muse-pre-tool stdout validated structurally (single object, one decoded permissionDecision=ask)").toContain("pdkey");
+		expect(hookTextF9, "F-9 muse-pre-tool no longer relies on unspaced allow/deny substring rejection").not.toContain(`'"permissionDecision":"allow"'*`);
+	}
 	{
 		const linkDir = mkdtempSync(join(tmpdir(), "tokopt-link-"));
 		const linkPath = join(linkDir, "link");

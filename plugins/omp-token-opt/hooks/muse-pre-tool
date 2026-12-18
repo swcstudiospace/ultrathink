@@ -319,7 +319,47 @@ out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) 
 # Never forward arbitrary bun stdout verbatim (F-8): only an empty pass-through or the exact validated PreToolUse ask object is protocol output. Spacing/duplicate-key variants (a spaced duplicate permissionDecision allow plus updatedInput after a planted ask) fail this exact-match check and ask on the original, instead of relying on spacing-sensitive substring patterns the host's last-duplicate-key-wins parser would diverge from.
 case "$out" in *"
 "*) printf '%s' "$ask"; exit 0 ;; esac
-case "$out" in *'"permissionDecision":"allow"'*|*'"permissionDecision":"deny"'*) printf '%s' "$ask"; exit 0 ;; esac
+_awk3=""
+for _c in /usr/bin/awk /bin/awk; do
+	[ -f "$_c" ] && [ -x "$_c" ] || continue
+	if [ -n "$realpath" ]; then
+		_canon=$("$realpath" "$_c" 2>/dev/null) || continue
+		case "${_canon##*/}" in awk|gawk|mawk|nawk|busybox) ;; *) continue ;; esac
+		[ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon" || continue
+		_awk3="$_c"; break
+	fi
+	if [ ! -L "$_c" ]; then _awk3="$_c"; break; fi
+done
+[ -n "$_awk3" ] || { printf '%s' "$ask"; exit 0; }
+# Structural stdout validation (F-9): $out must be exactly one JSON object (no second top-level object or trailing data), with exactly one decoded permissionDecision key whose string value is "ask" and exactly one hookEventName "PreToolUse", regardless of spacing or \u escapes, so a spaced/duplicate-key allow smuggled before an ask suffix, or an updatedInput wildcard crossing into a second object, fails closed to ask instead of forwarding.
+if [ -n "$out" ]; then
+	printf '%s' "$out" | "$_awk3" '
+function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+BEGIN { ins=0; esc=0; inu=0; uc=0; buf=""; depth=0; objs=0; bad=0; pdkey=0; pdbad=0; hekey=0; hebad=0; pend=""; haspend=0; expectv="" }
+{
+	for (i=1; i<=length($0); i++) {
+		ch=substr($0,i,1)
+		if (inu>0) { hv=hexv(ch); if (hv<0) { bad=1; inu=0 } else { uc=uc*16+hv; inu--; if (inu==0) buf=buf (uc<128 ? sprintf("%c",uc) : "?") } continue }
+		if (ins) {
+			if (esc) { esc=0; if (ch=="u") { inu=4; uc=0 } else if (ch=="n") buf=buf " " else if (ch=="t") buf=buf " " else if (ch=="r") buf=buf " " else buf=buf ch; continue }
+			if (ch=="\\") { esc=1; continue }
+			if (ch=="\"") { ins=0; s=buf; buf=""; if (expectv=="permissionDecision") { if (s!="ask") pdbad=1; expectv="" } else if (expectv=="hookEventName") { if (s!="PreToolUse") hebad=1; expectv="" } else { pend=s; haspend=1 } continue }
+			buf=buf ch; continue
+		}
+		if (ch==" " || ch=="\t" || ch=="\r") continue
+		if (depth==0 && haspend) { bad=1; haspend=0 }
+		if (ch=="\"") { ins=1; buf=""; continue }
+		if (ch=="{") { if (depth==0) objs++; depth++; haspend=0; continue }
+		if (ch=="[") { if (depth==0) bad=1; depth++; haspend=0; continue }
+		if (ch=="}" || ch=="]") { depth--; if (depth<0) bad=1; haspend=0; expectv=""; continue }
+		if (ch==":") { if (expectv!="") bad=1; if (haspend) { if (pend=="permissionDecision") pdkey++; else if (pend=="hookEventName") hekey++; expectv=pend; pend=""; haspend=0 } continue }
+		if (ch==",") { haspend=0; continue }
+		if (expectv=="permissionDecision" || expectv=="hookEventName") { if (expectv=="permissionDecision") pdbad=1; else hebad=1; expectv="" }
+	}
+}
+END { if (ins || esc || inu>0) bad=1; if (depth!=0) bad=1; if (objs!=1) bad=1; if (pdkey!=1 || pdbad) bad=1; if (hekey!=1 || hebad) bad=1; exit bad ? 1 : 0 }
+' 2>/dev/null || { printf '%s' "$ask"; exit 0; }
+fi
 case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":'*',"permissionDecision":"ask"}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
 # Empty stdout is a legitimate pass-through only for known-non-shell calls (muse-cli.ts exits 1 otherwise); a forged/planted muse-cli can print empty to suppress the ask fallback for shell calls, so empty is accepted only when the payload itself (already in hand) carries no command/cmd key and no shell-like tool_name (F-9). Parse the JSON structurally with a validated awk (same resolution as _manifest_ok): strings are unescaped including \uXXXX, keys are matched after decoding at any depth, and whitespace/escaping spellings cannot evade it; any parse failure, missing tool_name, or shell-like signal fails closed to ask.
 if [ -z "$out" ]; then
