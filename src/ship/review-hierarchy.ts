@@ -32,6 +32,7 @@ import { redactSecrets } from "../redact.ts";
 import {
 	ANTHROPIC_API_KEY_ENV,
 	AnthropicApiError,
+	type AnthropicCompleter,
 	type AnthropicCompletion,
 	type AnthropicUsage,
 	CLAUDE_API_REVIEW_MODEL,
