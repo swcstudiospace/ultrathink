@@ -1,0 +1,299 @@
+{
+  "briefHash": "6be561ea7433052e69681958dd902d64702c865a8a3b0712545506eaa6c78171",
+  "verdict": {
+    "briefHash": "6be561ea7433052e69681958dd902d64702c865a8a3b0712545506eaa6c78171",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 531,
+    "headSha": "69c0de4d9e0d62e98ccc520eac902d16a645f312",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent",
+        "opengrep"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "69c0de4d9e0d62e98ccc520eac902d16a645f312",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "targetsPluginSource registers tar extraction roots but never inspects archive contents, and the shipped hooks skip integrity coverage when the pin set is empty, so a tar-slip through a planted symlink",
+        "body": "targetsPluginSource registers tar extraction roots but never inspects archive contents, and the shipped hooks skip integrity coverage when the pin set is empty, so a tar-slip through a planted symlink overwrites plugin source with owner/mode preserved and the next hook spawns the forged code pre-approval.\n\nChain: 1) Prompt-injected agent runs a benign-looking `tar xf /tmp/evil.tar -C /tmp/x`: the extractor root /tmp/x matches no plugin/trusted destination, no later segment in the same command writes through the root (the F-10/F-11 same-command extract-root checks need a later cp/mv segment), and archive contents are never listed or inspected, so the call passes targetsPluginSource unchecked (no ask at all on a cannot-ask omp host; a benign-looking ask on Muse). 2) The archive contains a symlink member `link -> <plugin>/src` followed by `link/core.ts` (or hooks/muse-pre-tool); GNU tar extraction follows the intermediate symlink and truncates the real plugin file in place, preserving its victim-user ownership and mode. 3) On the next event the Muse hooks validate that file only with trusted_one/trusted_root_one (root-or-current-user owner, non-group/world-writable: passes, since write-through preserved both), parse the unchanged manifest (passes), and consult hooks/integrity.sha256, which as shipped is comment-only, so _seen is empty and required-pin coverage is skipped entirely. 4) The hook then spawns bun on the forged src/host/muse-cli.ts/core.ts before any approval logic runs; the forged code executes as the user and can forge hook output (e.g. ask with attacker updatedInput) or, in an omp session restart, persist as the loaded plugin.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: hooks/integrity.sha256 ships comment-only and both hooks skip required-pin coverage on empty _seen (case '' ;;), while trusted_one accepts current-user ownership, so write-through overwrites that preserve owner/mode are undetected by the hooks.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 19 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 675325 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "failed",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "failed",
+        "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash } from \"node:crypto\";\nimport { accessSync, closeSync, constants, existsSync, fst"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797583570052,
+    "signature": "af82de0a2441b9d3171281025c0bfc8a91e07e15249ec6ea738edc8290377237"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent, opengrep): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent",
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 4,
+    "openNits": 1,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [
+      "opengrep"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "failed",
+      "detail": "opengrep reported 1 error(s); first: Syntax error at line plugins/omp-token-opt/src/core.ts:1:\n `import { createHash } from \"node:crypto\";\nimport { accessSync, closeSync, constants, existsSync, fst"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource registers tar extraction roots but never inspects archive contents, and the shipped hooks skip integ"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-2.json|correctness|Newly added shadow-2.json is a zero-byte file, which is invalid JSON for any tool that parses .muse-review-artifacts/*.j",
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped integrity pins are comment-only and both hooks skip required-pin coverage when _seen is empty, leaving only curr",
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped integrity.sha256 contains only comments and zero pins, and both hooks skip required-pin coverage when _seen is e",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|runtime|Without TOKEN_OPT_BUN_SHA256 the hooks only trust a root-owned bun (the [_bun_owner != 0] check in muse-pre-tool, mirror",
+      "plugins/omp-token-opt/src/core.ts|correctness|bunGlobalInstallRisky finds a bunx/bun token anywhere in the command text with no command-position check, so benign ment",
+      "plugins/omp-token-opt/src/core.ts|security|Same-command overwrite of a $(cat/head/base64) substitution producer is evaluated at check time, defeating targetsPlugin",
+      "plugins/omp-token-opt/src/host/muse.test.ts|test-quality|The 'shipped integrity pins are populated, cover every executed module' test only asserts coverage when pinLines.length "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-531-69c0de4d9e0d",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

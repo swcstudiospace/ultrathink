@@ -349,19 +349,84 @@ function effectiveInstallPrefix(base: string, text: string): string | null {
 }
 /** True when `text` runs a bun global install (`bun add/install -g|--global`) whose binaries land in a protected dir: `--install-dir` (itself a bin dir), `$BUN_INSTALL/bin` (same-command/captured/inherited BUN_INSTALL, else the default `$HOME/.bun/bin` honouring same-command HOME). An explicit demonstrably-safe BUN_INSTALL/--install-dir passes; unresolved expansions and the protected default fail closed (F-7). */
 function bunGlobalInstallRisky(base: string, text: string): boolean {
-	const toks = shellWordsQuoteAware(text);
-	const low = toks.map((t) => (t ?? "").toLowerCase());
-	// F-11: bare package runners (`bunx <pkg>`, `bun x <pkg>`) fetch and execute registry code like a global install, so they are covered here too when a package operand is present (version/help probes stay benign).
-	const bunxAt = low.findIndex((t) => tokenBase(t) === "bunx");
-	if (bunxAt >= 0) {
-		const bRest = low.slice(bunxAt + 1);
-		// F-10: a bare package operand executes registry code even if a later --version/--help token is present (passed to the package bin, which may ignore it); only bunx with no operand is a probe.
-		if (bRest.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+	// F-9: only a bun/bunx token in command position (after wrapper stripping per segment) counts; a benign mention (`echo bunx evil`, `echo bun add -g ...`) after an ordinary command word is not script execution, mirroring interpreter-mention handling elsewhere.
+	const bunSegsAll = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!\&)|(?<!\|)\|(?!\|)/);
+	const skipCmdIdxBun = (st: string[]): number => {
+		const argFlagsBun: Record<string, ReadonlySet<string>> = {
+			env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+			sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-t", "--type", "-r", "--role"]),
+			timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
+			nice: new Set(["-n", "--adjustment"]),
+			flock: new Set(["-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"]),
+			stdbuf: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+			exec: new Set(["-a"]),
+			xargs: new Set(["-I", "-L", "-P", "-s", "-a", "-E", "-d", "-n"]),
+			time: new Set(["-o", "--output", "-f", "--format"]),
+			ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
+			parallel: new Set(["-j", "--jobs", "--joblog", "--colsep", "-a", "--argfile", "--header"]),
+			watch: new Set(["-n", "--interval"]),
+			"systemd-run": new Set(["-u", "--unit", "-p", "--property", "--slice", "-E", "--environment", "--working-directory", "--uid", "--gid", "--nice", "--machine", "--root-directory"]),
+		};
+		const wrapsBun = new Set(["env", "sudo", "timeout", "nice", "flock", "stdbuf", "exec", "command", "builtin", "nohup", "time", "xargs", "ionice", "setsid", "parallel", "watch", "systemd-run", "coproc"]);
+		let i = 0;
+		while (i < st.length) {
+			const rawB = st[i] ?? "";
+			const lowB = rawB.toLowerCase();
+			if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until"].includes(lowB)) { i++; continue; }
+			if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(rawB)) { i++; continue; }
+			const bB = tokenBase(lowB);
+			if (!wrapsBun.has(bB)) break;
+			i++;
+			const afB = argFlagsBun[bB] ?? new Set<string>();
+			let pendB = bB === "timeout" ? "duration" : bB === "flock" ? "lock" : "";
+			while (i < st.length) {
+				const tB = st[i] ?? "";
+				const tlB = tB.toLowerCase();
+				if (tB === "--") { i++; break; }
+				if ((bB === "env" || bB === "sudo") && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tB)) { i++; continue; }
+				if (tB.length > 1 && tB.startsWith("-")) {
+					const eqB = tB.indexOf("=");
+					const flagB = eqB >= 0 ? tlB.slice(0, eqB) : tlB;
+					if (bB === "flock" && (flagB === "-c" || flagB === "--command")) pendB = "";
+					if (eqB >= 0) i++;
+					else if (afB.has(flagB)) i += 2;
+					else i++;
+					continue;
+				}
+				if (pendB === "lock") { i++; pendB = ""; break; }
+				if (pendB === "duration") { i++; pendB = ""; }
+				break;
+			}
+		}
+		return i;
+	};
+	let rest: string[] = [];
+	let restLow: string[] = [];
+	let selBun = false;
+	for (const segBun of bunSegsAll) {
+		const stB = shellWordsQuoteAware(segBun);
+		const ciB = skipCmdIdxBun(stB);
+		const cmdB = tokenBase((stB[ciB] ?? "").toLowerCase());
+		const rSeg = stB.slice(ciB + 1);
+		const rSegLow = rSeg.map((t) => (t ?? "").toLowerCase());
+		// F-11/F-10: bare package runners (`bunx <pkg>`, `bun x <pkg>`) in command position fetch and execute registry code; only a flag-only probe stays benign, a bare operand flags regardless of trailing --version/--help.
+		if (cmdB === "bunx") {
+			if (rSegLow.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+			continue;
+		}
+		if (cmdB !== "bun") continue;
+		const fpB = rSegLow.find((t) => t.length > 0 && !t.startsWith("-"));
+		if (fpB === "x") {
+			if (rSegLow.slice(rSegLow.indexOf("x") + 1).some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+			continue;
+		}
+		if (fpB !== "add" && fpB !== "install" && fpB !== "i") continue;
+		rest = rSeg;
+		restLow = rSegLow;
+		selBun = true;
+		break;
 	}
-	const bunAt = low.findIndex((t) => tokenBase(t) === "bun" || t === "bun");
-	if (bunAt < 0) return false;
-	const rest = toks.slice(bunAt + 1);
-	const restLow = low.slice(bunAt + 1);
+	if (!selBun) return false;
 	const firstPos = restLow.find((t) => t.length > 0 && !t.startsWith("-"));
 	if (firstPos === "x") {
 		const afterX = restLow.slice(restLow.indexOf("x") + 1);

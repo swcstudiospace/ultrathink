@@ -282,7 +282,7 @@ _hash256() {
 	done
 	return 1
 }
-# F-9: when TOKEN_OPT_BUN_SHA256 is unset (the shipped default), only a root-owned canonical bun is trusted pre-approval; a current-user-owned bun (Homebrew Cellar, /opt/homebrew/bin, Linuxbrew, $HOME/.local/bin, $HOME/.bun/bin) requires a configured pin, mirroring core.ts requiring a pin for a non-TRUSTED_BIN_DIRS rtk. Ownership/mode alone would execute any same-user forged bun planted in a trusted/home bin dir before approval logic. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
+# F-8/F-9: when TOKEN_OPT_BUN_SHA256 is unset, a canonical trusted-dir bun owned by root or the current user is trusted (check_bun/trusted_meta already validated every ancestor: root-or-current-user, non-group/world-writable, exact trusted bin/Cellar roots), so standard user-owned Homebrew (/opt/homebrew/bin, Cellar) and curl-installed ($HOME/.bun/bin, $HOME/.local/bin) installs work without a pin; a third-party-owned bun fails closed. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
 	[ ${#_pin} -eq 64 ] || exit 0
@@ -292,7 +292,7 @@ if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 else
 	_bun_owner=$("$statbin" -c %u "$bun" 2>/dev/null)
 	case "$_bun_owner" in ''|*[!0-9]*) _bun_owner=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-	[ "$_bun_owner" != "0" ] && exit 0
+	[ "$_bun_owner" != "0" ] && { [ -z "$me_uid" ] || [ "$_bun_owner" != "$me_uid" ]; } && exit 0
 fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || exit 0
@@ -309,9 +309,9 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	[ "$_got" = "$_h" ] || exit 0
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# F-7/F-8: Required pins are mandatory when a pin set is present (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor); a non-empty _seen must pin every executed module or this hook fails closed. The shipped set is comment-only until release pins are populated atomically, so an empty _seen must not brick the plugin (never inject context): empty coverage is skipped here and ownership/mode, the manifest parse and targetsPluginSource remain the anchors, while any present pin above must still hash-match.
+# F-7/F-8: Required pins are mandatory unconditionally (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor): _seen must pin every executed module or this hook fails closed, and an empty/comment-only pin set fails closed here too (empty _seen never skips coverage, never injects context); ownership/mode, the manifest parse and targetsPluginSource remain additional anchors.
 case "$_seen" in
-'') ;;
+'') exit 0 ;;
 *) for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done ;;

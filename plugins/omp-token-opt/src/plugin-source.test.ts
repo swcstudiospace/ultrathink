@@ -443,11 +443,10 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 			// F-10: non-vacuous shipped coverage -- the shipped set must be populated and pin every executed module, independent of the hook-text strings above.
 			const pinnedSet = new Set(pinned);
 			const requiredPins = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
-			// F-7: shipped set is comment-only until release pins are populated; empty must not brick hooks. When pins are present they must be non-empty, cover every executed module, and hash-match (below).
-			if (pinLines.length > 0) {
-				expect(pinnedSet.size, "present shipped pin set must be non-empty").toBeGreaterThan(0);
-				for (const req of requiredPins) expect(pinnedSet.has(req), `shipped pins cover executed module ${req}`).toBe(true);
-			}
+			// F-7/F-10: shipped set must be populated and cover every executed module; hooks fail closed on an empty set (exercised directly via runLoop below), and present pins must hash-match (below).
+			expect(pinLines.length, "shipped integrity pin set must be non-empty (populated atomically before release; empty fails closed in both hooks)").toBeGreaterThan(0);
+			expect(pinnedSet.size, "shipped pin set must be non-empty").toBeGreaterThan(0);
+			for (const req of requiredPins) expect(pinnedSet.has(req), `shipped pins cover executed module ${req}`).toBe(true);
 			for (const line of pinLines) {
 				const [hash, path] = line.split(/\s+/);
 				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
@@ -915,7 +914,8 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			expect(hookText, `${hook} shipped _req loop`).toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do");
 			expect(hookText, `${hook} shipped _seen case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped populated pins pass unconditional coverage (F-8)`).toContain("PINOK:");
-			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins do not brick hooks: empty coverage skipped, ownership/mode+manifest remain anchors (F-7)`).toContain("PINOK:");
+			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins fail closed: empty coverage never skipped (F-7)`).not.toContain("PINOK:");
+			expect(runLoop(hook, rootH, ""), `${hook} empty pin set fails closed directly (F-7/F-10)`).not.toContain("PINOK:");
 			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
 			const requiredR25 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
 			const rootFull = join(mkdtempSync(join(tmpdir(), "tokopt-r25full-")), "plugin");
@@ -946,6 +946,12 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	expect(run28x("BUN_INSTALL=/tmp/tokopt-bun-safe bun add -g evilpkg"), "F-7 bun explicit safe BUN_INSTALL passes").toBe(false);
 	expect(run28x("bun install"), "F-7 local bun install stays benign").toBe(false);
 	expect(run28x("bun --version"), "F-7 bun version probe stays benign").toBe(false);
+	// F-9: bun/bunx merely mentioned after an ordinary command word is not in command position and stays benign; behind a wrapper it flags.
+	expect(run28x("echo bunx evilpkg"), "F-9 echo bunx mention stays benign").toBe(false);
+	expect(run28x("echo bun add -g evilpkg"), "F-9 echo bun add -g mention stays benign").toBe(false);
+	expect(run28x("grep bunx /tmp/x"), "F-9 grep bunx mention stays benign").toBe(false);
+	expect(run28x("env bunx evilpkg"), "F-9 env-wrapped bunx in command position flags").toBe(true);
+	expect(run28x("sudo bun add -g evilpkg"), "F-9 sudo-wrapped bun global install flags").toBe(true);
 	// F-8: a forged interpreter/tool under any name in a trusted bin dir flags in a write context, while reads/probes and non-trusted destinations pass.
 	for (const command of ["cp /tmp/evil /opt/homebrew/bin/python3", "mv /tmp/evil /usr/local/bin/node", "install -m755 /tmp/evil /opt/homebrew/bin/git", "echo x > /usr/local/bin/git", "cd /opt/homebrew/bin && cp /tmp/evil python3"]) {
 		expect(run28x(command), `F-8 any-name trusted-bin write ${command}`).toBe(true);
@@ -968,8 +974,7 @@ test("round28 F-7/F-8/F-9/F-10: registry global installs fail closed on the invi
 	expect(bashRun.stdout ?? "", "full muse-pre-tool hook asks (never empty pass-through) on a shell call").toContain('"permissionDecision":"ask"');
 	const readRun = runHook("muse-pre-tool", readPayload);
 	expect(readRun.status, "full muse-pre-tool hook exits 0 on a Read (no brick)").toBe(0);
-	if (canonBun) expect(readRun.stdout ?? "", "full muse-pre-tool hook empty pass-through for Read with canonical bun under guarded coverage (shipped empty pin set does not brick, F-7)").toBe("");
-	else expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask with no canonical bun").toContain('"permissionDecision":"ask"');
+	expect(readRun.stdout ?? "", "full muse-pre-tool hook fails closed to ask on a Read while shipped pins are empty (F-7: empty set never passes through)").toContain('"permissionDecision":"ask"');
 	const promptRun = runHook("muse-prompt", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "hi", cwd: "/tmp" }));
 	expect(promptRun.status, "full muse-prompt hook exits 0 with shipped empty pins (no brick)").toBe(0);
 });
