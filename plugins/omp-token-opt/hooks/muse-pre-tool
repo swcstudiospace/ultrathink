@@ -153,7 +153,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Every pin present must hash-match or this hook fails closed; no pin is required to ship, so an empty/comment-only pin set enforces no hash check and must not brick the hook; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Required pins are mandatory: an empty/comment-only pin set fails closed with no bun spawn, so ownership/mode alone never suffices; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one PreToolUse object must exist whose command array is exactly ["/bin/sh", "hooks/muse-pre-tool"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -286,14 +286,42 @@ out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) 
 case "$out" in *"
 "*) printf '%s' "$ask"; exit 0 ;; esac
 case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
-# Empty stdout is a legitimate pass-through only for known-non-shell calls (muse-cli.ts exits 1 otherwise); a forged/planted muse-cli can print empty to suppress the ask fallback for shell calls, so empty is accepted only when the payload itself (already in hand) carries no command and no shell-like tool_name (F-9).
+# Empty stdout is a legitimate pass-through only for known-non-shell calls (muse-cli.ts exits 1 otherwise); a forged/planted muse-cli can print empty to suppress the ask fallback for shell calls, so empty is accepted only when the payload itself (already in hand) carries no command/cmd key and no shell-like tool_name (F-9). Parse the JSON structurally with a validated awk (same resolution as _manifest_ok): strings are unescaped including \uXXXX, keys are matched after decoding at any depth, and whitespace/escaping spellings cannot evade it; any parse failure, missing tool_name, or shell-like signal fails closed to ask.
 if [ -z "$out" ]; then
-	[ -n "$trbin" ] || { printf '%s' "$ask"; exit 0; }
-	_pl=$("$trbin" 'A-Z' 'a-z' <<EOF
-$payload
-EOF
-) || { printf '%s' "$ask"; exit 0; }
-	case "$_pl" in *'"tool_name":"bash"'*|*'"tool_name":"sh"'*|*'"tool_name":"shell"'*|*'"tool_name":"zsh"'*|*'"tool_name": "bash"'*|*'"tool_name": "sh"'*|*'"tool_name": "shell"'*|*'"tool_name": "zsh"'*|*'"command":'*|*'"command" :'*|*'"command" : '*|*'"command": '*|*'\"command\"'*|*'"cmd":'*|*'"cmd": '*) printf '%s' "$ask"; exit 0 ;; esac
+	_awk2=""
+	for _c in /usr/bin/awk /bin/awk; do
+		[ -f "$_c" ] && [ -x "$_c" ] || continue
+		if [ -n "$realpath" ]; then
+			_canon=$("$realpath" "$_c" 2>/dev/null) || continue
+			case "${_canon##*/}" in awk|gawk|mawk|nawk|busybox) ;; *) continue ;; esac
+			[ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon" || continue
+			_awk2="$_c"; break
+		fi
+		if [ ! -L "$_c" ]; then _awk2="$_c"; break; fi
+	done
+	[ -n "$_awk2" ] || { printf '%s' "$ask"; exit 0; }
+	printf '%s' "$payload" | "$_awk2" '
+function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+function low(s,   o,i,c) { o=""; for (i=1;i<=length(s);i++) o=o tolower(substr(s,i,1)); return o }
+BEGIN { ins=0; esc=0; inu=0; ucode=0; buf=""; pend=""; hasp=0; expectv=""; tool=""; shell=0; err=0 }
+{
+	for (i=1;i<=length($0);i++) {
+		ch=substr($0,i,1)
+		if (inu>0) { hv=hexv(ch); if (hv<0) { err=1; inu=0 } else { ucode=ucode*16+hv; inu--; if (inu==0) buf=buf sprintf("%c",ucode) } continue }
+		if (ins) {
+			if (esc) { esc=0; if (ch=="u") { inu=4; ucode=0 } else if (ch=="n") buf=buf "\n" else if (ch=="t") buf=buf "\t" else if (ch=="r") buf=buf "\r" else if (ch=="b") buf=buf "\b" else if (ch=="f") buf=buf "\f" else buf=buf ch; continue }
+			if (ch=="\\") { esc=1; continue }
+			if (ch=="\"") { ins=0; if (expectv!="") { if (expectv=="tool_name") tool=low(buf); expectv="" } else { pend=buf; hasp=1 } buf=""; continue }
+			buf=buf ch; continue
+		}
+		if (ch=="\"") { ins=1; buf=""; continue }
+		if (ch==":") { if (hasp) { k=low(pend); if (k=="command" || k=="cmd") shell=1; expectv=k; hasp=0 } continue }
+		if (ch==",") { expectv=""; continue }
+	}
+}
+END { if (ins || esc || inu>0) err=1; if (err) exit 2; if (shell) exit 0; if (tool=="bash" || tool=="sh" || tool=="shell" || tool=="zsh") exit 0; if (tool=="") exit 2; exit 1 }
+' 2>/dev/null
+	[ "$?" = 1 ] || { printf '%s' "$ask"; exit 0; }
 fi
 printf '%s' "$out"
 exit 0

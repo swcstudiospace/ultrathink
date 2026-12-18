@@ -417,8 +417,8 @@ describe("muse binding", () => {
 	// F-9: coverage is unconditional; an empty/comment-only pin set fails closed, every executed module must be pinned, and any pin present must hash-match.
 	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} coverage must be gated on non-empty _seen (empty pin set must not brick the hook)`).toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} must not fail closed on an empty pin set`).not.toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} empty pin set must fail closed (required pins are unconditional)`).toContain('[ -n "$_seen" ] ||');
+		expect(hookText, `${hook} must not gate required-pin coverage on a non-empty pin set`).not.toContain('if [ -n "$_seen" ]; then');
 		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned when pins are present`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} F-9 non-root bun requires a pin; a configured pin is enforced for root bun too`).toContain('[ "$_needs_pin" = 1 ] || [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
