@@ -265,10 +265,16 @@ END {
 }' "$root/.muse-plugin/plugin.json" 2>/dev/null
 }
 _manifest_ok || exit 0
-# Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute non-symlink sha256sum/shasum only; an unavailable tool or any mismatch fails closed.
+# Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute sha256sum/shasum only; a symlinked entry (busybox/Alpine, symlink-heavy installs) is accepted only when its canonical target (basename sha256sum|shasum|busybox) passes trusted_meta, executed via the entry path so busybox argv[0] dispatch works; without realpath only a non-symlink entry is accepted. An unavailable tool or any mismatch fails closed.
 _hash256() {
 	for _c in /usr/bin/sha256sum /bin/sha256sum /usr/bin/shasum /bin/shasum; do
-		[ -f "$_c" ] && [ -x "$_c" ] && [ ! -L "$_c" ] || continue
+		[ -f "$_c" ] && [ -x "$_c" ] || continue
+		if [ -L "$_c" ]; then
+			[ -n "$realpath" ] || continue
+			_canon=$("$realpath" "$_c" 2>/dev/null) || continue
+			case "${_canon##*/}" in sha256sum|shasum|busybox) ;; *) continue ;; esac
+			{ [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || continue
+		fi
 		case "$_c" in *shasum) _o=$("$_c" -a 256 "$1" 2>/dev/null) ;; *) _o=$("$_c" "$1" 2>/dev/null) ;; esac
 		case "$_o" in ' '*|'' ) return 1 ;; esac
 		printf '%s' "${_o%% *}"
@@ -276,13 +282,17 @@ _hash256() {
 	done
 	return 1
 }
-# F-9: bun in a trusted location (TRUSTED_BIN_DIRS incl. /opt/homebrew/bin and Linuxbrew, Cellar via a trusted entry, or a per-user $HOME/.local/bin / $HOME/.bun/bin install) is trusted on the trusted_meta ownership/mode anchor alone, matching core.ts canonicalInTrustedDir accepting user-owned trusted-dir rtk without a pin; requiring TOKEN_OPT_BUN_SHA256 for every non-root bun bricked standard installs (no pin is provisioned by the shipped manifest), so the prompt hook injected nothing. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
+# F-9: when TOKEN_OPT_BUN_SHA256 is unset (the shipped default), only a root-owned canonical bun is trusted pre-approval; a current-user-owned bun (Homebrew Cellar, /opt/homebrew/bin, Linuxbrew, $HOME/.local/bin, $HOME/.bun/bin) requires a configured pin, mirroring core.ts requiring a pin for a non-TRUSTED_BIN_DIRS rtk. Ownership/mode alone would execute any same-user forged bun planted in a trusted/home bin dir before approval logic. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
 if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
 	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
 	[ ${#_pin} -eq 64 ] || exit 0
 	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
 	_got=$(_hash256 "$bun") || exit 0
 	[ "$_got" = "$_pin" ] || exit 0
+else
+	_bun_owner=$("$statbin" -c %u "$bun" 2>/dev/null)
+	case "$_bun_owner" in ''|*[!0-9]*) _bun_owner=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
+	[ "$_bun_owner" != "0" ] && exit 0
 fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || exit 0

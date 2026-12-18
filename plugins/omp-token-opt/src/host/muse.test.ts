@@ -425,8 +425,9 @@ describe("muse binding", () => {
 		expect(hookText, `${hook} empty shipped pin set must fail closed (F-8)`).not.toContain('[ -n "$_seen" ] ||');
 		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned unconditionally`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
-		expect(hookText, `${hook} F-9 bun pin enforced only when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
-		expect(hookText, `${hook} F-9 no forced-pin gate for non-root/trusted-dir bun`).not.toContain("_needs_pin");
+		expect(hookText, `${hook} F-9 bun pin enforced when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
+		expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned bun`).toContain('[ "$_bun_owner" != "0" ]');
+		expect(hookText, `${hook} F-10 symlinked sha256sum/shasum resolved via canonical target`).toContain('sha256sum|shasum|busybox');
 	}
 	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
 });

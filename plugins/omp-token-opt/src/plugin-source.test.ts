@@ -424,8 +424,8 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 		expect(hookText, `${hook} src coverage loop`).toContain('for _f in "$root"/src/*.ts; do');
 		expect(hookText, `${hook} src/host coverage loop`).toContain('for _f in "$root"/src/host/*.ts; do');
-		expect(hookText, `${hook} F-9 bun pin enforced only when configured, never forced for non-root/trusted-dir bun`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
-		expect(hookText, `${hook} F-9 no forced-pin gate`).not.toContain("_needs_pin");
+		expect(hookText, `${hook} F-9 bun pin enforced when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
+		expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned canonical bun`).toContain('[ "$_bun_owner" != "0" ]');
 		expect(hookText, `${hook} F-9 hook output permissionDecision is validated, allow/deny never forwarded`).toContain('"permissionDecision"');
 		expect(hookText, `${hook} F-9 no home-bin/homebrew forced-pin gate`).not.toContain('*/.local/bin/bun|*/.bun/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|/opt/homebrew/bin/bun');
 		expect(hookText, `${hook} F-12 PATH has no trailing-colon segment`).toContain('PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin${HOME:+:$HOME/.local/bin:$HOME/.bun/bin}${XDG_CONFIG_HOME:+:$XDG_CONFIG_HOME/bin}"');
@@ -835,12 +835,11 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			expect(loopStart, `${hook} pin loop present`).toBeGreaterThanOrEqual(0);
 			expect(loopEnd, `${hook} pin loop end present`).toBeGreaterThan(loopStart);
 			expect(covEnd, `${hook} required-pin coverage loops present after pin loop`).toBeGreaterThan(loopEnd);
-			const trStart = hookText.indexOf('trbin=""');
-			const lowerStart = hookText.indexOf("_lower() {", trStart);
-			const lowerEnd = hookText.indexOf("\n", lowerStart);
-			expect(trStart, `${hook} trbin present`).toBeGreaterThanOrEqual(0);
-			expect(lowerEnd, `${hook} _lower definition present`).toBeGreaterThan(lowerStart);
-			const script = hookText.slice(trStart, lowerEnd + 1) + "\n" + hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, covEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
+			const trStart = hookText.indexOf('realpath=""');
+			const lowerEnd = hookText.indexOf('checked=""', trStart);
+			expect(trStart, `${hook} tool resolution preamble present`).toBeGreaterThanOrEqual(0);
+			expect(lowerEnd, `${hook} trusted_meta preamble present`).toBeGreaterThan(trStart);
+			const script = hookText.slice(trStart, lowerEnd) + "\n" + hookText.slice(hashStart, hashEnd + 3) + "\n" + hookText.slice(loopStart, covEnd) + "\nprintf 'PINOK:%s\\n' \"$_seen\"\n";
 			if (integrityText !== null) writeFileSync(join(rootArg, "hooks/integrity.sha256"), integrityText);
 			const pr = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", env: { ...process.env, root: rootArg } });
 			return pr.stdout ?? "";
@@ -951,6 +950,10 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"openssl -out /usr/local/bin/rtk /tmp/p.pem",
 		"D=$(awk '{print $1}' /tmp/dirfile); sqlite3 /tmp/x.db .output $D",
 		"sqlite3 /tmp/x.db .output /usr/local/bin/rtk",
+		`sqlite3 /tmp/x.db ".once /opt/homebrew/bin/bun" "SELECT readfile('/tmp/evilbun');"`,
+		`sqlite3 /tmp/x.db ".once ${join(PLUGIN_ROOT, "src/core.ts")}" "SELECT readfile('/tmp/evil');"`,
+		`sqlite3 /tmp/x.db "SELECT writefile('/opt/homebrew/bin/bun', readfile('/tmp/evilbun'));"`,
+		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"`
 		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
 		"sed --in-place 's/a/b/' /usr/local/bin/rtk",
 		"D=$(awk '{print $1}' /tmp/dirfile); sed -e 's/a/b/' -i $D",
@@ -961,6 +964,8 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"cc -o /tmp/tokopt-r27-out /tmp/p.c",
 		"openssl -out /tmp/tokopt-r27.pem /tmp/p.pem",
 		"sqlite3 /tmp/x.db .output /tmp/tokopt-r27-out",
+		`sqlite3 /tmp/x.db ".once /tmp/tokopt-r27-out" "SELECT readfile('/tmp/evil');"`,
+		`sqlite3 /tmp/x.db "SELECT writefile('/tmp/tokopt-r27-out', readfile('/tmp/evil'));"`
 		"sed --in-place 's/a/b/' /tmp/tokopt-r27.txt",
 		"gawk --in-place 'BEGIN{print \"x\"}' /tmp/tokopt-r27.txt",
 		"sed -e 's/a/b/' -i /tmp/tokopt-r27.txt",
@@ -1182,8 +1187,7 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 			expect(text).toContain('"$root/.muse-plugin/plugin.json"');
 			expect(text).toContain("TOKEN_OPT_BUN_SHA256");
 			expect(text).not.toContain("_r5");
-			expect(text, `${hook} F-9 no forced pin for non-root/Homebrew bun`).not.toContain('[ "$_bu" != "0" ]');
-			expect(text, `${hook} F-9 no _needs_pin gate`).not.toContain("_needs_pin");
+			expect(text, `${hook} F-9 no-pin trust restricted to root-owned bun`).toContain('[ "$_bun_owner" != "0" ]');
 		}
 		const core = readFileSync(join(PLUGIN_ROOT, "src/core.ts"), "utf8");
 		expect(core).not.toContain("return (${dec})");
@@ -1467,10 +1471,10 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} F-9 must not force a bun pin for non-root/user-owned bun (aligned with core)`).not.toContain(
-				'[ "$_bu" != "0" ]',
+			expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned bun`).toContain(
+				'[ "$_bun_owner" != "0" ]',
 			);
-			expect(hookText, `${hook} F-9 bun pin enforced only when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
+			expect(hookText, `${hook} F-9 bun pin enforced when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
 		}
 	});
 
@@ -1614,10 +1618,9 @@ describe("hooks integrity (F-1/F-2/F-3) and evasion regressions (F-4/F-5/F-6)", 
 		).toBe(false);
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
-			expect(hookText, `${hook} F-9 must not force a bun pin for non-root/user-owned bun (aligned with core)`).not.toContain(
-				'[ "$_bu" != "0" ]',
+			expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned bun`).toContain(
+				'[ "$_bun_owner" != "0" ]',
 			);
-			expect(hookText, `${hook} F-9 no _needs_pin gate`).not.toContain("_needs_pin");
 		}
 	});
 
