@@ -598,6 +598,12 @@ test("round24 F-7..F-13: relative cat cwd, FIFO config fail-closed, unresolved s
 	mkdirSync(join(fifoHome, ".ssh"), { recursive: true });
 	spawnSync("mkfifo", [join(fifoHome, ".ssh", "config")]);
 	expect(run(`HOME=${fifoHome} ssh example.com`), "F-9 FIFO ssh config fails closed, never blocks").toBe(true);
+	// F-7/F-8 (round26): FIFO operands in evaluated substitutions must not block in openSync; they stay unresolved and fail closed downstream.
+	spawnSync("mkfifo", [join(relBase, "fifo")]);
+	const fifoOperand = join(relBase, "fifo");
+	for (const sub of [`cat ${fifoOperand}`, `cat fifo`, `awk '{print $1}' ${fifoOperand}`, `awk '{print $1}' fifo`, `head -c 10 ${fifoOperand}`, `base64 -d ${fifoOperand}`, `sed -n p ${fifoOperand}`, `tr a b ${fifoOperand}`]) {
+		expect(run(`D=$(${sub}); cp /tmp/bun $D/bun`, relBase), `F-7/F-8 FIFO substitution operand never blocks: ${sub}`).toBe(true);
+	}
 	expect(run("HOME=$(awk '{print $1}' /tmp/dirfile) ssh example.com"), "F-10 unresolved ssh HOME").toBe(true);
 	expect(run("hg -R $UNRESOLVED_TOKOPT_R24 log"), "F-10 unresolved hg -R").toBe(true);
 	expect(run("HOME=$(awk '{print $1}' /tmp/dirfile) hg log"), "F-10 unresolved hg HOME").toBe(true);
@@ -732,6 +738,10 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			expect(runLoop(hook, rootFull, fullIntegrity), `${hook} complete matching pin set passes full coverage`).toContain("PINOK:");
 			const partialIntegrity = `${createHash("sha256").update("x\n").digest("hex")} hooks/muse-pre-tool\n`;
 			expect(runLoop(hook, rootFull, partialIntegrity), `${hook} non-empty partial pin set fails coverage`).not.toContain("PINOK:");
+			// F-9/F-10 (round26): an unterminated final pin line must still be hash-checked and counted in _seen.
+			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt`), `${hook} mismatched unterminated final pin fails closed`).not.toContain("PINOK:");
+			const fullIntegrityUnterminated = requiredR25.map((req) => `${createHash("sha256").update("x\n").digest("hex")} ${req}`).join("\n");
+			expect(runLoop(hook, rootFull, fullIntegrityUnterminated), `${hook} matching unterminated final pin counts toward coverage`).toContain("PINOK:");
 		}
 	}
 });

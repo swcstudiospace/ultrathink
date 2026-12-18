@@ -1,1 +1,311 @@
-{}
+{
+  "briefHash": "1c9a71e9edc4c9e734bffb80bacbf4aacd72214c9700cf5771c2749dfdc35031",
+  "verdict": {
+    "briefHash": "1c9a71e9edc4c9e734bffb80bacbf4aacd72214c9700cf5771c2749dfdc35031",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 531,
+    "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/hooks/muse-pre-tool"
+        },
+        "title": "Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary destinations. check_bun/trusted_meta accept canonical */.local/bin/bun, */.bun/bin/bu",
+        "body": "Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary destinations. check_bun/trusted_meta accept canonical */.local/bin/bun, */.bun/bin/bun and /home/linuxbrew/.linuxbrew/bin/bun owned by root or the current user, and TOKEN_OPT_BUN_SHA256 is unset by default (enforced only for non-root Bun when set). TRUSTED_BIN_DIRS/resolvesToTrustedBinary in core.ts cover only /usr/local/bin, /opt/homebrew/bin, /usr/bin, /bin and system Cellar paths, so a Write overwriting an existing home Bun is a known-non-shell pass-through with no ask.\n\nChain: 1. Prompt injection induces a Write to $HOME/.bun/bin/bun (standard Bun install location, existing executable retains +x and current-user ownership) containing a forged Bun. 2. targetsPluginSource does not flag it: the path is neither under PLUGIN_ROOT nor a resolvesToTrustedBinary trusted dir, and the content scan only flags plugin/system-trusted destinations, so the Muse hook passes the Write through unaasked. 3. On the next PreToolUse/UserPromptSubmit, where the home Bun is the selected Bun (no earlier system Bun), check_bun canonicalises to */.bun/bin, trusted_meta passes on current-user ownership/mode, and no hash pin is configured. 4. The hook spawns the forged Bun before muse-cli/core approval logic; it executes arbitrary code as the user and can emit a forged hookSpecificOutput allow/pass-through for the following shell call, defeating the approval gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: hooks trust */.local/bin, */.bun/bin and /home/linuxbrew/.linuxbrew/bin in check_bun/trusted_meta while core.ts TRUSTED_BIN_DIRS and resolvesToTrustedBinary omit all three\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "7b2e5416fbb60d7d2fda03e6b9221710043a2328",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by root/current user and not group/world-writable, with no ancestor walk and no ha",
+        "body": "defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by root/current user and not group/world-writable, with no ancestor walk and no hash pin unless TOKEN_OPT_RTK_SHA256 is set. That fallback location (e.g. $HOME/.local/bin/rtk, normally early on PATH and in the hook-constructed PATH) is not in TRUSTED_BIN_DIRS/resolvesToTrustedBinary, so planting it is not flagged as a trusted-binary destination.\n\nChain: 1. Prompt injection induces a Write overwriting an existing $HOME/.local/bin/rtk (or another PATH entry) with a forged rtk script; targetsPluginSource passes it (not plugin root, not a system trusted-bin destination) and the hook/core do not ask for the Write. 2. The next shell tool call runs the rewrite path: trusted-dir candidates miss, Bun.which finds the planted rtk, and the file-only uid/mode check passes. 3. runRtkRaw spawns the forged rtk pre-approval from cwd / with sanitizedEnv, so attacker code runs before any approval decision regardless of output validation. 4. The forged rtk can then print a benign 'rtk ...' line with exit 0, yielding an allowed rewrite on a cannot-ask omp host (or execute during the Muse hook rewrite attempt before its ask).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: TRUSTED_BIN_DIRS excludes home/PATH locations while the F-11 Bun.which fallback in defaultRtkBinary trusts them on file uid/mode only, unlike canonicalInTrustedDir/trusted_meta ancestor checks\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 17 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 528793 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797567370440,
+    "signature": "c138e707490e7b956373d87a889b8d5c962a9a6644e86c607dbd3a0fac461a0d"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (17 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Hooks trust home/Linuxbrew Bun on ownership alone, but the core does not protect those locations as trusted-binary desti",
+      "plugins/omp-token-opt/src/core.ts|security|defaultRtkBinary adds a PATH fallback (F-11) that spawns any executable named rtk found by Bun.which when it is owned by"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|The integrity pin loop `while read -r _h _p _r; do ... done < integrity.sha256` silently skips a final pin line not term",
+      "plugins/omp-token-opt/hooks/muse-prompt|correctness|Same unterminated-final-line pin-loop skip in the prompt hook: a populated integrity.sha256 whose last line lacks a trai",
+      "plugins/omp-token-opt/src/core.ts|correctness|readBoundedRegularFile declares O_NONBLOCK but never passes it to openSync (spurious-EAGAIN comment rationalizes this), ",
+      "plugins/omp-token-opt/src/core.ts|runtime|evaluateEchoPrintf resolves relative cat/head/awk/base64/sed/tr operands with readBoundedRegularFile, which returns null",
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource protects only TRUSTED_BIN_DIRS (/usr/local/bin, /usr/bin, /bin, /opt/homebrew/bin) and the plugin ro"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-531-7b2e5416fbb6",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

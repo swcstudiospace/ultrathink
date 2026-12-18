@@ -279,8 +279,8 @@ export const TRUSTED_BIN_DIRS = [
 function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): string | null {
 	let fd: number;
 	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
-	// F-9: no O_NONBLOCK on regular files — it can yield spurious EAGAIN/0 under load and a short read returned as complete content would let callers miss a planted line past the truncation point. Plain blocking open; the fstat size check below rejects any short read.
-	try { fd = openSync(path, constants.O_RDONLY); } catch { return null; }
+	// O_NONBLOCK is a no-op for regular files but keeps O_RDONLY open of a FIFO/device planted at path from blocking until a writer appears; fstat below rejects non-regular files without reading.
+	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) throw new Error("not-regular-file");

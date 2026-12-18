@@ -259,7 +259,7 @@ fi
 # hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
 [ -f "$root/hooks/integrity.sha256" ] || exit 0
 _seen=""
-while read -r _h _p _r; do
+while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	case "$_h" in ''|'#'*) continue ;; esac
 	[ -z "$_r" ] || exit 0
 	[ ${#_h} -eq 64 ] || exit 0
