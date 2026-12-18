@@ -130,19 +130,23 @@ const CLAUDE_API_BUDGET_ENV = "ULTRATHINK_CLAUDE_API_BUDGET_TOKENS";
 const CLAUDE_API_MODEL_ENV = "ULTRATHINK_CLAUDE_API_MODEL";
 
 /**
- * The Claude API leg's per-run token budget: the configured
- * `ship.claudeApiBudgetTokens` wins, then the env literal; absent,
- * invalid or negative resolves to 0. The leg is inert at 0, so a bad
- * literal can never silently enable metered spend (fail-closed).
+ * The Claude API leg's per-run token budget: the env literal wins when
+ * present (it is the CI operator surface - the workflow sets it from
+ * the repo/org Actions variable), then the configured
+ * `ship.claudeApiBudgetTokens`; absent, invalid or negative resolves
+ * to 0. The leg is inert at 0, so a bad literal can never silently
+ * enable metered spend (fail-closed).
  */
 export function resolveClaudeApiBudgetTokens(env: EnvMap, configured?: number): number {
+	const raw = env[CLAUDE_API_BUDGET_ENV]?.trim();
+	if (raw) {
+		const parsed = Number(raw);
+		return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+	}
 	if (typeof configured === "number" && Number.isFinite(configured) && configured >= 0) {
 		return Math.floor(configured);
 	}
-	const raw = env[CLAUDE_API_BUDGET_ENV]?.trim();
-	if (!raw) return 0;
-	const parsed = Number(raw);
-	return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+	return 0;
 }
 
 /** The Claude API leg's model: env override, then the configured value, then the pinned Haiku literal. */

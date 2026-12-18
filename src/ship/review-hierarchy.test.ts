@@ -711,9 +711,10 @@ describe("claude-api leg (P-SPE-21 metered backup)", () => {
 });
 
 describe("claude-api leg configuration", () => {
-	test("resolveClaudeApiBudgetTokens: configured wins, env parses, invalid resolves to inert 0", () => {
+	test("resolveClaudeApiBudgetTokens: env wins when present, configured applies when absent, invalid resolves to inert 0", () => {
 		expect(resolveClaudeApiBudgetTokens({}, 5000)).toBe(5000);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" }, 5000)).toBe(5000);
+		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" }, 5000)).toBe(2500);
+		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" }, 5000)).toBe(0);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" })).toBe(2500);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" })).toBe(0);
 		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "-5" })).toBe(0);
