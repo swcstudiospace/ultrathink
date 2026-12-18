@@ -200,8 +200,10 @@ const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
 /**
  * Deferral budget for the fix loop's review-in-flight guard (fix-loop-overtake
  * DESIGN §3.2): after this many deferred cycles in one run the loop goes
- * hands-off until a review completes on the standing head. A cadence bound
- * on interference, never a round cap (owner directive 2026-12-08 stands).
+ * hands-off until a review completes on the standing head. The same bound
+ * caps the guard's separate observation-failure budget (PR #546 F-4), and
+ * both budgets reset on a successful push. A cadence bound on
+ * interference, never a round cap (owner directive 2026-12-08 stands).
  */
 const FIX_LOOP_MAX_DEFERRED_CYCLES = 3;
 
@@ -1437,7 +1439,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// push, no OTHER Muse Review workflow run for this PR may be queued or
 	// in progress - the push would cancel it via the per-PR concurrency
 	// group. Deferrals poll on an interval and consume this run's deferral
-	// budget (§3.2); exhausting it takes the loop hands-off for the run.
+	// budget (§3.2); observation failures consume a separate budget, and a
+	// successful push resets both (PR #546 F-4). Exhausting either takes
+	// the loop hands-off for the run.
 	// Once quiescent, the expected-head lease (§1.3) is checked: a head that
 	// moved under the round abandons the push for that round.
 	const ownRunId = input.ownRunId ?? (input.env ?? process.env).GITHUB_RUN_ID;
@@ -1494,7 +1498,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const sha = view.stdout.trim();
 			return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
 		});
+	// Two separate budgets (PR #546 finding F-4): foreign-review deferrals
+	// measure interference; observation failures measure blindness. They
+	// exhaust independently, and a successful push resets both — a
+	// transient gh outage must not permanently quiesce the run, and later
+	// rounds are not starved by earlier rounds' deferrals.
 	let fixLoopDeferredCycles = 0;
+	let fixLoopUnknownCycles = 0;
 	const loopNotes: string[] = [];
 	const awaitReviewQuiescent = async (
 		baseHead: string,
@@ -1504,15 +1514,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			push: false,
 			reason: `fix loop quiesced: ${FIX_LOOP_MAX_DEFERRED_CYCLES} deferred cycles; hands-off until a review completes on head ${baseHead} (${cause})`,
 		});
+		const blind = (cause: string): { push: false; reason: string } => ({
+			push: false,
+			reason: `fix loop quiesced: ${FIX_LOOP_MAX_DEFERRED_CYCLES} observation failures; hands-off until a review completes on head ${baseHead} (${cause})`,
+		});
 		for (;;) {
 			const inFlight = listInFlightReviewRuns();
 			if (inFlight === undefined) {
 				// Observation failure: the state is unknown, so the guard
-				// defers rather than pushing blind (DESIGN §1.4).
-				fixLoopDeferredCycles++;
-				deferred++;
-				if (fixLoopDeferredCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
-					return handsOff("the in-flight review state could not be observed");
+				// defers rather than pushing blind (DESIGN §1.4) — charged
+				// to the observation budget, not the interference budget.
+				fixLoopUnknownCycles++;
+				if (fixLoopUnknownCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
+					return blind("the in-flight review state could not be observed");
 				}
 				await sleepMs(FIX_LOOP_DEFER_POLL_MS);
 				continue;
@@ -1531,10 +1545,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			const currentHead = readPrHeadOid();
 			if (currentHead === undefined) {
-				fixLoopDeferredCycles++;
-				deferred++;
-				if (fixLoopDeferredCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
-					return handsOff("the PR head could not be re-read for the expected-head lease");
+				fixLoopUnknownCycles++;
+				if (fixLoopUnknownCycles >= FIX_LOOP_MAX_DEFERRED_CYCLES) {
+					return blind("the PR head could not be re-read for the expected-head lease");
 				}
 				await sleepMs(FIX_LOOP_DEFER_POLL_MS);
 				continue;
@@ -1603,16 +1616,33 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					`Round ${round}: the fix push was deferred ${gate.deferred} cycle(s) while another Muse Review run for this PR was in flight, and proceeded once it completed.`,
 				);
 			}
-			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
-				cwd: input.cwd,
-				timeoutMs,
-			});
+			// The push is pinned to the lease the guard just verified
+			// (PR #546 finding F-5): --force-with-lease makes the remote
+			// reject the update if the head moved between the lease read
+			// and the push, instead of the round silently losing its fix
+			// commit to a non-fast-forward rejection race.
+			const push = run(
+				[
+					"git",
+					"push",
+					`--force-with-lease=refs/heads/${headRef}:${headSha}`,
+					"origin",
+					`HEAD:${headRef}`,
+				],
+				{
+					cwd: input.cwd,
+					timeoutMs,
+				},
+			);
 			if (push.exitCode !== 0) {
 				return {
 					ok: false,
 					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),
 				};
 			}
+			// A landed push resets both quiescence budgets (F-4).
+			fixLoopDeferredCycles = 0;
+			fixLoopUnknownCycles = 0;
 			head = fixed.headSha;
 			return fixed;
 		},

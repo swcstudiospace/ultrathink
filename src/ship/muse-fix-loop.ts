@@ -68,27 +68,43 @@ export type MuseFixResult =
 const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
 
 /**
- * True when a repo-relative path names a driver-generated review artifact
- * (fix-loop-overtake DESIGN §2.3, FM-3): such paths are excluded from the
- * fixer's edit surface, the reviewer's finding surface, and scoring.
+ * True when a path names a driver-generated review artifact (fix-loop-
+ * overtake DESIGN §2.3, FM-3): such paths are excluded from the fixer's
+ * edit surface, the reviewer's finding surface, and scoring. The path is
+ * lexically normalised first (`.`/`..` resolved, `./` and backslashes
+ * collapsed by normaliseFindingPath), and the artifact directory counts
+ * wherever it appears as a whole segment — over-exclusion is the safe
+ * direction for a security fence.
  */
 export function isReviewArtifactPath(path: string | undefined): boolean {
 	if (!path) return false;
-	const normalised = normaliseFindingPath(path);
-	return normalised === REVIEW_ARTIFACT_DIR || normalised.startsWith(`${REVIEW_ARTIFACT_DIR}/`);
+	return normaliseFindingPath(path).split("/").includes(REVIEW_ARTIFACT_DIR);
 }
 
-/** Repo-relative paths from `git status --porcelain` output (renames report their destination path). */
-function porcelainPaths(stdout: string): string[] {
+/**
+ * Repo-relative paths from `git status --porcelain=v1 -z` output. The -z
+ * form is verbatim: NUL-separated, unquoted, unescaped, so a path with
+ * spaces or a literal ` -> ` in its name survives intact (porcelain v1
+ * text parsing desynchronised the freeze from the files git actually
+ * stages — PR #546 findings F-2/F-8/F-9). Rename/copy entries carry the
+ * destination first and the source as the following field; BOTH are
+ * reported, because renaming a verified file into an allowed path is an
+ * edit of the verified file (F-7).
+ */
+function porcelainZPaths(stdout: string): string[] {
 	const paths: string[] = [];
-	for (const line of stdout.split("\n")) {
-		if (line.length < 4) continue;
-		let path = line.slice(3);
-		const renameAt = path.indexOf(" -> ");
-		if (renameAt >= 0) path = path.slice(renameAt + 4);
-		path = path.trim();
-		if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
-		if (path) paths.push(normaliseFindingPath(path));
+	const fields = stdout.split("\0");
+	for (let i = 0; i < fields.length; i++) {
+		const field = fields[i];
+		if (!field || field.length < 4) continue;
+		const path = field.slice(3);
+		if (path) paths.push(path);
+		const status = field.slice(0, 2);
+		if ((status.includes("R") || status.includes("C")) && i + 1 < fields.length) {
+			const source = fields[i + 1];
+			if (source) paths.push(source);
+			i++;
+		}
 	}
 	return paths;
 }
@@ -245,7 +261,7 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+	const status = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
@@ -264,23 +280,24 @@ export async function fixMuseFindings(input: {
 	}
 	let revertedPaths: string[] | undefined;
 	if (allowed.size > 0) {
-		const outOfSet = porcelainPaths(status.stdout).filter((path) => !allowed.has(path));
+		const outOfSet = porcelainZPaths(status.stdout).filter((path) => !allowed.has(path));
 		if (outOfSet.length > 0) {
 			for (const path of outOfSet) {
-				// Best-effort trio: restore tracked content from HEAD, unstage a
-				// staged-new path, then delete whatever remains untracked. The
-				// re-read below is the guarantee, not any single command.
-				run(["git", "checkout", "HEAD", "--", path], { cwd: input.cwd, timeoutMs });
-				run(["git", "rm", "-r", "--cached", "--ignore-unmatch", "--", path], {
+				// Restore tracked state (staged + worktree, including renames
+				// and deletions) from HEAD, then remove whatever is left
+				// untracked (a formerly staged-new file becomes untracked
+				// once restored out of the index). The re-read below is the
+				// guarantee, not any single command (PR #546 finding F-3).
+				run(["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", path], {
 					cwd: input.cwd,
 					timeoutMs,
 				});
 				run(["git", "clean", "-fd", "--", path], { cwd: input.cwd, timeoutMs });
 			}
 			revertedPaths = outOfSet;
-			const after = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+			const after = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
 			if (after.exitCode !== 0) return failed(`git status failed: ${after.stderr}`);
-			const remaining = porcelainPaths(after.stdout);
+			const remaining = porcelainZPaths(after.stdout);
 			const survivors = remaining.filter((path) => !allowed.has(path));
 			if (survivors.length > 0) {
 				return failed(

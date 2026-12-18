@@ -471,7 +471,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				return { exitCode: 0, stdout: "def456\n", stderr: "" };
 			}
-			// Revert trio (checkout / rm --cached / clean): recorded, succeeds.
+			// Revert commands (restore / clean): recorded, succeeds.
 			if (argv[0] === "git") return { exitCode: 0, stdout: "", stderr: "" };
 			throw new Error(`unexpected argv ${argv.join(" ")}`);
 		};
@@ -487,7 +487,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 
 	test("reverts fixer edits outside the round's findings before commit (FM-2)", async () => {
 		const { run, calls } = freezeRun({
-			statuses: [" M src/x.ts\n M src/verified.ts\n?? scratch.txt\n", " M src/x.ts\n"],
+			statuses: [" M src/x.ts\0 M src/verified.ts\0?? scratch.txt\0", " M src/x.ts\0"],
 		});
 		const result = await fixMuseFindings({
 			...freezeInput,
@@ -503,7 +503,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 		});
 		expect(
 			calls.some(
-				(argv) => argv[0] === "git" && argv[1] === "checkout" && argv.includes("src/verified.ts"),
+				(argv) => argv[0] === "git" && argv[1] === "restore" && argv.includes("src/verified.ts"),
 			),
 		).toBe(true);
 		expect(
@@ -515,7 +515,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 	});
 
 	test("commits nothing when every fixer edit is outside the findings (FM-2)", async () => {
-		const { run, calls } = freezeRun({ statuses: [" M src/other.ts\n", ""] });
+		const { run, calls } = freezeRun({ statuses: [" M src/other.ts\0", ""] });
 		const result = await fixMuseFindings({
 			...freezeInput,
 			run,
@@ -535,7 +535,7 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 
 	test("review artifacts are outside the edit surface even when a finding names them (FM-3)", async () => {
 		const { run } = freezeRun({
-			statuses: [" M src/x.ts\n M .muse-review-artifacts/shadow-1.json\n", " M src/x.ts\n"],
+			statuses: [" M src/x.ts\0 M .muse-review-artifacts/shadow-1.json\0", " M src/x.ts\0"],
 		});
 		const result = await fixMuseFindings({
 			...freezeInput,
@@ -554,8 +554,42 @@ describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DES
 		});
 	});
 
+	test("a rename's source path is fenced too: verified code cannot be renamed away (PR #546 F-7)", async () => {
+		// Porcelain -z rename form: destination field first, source field next.
+		const { run } = freezeRun({ statuses: ["R  src/x.ts\0src/verified.ts\0", ""] });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "abc123",
+			committed: false,
+			fixer: "muse",
+			revertedPaths: ["src/verified.ts"],
+		});
+	});
+
+	test("a crafted filename containing the rename separator is parsed verbatim under -z (PR #546 F-8)", async () => {
+		const crafted = ".github/workflows/evil.yml -> src/x.ts";
+		const { run } = freezeRun({ statuses: [`?? ${crafted}\0`, ""] });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "abc123",
+			committed: false,
+			fixer: "muse",
+			revertedPaths: [crafted],
+		});
+	});
+
 	test("a fallback transport's edits fold into the same single commit (batching)", async () => {
-		const { run, calls } = freezeRun({ statuses: [" M src/x.ts\n"], museExit: 1 });
+		const { run, calls } = freezeRun({ statuses: [" M src/x.ts\0"], museExit: 1 });
 		const result = await fixMuseFindings({
 			...freezeInput,
 			run,

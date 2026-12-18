@@ -71,8 +71,9 @@ function fixRun(diff = FIX_TOUCHES_F3): { run: Run; calls: string[][] } {
 			// The fixer edited exactly the files the round's diff touches:
 			// the porcelain set is derived from the diff's `+++ b/` paths so
 			// the fake's story is consistent for every finding fixture.
+			// Emitted in porcelain -z wire form (NUL-terminated, verbatim).
 			const touched = [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]);
-			return { exitCode: 0, stdout: touched.map((path) => ` M ${path}\n`).join(""), stderr: "" };
+			return { exitCode: 0, stdout: touched.map((path) => ` M ${path}\0`).join(""), stderr: "" };
 		}
 		if (argv[0] === "git" && argv[1] === "rev-parse") {
 			commits++;
@@ -227,7 +228,13 @@ describe("runMuseCiReview", () => {
 		expect(out.status).toBe("armed");
 		expect(out.rounds).toHaveLength(2);
 		expect(
-			calls.some((argv) => argv[0] === "git" && argv[1] === "push" && argv[3] === "HEAD:feat/x"),
+			calls.some(
+				(argv) =>
+					argv[0] === "git" &&
+					argv[1] === "push" &&
+					argv.includes(`--force-with-lease=refs/heads/feat/x:${SHA_A}`) &&
+					argv.includes("HEAD:feat/x"),
+			),
 		).toBe(true);
 		expect(h.posted).toEqual([{ headSha: fixedSha, score: 5 }]);
 	});
@@ -574,7 +581,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 			if (argv[0] === "git" && argv[1] === "status") {
 				statusCalls++;
 				// Three productive fix rounds, then the fixer has nothing left.
-				return { exitCode: 0, stdout: statusCalls <= 3 ? " M src/f.ts\n" : "", stderr: "" };
+				return { exitCode: 0, stdout: statusCalls <= 3 ? " M src/f.ts\0" : "", stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				commits++;
@@ -1889,5 +1896,104 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN §1/�
 		await runMuseCiReview({ ...base, run, ...h });
 		expect(calls.some((argv) => argv[0] === "env")).toBe(false);
 		expect(pushesOf(calls)).toHaveLength(0);
+	});
+
+	test("observation failures charge a separate budget from foreign-run deferrals (PR #546 F-4)", async () => {
+		const { run, calls } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		let polls = 0;
+		const inFlightReviewRuns = () => {
+			polls++;
+			if (polls <= 2) return undefined;
+			if (polls === 3) return ["999"];
+			return [];
+		};
+		const h = harness({
+			reviews: [fail3, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns,
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.status).toBe("armed");
+		expect(pushesOf(calls)).toHaveLength(1);
+		// Only the foreign-run poll counts as a deferred cycle.
+		expect(h.verdicts[0]?.body).toContain("deferred 1 cycle(s)");
+		expect(h.verdicts[0]?.body).not.toContain("observation failures");
+	});
+
+	test("observation failures alone exhaust into their own quiescence (PR #546 F-4)", async () => {
+		const { run, calls } = fixRun();
+		const h = harness({ reviews: [fail3, pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns: () => undefined,
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.status).toBe("blocked");
+		expect(pushesOf(calls)).toHaveLength(0);
+		expect(h.verdicts[0]?.body).toContain("fix loop quiesced: 3 observation failures");
+	});
+
+	test("artifact-path variants (./ prefix, traversal) are dropped at ingestion too (PR #546 F-6)", async () => {
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const withVariants = (headSha: string) =>
+			result({
+				score: 3,
+				comments: [
+					FIXABLE,
+					{ body: "dot-slash artifact", path: "./.muse-review-artifacts/shadow-2.json", line: 1 },
+					{
+						body: "traversal artifact",
+						path: "src/../.muse-review-artifacts/shadow-3.json",
+						line: 1,
+					},
+				],
+				headSha,
+			});
+		const h = harness({
+			reviews: [withVariants, pass],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger).toBeDefined();
+		expect(
+			ledger?.findings.some((finding) =>
+				finding.location?.path?.includes(".muse-review-artifacts"),
+			),
+		).toBe(false);
+	});
+
+	test("a rejected push fails the round with the cause, pinned to the verified lease (PR #546 F-5)", async () => {
+		const inner = fixRun();
+		const pushAttempts: string[][] = [];
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "push") {
+				pushAttempts.push(argv);
+				return { exitCode: 1, stdout: "", stderr: "stale info: lease rejected" };
+			}
+			return inner.run(argv);
+		};
+		const h = harness({ reviews: [fail3, pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			inFlightReviewRuns: () => [],
+			prHeadOid: () => SHA_A,
+		});
+		expect(out.status).not.toBe("armed");
+		expect(pushAttempts).toHaveLength(1);
+		expect(pushAttempts[0]?.join(" ")).toContain(`--force-with-lease=refs/heads/feat/x:${SHA_A}`);
+		expect(h.verdicts[0]?.body).toContain("git push of fix round 1 failed");
 	});
 });
