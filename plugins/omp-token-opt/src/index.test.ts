@@ -376,7 +376,8 @@ describe("tokenOpt gap fixes", () => {
 
 	test("a user-installed rtk found only on PATH is spawned via the entrypoint (F-11 PATH fallback), so the command is rewritten", async () => {
 		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
+		const bin = join(home, ".local", "bin");
+		mkdirSync(bin, { recursive: true });
 		writeFileSync(
 			join(bin, "rtk"),
 			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join(

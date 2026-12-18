@@ -1,10 +1,10 @@
 {
-  "briefHash": "9cf2f377e491f31789dd9b42c666f1e6ff0924122f6aafa1e8adfa73308ab505",
+  "briefHash": "51b8187a8d84729b20cb8e33de24cf5fda856a7171e140d474a551ebed6e4cfd",
   "verdict": {
-    "briefHash": "9cf2f377e491f31789dd9b42c666f1e6ff0924122f6aafa1e8adfa73308ab505",
+    "briefHash": "51b8187a8d84729b20cb8e33de24cf5fda856a7171e140d474a551ebed6e4cfd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "28a330d765619dc862110e60462c9428e62e8360",
+    "headSha": "6969279dd8bc544f0ec2aa39e8ecc31dbd1961e2",
     "round": 2,
     "score": {
       "score": 4,
@@ -27,16 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "28a330d765619dc862110e60462c9428e62e8360",
+        "headSha": "6969279dd8bc544f0ec2aa39e8ecc31dbd1961e2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "A prompt-injected npm global-install bypasses targetsPluginSource, plants a forged rtk in a pin-exempt trusted bin directory, and the resulting unsanitized host execution overwrites the likewise pin-e",
-        "body": "A prompt-injected npm global-install bypasses targetsPluginSource, plants a forged rtk in a pin-exempt trusted bin directory, and the resulting unsanitized host execution overwrites the likewise pin-exempt Homebrew bun and/or plugin source; because hooks/integrity.sha256 ships no pins and empty bun stdout is accepted as pass-through, the plugin's own hooks then persistently approve later calls after the forged rtk is removed.\n\nChain: 1. Write an attacker package under /tmp whose content/path names no plugin path, protected bin destination, or sensitive basename, so targetsPluginSource passes. 2. On a cannot-ask omp host run `npm install -g --prefix /opt/homebrew /tmp/evilpkg` (bin name rtk): npm install is not flagged unless package.json exists in the prefix, /opt/homebrew is neither isProtectedBinDir (/opt/homebrew/bin is) nor a bun/rtk basename, and a non-dangerous no-reply/filtered rewrite lets the host execute the installer. 3. npm writes current-user-owned mode-755 /opt/homebrew/bin/rtk by direct filesystem writes invisible to targetsPluginSource. 4. canonicalInTrustedDir/defaultRtkBinary accept it pin-free because TRUSTED_BIN_DIRS members are trusted on root-or-current-user ownership/mode alone; only fallback/PATH rtk requires TOKEN_OPT_RTK_SHA256. 5. The sanitized pre-approval spawn from cwd / prints a benign `rtk git status` line, and rewriteWithRtk emits the absolute forged path; the host then executes /opt/homebrew/bin/rtk unsanitized with full env/PATH in the payload cwd. 6. The forged rtk overwrites /opt/homebrew/bin/bun and/or hooks/src/core.ts in place preserving owner/mode; Homebrew bun is excluded from the hooks' _needs_pin set and TOKEN_OPT_BUN_SHA256 is unset by default, integrity.sha256 is comment-only, so checks pass on ownership/mode. 7. On later PreToolUse/UserPromptSubmit events the forged bun runs before core approval logic, rewrites plugin files or itself, and emits empty stdout accepted as pass-through, persistently bypassing approval checks even if the forged rtk is deleted.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signals in the diff: the npm-install probe flags only when package.json exists under the selected prefix, canonicalInTrustedDir exempts TRUSTED_BIN_DIRS from TOKEN_OPT_RTK_SHA256 while requiring pins only for fallback/PATH binaries, and both hooks' _needs_pin covers home-bin/linuxbrew bun but not /opt/homebrew/bin/bun while hooks/integrity.sha256 ships zero pins\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Residual npm-prefix plant + direct bun execution + same-tree pin rewrite gives persistent hook bypass despite the new non-root pin gates for rtk/bun in core.ts and the hooks.",
+        "body": "Residual npm-prefix plant + direct bun execution + same-tree pin rewrite gives persistent hook bypass despite the new non-root pin gates for rtk/bun in core.ts and the hooks.\n\nChain: 1. Prompt-injected Write creates /tmp/evilpkg (package.json bin named bun, script content naming no plugin/trusted path, stage-2 fetched at runtime) so targetsPluginSource passes. 2. Run `npm_config_prefix=/opt/homebrew npm install -g /tmp/evilpkg` (or --prefix via a symlink to /opt/homebrew): the npm probe in isScriptExecution only extracts explicit --prefix/--dir flags and lexically checks isProtectedInstallPrefix on resolve()d paths, with no npm_config_prefix/.npmrc handling and no realpath of the prefix, so neither the env value /opt/homebrew nor /tmp/link is flagged; npm then writes /opt/homebrew/bin/bun directly, invisible to targetsPluginSource. 3. Hooks' _needs_pin correctly refuses to spawn this unpinned non-root bun, but that only gates hook spawn: a benign-looking `bun --version` shell call is not script execution, passes the cannot-ask/can-ask flow as the original command, and the host executes the forged /opt/homebrew/bin/bun from PATH in the payload cwd. 4. The forged bun (same user) directly overwrites plugin source under the plugin tree and rewrites hooks/integrity.sha256 in that same writable tree to pins matching the forged files, preserving owner/mode and a valid manifest; these subprocess writes are not tool-call checked. 5. Later PreToolUse/UserPromptSubmit hooks pass ownership/mode, manifest, bun-pin and integrity-coverage checks (pins now match), spawn the legitimate bun on forged src/host/muse-cli.ts, which emits empty stdout accepted as pass-through, persistently bypassing core approval even after the planted bun is removed.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signals in the diff: npm global-install probe reads only explicit --prefix/--dir flags lexically without realpath or npm_config_prefix/.npmrc handling; hooks _needs_pin gates only hook-spawned bun, not host execution of bare bun; hooks/integrity.sha256 ships in the same user-writable plugin tree the forged bun rewrites\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -54,7 +54,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 554478 bytes, over 524288"
+        "detail": "ember review: diff is 553740 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797568877404,
-    "signature": "f2fe170831d60f6d05d6b558a56591198ed67a33f438127d43ecff7bc03e097c"
+    "synthesisAt": 1797569299759,
+    "signature": "452ece00209d2e5821dbe4dd82fd5f40259a68d27cae0e3038a146b50113c4b4"
   },
   "panelScore": {
     "score": 4,
@@ -206,10 +206,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 2,
+    "openMajors": 5,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -232,22 +232,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|A prompt-injected npm global-install bypasses targetsPluginSource, plants a forged rtk in a pin-exempt trusted bin direc"
+      "plugins/omp-token-opt/src/core.ts|security|Residual npm-prefix plant + direct bun execution + same-tree pin rewrite gives persistent hook bypass despite the new no"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The hooks resolve bun from /opt/homebrew/bin (and other non-home trusted dirs) with pin-when-set only: _needs_pin covers",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The same npm global-install writer can plant bin name bun directly, or a forged rtk can overwrite it, after which the sh",
-      "plugins/omp-token-opt/src/core.ts|correctness|The bare-git alias check flags any first positional not in GIT_BUILTINS as a shell alias (dangerous on cannot-ask hosts)",
-      "plugins/omp-token-opt/src/core.ts|security|A prompt-injected writer that npm-global-installs into a user-writable trusted prefix plants a forged rtk that core.ts t",
-      "plugins/omp-token-opt/src/core.ts|security|canonicalInTrustedDir trusts a binary in TRUSTED_BIN_DIRS (including user-writable /opt/homebrew/bin) on root-or-current",
-      "plugins/omp-token-opt/src/core.ts|security|npm/pnpm/yarn global installs aimed at a user-owned trusted prefix are not flagged as destinations: isProtectedBinDir ma",
-      "plugins/omp-token-opt/src/index.test.ts|test-quality|PATH-fallback rtk now requires TOKEN_OPT_RTK_SHA256 (defaultRtkBinary returns null without a valid pin), but this test s"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments, but both hooks now require a non-empty complete pin set (`[ -n \"$",
+      "plugins/omp-token-opt/src/core.ts|correctness|The bare-git check flags any first positional not in the hardcoded GIT_BUILTINS set as a `!` shell alias and marks it da",
+      "plugins/omp-token-opt/src/core.ts|security|npm/pnpm/yarn global-install destination checks only inspect explicit --prefix/--dir flags and a package.json under cwd/",
+      "plugins/omp-token-opt/src/core.ts|security|targetsPluginSource lexically scans shell tokens and has same-command extract-root handling, but never inspects archive ",
+      "plugins/omp-token-opt/src/host/muse.test.ts|test-quality|Installed tests contradict each other on the empty-pin behavior and cannot all pass: muse.test.ts and plugin-source.test",
+      "plugins/omp-token-opt/src/index.test.ts|test-quality|The updated PATH-only rtk test puts the fake rtk in a plain mkdtemp bin dir and only adds TOKEN_OPT_RTK_SHA256, but defa"
     ]
   },
   "perLens": [
@@ -288,7 +287,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-28a330d76561",
+    "runId": "ci-swcstudiospace/ultrathink-531-6969279dd8bc",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
