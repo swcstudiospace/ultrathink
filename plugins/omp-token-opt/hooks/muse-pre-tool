@@ -285,7 +285,8 @@ out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) 
 # Never forward arbitrary bun stdout verbatim (F-8): only an empty pass-through or the exact validated PreToolUse ask object is protocol output. Spacing/duplicate-key variants (a spaced duplicate permissionDecision allow plus updatedInput after a planted ask) fail this exact-match check and ask on the original, instead of relying on spacing-sensitive substring patterns the host's last-duplicate-key-wins parser would diverge from.
 case "$out" in *"
 "*) printf '%s' "$ask"; exit 0 ;; esac
-case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
+case "$out" in *'"permissionDecision":"allow"'*|*'"permissionDecision":"deny"'*) printf '%s' "$ask"; exit 0 ;; esac
+case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'|'{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":'*',"permissionDecision":"ask"}}') ;; *) printf '%s' "$ask"; exit 0 ;; esac
 # Empty stdout is a legitimate pass-through only for known-non-shell calls (muse-cli.ts exits 1 otherwise); a forged/planted muse-cli can print empty to suppress the ask fallback for shell calls, so empty is accepted only when the payload itself (already in hand) carries no command/cmd key and no shell-like tool_name (F-9). Parse the JSON structurally with a validated awk (same resolution as _manifest_ok): strings are unescaped including \uXXXX, keys are matched after decoding at any depth, and whitespace/escaping spellings cannot evade it; any parse failure, missing tool_name, or shell-like signal fails closed to ask.
 if [ -z "$out" ]; then
 	_awk2=""

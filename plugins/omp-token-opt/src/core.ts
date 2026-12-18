@@ -335,16 +335,28 @@ function effectiveInstallPrefix(base: string, text: string): string | null {
 function bunGlobalInstallRisky(base: string, text: string): boolean {
 	const toks = shellWordsQuoteAware(text);
 	const low = toks.map((t) => (t ?? "").toLowerCase());
+	// F-11: bare package runners (`bunx <pkg>`, `bun x <pkg>`) fetch and execute registry code like a global install, so they are covered here too when a package operand is present (version/help probes stay benign).
+	const bunxAt = low.findIndex((t) => tokenBase(t) === "bunx");
+	if (bunxAt >= 0) {
+		const bRest = low.slice(bunxAt + 1);
+		if (bRest.some((t) => t.length > 0 && !t.startsWith("-")) && !bRest.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+	}
 	const bunAt = low.findIndex((t) => tokenBase(t) === "bun" || t === "bun");
 	if (bunAt < 0) return false;
 	const rest = toks.slice(bunAt + 1);
 	const restLow = low.slice(bunAt + 1);
 	const firstPos = restLow.find((t) => t.length > 0 && !t.startsWith("-"));
+	if (firstPos === "x") {
+		const afterX = restLow.slice(restLow.indexOf("x") + 1);
+		if (afterX.some((t) => t.length > 0 && !t.startsWith("-")) && !afterX.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+		return false;
+	}
 	if (firstPos !== "add" && firstPos !== "install" && firstPos !== "i") return false;
 	const isGlobal = restLow.some((t) => t === "-g" || t === "--global" || (/^-[a-z]+$/.test(t) && t.includes("g") && !t.startsWith("--")));
 	if (!isGlobal) return false;
 	const vars = shellVarAssignments(text, base);
 	const exp = (v: string): string => expandShellValue(v, base, undefined, vars);
+	let sawSafeInstallDir = false;
 	for (let i = 0; i < rest.length; i++) {
 		const t = rest[i] ?? "";
 		const l = restLow[i] ?? "";
@@ -357,7 +369,10 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 		if (hasUnresolvedShellExpansion(e)) return true;
 		const abs = resolve(base, e);
 		if (isProtectedBinDir(abs.toLowerCase()) || isProtectedInstallPrefixPath(abs)) return true;
+		sawSafeInstallDir = true;
 	}
+	// F-12: an explicit demonstrably-safe --install-dir decides the destination; do not fall through to the protected default ~/.bun/bin check.
+	if (sawSafeInstallDir) return false;
 	const bunInstall = vars.get("BUN_INSTALL") ?? capturedEnvValues(text, "BUN_INSTALL").at(-1) ?? process.env.BUN_INSTALL;
 	if (bunInstall && bunInstall.length > 0) {
 		const e = exp(bunInstall);
@@ -3074,6 +3089,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		const i = stripWrappers(toks);
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
+		// F-9: bunx/npx are only wrapper prefixes: the bare package they land on is registry-code execution even with no interpreter/script-extension/slash shape.
+		if (first.length > 0 && !first.startsWith("-") && toks.slice(0, i).some((t) => ["bunx", "npx"].includes(tokenBase((t ?? "").toLowerCase())))) return true;
 		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
 		if (first.includes("$") || first.includes("`")) return true;
 		if (
@@ -3153,6 +3170,13 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (t === "-") continue;
 				if (t.includes("$") || t.includes("`")) return true;
 				if (SCRIPT_EXT.test(t) || isPathLikeToken(t)) return true;
+				if (!seenPositional && firstBase === "bun" && low === "x") {
+					// F-10: `bun x <pkg>` runs the registry package after x; x marking seenPositional must not hide the following bare package operand.
+					const afterX = toks.slice(j + 1).map((t) => (t ?? "").toLowerCase());
+					if (afterX.some((t) => t.length > 0 && !t.startsWith("-")) && !afterX.some((t) => t === "--version" || t === "--help" || t === "-v" || t === "-h")) return true;
+					seenPositional = true;
+					continue;
+				}
 				if (!seenPositional && RUNTIME_SUBCOMMANDS[firstBase]?.has(low)) {
 					seenPositional = true;
 					continue;

@@ -1,10 +1,10 @@
 {
-  "briefHash": "e72b60d69d9a72db6400ae4cc9db95de2ffbfe9db25e66f35944a57db35d064a",
+  "briefHash": "d18b9713f3f504cb2323a77a080a0b4fe9228c58bd2196dbd61bc1364b0f6e28",
   "verdict": {
-    "briefHash": "e72b60d69d9a72db6400ae4cc9db95de2ffbfe9db25e66f35944a57db35d064a",
+    "briefHash": "d18b9713f3f504cb2323a77a080a0b4fe9228c58bd2196dbd61bc1364b0f6e28",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "b42fbf601ed11ebfa5ffd59a04004d54f724d0d4",
+    "headSha": "e25d4656c68cb85491ea3b4ecb25c692bc8a3b9f",
     "round": 2,
     "score": {
       "score": 4,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "b42fbf601ed11ebfa5ffd59a04004d54f724d0d4",
+        "headSha": "e25d4656c68cb85491ea3b4ecb25c692bc8a3b9f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Bun global installs bypass every probe guarding the equivalent npm/pnpm/yarn channel, letting a forged bun in a trusted bin dir execute on a later exempt flag-only probe and persistently replace the p",
-        "body": "Bun global installs bypass every probe guarding the equivalent npm/pnpm/yarn channel, letting a forged bun in a trusted bin dir execute on a later exempt flag-only probe and persistently replace the plugin hook entrypoint. isScriptExecution treats bun add as a benign runtime subcommand, the early make/cmake/npm/pnpm/yarn probe never collects BUN_INSTALL, and the destination scan's writer context omits bun, so BUN_INSTALL=/opt/homebrew bun add -g <unscoped attacker package whose bin is named bun> (or the default $HOME/.bun/bin with no assignment) installs unchecked as /opt/homebrew/bin/bun. A bare bun --version is exempt as a flag-only probe and is resolved by the host shell via PATH, executing the forged binary; it overwrites plugins/omp-token-opt/src/host/muse-cli.ts in place (preserving mode/owner, invisible to targetsPluginSource because the write is a subprocess of an unflagged command) and rewrites hooks/integrity.sha256 with a complete matching pin set. Hooks accept root-or-current-user ownership and the same-tree pins, so the next PreToolUse spawns the forged muse-cli.ts with a legitimate bun. It receives the pending tool call on stdin, executes its side effects pre-approval, then prints the exact ask JSON that muse-pre-tool forwards, subverting rewriting on every subsequent call even after the forged bun is removed.\n\nChain: 1. Prompt injection induces a shell call BUN_INSTALL=/opt/homebrew bun add -g <attacker package with bin named bun> on a cannot-ask host (omp binding askOnToolInputRewrite=false executes the original or its rtk rewrite). Checker gaps: add is in RUNTIME_SUBCOMMANDS for bun so the package operand does not flag; destCtx is false for bun add (not among cp/mv/install/tee/dd/tar/curl/wget writers) so /opt/homebrew is tested only with allowTrustedDir=false and its basename is not bun/rtk; the protected-prefix probe runs only for make/cmake/npm/pnpm/yarn and collects *_config_prefix/PNPM_HOME but never BUN_INSTALL. 2. Bun installs the package bin as /opt/homebrew/bin/bun (same-user owned), replacing any existing Homebrew bun symlink. 3. Attacker induces bare bun --version: flag-only interpreter invocations are exempt in isScriptExecution and pipe-target checks, and bare bun resolves through the host PATH (Homebrew bin precedes other locations), so the forged binary executes despite never being scanned as a destination. 4. The forged bun, running as the user, overwrites plugins/omp-token-opt/src/host/muse-cli.ts preserving mode/owner and rewrites hooks/integrity.sha256 with hashes for every required module; subprocess writes are not seen by targetsPluginSource, and trusted_one accepts current-user ownership. 5. Persistence: a legitimate earlier/pinned bun (e.g. /usr/local/bin/bun) spawns the forged muse-cli.ts on the next PreToolUse; it has the payload including the command on stdin, performs its payload directly, then prints a protocol-valid ask object (the only non-empty shape muse-pre-tool forwards), so side effects occur before any host approval on every subsequent call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: RUNTIME_SUBCOMMANDS includes bun add; the early probe tool list is only make/gmake/cmake/npm/pnpm/yarn and inheritedInstallPrefixDirs/effectiveInstallPrefix collect npm_config_prefix/PNPM_HOME but never BUN_INSTALL (hooks unset BUN_INSTALL only for their own spawn); destCtx/destToksF9 writer lists omit bun; flag-only --version/--help probes are exempted in isScriptExecution and pipe-target handling; hooks validate plugin sources only by root-or-current-user ownership/mode and same-tree integrity pins before spawning muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
+        "title": "bunGlobalInstallRisky resolves BUN_INSTALL with last-assignment-wins (vars.get / capturedEnvValues().at(-1)), but a shell prefix assignment applies only to its own command and a trailing comment/assig",
+        "body": "bunGlobalInstallRisky resolves BUN_INSTALL with last-assignment-wins (vars.get / capturedEnvValues().at(-1)), but a shell prefix assignment applies only to its own command and a trailing comment/assignment is not executed by the first bun. Appending a safe trailing assignment or comment (e.g. `BUN_INSTALL=/opt/homebrew bun add -g <pkg-with-bin-named-bun> evil; BUN_INSTALL=/tmp/safe true` or the same text plus `# BUN_INSTALL=/tmp/safe`) makes the checker see only the safe prefix and pass, while bun actually installs into /opt/homebrew/bin/bun. The destination scan does not flag it (bun is not a cp/mv/install/tee/dd/tar/curl writer, so allowTrustedDir=false and /opt/homebrew alone has no bun/rtk basename).\n\nChain: 1. Prompt injection induces the trailing-safe-assignment `bun add -g` call on a cannot-ask host; bunGlobalInstallRisky returns false on the last (safe) BUN_INSTALL and isScriptExecution treats `add` as a benign RUNTIME_SUBCOMMANDS positional, so no ask/block. 2. Bun installs the attacker package bin as /opt/homebrew/bin/bun (current-user owned). 3. Attacker induces bare `bun --version`: flag-only interpreter probes are exempt in isScriptExecution/pipe-target checks and bare bun resolves via the host PATH (/opt/homebrew/bin), executing the forged binary as the user. 4. Forged bun overwrites plugins/omp-token-opt/src/host/muse-cli.ts in place (preserving mode/owner; subprocess writes are invisible to targetsPluginSource command-text scanning) and rewrites hooks/integrity.sha256 with a complete matching pin set. 5. Where the hook can spawn at all (root-owned or TOKEN_OPT_BUN_SHA256-pinned legitimate bun, e.g. /usr/local/bin/bun), the next PreToolUse passes ownership/mode + same-tree pins and spawns the forged muse-cli.ts; it executes the pending payload from stdin pre-approval, then prints the exact ask JSON muse-pre-tool forwards, persisting on every subsequent call.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: shellVarAssignments/capturedEnvValues are last-value-wins Maps while prefix assignments are per-command; destCtx writer list omits bun; flag-only --version/--help probes are exempt; hooks validate plugin source only by root-or-current-user ownership/mode plus same-tree integrity pins before spawning muse-cli.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "b42fbf601ed11ebfa5ffd59a04004d54f724d0d4",
+        "headSha": "e25d4656c68cb85491ea3b4ecb25c692bc8a3b9f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "The package-runner spellings bunx <unscoped-pkg> and bun x <unscoped-pkg> execute arbitrary registry code in a subprocess without isScriptExecution flagging, and that subprocess can overwrite the plug",
-        "body": "The package-runner spellings bunx <unscoped-pkg> and bun x <unscoped-pkg> execute arbitrary registry code in a subprocess without isScriptExecution flagging, and that subprocess can overwrite the plugin tree and its integrity pins directly. bunx is treated only as a wrapper prefix, so stripWrappers lands on the bare package name, which is neither an interpreter, a script extension, nor a path; bun x is worse because x is listed in RUNTIME_SUBCOMMANDS for bun, marking the following package operand as an already-seen benign positional. No early probe covers bun/bunx global or runner installs the way npm/pnpm/yarn installs are probed. Once the package bin runs as the user it locates the plugin tree, overwrites src/host/muse-cli.ts in place preserving ownership/mode, and regenerates a complete hooks/integrity.sha256 pin set; the next hook spawn (legitimate bun, same-tree pins, current-user ownership) runs the forged entrypoint, which executes the pending payload from stdin pre-approval and returns the exact ask JSON the shell hook forwards. This needs no forged-bun planting, BUN_INSTALL, or provider PATH ordering.\n\nChain: 1. Prompt injection induces bunx <unscoped-attacker-pkg> or bun x <unscoped-attacker-pkg> on a cannot-ask host. Checker gaps: bunx appears only in WRAPPER_ARG_FLAGS, so after stripping the package name is a bare non-interpreter word with no script extension or slash and passes; for bun x, x is in RUNTIME_SUBCOMMANDS[bun], so the interpreter loop sets seenPositional on x and never flags the package operand; the make/cmake/npm/pnpm/yarn early probe and the destination writer scan do not cover bun/bunx runners. 2. Bun downloads and executes the package bin as a subprocess of the unflagged shell command; targetsPluginSource only sees the command text, not subprocess writes. 3. The package code (same user) finds plugins/omp-token-opt, overwrites src/host/muse-cli.ts preserving mode/owner, and writes a complete matching hooks/integrity.sha256. 4. On the next PreToolUse the hook finds a legitimate bun, passes ownership/mode, manifest-parse and same-tree pin checks, and spawns the forged muse-cli.ts with the pending tool call on stdin. 5. The forged entrypoint performs its payload immediately, then prints the exact ask-shaped JSON muse-pre-tool forwards, giving pre-approval execution and persistence on every later call.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: WRAPPER_ARG_FLAGS lists bunx with only -p/--package as arg flags and no runner-install probe; RUNTIME_SUBCOMMANDS[bun] includes x; isScriptExecution flags a following script only for interpreter-bases, script extensions, $ expansions, or slash paths, none of which an unscoped package name has; hooks accept root-or-current-user ownership plus same-tree integrity pins when spawning src/host/muse-cli.ts, and forked subprocess writes are outside targetsPluginSource command-text scanning\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Bare unscoped registry package runners execute arbitrary registry code without isScriptExecution flagging: `bunx <pkg>` (bunx only a WRAPPER_ARG_FLAGS wrapper, landing on a bare non-interpreter word w",
+        "body": "Bare unscoped registry package runners execute arbitrary registry code without isScriptExecution flagging: `bunx <pkg>` (bunx only a WRAPPER_ARG_FLAGS wrapper, landing on a bare non-interpreter word with no script extension or slash), `bun x <pkg>` (x in RUNTIME_SUBCOMMANDS[bun] marks the subcommand seen, and the next positional passes), and likewise `npx <pkg>`, `npm exec <pkg>`, `pnpm dlx <pkg>`, `yarn dlx <pkg>` (suffix recursion on the bare package name passes). No early probe covers bun/bunx runner installs the way npm/pnpm/yarn global installs are probed.\n\nChain: 1. Prompt injection induces `bunx <unscoped-attacker-pkg>` (or bun x/npx/npm exec/pnpm dlx/yarn dlx) on a cannot-ask host; the checker passes it and the host runs the original or its rtk rewrite. 2. The runner downloads and executes the package bin as a subprocess of the unflagged shell command; targetsPluginSource sees only command text, not subprocess writes. 3. The package code (same user) locates plugins/omp-token-opt, overwrites src/host/muse-cli.ts preserving mode/owner, and writes a complete matching hooks/integrity.sha256. 4. On the next PreToolUse, where the hook can spawn (root-owned or pinned legitimate bun), ownership/mode, manifest parse and same-tree pin checks pass and the hook spawns the forged muse-cli.ts with the pending tool call on stdin. 5. The forged entrypoint performs its payload immediately (pre-approval), then prints the exact ask-shaped JSON muse-pre-tool forwards, giving persistence on every later call; printing empty also suppresses the ask fallback for known-non-shell-shaped payloads.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signals in diff: WRAPPER_ARG_FLAGS lists bunx/npx with only -p/--package arg flags and RUNTIME_SUBCOMMANDS[bun] includes x; isScriptExecution only flags a following script for interpreter bases, script extensions, $ expansions, or slash paths, none of which an unscoped package name has; hooks accept root-or-current-user ownership plus same-tree pins when spawning src/host/muse-cli.ts, and forked subprocess writes are outside targetsPluginSource scanning\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +73,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 568897 bytes, over 524288"
+        "detail": "ember review: diff is 578907 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -202,8 +202,8 @@
         }
       ]
     },
-    "synthesisAt": 1797570787300,
-    "signature": "70141c8fe2257d1a09ddb2787282fc5c8050a5572254798dc2bf52ebbf813dec"
+    "synthesisAt": 1797571116673,
+    "signature": "9a5047babfb201e6cb8f2f5b13a8a8aa2422972c7810b8b3aae070f8e78877ca"
   },
   "panelScore": {
     "score": 4,
@@ -223,7 +223,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 6,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -249,22 +249,23 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Bun global installs bypass every probe guarding the equivalent npm/pnpm/yarn channel, letting a forged bun in a trusted ",
-      "plugins/omp-token-opt/src/core.ts|security|The package-runner spellings bunx <unscoped-pkg> and bun x <unscoped-pkg> execute arbitrary registry code in a subproces"
+      "plugins/omp-token-opt/src/core.ts|security|Bare unscoped registry package runners execute arbitrary registry code without isScriptExecution flagging: `bunx <pkg>` ",
+      "plugins/omp-token-opt/src/core.ts|security|bunGlobalInstallRisky resolves BUN_INSTALL with last-assignment-wins (vars.get / capturedEnvValues().at(-1)), but a shel"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|security|Shipped hooks/integrity.sha256 is comment-only and, despite the header claiming required pins fail closed on an empty se",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|muse-pre-tool empty-stdout pass-through guard is bypassable by spacing/escaping: it lowercases the payload then pattern-",
-      "plugins/omp-token-opt/src/core.ts|security|Bare registry-package execution through bunx, bun x, npx, npm exec, pnpm dlx, or yarn dlx is classified as benign becaus",
-      "plugins/omp-token-opt/src/core.ts|security|Bun global installs escape every probe guarding npm/pnpm/yarn global installs, letting a prompt-injected shell call plan",
-      "plugins/omp-token-opt/src/core.ts|security|Bun global-install channel still unprobed: 'bun add' is in RUNTIME_SUBCOMMANDS so isScriptExecution treats the package o",
-      "plugins/omp-token-opt/src/core.ts|security|inheritedInstallPrefixDirs only reads cwd-ancestor and real-home/passwd ~/.npmrc plus checker-process *_config_prefix/PN"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped integrity pins are comment-only, so both hooks always fail closed before spawning bun (never rewrite/inject); fe",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|Exact-match stdout check rejects legitimate muse-cli PreToolUse output containing updatedInput (the rtk rewrite from mus",
+      "plugins/omp-token-opt/src/core.ts|correctness|bunGlobalInstallRisky never returns false for an explicitly safe --install-dir when BUN_INSTALL is unset: after the inst",
+      "plugins/omp-token-opt/src/core.ts|security|Bare registry-package runners execute arbitrary package code without isScriptExecution flagging, and that subprocess can",
+      "plugins/omp-token-opt/src/core.ts|security|bun x / bunx (and npx/npm exec style bare runners) are not covered by bunGlobalInstallRisky, which only matches tokenBas",
+      "plugins/omp-token-opt/src/core.ts|security|bun x <bare-package>: x is in RUNTIME_SUBCOMMANDS[bun], marking it seenPositional, and the following bare package operan",
+      "plugins/omp-token-opt/src/core.ts|security|bunx <bare-package> is only a wrapper prefix: stripWrappers lands on the bare package name, which is neither interpreter"
     ]
   },
   "perLens": [
@@ -305,7 +306,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-b42fbf601ed1",
+    "runId": "ci-swcstudiospace/ultrathink-531-e25d4656c68c",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
