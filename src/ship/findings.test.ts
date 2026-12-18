@@ -1338,6 +1338,42 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		expect(gatedReplay.applied).toHaveLength(1);
 		expect(gated.findings[0]?.disposition.status).toBe("waived");
 	});
+	test("issue #543 / F-12: a mixed comment does not burn the id of its ignored sibling marker", () => {
+		// Consumption is per marker, not per comment: when one marker in a
+		// comment applies and a sibling is ignored (here: unknown finding
+		// id), the comment id must stay unconsumed so the sibling can still
+		// apply on a later run once its finding exists.
+		const ledger = seeded();
+		const mixed = [
+			{
+				id: 915,
+				author: "acme",
+				body: "muse-disposition: F-1 waived accepted risk after review\nmuse-disposition: F-2 waived accepted risk after review",
+			},
+		];
+		const first = applyDispositionMarkers(ledger, mixed, {
+			round: 2,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(first.applied).toHaveLength(1);
+		expect(first.ignored[0]?.reason).toBe("unknown finding id");
+		expect(ledger.appliedDispositionCommentIds ?? []).not.toContain(915);
+		// F-2 now exists; replaying the same comment applies its marker.
+		reconcileRound(ledger, [raw({ body: "second issue", path: "src/b.ts" })], {
+			round: 3,
+			headSha: HEAD_B,
+		});
+		const replay = applyDispositionMarkers(ledger, mixed, {
+			round: 4,
+			headSha: HEAD_B,
+			allowedAuthors: ["acme"],
+		});
+		expect(ledger.findings.find((f) => f.id === "F-2")?.disposition.status).toBe("waived");
+		expect(replay.ignored).toEqual([]);
+		// Every marker in the comment has now applied: the id is recorded.
+		expect(ledger.appliedDispositionCommentIds).toContain(915);
+	});
 	test("F-3 fence: marker inside a fenced example is documentation, not a disposition; marker after the closing fence applies", () => {
 		const ledger = seeded();
 		const fenced = applyDispositionMarkers(

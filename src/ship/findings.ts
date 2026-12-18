@@ -933,6 +933,18 @@ function isSufficientDispositionReason(reason: string): boolean {
 	return trimmed.length >= 10 && trimmed.split(/\s+/).filter(Boolean).length >= 2;
 }
 
+/**
+ * True when a comment body carries a marker-shaped line outside code
+ * fences - the same visibility the applier below uses. Lets callers
+ * (muse-ci's authorisation step) skip work for authors who cannot
+ * possibly have a marker applied (F-13). A superset of the applier's
+ * candidate set is safe here: it never decides application, only
+ * whether an author's permission is worth resolving.
+ */
+export function commentHasVisibleDispositionMarker(body: string): boolean {
+	return linesOutsideFences(body).some((line) => MARKER_PATTERN.test(line.trim()));
+}
+
 export function applyDispositionMarkers(
 	ledger: FindingLedger,
 	comments: readonly DispositionComment[],
@@ -961,7 +973,13 @@ export function applyDispositionMarkers(
 		// be consumed. The previous record-on-ignore behaviour burned the
 		// one-shot of markers the driver itself had refused (e.g. every
 		// human marker while the allowlist derived the org slug).
+		// Per-marker independence (F-12): consumption is judged per marker,
+		// not per comment - if ANY marker in this comment was ignored, the
+		// comment id is NOT recorded even when a sibling marker applied,
+		// so the ignored marker stays consumable on a later run. The
+		// applied sibling simply re-judges to its existing disposition.
 		let appliedFromComment = false;
+		const ignoredBefore = ignored.length;
 		const visibleLines = linesOutsideFences(comment.body);
 		// The bot's own verdict comments render finding text verbatim; a
 		// marker-shaped line inside one is quoted evidence, not a disposition.
@@ -1044,7 +1062,7 @@ export function applyDispositionMarkers(
 			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
 		}
-		if (appliedFromComment && !appliedIds.has(comment.id)) {
+		if (appliedFromComment && ignored.length === ignoredBefore && !appliedIds.has(comment.id)) {
 			appliedIds.add(comment.id);
 			ledger.appliedDispositionCommentIds?.push(comment.id);
 		}

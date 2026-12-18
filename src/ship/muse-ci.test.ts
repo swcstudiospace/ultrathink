@@ -1835,4 +1835,53 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
 		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
 	});
+	test("issue #543 / F-13: permission is never resolved for authors without a marker line", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const resolved: string[] = [];
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [
+				{
+					id: 401,
+					author: "operator",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+				{ id: 402, author: "bystander", body: "drive-by comment with no marker" },
+				{ id: 403, author: "bystander", body: "another markerless note" },
+			],
+			markerAuthorPermission: (author: string) => {
+				resolved.push(author);
+				return "admin";
+			},
+		});
+		expect(resolved).toEqual(["operator"]);
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
+	});
 });
