@@ -22,6 +22,7 @@ import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
 	applyDispositionMarkers,
+	commentHasVisibleDispositionMarker,
 	computeDriverScore,
 	createLedger,
 	findingMatchKey,
@@ -737,6 +738,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			};
 			const authorsByKey = new Map<string, string>();
 			for (const comment of comments) {
+				// F-13: resolve permissions only for authors of comments
+				// carrying a visible marker line - the only authors whose
+				// permission can affect marker application. Resolving every
+				// distinct commenter costs an unbounded sequence of gh
+				// calls on a large thread for no possible effect.
+				// A body that cannot even be read cannot rule a marker
+				// out: treat it as marker-carrying and let the guarded
+				// rederive/apply paths fail closed on it as before.
+				let hasMarker = false;
+				try {
+					hasMarker = commentHasVisibleDispositionMarker(comment.body);
+				} catch {
+					hasMarker = true;
+				}
+				if (!hasMarker) continue;
 				const key = comment.author.trim().toLowerCase();
 				if (key && !authorsByKey.has(key)) authorsByKey.set(key, comment.author);
 			}
