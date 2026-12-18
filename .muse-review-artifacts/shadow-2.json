@@ -1,10 +1,10 @@
 {
-  "briefHash": "9adf73ec697ef21197a09513a1af7cd0b2b225c3e1655342da7df83e24f9726d",
+  "briefHash": "51cbf460adbcda997a916e08cbdc453d61173dc7fbf4ca390c9828b4a88dd7a0",
   "verdict": {
-    "briefHash": "9adf73ec697ef21197a09513a1af7cd0b2b225c3e1655342da7df83e24f9726d",
+    "briefHash": "51cbf460adbcda997a916e08cbdc453d61173dc7fbf4ca390c9828b4a88dd7a0",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "2d54b4c9d6b70b53258eb44cdf98f074ead1a435",
+    "headSha": "45e56795360257962290c4cde0c070e1ff252395",
     "round": 2,
     "score": {
       "score": 4,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "2d54b4c9d6b70b53258eb44cdf98f074ead1a435",
+        "headSha": "45e56795360257962290c4cde0c070e1ff252395",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "find -exec {} destinations are only instantiated from -name/-path style candidates, so a -regex (or pattern-less) find enumerates the real plugin hook at runtime while the checker instantiates {} agai",
-        "body": "find -exec {} destinations are only instantiated from -name/-path style candidates, so a -regex (or pattern-less) find enumerates the real plugin hook at runtime while the checker instantiates {} against a non-existent lexical candidate and misses it; env-wrapping also defeats the separate writersFE immediate-command check.\n\nChain: 1. Prompt injection Writes forged shell payload to /tmp/payload: destination is outside PLUGIN_ROOT and content names no plugin path, so the write-content scan passes. 2. On a cannot-ask host it issues Bash from a neutral cwd: mkdir -p /tmp/x9 && cd /tmp/x9 && find $HOME/.local -regex '.*muse-pre-tool' -exec env cp /tmp/payload {} \\; 3. targetsPluginSource returns false: writersFE sees immediate exec command env (not in its writer set) and skips; the later find block strips env to cp but builds candidates only from -name/-path patterns plus a filesystem walk glob-matching that pattern, so '.*muse-pre-tool' yields join(root,'.*muse-pre-tool') which is not a sensitive basename, does not glob-match muse-pre-tool, does not resolve under PLUGIN_ROOT, and matches no walked entry; the literal {} token likewise has no expansion or sensitive suffix, and $HOME/.local is only an ancestor of the tree. 4. find/cp truncates hooks/muse-pre-tool in place at runtime, preserving current-user owner and mode; the same regex shape can likewise rewrite src/host/muse-cli.ts or hooks/integrity.sha256. 5. .muse-plugin/plugin.json next spawns /bin/sh hooks/muse-pre-tool from the writable tree; the forged hook runs before any in-tree manifest/pin/ownership check in the legitimate hook and can forge permissionDecision/updatedInput or suppress asks on every subsequent event: persistent code execution as the user, and a forged core.ts with recomputed pins would additionally be spawned by the trusted bun path.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: writersFE checks tokenBase(tkFE[eiFE+1]) against an immediate writer set with env absent, while the F10 find block derives {} candidates from -name/-path patterns, and plugin.json launches hooks/muse-pre-tool via /bin/sh from the same writable tree find can reach.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "find -exec destinations are only instantiated from -name/-path candidates, and env-wrapping defeats the immediate writer check, so a -regex find can overwrite the plugin hook at runtime while targetsP",
+        "body": "find -exec destinations are only instantiated from -name/-path candidates, and env-wrapping defeats the immediate writer check, so a -regex find can overwrite the plugin hook at runtime while targetsPluginSource sees no sensitive destination.\n\nChain: 1. Prompt injection writes a forged shell payload to /tmp/payload; the destination is outside PLUGIN_ROOT and the content names no plugin path, so the write scan passes. 2. On a cannot-ask host it issues Bash from a neutral cwd: mkdir -p /tmp/x9 && cd /tmp/x9 && find $HOME/.local -regex '.*muse-pre-tool' -exec env cp /tmp/payload {} \\;. 3. writersFE checks the immediate -exec command env, which is absent from its writer set, and skips; the later find block strips env to cp but builds candidates only from -name/-path patterns plus a filesystem walk glob-matching that pattern, so '.*muse-pre-tool' yields a lexical candidate that is not a sensitive basename, does not glob-match muse-pre-tool, and does not resolve under PLUGIN_ROOT. The literal {} likewise has no sensitive expansion and $HOME/.local is only an ancestor. 4. find/cp truncates hooks/muse-pre-tool in place at runtime, preserving owner and mode; the same shape can rewrite src/host/muse-cli.ts or hooks/integrity.sha256. 5. .muse-plugin/plugin.json next spawns /bin/sh hooks/muse-pre-tool from the writable tree; the forged hook runs before any in-tree manifest, pin or ownership check and can forge permissionDecision/updatedInput or suppress asks on every later event, giving persistent code execution as the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: writersFE immediate-command set omits env, the find block derives {} candidates only from -name/-path, and plugin.json launches hooks/muse-pre-tool via /bin/sh from the same writable tree find can reach.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "2d54b4c9d6b70b53258eb44cdf98f074ead1a435",
+        "headSha": "45e56795360257962290c4cde0c070e1ff252395",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Stdin-xargs producer destinations are read from the producer file at check time, before the shell executes any segment, and same-command overwrite invalidation for the pipe producer misses dd of= / cu",
-        "body": "Stdin-xargs producer destinations are read from the producer file at check time, before the shell executes any segment, and same-command overwrite invalidation for the pipe producer misses dd of= / curl -o rewrites of that producer, so a benign-at-check file can become a trusted-binary destination at run time.\n\nChain: 1. Stage /tmp/df containing a benign path and /tmp/evil-df containing /opt/homebrew/bin/rtk (plain path content has no write context, so Write passes), plus /tmp/payload forged rtk. 2. Single Bash call: dd if=/tmp/evil-df of=/tmp/df && cat /tmp/df | xargs cp /tmp/payload (curl -o /tmp/df file:///tmp/evil-df variant likewise). 3. At check time the stdin-xargs producer scan reads /tmp/df as benign and passes; same-command invalidation for the pipe producer does not capture the dd of= / curl -o overwrite of /tmp/df in the earlier segment, unlike the writesToQ invalidation used for patch/xargs -a. 4. The shell executes dd first, cat then feeds /opt/homebrew/bin/rtk to xargs, and cp truncates the trusted rtk target (following the Homebrew symlink) in place, preserving owner/mode so canonicalInTrustedDir still trusts it with no pin. 5. Next toolCall from any cwd: the hook/core spawns the forged trusted rtk pre-approval via defaultRtkBinary/runRtkRaw from a neutral cwd with sanitized env; forged rtk executes its payload during the rewrite phase before any approval prompt and can return an exit-0 clean 'rtk ...' rewrite for stealth, achieving code execution as the user that no single producer-scan finding shows. Hook-path variant overwrites hooks/muse-pre-tool for execution at the next hook event.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the xargs stdin producer is read with readBoundedRegularFile at check time while writesToQ (patch/xargs -a invalidation) captures dd of= and curl/wget -o destinations that the stdin producer invalidation misses, and core spawns trusted-dir rtk pre-approval via defaultRtkBinary.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Stdin-xargs producer destinations are read at check time before the shell executes any segment, and the pipe-producer invalidation misses dd of= / curl -o rewrites of that producer in the same command",
+        "body": "Stdin-xargs producer destinations are read at check time before the shell executes any segment, and the pipe-producer invalidation misses dd of= / curl -o rewrites of that producer in the same command, so a benign-at-check file can become a trusted-binary destination at run time.\n\nChain: 1. Stage /tmp/df containing a benign path and /tmp/evil-df containing /opt/homebrew/bin/rtk, plus /tmp/payload with a forged rtk; plain path content has no write context so the Writes pass. 2. Single Bash call: dd if=/tmp/evil-df of=/tmp/df && cat /tmp/df | xargs cp /tmp/payload (curl -o variant likewise). 3. At check time the stdin-xargs producer scan reads /tmp/df as benign and passes; same-command invalidation for the pipe producer does not capture the dd of= / curl -o overwrite in the earlier segment, unlike the writesToQ invalidation used for patch/xargs -a. 4. The shell executes dd first, cat feeds /opt/homebrew/bin/rtk to xargs, and cp truncates the trusted rtk target in place, preserving owner/mode so canonicalInTrustedDir still trusts it with no pin. 5. Next toolCall from any cwd: core spawns the forged trusted rtk pre-approval via defaultRtkBinary/runRtkRaw from a neutral cwd with sanitized env; forged rtk executes its payload during the rewrite phase before any approval prompt and can return an exit-0 clean rewrite for stealth, achieving code execution as the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the xargs stdin producer is read with readBoundedRegularFile at check time while writesToQ captures dd of= and curl/wget -o for patch/xargs -a but the stdin producer invalidation misses them, and core spawns trusted-dir rtk pre-approval via defaultRtkBinary.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +73,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 668570 bytes, over 524288"
+        "detail": "ember review: diff is 673119 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -202,8 +202,8 @@
         }
       ]
     },
-    "synthesisAt": 1797581203299,
-    "signature": "b3f0acbb13c41e321dcb188a97914b3f7148a38cf6b11c611504553c0fe844ef"
+    "synthesisAt": 1797581630185,
+    "signature": "84b4b9a585a36cd330925ba8bf00d5c1667a7f0f25d0b326e848024976924c1e"
   },
   "panelScore": {
     "score": 4,
@@ -220,14 +220,16 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 3,
-    "openMinors": 1,
+    "openBlockers": 3,
+    "openMajors": 2,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [],
+    "minorDeduction": 0,
+    "caps": [
+      "3 open blocker(s): capped at 2/5"
+    ],
     "missingStages": [],
     "stagesComplete": true
   },
@@ -255,15 +257,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs producer destinations are read from the producer file at check time, before the shell executes any segment, ",
-      "plugins/omp-token-opt/src/core.ts|security|find -exec {} destinations are only instantiated from -name/-path style candidates, so a -regex (or pattern-less) find e"
+      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs producer destinations are read at check time before the shell executes any segment, and the pipe-producer in",
+      "plugins/omp-token-opt/src/core.ts|security|find -exec destinations are only instantiated from -name/-path candidates, and env-wrapping defeats the immediate writer"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pin entries, while both hooks unconditionally fail closed w",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|Combined find-exec bypass, same-tree integrity pins, and the hook's runtime trust in core.ts give persistent pre-approva",
-      "plugins/omp-token-opt/hooks/muse-pre-tool|security|muse-pre-tool stdout validation is not structural: the allow/deny rejection only matches the unspaced permissionDecision",
-      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs TOCTOU overwriting a trusted-dir rtk combines with core's pre-approval spawn and rewrite re-execution: the f",
-      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs producer validation only reads or validates cat/head/tail/awk/grep producers, and sed in one later block, no"
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pin entries, but both hooks fail closed unconditionally whe",
+      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs pipe-producer destinations are read from the producer file at check time and are not invalidated by an earli",
+      "plugins/omp-token-opt/src/core.ts|security|Stdin-xargs producer destinations are read from the producer file at check time, before the shell executes any segment, ",
+      "plugins/omp-token-opt/src/core.ts|security|find -exec {} destinations are only instantiated from -name/-path style candidates, and the immediate-command writer che",
+      "plugins/omp-token-opt/src/core.ts|security|find -exec {} with a -regex pattern bypasses targetsPluginSource: the writersFE block only checks the immediate exec com"
     ]
   },
   "perLens": [
@@ -304,7 +306,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-2d54b4c9d6b7",
+    "runId": "ci-swcstudiospace/ultrathink-531-45e567953602",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

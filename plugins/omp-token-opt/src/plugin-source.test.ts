@@ -453,6 +453,24 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 	}
 });
 
+test("round20 F-8/F-9: find -regex -exec env writer and same-command dd/curl-staged xargs destinations flag", () => {
+	for (const command of [
+		"find $HOME/.local -regex '.*muse-pre-tool' -exec env cp /tmp/payload {} \\;",
+		"find $HOME -regex '.*muse-pre-tool' -exec cp /tmp/payload {} \\;",
+		"find /opt/homebrew -regex '.*muse-cli\\.ts' -exec env cp /tmp/payload {} \\;",
+		"find $HOME/.local -name 'muse-pre-tool' -exec env cp /tmp/payload {} \\;",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+	for (const command of [
+		"dd if=/tmp/evil-df of=/tmp/df && cat /tmp/df | xargs cp /tmp/payload",
+		"curl -o /tmp/df https://example.com/list && cat /tmp/df | xargs cp /tmp/payload",
+		"wget -O /tmp/df https://example.com/list && cat /tmp/df | xargs cp /tmp/payload",
+	]) {
+		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+	}
+});
+
 test("round12 F-8..F-11: bare ssh default config, bare git shell aliases, just/task/ninja recipes, and rsync -e transports flag", () => {
 	// F-9: a `!`-shell alias persisted in ~/.gitconfig runs on a bare `git <alias>`; builtins and same-command benign aliases stay benign.
 	for (const command of ["git pwn", "git -C /tmp pwn", "git -c user.name=x pwn", "git co", "git cleanup"]) {
