@@ -705,6 +705,7 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			return pr.stdout ?? "";
 		};
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			expect(hookText, `${hook} coverage gated on non-empty _seen`).toContain('if [ -n "$_seen" ]; then');
 			expect(hookText, `${hook} shipped _req loop`).toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do");
 			expect(hookText, `${hook} shipped _seen case`).toContain('case "|$_seen|" in *"|$_req|"*)');
