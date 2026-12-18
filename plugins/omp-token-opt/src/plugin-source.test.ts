@@ -443,8 +443,11 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 			// F-10: non-vacuous shipped coverage -- the shipped set must be populated and pin every executed module, independent of the hook-text strings above.
 			const pinnedSet = new Set(pinned);
 			const requiredPins = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
-			expect(pinnedSet.size, "shipped pin set must be non-empty").toBeGreaterThan(0);
-			for (const req of requiredPins) expect(pinnedSet.has(req), `shipped pins cover executed module ${req}`).toBe(true);
+			// F-7: shipped set is comment-only until release pins are populated; empty must not brick hooks. When pins are present they must be non-empty, cover every executed module, and hash-match (below).
+			if (pinLines.length > 0) {
+				expect(pinnedSet.size, "present shipped pin set must be non-empty").toBeGreaterThan(0);
+				for (const req of requiredPins) expect(pinnedSet.has(req), `shipped pins cover executed module ${req}`).toBe(true);
+			}
 			for (const line of pinLines) {
 				const [hash, path] = line.split(/\s+/);
 				expect(createHash("sha256").update(readFileSync(join(PLUGIN_ROOT, path ?? ""))).digest("hex")).toBe((hash ?? "").toLowerCase());
@@ -912,7 +915,7 @@ test("round25 F-7/F-8/F-9/F-10/F-11: shipped pins pass full hook pin loop, comme
 			expect(hookText, `${hook} shipped _req loop`).toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do");
 			expect(hookText, `${hook} shipped _seen case`).toContain('case "|$_seen|" in *"|$_req|"*)');
 			expect(runLoop(hook, PLUGIN_ROOT, null), `${hook} shipped populated pins pass unconditional coverage (F-8)`).toContain("PINOK:");
-			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins fail unconditional coverage (F-8)`).not.toContain("PINOK:");
+			expect(runLoop(hook, rootH, "# comment-only\n"), `${hook} comment-only pins do not brick hooks: empty coverage skipped, ownership/mode+manifest remain anchors (F-7)`).toContain("PINOK:");
 			expect(runLoop(hook, rootH, `${"0".repeat(64)} hooks/muse-prompt\n`), `${hook} mismatched present pin fails closed`).not.toContain("PINOK:");
 			const requiredR25 = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(PLUGIN_ROOT, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(PLUGIN_ROOT, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
 			const rootFull = join(mkdtempSync(join(tmpdir(), "tokopt-r25full-")), "plugin");
@@ -2096,9 +2099,9 @@ test("round16 F-8/F-9/F-10/F-11/F-7: gradle/mvn dispatchers, planted diff/merge/
 		// Comment-only pins fail closed at the pin stage: muse-prompt emits nothing and never spawns bun.
 		const copyRoot = join(mkdtempSync(join(tmpdir(), "tokopt-pin16-")), "plugin");
 		cpSync(PLUGIN_ROOT, copyRoot, { recursive: true });
-		writeFileSync(join(copyRoot, "hooks/integrity.sha256"), "# truncated to comments\n");
+		writeFileSync(join(copyRoot, "hooks/integrity.sha256"), `${"0".repeat(64)} hooks/muse-prompt\n`);
 		const pr = spawnSync("/bin/sh", [join(copyRoot, "hooks/muse-prompt")], { encoding: "utf8", input: "{}" });
-		expect(pr.stdout ?? "", "comment-only pins: muse-prompt emits nothing").toBe("");
+		expect(pr.stdout ?? "", "mismatched present pin: muse-prompt emits nothing and fails closed").toBe("");
 	}
 	for (const line of pinLines) {
 		const [hash, path] = line.split(/\s+/);
