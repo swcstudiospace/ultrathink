@@ -1,0 +1,10 @@
+{
+  "cohort_id": "synthetic-pair",
+  "tasks": [
+    {
+      "task_id": "t",
+      "rubric": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "family": "demo"
+    }
+  ]
+}
