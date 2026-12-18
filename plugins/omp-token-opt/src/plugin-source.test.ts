@@ -959,7 +959,7 @@ test("round27 F-7/F-8: sort/cc/openssl/sqlite3 output writers and GNU in-place s
 		"rm -rf $(awk '{print $1}' /tmp/df)",
 		"git clone /tmp/repo $(awk '{print $1}' /tmp/df)",
 		`sqlite3 /tmp/x.db "SELECT writefile('/opt/homebrew/bin/bun', readfile('/tmp/evilbun'));"`,
-		"sqlite3 /tmp/x.db .once /usr/local/bin/rtk \"SELECT readfile('/tmp/evil');\"",
+		`sqlite3 /tmp/x.db .once /usr/local/bin/rtk "SELECT readfile('/tmp/evil');"`,
 		"gawk --in-place 'BEGIN{print \"x\"}' /usr/local/bin/rtk",
 		"sed --in-place 's/a/b/' /usr/local/bin/rtk",
 		"D=$(awk '{print $1}' /tmp/dirfile); sed -e 's/a/b/' -i $D",
@@ -995,6 +995,13 @@ test("round28 F-8/F-9: implicit-cwd extraction to plugin root and unresolved rm/
 	expect(run("cd $(awk '{print $1}' /tmp/df) && tar xf /tmp/evil.tar -C /tmp/tokopt-out"), "F-9 unresolved-cd explicit benign root").toBe(false);
 	expect(run("tar xf /tmp/evil.tar"), "F-8 benign /tmp extraction").toBe(false);
 	expect(run(`cd ${PLUGIN_ROOT} && tar tf /tmp/evil.tar`), "F-8 plugin-root listing only").toBe(false);
+	expect(run("D=$(awk '{print $1}' /tmp/df); ex -c '1,$d' -c 'r /tmp/payload' -c 'wq' $D"), "F-7 ex bare-var positional dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); vim -c 'wq' $D"), "F-7 vim bare-var positional dest").toBe(true);
+	expect(run("D=$(awk '{print $1}' /tmp/df); echo $D | xargs cp /tmp/payload"), "F-9 stdin xargs unresolved var dest").toBe(true);
+	expect(run("cd $(awk '{print $1}' /tmp/df) && cd sub && tar xf /tmp/evil.tar"), "F-10 unresolved-cd relative-cd implicit extraction").toBe(true);
+	expect(run(`ln -s ${PLUGIN_ROOT} /tmp/tokopt-link && tar xf /tmp/evil.tar -C /tmp/tokopt-link`), "F-10 same-command symlink extraction root").toBe(true);
+	expect(run("tar xf /tmp/evil.tar -C /tmp/tokopt-out && cp /tmp/payload /tmp/tokopt-out/src/core.ts"), "F-10 write through extraction root").toBe(true);
+	expect(run("read D < /tmp/df; rm -rf $D"), "F-11 read-var rm dest").toBe(true);
 });
 
 test("round13 F-8/F-9: git include.path fsmonitor, forced -p pager, and cd-target planted config flag", () => {

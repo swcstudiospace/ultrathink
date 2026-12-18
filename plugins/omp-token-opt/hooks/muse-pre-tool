@@ -183,7 +183,7 @@ for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$r
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
 done
-# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Required pins are mandatory unconditionally (F-8): the shipped pin set is populated, and an empty/comment-only set fails the coverage loops below instead of relying on ownership/mode alone; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
+# hooks/integrity.sha256 is always consulted below: every listed file must hash to its pin or this hook fails closed. Required pins are mandatory unconditionally (F-8): an empty/comment-only set fails closed below instead of relying on ownership/mode alone; ownership/mode, the manifest parse and targetsPluginSource remain additional anchors. The manifest shares this writable tree, so it is defence in depth (a same-user overwrite must also rewrite the pins, visible in any diff), never the sole anchor; tool-mediated overwrites are additionally gated in the core by targetsPluginSource, and the ownership/mode check above must pass. TOKEN_OPT_BUN_SHA256, when set, likewise pins the bun binary hash below.
 # The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
 # Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one PreToolUse object must exist whose command array is exactly ["/bin/sh", "hooks/muse-pre-tool"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
 _manifest_ok() {
@@ -310,16 +310,11 @@ while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
 	[ "$_got" = "$_h" ] || { printf '%s' "$ask"; exit 0; }
 	_seen="$_seen|$_p|"
 done < "$root/hooks/integrity.sha256"
-# F-8: Required pins are mandatory unconditionally (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor); an empty/comment-only pin set fails every coverage loop below and asks instead of skipping coverage when _seen is empty.
-# F-7: coverage loops are enforced in full whenever any pin is shipped; a comment-only shipped set must not brick the plugin as shipped -- it relies on the ownership/mode check and manifest parse above, while every present pin was already hash-checked in the loop above.
-case "$_seen" in
-'') ;;
-*)
+# F-8: Required pins are mandatory unconditionally (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor); an empty/comment-only pin set fails closed here instead of skipping coverage when _seen is empty.
+[ -z "$_seen" ] && { printf '%s' "$ask"; exit 0; }
 for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
 for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) printf '%s' "$ask"; exit 0 ;; esac; done
-;;
-esac
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
 # Never forward arbitrary bun stdout verbatim (F-8): only an empty pass-through or the exact validated PreToolUse ask object is protocol output. Spacing/duplicate-key variants (a spaced duplicate permissionDecision allow plus updatedInput after a planted ask) fail this exact-match check and ask on the original, instead of relying on spacing-sensitive substring patterns the host's last-duplicate-key-wins parser would diverge from.
 case "$out" in *"
