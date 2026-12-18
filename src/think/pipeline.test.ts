@@ -1275,3 +1275,136 @@ describe("runThink per-node ToT", () => {
 		expect(selectorCalls).toBe(0);
 	});
 });
+
+describe("runThink branch provenance (feature 7)", () => {
+	test("a selector-decided fill records the winning branch, lens, mode, and reason on every node", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		expect(result.graph.nodes).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance).toEqual({
+				branch: 1,
+				lens: "robust",
+				selection: "selector",
+				reason: "robust branch wins",
+			});
+			expect(node.selectedBranch).toBe(1);
+			expect(node.branches?.map((branch) => branch.lens)).toEqual([
+				"direct",
+				"robust",
+				"complete",
+				"contrarian",
+				"evidence",
+			]);
+		}
+	});
+
+	test("a selector reply with no reason records provenance without one", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return "<selection><selected>3</selected></selection>";
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance?.branch).toBe(2);
+			expect(node.branchProvenance?.lens).toBe("complete");
+			expect(node.branchProvenance?.selection).toBe("selector");
+			expect(node.branchProvenance?.reason).toBeUndefined();
+		}
+	});
+
+	test("a single surviving branch records sole-survivor provenance and makes no selector call", async () => {
+		let selectorCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					selectorCalls++;
+					return SELECTOR_REPLY;
+				}
+				if (lensOf(user) !== "complete") throw new Error("branch down");
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		expect(selectorCalls).toBe(0);
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance).toEqual({
+				branch: 0,
+				lens: "complete",
+				selection: "sole-survivor",
+				reason: "the only successful branch; no selector call",
+			});
+		}
+	});
+
+	test("an unusable selector reply records lens-priority-fallback provenance naming the rule", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "the second one, probably";
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance).toEqual({
+				branch: 4,
+				lens: "evidence",
+				selection: "lens-priority-fallback",
+				reason:
+					"the selector reply was unusable after retries; the highest-priority surviving lens won (evidence, robust, complete, direct, contrarian)",
+			});
+		}
+	});
+
+	test("a selector reason longer than the provenance bound is clipped to it", async () => {
+		const longReason = "grounds ".repeat(60).trim();
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return `<selection><selected>2</selected><reason>${longReason}</reason></selection>`;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance?.selection).toBe("selector");
+			expect(node.branchProvenance?.reason?.length).toBeLessThanOrEqual(300);
+			expect(node.branchProvenance?.reason?.startsWith("grounds grounds")).toBe(true);
+		}
+	});
+
+	test("a degraded node carries no branch provenance", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return "no usable fill here";
+			},
+		});
+		expect(result.degraded.fills).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBe(true);
+			expect(node.branchProvenance).toBeUndefined();
+		}
+	});
+});

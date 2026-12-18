@@ -13,6 +13,7 @@ import {
 	isFallbackGraph,
 	normalizeGraph,
 	parseBranchSelection,
+	parseBranchSelectionReason,
 	parseNodeFill,
 	topoSort,
 	validateGraphEdges,
@@ -688,5 +689,23 @@ describe("validateThoughtGraphEdges / validateGraphEdges re-export", () => {
 		const cyclic = validateThoughtGraphEdges([node("n1", ["n2"]), node("n2", ["n1"])]);
 		expect(cyclic[0]?.reason).toBe("cyclic dependency involving node n1: n1 -> n2 -> n1");
 		expect(cyclic[0]?.nodeId).toBe("n1");
+	});
+});
+
+describe("parseBranchSelectionReason", () => {
+	test("reads the selector's reason with whitespace collapsed", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>2</selected><reason>  robust\n branch\twins </reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("an absent or empty reason reads as undefined", () => {
+		expect(
+			parseBranchSelectionReason("<selection><selected>2</selected></selection>"),
+		).toBeUndefined();
+		expect(parseBranchSelectionReason("<selection><reason>   </reason></selection>")).toBeUndefined();
+		expect(parseBranchSelectionReason("no tags at all")).toBeUndefined();
 	});
 });

@@ -320,6 +320,16 @@ export function parseBranchSelection(xml: string, branchCount: number): number |
 	return value >= 1 && value <= branchCount ? value - 1 : undefined;
 }
 
+/**
+ * Reads a selector completion's <reason>: the stated grounds for the pick, whitespace-collapsed.
+ * Undefined when the tag is absent or empty (an unusable or terse selector reply never blocks the
+ * fill; the provenance record simply carries no reason).
+ */
+export function parseBranchSelectionReason(xml: string): string | undefined {
+	const raw = extractTag(xml, "reason").replace(/\s+/g, " ").trim();
+	return raw === "" ? undefined : raw;
+}
+
 function nodeXml(node: ThoughtNode, correlationId?: string): string {
 	const deps =
 		node.dependsOn.length > 0
