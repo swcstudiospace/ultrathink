@@ -1,1 +1,298 @@
-{}
+{
+  "briefHash": "128608926c4f2cbf177a519622b975de82aec3bf19163b0de51a7cc4b47307fd",
+  "verdict": {
+    "briefHash": "128608926c4f2cbf177a519622b975de82aec3bf19163b0de51a7cc4b47307fd",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 531,
+    "headSha": "e05df86d7aa9411789f503394f43382ac551cb1c",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "e05df86d7aa9411789f503394f43382ac551cb1c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "sqlite3 `.once` trusted-binary overwrite is not destination-checked: core.ts collects sqlite `.output` destinations (destCtx/destToks/roleOps, path under a writer) but never `.once`, so a dot-command ",
+        "body": "sqlite3 `.once` trusted-binary overwrite is not destination-checked: core.ts collects sqlite `.output` destinations (destCtx/destToks/roleOps, path under a writer) but never `.once`, so a dot-command redirect to a trusted bun/rtk path passes targetsPluginSource. Combined with the cannot-ask rewrite allow-path and the hooks' no-pin trust in $HOME/Homebrew bun, a same-user forged bun planted this way is spawned pre-approval by the next hook.\n\nChain: 1. Prompt injection writes a forged bun script to /tmp/evilbun via Write (destination outside plugin/trusted dirs, content names no sensitive path: passes targetsPluginSource). 2. Bash call: sqlite3 /tmp/x.db \".once /opt/homebrew/bin/bun\" \"SELECT readfile('/tmp/evilbun');\" — targetsPluginSource misses it: destCtx matches sqlite3...\\.output only, destToksF9 adds the whole '.once <path>' token and only registers '.output' operands, isScriptExecution's sqlite3 branch unwraps only .shell/.system, and the literal path token is neither a plugin-root path nor a destCtx/destToks member, so resolvesToTrustedBinary is never consulted for it. 3. On a cannot-ask omp host a clean rtk exit-0 rewrite of this shell-like listed-field call is returned with requiresApproval:false and executed without approval; on Muse it surfaces only as an innocuous-looking sqlite query ask. 4. sqlite .once truncates the existing trusted bun (following the /opt/homebrew/bin symlink into Cellar if present), preserving owner/mode/inode, so integrity pins on plugin source are unaffected. 5. Next PreToolUse/UserPromptSubmit hook: check_bun accepts /opt/homebrew/bin/bun (or canonical Cellar target) on trusted_meta ownership/mode alone because TOKEN_OPT_BUN_SHA256 is unset by default (F-9), spawns forged bun on src/host/muse-cli.ts before any approval logic runs: arbitrary code execution as the user.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same PR: hooks/muse-pre-tool and hooks/muse-prompt trust bun in TRUSTED_BIN_DIRS/$HOME/.bun/bin on ownership/mode alone when TOKEN_OPT_BUN_SHA256 is unset (F-9 comments), while core.ts destination handling covers sqlite3 .output in destCtx, destToksF9 and the .output token branch but contains no handling for sqlite3 .once anywhere in the diff.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 18 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review: diff is 602193 bytes, over 524288"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797576707832,
+    "signature": "20dddebbbb68be32d061eeb10ff9303e05673fc1df1914d5112fdadb1a6965c2"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 4,
+    "openMinors": 5,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "4 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "plugins/omp-token-opt/src/core.ts|security|sqlite3 `.once` trusted-binary overwrite is not destination-checked: core.ts collects sqlite `.output` destinations (des"
+    ],
+    "incumbentOnly": [
+      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pins, but both hooks unconditionally require pins for hooks",
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|Integrity pins live in the same writable plugin tree they protect (hooks/integrity.sha256), and the shipped pin file in ",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|The no-realpath fallback in check_bun only accepts /usr/local/bin, /opt/homebrew/bin is omitted from the prefix case lis",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|correctness|realpath, stat, id and tr are only accepted as non-symlink binaries at /usr/bin or /bin. On busybox/Alpine and symlink-h",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|PATH construction ends the HOME expansion with a trailing colon and appends no XDG segment when XDG_CONFIG_HOME is unset",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|PreToolUse hook accepts a same-user bun in $HOME/.local/bin or $HOME/.bun/bin on ownership/mode alone with no hash pin, ",
+      "plugins/omp-token-opt/hooks/muse-pre-tool|security|The PreToolUse shell hook's empty-stdout acceptance depends on an awk re-parse of the payload extracting KNOWN_NON_SHELL",
+      "plugins/omp-token-opt/src/core.ts|runtime|canonicalInTrustedDir hash-checks a configured pin with readFileSync(real) loading the entire binary into memory with no",
+      "plugins/omp-token-opt/src/core.ts|security|fallbackBinDirs builds trusted per-user bin candidates from homedir(), which on POSIX returns the inherited $HOME enviro",
+      "plugins/omp-token-opt/src/core.ts|security|runRtkRaw spawns the trusted rtk with cwd=/ and sanitizedEnv() derived from passwd home, but the rewritten command emitt"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-531-e05df86d7aa9",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

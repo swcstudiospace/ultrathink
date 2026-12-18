@@ -279,7 +279,8 @@ export const TRUSTED_BIN_DIRS = [
 /** Per-user fallback bin dirs the hooks also trust for bun/rtk ($HOME/.local/bin, $HOME/.bun/bin, Linuxbrew, $XDG_CONFIG_HOME/bin): writes there must ask (F-7/F-8), so they are protected destinations exactly like TRUSTED_BIN_DIRS. */
 function fallbackBinDirs(): string[] {
 	const dirs = new Set<string>(["/home/linuxbrew/.linuxbrew/bin"]);
-	for (const home of [homedir(), passwdHomeDir()]) {
+	// F-9: passwd home only -- homedir() returns inherited $HOME on POSIX, so an attacker-influenced HOME must not enumerate trusted bin candidates for pre-approval spawns.
+	for (const home of [passwdHomeDir()]) {
 		if (home.length > 0) { dirs.add(join(home, ".local", "bin")); dirs.add(join(home, ".bun", "bin")); }
 	}
 	const xdg = process.env.XDG_CONFIG_HOME;
@@ -454,6 +455,29 @@ function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): strin
 		if (total !== st.size) throw new Error("short-read");
 	return Buffer.concat(chunks).toString("utf8");
 	} finally { closeSync(fd); }
+}
+
+/** Bounded streaming SHA-256 of a regular file: O_NONBLOCK fd + fstat size cap rejects FIFOs/devices/oversized files before reading, and the hash updates in chunks so a planted oversized binary at a trusted/home-bin path cannot OOM the host (F-8). Returns null on any failure. */
+function sha256BoundedFile(path: string, maxBytes = 512 * 1024 * 1024): string | null {
+	let fd: number;
+	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
+	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > maxBytes) return null;
+		const hash = createHash("sha256");
+		const buf = Buffer.alloc(65536);
+		let total = 0;
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) return null;
+			hash.update(buf.subarray(0, n));
+		}
+		if (total !== st.size) return null;
+		return hash.digest("hex");
+	} catch { return null; } finally { closeSync(fd); }
 }
 
 /** Evaluate one `$(...)`/backtick substitution body when it is a plain echo/printf invocation (optionally behind a `command`/`builtin`/`env` wrapper or a path prefix such as `/bin/echo`, with leading flags): returns its output, or `whole` unchanged for any other command. printf formats (`%s`/`%d`/`%b`/`%%`, width ignored) consume following operands in order. Relative cat/head operands resolve against `pwd` (the payload/event cwd the shell would use), never the checker process cwd (the hooks cd to `/`). */
@@ -4993,12 +5017,8 @@ function canonicalInTrustedDir(path: string): string | null {
 	const cellarRoots = ["/usr/local/Cellar", "/opt/homebrew/Cellar"];
 	if (pin && !/^[0-9a-fA-F]{64}$/.test(pin)) return null;
 	if (pin) {
-		try {
-			if (createHash("sha256").update(readFileSync(real)).digest("hex") !== pin.toLowerCase())
-				return null;
-		} catch {
-			return null;
-		}
+		// F-8: bounded streaming hash -- never readFileSync(whole binary) into memory.
+		if (sha256BoundedFile(real) !== pin.toLowerCase()) return null;
 	}
 	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
 	// F-9/F-10: ownership/mode alone no longer trusts a home-bin (or any non-TRUSTED_BIN_DIRS) binary pre-approval: a forged same-user bun/rtk in $HOME/.local/bin etc. runs before core approval, so such locations require a configured hash pin. Trusted-dir entries and Cellar binaries reached through a trusted entry keep the ownership/mode anchor.

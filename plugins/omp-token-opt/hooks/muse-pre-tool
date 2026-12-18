@@ -14,31 +14,32 @@ ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"a
 if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then printf '%s' "$ask"; exit 0; fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV
 # F-10: HOME is kept (not unset) so bun/rtk discovery can find legitimate per-user installs ($HOME/.local/bin, $HOME/.bun/bin) and Linuxbrew (/home/linuxbrew/.linuxbrew/bin); candidates are still validated by trusted_meta/check_bun ownership+mode, never bare PATH trust.
-PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:${HOME:+$HOME/.local/bin:$HOME/.bun/bin:}${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/bin:}"
+# F-12: segments are colon-prefixed with no trailing colon -- an empty PATH segment would mean cwd for bun and its children.
+PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin${HOME:+:$HOME/.local/bin:$HOME/.bun/bin}${XDG_CONFIG_HOME:+:$XDG_CONFIG_HOME/bin}"
 export PATH
 root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || { printf '%s' "$ask"; exit 0; }
 payload=$(/bin/cat)
 cd / 2>/dev/null || { printf '%s' "$ask"; exit 0; }
 realpath=""
 for c in /usr/bin/realpath /bin/realpath; do
-	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ]; then realpath="$c"; break; fi
 done
-# stat is resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
+# stat is resolved by absolute path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun. F-11: symlinked entries (busybox/Alpine, symlink-heavy coreutils) are accepted here and their canonical targets validated in the post-pass after trusted_meta is defined below; they are executed via the entry path so busybox argv[0] dispatch works.
 statbin=""
 for c in /usr/bin/stat /bin/stat; do
-	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ]; then statbin="$c"; break; fi
 done
 # Current uid (absolute id only, like stat above); empty when unavailable, in which case only root ownership is trusted.
 idbin=""
 for c in /usr/bin/id /bin/id; do
-	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ]; then idbin="$c"; break; fi
 done
 me_uid=""
 [ -n "$idbin" ] && me_uid=$("$idbin" -u 2>/dev/null)
 # tr resolved by validated absolute path only (like stat/id): a bare PATH `tr` could rewrite an expected pin to match a forged file, defeating the pin check.
 trbin=""
 for c in /usr/bin/tr /bin/tr; do
-	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then trbin="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ]; then trbin="$c"; break; fi
 done
 _lower() { [ -n "$trbin" ] || return 1; printf '%s' "$1" | "$trbin" 'A-Z' 'a-z'; }
 case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
@@ -83,6 +84,27 @@ trusted_meta() {
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
 	done
 }
+# F-11: validate symlinked tool entries (busybox/Alpine, coreutils alternatives) like the awk resolver: canonical basename must be the tool or busybox and the canonical target must pass trusted_meta; execution stays via the entry path (busybox argv[0]). Non-symlink entries keep prior acceptance; a symlink that cannot be canonicalized with a validated realpath is dropped and fails closed downstream.
+if [ -n "$realpath" ] && [ -L "$realpath" ]; then
+	_canon=$("$realpath" "$realpath" 2>/dev/null) || _canon=""
+	case "${_canon##*/}" in realpath|busybox) ;; *) _canon="" ;; esac
+	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || realpath=""
+fi
+if [ -n "$statbin" ] && [ -L "$statbin" ]; then
+	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$statbin" 2>/dev/null)
+	case "${_canon##*/}" in stat|busybox) ;; *) _canon="" ;; esac
+	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || statbin=""
+fi
+if [ -n "$idbin" ] && [ -L "$idbin" ]; then
+	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$idbin" 2>/dev/null)
+	case "${_canon##*/}" in id|busybox) ;; *) _canon="" ;; esac
+	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || { idbin=""; me_uid=""; }
+fi
+if [ -n "$trbin" ] && [ -L "$trbin" ]; then
+	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$trbin" 2>/dev/null)
+	case "${_canon##*/}" in tr|busybox) ;; *) _canon="" ;; esac
+	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || trbin=""
+fi
 checked=""
 check_bun() {
 	checked=""
@@ -110,12 +132,20 @@ check_bun() {
 			esac ;;
 		esac
 	else
+		# F-10: accept every location the candidate loop tries (incl. /opt/homebrew/bin, Linuxbrew, $HOME/.local/bin, $HOME/.bun/bin), not only /usr/local/bin.
 		case "$1" in
 		/usr/local/bin/*) rest=${1#/usr/local/bin/} ;;
 		/opt/homebrew/bin/*) rest=${1#/opt/homebrew/bin/} ;;
 		/usr/bin/*) rest=${1#/usr/bin/} ;;
 		/bin/*) rest=${1#/bin/} ;;
-		*) return ;;
+		/home/linuxbrew/.linuxbrew/bin/*) rest=${1#/home/linuxbrew/.linuxbrew/bin/} ;;
+		*)
+			[ -n "${HOME:-}" ] || return
+			case "$1" in
+			"$HOME/.local/bin/"*) rest=${1#$HOME/.local/bin/} ;;
+			"$HOME/.bun/bin/"*) rest=${1#$HOME/.bun/bin/} ;;
+			*) return ;;
+			esac ;;
 		esac
 		case "$rest" in ''|.*|*/*) return ;; esac
 		[ "$rest" = bun ] || return

@@ -19,7 +19,7 @@ async function toolCallInChild(opts: { home: string; path: string; cwd: string; 
 		"})();",
 	].join("\n");
 	const proc = Bun.spawn([process.execPath, "-e", script], {
-		env: { ...process.env, HOME: opts.home, PATH: opts.path },
+		env: { ...process.env, HOME: opts.home, PATH: opts.path, TOKEN_OPT_RTK: join(opts.home, ".local", "bin", "rtk") },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -35,7 +35,7 @@ describe("rewrite through the real entrypoint (F-15)", () => {
 		mkdirSync(bin, { recursive: true });
 		writeFileSync(join(bin, "rtk"), ["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join("\n"), { mode: 0o755 });
 		const cwd = tempDir("token-opt-bare-");
-		// F-10/F-12: a home-bin rtk requires a hash pin and resolves via the enumerated fallback candidates ($HOME/.local/bin) in canonicalInTrustedDir -- NOT via Bun.which/PATH (that fallback was removed: a same-user pin cannot authenticate its source). `path: bin` below is therefore incidental; PATH absence would still resolve. The rewrite emits its absolute path, never bare `rtk`.
+		// F-9/F-10/F-12: a home-bin rtk requires a hash pin and resolves via the pinned TOKEN_OPT_RTK override in canonicalInTrustedDir (child env names it; inherited-HOME dirs are no longer enumerated fallback candidates) -- NOT via Bun.which/PATH. `path: bin` below is therefore incidental. The rewrite emits its absolute path, never bare `rtk`.
 		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
 		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
 		try {

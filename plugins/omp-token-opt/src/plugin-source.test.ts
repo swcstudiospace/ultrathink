@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ describe("targetsPluginSource", () => {
 		writeFileSync(bin, "#!/bin/sh\necho hi\n", { mode: 0o755 });
 		const prevPath = process.env.PATH; const prevPin = process.env.TOKEN_OPT_RTK_SHA256; const prevHome = process.env.HOME;
 		process.env.PATH = binDir;
-		// F-11: defaultRtkBinary() has NO PATH/Bun.which fallback (F-12) -- it only tries TRUSTED_BIN_DIRS and homedir()/passwdHomeDir() fallback dirs. Point HOME at the mkdtemp home so $HOME/.local/bin is an enumerated fallback candidate.
+		// F-9/F-11: defaultRtkBinary() has NO PATH/Bun.which fallback (F-12) and fallbackBinDirs() uses passwdHomeDir() only -- homedir() returns inherited $HOME, so an attacker-influenced HOME must not enumerate $HOME/.local/bin candidates even with a matching pin.
 		process.env.HOME = fakeHome;
 		try {
 			delete process.env.TOKEN_OPT_RTK_SHA256;
@@ -35,11 +35,28 @@ describe("targetsPluginSource", () => {
 			process.env.TOKEN_OPT_RTK_SHA256 = "not-hex";
 			expect(defaultRtkBinary()).toBeNull();
 			process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(bin)).digest("hex");
-			expect(defaultRtkBinary()).toBe(bin);
+			expect(defaultRtkBinary(), "F-9 inherited-HOME .local/bin must not be enumerated even with a matching pin").toBeNull();
 		} finally {
 			if (prevPath === undefined) delete process.env.PATH; else process.env.PATH = prevPath;
 			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
 			if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+		}
+	});
+	test("F-8/F-9: oversized pinned binary is rejected by the bounded hash without a full read", () => {
+		const home = mkdtempSync(join(tmpdir(), "tokopt-f8big-"));
+		const binDir = join(home, ".local", "bin");
+		mkdirSync(binDir, { recursive: true });
+		const bin = join(binDir, "rtk");
+		writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+		truncateSync(bin, 600 * 1024 * 1024);
+		const prevPin = process.env.TOKEN_OPT_RTK_SHA256; const prevRtk = process.env.TOKEN_OPT_RTK;
+		process.env.TOKEN_OPT_RTK_SHA256 = "0".repeat(64);
+		process.env.TOKEN_OPT_RTK = bin;
+		try {
+			expect(defaultRtkBinary(), "oversized (>512MiB cap) pinned binary must fail closed").toBeNull();
+		} finally {
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+			if (prevRtk === undefined) delete process.env.TOKEN_OPT_RTK; else process.env.TOKEN_OPT_RTK = prevRtk;
 		}
 	});
 	test("F-8: selector-dependent awk/sed/tr substitutions stay unresolved instead of resolving to the wrong field/line", () => {
@@ -411,6 +428,15 @@ test("round11 F-7..F-10: package-script runs, bz2 exec payloads, and base64-enco
 		expect(hookText, `${hook} F-9 no forced-pin gate`).not.toContain("_needs_pin");
 		expect(hookText, `${hook} F-9 hook output permissionDecision is validated, allow/deny never forwarded`).toContain('"permissionDecision"');
 		expect(hookText, `${hook} F-9 no home-bin/homebrew forced-pin gate`).not.toContain('*/.local/bin/bun|*/.bun/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|/opt/homebrew/bin/bun');
+		expect(hookText, `${hook} F-12 PATH has no trailing-colon segment`).toContain('PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin${HOME:+:$HOME/.local/bin:$HOME/.bun/bin}${XDG_CONFIG_HOME:+:$XDG_CONFIG_HOME/bin}"');
+		expect(hookText, `${hook} F-12 PATH never ends in a colon`).not.toContain('.bun/bin:}${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/bin:}"');
+		expect(hookText, `${hook} F-10 no-realpath fallback accepts Linuxbrew`).toContain('/home/linuxbrew/.linuxbrew/bin/*) rest=${1#/home/linuxbrew/.linuxbrew/bin/} ;;');
+		expect(hookText, `${hook} F-10 no-realpath fallback accepts per-user .local/bin`).toContain('"$HOME/.local/bin/"*) rest=${1#$HOME/.local/bin/} ;;');
+		expect(hookText, `${hook} F-10 no-realpath fallback accepts per-user .bun/bin`).toContain('"$HOME/.bun/bin/"*) rest=${1#$HOME/.bun/bin/} ;;');
+		expect(hookText, `${hook} F-11 symlinked stat accepted via entry path`).toContain('if [ -f "$c" ] && [ -x "$c" ]; then statbin="$c"; break; fi');
+		expect(hookText, `${hook} F-11 symlinked tr accepted via entry path`).toContain('if [ -f "$c" ] && [ -x "$c" ]; then trbin="$c"; break; fi');
+		expect(hookText, `${hook} F-11 busybox canonical stat validated`).toContain('stat|busybox');
+		expect(hookText, `${hook} F-11 busybox canonical realpath validated`).toContain('realpath|busybox');
 		{
 			const pinned = pinLines.map((l) => l.split(/\s+/)[1] ?? "");
 			for (const p of pinned) expect(p, "pin path must not embed the _seen delimiter").not.toContain("|");
