@@ -889,10 +889,11 @@ test("round14 F-7..F-10: vim -u/-U vimrcs, cargo check/clippy/bench, dotnet publ
 		"cargo clippy",
 		"cargo bench",
 		"dotnet publish",
+		"cargo install --path /tmp/evil --root /opt/homebrew",
 	]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 	}
-	for (const command of ["vim -u NONE -c qa! /tmp/x.txt", "vim --version", "cargo --version", "dotnet --version", "cargo metadata"]) {
+	for (const command of ["vim -u NONE -c qa! /tmp/x.txt", "vim --version", "cargo --version", "dotnet --version", "cargo metadata", "git reflog", "git replace -l", "git diff-tree HEAD"]) {
 		expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 	}
 	const inner = Buffer.from("open('hooks/muse-pre-tool','w')").toString("base64");

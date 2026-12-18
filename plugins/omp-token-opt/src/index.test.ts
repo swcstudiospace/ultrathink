@@ -387,7 +387,7 @@ describe("tokenOpt gap fixes", () => {
 			input: { command: string };
 		} | null;
 		// F-11: PATH-only rtk (root/current-user-owned, not group/world-writable) is a legitimate user install and must be honoured through the real entrypoint, not silently dropped.
-		expect(rewritten?.input.command).toBe("rtk fake git status");
+		expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.

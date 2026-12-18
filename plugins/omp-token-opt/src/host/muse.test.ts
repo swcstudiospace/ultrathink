@@ -146,10 +146,11 @@ describe("muse binding", () => {
 				permissionDecision: "ask",
 			},
 		});
-		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => script(0) })).toEqual({
+		const fakeBin = script(0);
+		expect(await runMuseHook(payload, { ...deps(), rtkBinary: () => fakeBin })).toEqual({
 			hookSpecificOutput: {
 				hookEventName: "PreToolUse",
-				updatedInput: { command: "rtk fake git status" },
+				updatedInput: { command: `${fakeBin} fake git status` },
 				permissionDecision: "ask",
 			},
 		});
@@ -572,7 +573,7 @@ test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat
 			expect(out).toEqual({
 				hookSpecificOutput: {
 					hookEventName: "PreToolUse",
-					updatedInput: { command: "rtk fake git status" },
+					updatedInput: { command: `${bin} fake git status` },
 					permissionDecision: "ask",
 				},
 			});

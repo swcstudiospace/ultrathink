@@ -2089,6 +2089,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				"sparse-checkout", "stash", "status", "submodule", "switch", "symbolic-ref", "tag",
 				"unpack-objects", "update-index", "update-ref", "upload-archive", "upload-pack",
 				"var", "version", "whatchanged", "worktree", "write-tree", "rev-list", "diff-files", "diff-index",
+				// F-8: standard subcommands omitted above; routine calls (e.g. `git reflog`) are builtins, not shell aliases.
+				"reflog", "replace", "daemon", "diff-tree", "pack-objects", "read-tree", "svn", "p4", "merge-base", "multi-pack-index", "prune-packed", "pack-redundant", "show-index", "backfill",
 				// F-8: ubiquitous external subcommands (git-lfs, git-annex, git-flow, git-extras, …) are not aliases; a planted `!` alias for them is still caught by gitPlantedConfigExecution scanning the actual config files. Spelling `git-lfs` directly stays benign too.
 				"lfs", "annex", "flow", "hub", "absorb", "filter-repo", "browse", "changelog", "contributing", "create-branch", "delete-branch", "delete-merged-branches", "delete-submodule", "delta", "effort", "extras", "feature", "graft", "ignore", "info", "local-commits", "missing", "pr", "pull-request", "refactor", "release", "rename-branch", "rename-tag", "repl", "squash", "stale-branches", "sweep", "sync", "touch", "undo", "unzip", "gh", "towncrier", "demo", "setup", "stage", "put",
 			]);
@@ -2780,7 +2782,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				// Project/script runners execute code without an interpreter or script-extension token in command position: `dotnet run`/`dotnet script FILE`, `cargo run`, `cargo-script FILE`. Flag the launching subcommand (or a script/assembly operand for dotnet); version/help probes and other subcommands stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				// build/test also compile and run build.rs, test code and MSBuild targets from the cwd project, so they execute unchecked exactly like run; cargo check/clippy/bench and dotnet publish likewise compile and run build.rs/MSBuild targets from the cwd project.
+				// build/test also compile and run build.rs, test code and MSBuild targets from the cwd project, so they execute unchecked exactly like run; cargo check/clippy/bench and dotnet publish likewise compile and run build.rs/MSBuild targets from the cwd project. F-9: cargo install likewise builds the (possibly --path-local) crate and writes its binary under --root, so flag it too.
 				if (
 					restLow.some(
 						(l) =>
@@ -2791,6 +2793,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 							l === "check" ||
 							l === "clippy" ||
 							l === "bench" ||
+							l === "install" ||
 							l === "publish",
 					)
 				)
