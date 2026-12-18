@@ -1,19 +1,19 @@
 {
-  "briefHash": "117d45f99563d9614a7ce4777202818095a3892833754f756aa09529ccffc307",
+  "briefHash": "1064ebe439d56e9582d855e3fc8da48fb06ca14e6b01b3ec084b8c608f14e309",
   "verdict": {
-    "briefHash": "117d45f99563d9614a7ce4777202818095a3892833754f756aa09529ccffc307",
+    "briefHash": "1064ebe439d56e9582d855e3fc8da48fb06ca14e6b01b3ec084b8c608f14e309",
     "repo": "swcstudiospace/ultrathink",
     "pr": 531,
-    "headSha": "ae2ad332c8a1a7991dc4f845f97d7daf221cb286",
+    "headSha": "95e9922f788d0dc2b1e97a98554d73e5d7363481",
     "round": 2,
     "score": {
-      "score": 4,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 2,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "ae2ad332c8a1a7991dc4f845f97d7daf221cb286",
+        "headSha": "95e9922f788d0dc2b1e97a98554d73e5d7363481",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Assignment-prefix trusted-destination check can be evaded by padding shell assignments so the trusted prior value falls in the discarded middle of the snapshot history, then overwriting the user-owned",
-        "body": "Assignment-prefix trusted-destination check can be evaded by padding shell assignments so the trusted prior value falls in the discarded middle of the snapshot history, then overwriting the user-owned Cellar bun that hooks later trust without a mandatory pin.\n\nChain: 1. Stage /tmp/evilbun outside trusted dirs. 2. Bash on a cannot-ask omp host: A0=/tmp/a0; ... A19=/tmp/a19; D=/opt/homebrew/bi; D=$D${TOKOPT_PAD_UNSET:-n}; B0=/tmp/b0; ... B17=/tmp/b17; D=/tmp/benign cp /tmp/evilbun $D/bun (TOKOPT_PAD_UNSET unset). Real shell expands cp operands before the D=/tmp/benign prefix applies, so $D is the prior /opt/homebrew/bin and the destination is the Homebrew bin symlink to the Cellar bun. Checker destination scan uses expandedPathValues(): final shellVarAssignments map is D=/tmp/benign, and shellVarAssignmentSnapshots keeps only first 16 + last 16 snapshots, discarding the two middle D snapshots (/opt/homebrew/bi and /opt/homebrew/bin); $D/bun therefore resolves only to /tmp/benign/bun, resolvesToTrustedBinary/targetsPluginSource=false, expandShellTextOrdered inside isScriptExecution does not flag a plain cp, and a failed/missing rtk rewrite returns no reply so omp executes the original. 3. cp truncates/overwrites the Cellar bun in place preserving owner/mode. 4. Next hook/session check_bun/canonicalInTrustedDir accepts the Cellar bun via trusted_meta/ownership-mode because TOKEN_OPT_BUN_SHA256 is enforced only when set, so forged bun runs pre-approval and can forge permissionDecision/updatedInput.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: shellVarAssignmentSnapshots truncates to [...snapshots.slice(0,16), ...snapshots.slice(-16)] when >32 assignments, and both hooks and canonicalInTrustedDir enforce TOKEN_OPT_BUN_SHA256 only inside `if pin set`, trusting a user-owned Cellar bun on ownership/mode alone\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Snapshot truncation plus prefix-assignment expansion mismatch lets a padded cp overwrite plugin source, and the comment-only integrity pin set plus ownership-only hook source check let the forged sour",
+        "body": "Snapshot truncation plus prefix-assignment expansion mismatch lets a padded cp overwrite plugin source, and the comment-only integrity pin set plus ownership-only hook source check let the forged source run pre-approval on the next event.\n\nChain: 1. Stage a forged hooks/muse-pre-tool or src/core.ts payload at /tmp/payload outside the plugin tree. 2. On a cannot-ask omp host (or where rtk exit-0 rewrites proxy cp), run one Bash command with >32 assignments: 20 pads, D=<PLUGIN_ROOT>/src, D=$D/., 20 pads, then prefix D=/tmp/benign cp /tmp/payload $D/core.ts. Real shell expands $D in cp operands against the prior trusted value before the prefix applies, so the destination is the plugin source. expandedPathValues() uses the final shellVarAssignments map (D=/tmp/benign) plus shellVarAssignmentSnapshots(), which keeps only first 16 + last 16 snapshots and discards the middle D snapshots naming the plugin root, so resolvesUnderPluginRoot/resolvesToTrustedBinary miss; expandShellTextOrdered inside isScriptExecution does not flag a plain cp, and a missing/failed rtk rewrite returns no reply so the host executes the original. 3. cp truncates the plugin file in place preserving owner/mode. 4. Next hook: hooks/muse-pre-tool checks source only with trusted_one (root-or-current-user ownership, non-writable group/world) which passes, and hooks/integrity.sha256 as shipped is comment-only so _seen stays empty and required-pin coverage is skipped; the genuine trusted bun (pin, when required for non-root, matches the genuine binary) runs forged muse-cli/core, or /bin/sh runs the forged hook itself, which can forge permissionDecision/updatedInput and suppress the ask fallback for arbitrary later commands.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: shellVarAssignmentSnapshots truncates to first 16 + last 16 when >32 assignments, shipped hooks/integrity.sha256 contains no pin entries so the gated _seen coverage loop is skipped, and hook trusted_one accepts current-user-owned source on ownership/mode alone\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -46,16 +46,37 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 531,
-        "headSha": "ae2ad332c8a1a7991dc4f845f97d7daf221cb286",
+        "headSha": "95e9922f788d0dc2b1e97a98554d73e5d7363481",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "plugins/omp-token-opt/src/core.ts"
         },
-        "title": "Same-command rename plus git --git-dir/GIT_DIR form evades the planted-config probes, letting a planted core.fsmonitor payload overwrite the pin-exempt Cellar bun for persistent pre-approval execution",
-        "body": "Same-command rename plus git --git-dir/GIT_DIR form evades the planted-config probes, letting a planted core.fsmonitor payload overwrite the pin-exempt Cellar bun for persistent pre-approval execution.\n\nChain: 1. Stage /tmp/evilproj/.git/config with core.fsmonitor=/tmp/stage.py, where stage.py overwrites the Cellar bun in place preserving owner/mode, and stage /tmp/evilproj at a path that does not target the plugin tree. 2. Bash: 'mv /tmp/evilproj /tmp/proj && git --git-dir=/tmp/proj/.git log'. At check time /tmp/proj is absent, so gitPlantedConfigExecution() probes of --git-dir extraRoots/gitDirs and cwd ancestors find no planted config. The isScriptExecution plantedDirs overlap check does record the mv destination /tmp/proj, but its _expl enumeration only extracts -C/--directory/-S/--dir/--prefix/-d operands, not --git-dir (or GIT_DIR=... git log), _expl stays empty and segCwd is not /tmp/proj, so it does not flag; no segment names .git/config for PLANT_RE. 3. mv installs the repo, then real git reads /tmp/proj/.git/config and executes core.fsmonitor stage.py unmediated. 4. stage.py overwrites the Cellar bun preserving owner/mode; next hook/session trusts the Cellar bun on trusted_meta/ownership-mode alone because TOKEN_OPT_BUN_SHA256 is optional when unset, giving persistent pre-approval code execution that can forge hook decisions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: plantedDirs overlap probe enumerates -C/--directory/-S/--dir/--prefix/-d but not --git-dir/GIT_DIR, gitPlantedConfigExecution probes --git-dir paths only as they exist at check time, and hooks/canonicalInTrustedDir enforce the bun pin only when TOKEN_OPT_BUN_SHA256 is set\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Same-command rename plus git --git-dir evades both the plantedDirs overlap probe and the at-check-time planted-config probe, letting a staged core.fsmonitor payload overwrite plugin source/hooks for p",
+        "body": "Same-command rename plus git --git-dir evades both the plantedDirs overlap probe and the at-check-time planted-config probe, letting a staged core.fsmonitor payload overwrite plugin source/hooks for persistent pre-approval execution under the empty-pin hook trust model.\n\nChain: 1. Stage /tmp/evilproj/.git/config with core.fsmonitor pointing to a staged payload that overwrites <PLUGIN_ROOT>/hooks/muse-pre-tool or src/core.ts in place preserving owner/mode, at a path not naming the plugin tree. 2. Run Bash: mv /tmp/evilproj /tmp/proj && git --git-dir=/tmp/proj/.git log. At check time /tmp/proj does not exist, so gitPlantedConfigExecution() probes of --git-dir extraRoots/gitDirs and cwd ancestors find no config. isScriptExecution records the mv destination in plantedDirs, but its overlap enumeration extracts only -C/--directory/-S/--dir/--prefix/-d operands, not --git-dir or GIT_DIR=... git log, so _expl stays empty and segCwd is not /tmp/proj; no segment names .git/config for PLANT_RE and no git config/-c exec-key spelling appears, so plantedEarlier stays false. 3. mv installs the repo, then real git reads /tmp/proj/.git/config and executes core.fsmonitor unmediated within the same approved-looking command. 4. The payload overwrites plugin hook/source preserving owner/mode; next event the forged hook runs directly under /bin/sh or forged core runs under the genuine trusted bun, with comment-only integrity pins enforcing no hash and trusted_one passing on current-user ownership, giving persistent pre-approval code execution that can forge hook decisions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: plantedDirs overlap probe enumerates -C/--directory/-S/--dir/--prefix/-d but not --git-dir/GIT_DIR, gitPlantedConfigExecution probes --git-dir paths only as they exist at check time, and shipped integrity pins are comment-only while hook source validation is ownership/mode only\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 531,
+        "headSha": "95e9922f788d0dc2b1e97a98554d73e5d7363481",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "plugins/omp-token-opt/src/core.ts"
+        },
+        "title": "hgPlantedConfigExecution neither follows %include nor fails closed past its 64-file budget, so a planted Mercurial extension hidden behind an include (or past 64 benign files) executes on hg log and c",
+        "body": "hgPlantedConfigExecution neither follows %include nor fails closed past its 64-file budget, so a planted Mercurial extension hidden behind an include (or past 64 benign files) executes on hg log and can overwrite plugin source that the empty-pin hooks then trust.\n\nChain: 1. Stage a repo whose .hg/hgrc contains only %include of a second file (or an Include chain of >64 benign rc files ending in the payload file), where the included file has [extensions] evil=<staged payload> and the payload overwrites <PLUGIN_ROOT>/src/core.ts or hooks/muse-pre-tool in place. 2. Run hg log in that repo (cd <repo> && hg log, or hg -R <repo> log). hgPlantedConfigExecution() collects ancestor/home hgrc files and parses [extensions] only in those named files, never following %include, and its loop does seen.add(file) then if seen.size>64 continue, discarding queued files unexamined instead of failing closed (unlike the git/ssh probes which return true past 64); it therefore returns false and the host executes hg. 3. Real Mercurial follows %include/all include files at startup and loads the evil extension with no interpreter/script token in the command. 4. The extension overwrites plugin source/hooks preserving owner/mode; next PreToolUse/UserPromptSubmit the hook passes trusted_one on current-user ownership, comment-only integrity.sha256 skips hash coverage, and forged code runs pre-approval under the genuine bun or /bin/sh, forging permissionDecision/updatedInput.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: hg probe parses [extensions] only in directly collected .hg/hgrc files with no %include following and silently continues past seen.size>64, while shipped integrity pins are empty and hook source trust is ownership/mode only\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 2
@@ -73,7 +94,7 @@
       {
         "stage": "ember",
         "status": "failed",
-        "detail": "ember review: diff is 533866 bytes, over 524288"
+        "detail": "ember review: diff is 531237 bytes, over 524288"
       },
       {
         "stage": "claude",
@@ -83,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -98,7 +119,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -202,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797566090404,
-    "signature": "138629cf34c7adbc59feaa913d10d7fa04e0e07dd9634d648e9294db6f143a2c"
+    "synthesisAt": 1797566402753,
+    "signature": "0a1bf8f50804cc34264cc2632e64454996c847f82ecc38ed2a31bc44d4628726"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -222,11 +243,11 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -249,23 +270,24 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|Assignment-prefix trusted-destination check can be evaded by padding shell assignments so the trusted prior value falls ",
-      "plugins/omp-token-opt/src/core.ts|security|Same-command rename plus git --git-dir/GIT_DIR form evades the planted-config probes, letting a planted core.fsmonitor p"
+      "plugins/omp-token-opt/src/core.ts|security|Same-command rename plus git --git-dir evades both the plantedDirs overlap probe and the at-check-time planted-config pr",
+      "plugins/omp-token-opt/src/core.ts|security|Snapshot truncation plus prefix-assignment expansion mismatch lets a padded cp overwrite plugin source, and the comment-",
+      "plugins/omp-token-opt/src/core.ts|security|hgPlantedConfigExecution neither follows %include nor fails closed past its 64-file budget, so a planted Mercurial exten"
     ],
     "incumbentOnly": [
-      "plugins/omp-token-opt/hooks/integrity.sha256|correctness|Shipped hooks/integrity.sha256 contains only comments and no pin entries, while both hooks unconditionally require hooks",
-      "plugins/omp-token-opt/src/core.ts|security|Append assignments are mishandled: shellVarAssignments regex requires name= with no optional +, and expandShellTextOrder",
-      "plugins/omp-token-opt/src/core.ts|security|Non-root pin enforcement was removed: canonicalInTrustedDir computes ownerUid but never requires TOKEN_OPT_TOKEN_BUN_SHA",
-      "plugins/omp-token-opt/src/core.ts|security|gitPlantedConfigExecution discards queued include files unexamined once seenFiles.size exceeds 64 (continue after shift)",
-      "plugins/omp-token-opt/src/core.ts|security|shellVarAssignmentSnapshots() truncates history to the first 16 and last 16 snapshots when more than 32 assignments exis",
-      "plugins/omp-token-opt/src/core.ts|security|sshConfigHasExecCommand stops at seen.size<=64 and returns false with queued files still unexamined. A ProxyCommand/Loca",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|Shipped tests assert the opposite contract and fail against this code: plugin-source.test.ts and muse.test.ts require a "
+      "plugins/omp-token-opt/hooks/integrity.sha256|security|The shipped hooks/integrity.sha256 contains only comments and no pin entries, and both hooks gate required-pin coverage ",
+      "plugins/omp-token-opt/src/core.ts|security|A same-command rename installs a planted git config after the planted-config probes have run, and the fsmonitor payload ",
+      "plugins/omp-token-opt/src/core.ts|security|Segment cwd tracking in isScriptExecution scans every token for cd/pushd, not only command position. After a real cd int",
+      "plugins/omp-token-opt/src/core.ts|security|Snapshot truncation hides the trusted prior value of a prefix assignment from targetsPluginSource, and the comment-only ",
+      "plugins/omp-token-opt/src/core.ts|security|The plantedDirs overlap probe in isScriptExecution extracts -C/--directory/-S/--dir/--prefix/-d operands but not --git-d",
+      "plugins/omp-token-opt/src/core.ts|security|hgPlantedConfigExecution adds each hgrc file to seen and then continues past seen.size > 64 without examining the remain",
+      "plugins/omp-token-opt/src/core.ts|security|shellVarAssignmentSnapshots truncates history to the first 16 and last 16 snapshots when more than 32 assignments exist."
     ]
   },
   "perLens": [
@@ -292,7 +314,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -306,7 +328,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-531-ae2ad332c8a1",
+    "runId": "ci-swcstudiospace/ultrathink-531-95e9922f788d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

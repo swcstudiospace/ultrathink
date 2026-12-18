@@ -5,9 +5,9 @@
 # Format per entry: "<64-hex-sha256> <relative-path>".
 # Both hooks require this file to exist and hash-check every entry
 # present here, failing closed on any malformed entry or mismatch.
-# Pins are defence-in-depth: when pins are present, both hooks require
-# that every executed module be pinned below and hash-match, failing
-# closed otherwise; an empty/comment-only set must not brick the hooks.
+# Pins are defence-in-depth: both hooks unconditionally require that
+# every executed module be pinned below and hash-match, failing
+# closed otherwise; an empty/comment-only set fails closed.
 # Regenerate the pins after any pinned-file change.
 # Ownership/mode and targetsPluginSource remain additional anchors.
 # Regenerate pins after any pinned-file change with:

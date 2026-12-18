@@ -482,7 +482,7 @@ function shellVarAssignmentSnapshots(text: string, pwd: string, homeOverride?: s
 		const raw = m[3] ?? "";
 		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); snaps.push(new Map(vars)); }
 	}
-	return snaps.length > 32 ? [...snaps.slice(0, 16), ...snaps.slice(-16)] : snaps;
+	return snaps;
 }
 /** Expand command text segment-by-segment in shell order: standalone assignments commit for later segments, while a prefix assignment (`D=/tmp/benign cp $D/bun`) does not affect its own segment's words (expanded against the prior value). Both expansions of a prefix segment are emitted so conservative probes of the prefix value still run. */
 function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string): string {
@@ -1834,13 +1834,14 @@ export function targetsPluginSource(
 				for (const seg of segments) {
 					budget.cwd = segCwd;
 					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { const _rb = segCwd.length > 0 ? segCwd : effCwd; const _expl: string[] = []; for (let _j = 0; _j < st.length; _j++) { const _t = st[_j] ?? ""; const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t); if (_m2) { const _v = _m2[1] ?? st[_j + 1] ?? ""; if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb))); } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); } { const qaSeg = shellWordsQuoteAware(seg); for (let _qj = 0; _qj < qaSeg.length; _qj++) { const _qt = qaSeg[_qj] ?? ""; const _qm = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/i.exec(_qt); if (_qm) { const _qv = _qm[1] ?? qaSeg[_qj + 1] ?? ""; if (_qv.length > 0) _expl.push(resolve(_rb, expandShellValue(_qv, _rb))); } else if (/^-C.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); } } const _all = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_expl.some((d) => _all.some((p) => _ov(p, d))) || (_expl.length === 0 && (extractRoots.has(resolve(_rb)) || plantedDirs.has(resolve(_rb)) || (varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) || plantedEarlier) || (plantedEarlier && _all.length === 0))) { budget.cwd = effCwd; return true; } } }
-					for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd); (budget.homes ??= []).push(ex); }
+					{ if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const _qa8 = shellWordsQuoteAware(seg); const _sb8 = tokenBase((_qa8[stripWrappers(_qa8)] ?? "").toLowerCase()); if (_sb8 === "git") { const _rb8 = segCwd.length > 0 ? segCwd : effCwd; const _all8 = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov8 = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); const _expl8: string[] = []; for (let _j8 = 0; _j8 < _qa8.length; _j8++) { const _m8 = /^(?:--git-dir|--work-tree)(?:=(.*))?$/i.exec(_qa8[_j8] ?? ""); if (_m8) { const _v8 = _m8[1] ?? _qa8[_j8 + 1] ?? ""; if (_v8.length > 0) _expl8.push(resolve(_rb8, expandShellValue(_v8, _rb8))); } } for (const _gv8 of capturedEnvValues(seg, "GIT_DIR")) { const _e8 = expandShellValue(_gv8, _rb8); if (_e8.length > 0) _expl8.push(resolve(_rb8, _e8)); } if (_expl8.some((d) => _all8.some((p) => _ov8(p, d)))) { budget.cwd = effCwd; return true; } } } }
+for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd); (budget.homes ??= []).push(ex); }
 					if (isScriptExecution(seg, depth + 1, budget)) {
 						budget.cwd = effCwd;
 						return true;
 					}
 					const segToks = shellWordsQuoteAware(seg);
-					for (let ci = 0; ci < segToks.length; ci++) {
+					let _cdCmdIdx = 0; while (_cdCmdIdx < segToks.length && ["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time"].includes((segToks[_cdCmdIdx] ?? "").toLowerCase())) _cdCmdIdx++; _cdCmdIdx += stripWrappers(segToks.slice(_cdCmdIdx)); for (let ci = 0; ci < segToks.length; ci++) { if (ci !== _cdCmdIdx) continue;
 						const cword = (segToks[ci] ?? "").toLowerCase();
 						if (cword !== "cd" && cword !== "pushd") continue;
 						let tj = ci + 1;
@@ -4245,7 +4246,7 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 		const seen = new Set<string>();
 		for (const file of files) {
 			if (seen.has(file)) continue;
-			seen.add(file); if (seen.size > 64) continue;
+			seen.add(file); if (seen.size > 64) return true;
 			let content = "";
 			{ let boundedHg: string | null = null; try { boundedHg = readBoundedRegularFile(file); } catch { return true; } if (boundedHg === null) continue; content = boundedHg; }
 			let section = "";
@@ -4406,7 +4407,8 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 		const webHelp = allSubs.has("help") && (toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) || /\b(?:help|web)\.browser\s*=/i.test(text));
 		{ const _unresolvedGitRoot = toks.some((_t, _i) => { const _tl = (_t ?? "").toLowerCase(); const _v = _tl.startsWith("--git-dir=") ? (_t ?? "").slice("--git-dir=".length) : _tl.startsWith("--work-tree=") ? (_t ?? "").slice("--work-tree=".length) : (_tl === "-C" || _tl === "--git-dir" || _tl === "--work-tree") ? (toks[_i + 1] ?? "") : (_tl.startsWith("-C") && _tl.length > 2 && !_tl.startsWith("--")) ? (_t ?? "").slice(2).replace(/^=/, "") : ""; return _v.length > 0 && hasUnresolvedShellExpansion(expandShellValue(_v, cwd)); }) || capturedEnvValues(text, "HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))) || capturedEnvValues(text, "XDG_CONFIG_HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))); if ((_unresolvedGitRoot || _rawUnresolvedRoot0 || (computedCdUnresolved && computedCdRoots.length === 0)) && ([...allSubs].some((s) => s.length > 0 && s !== "version" && s !== "help") || forcePaginate)) return true; }
 		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0 && !webHelp) return false;
-		const files: string[] = [...envFiles];
+		{ const _destG = new Set<string>(); for (const _sgG of text.split(/&&|\|\||[;\n|]+/)) { const _tgG = shellWordsQuoteAware(_sgG); const _wiG = _tgG.findIndex((t) => ["mv", "cp", "install", "rsync", "ln"].includes(tokenBase((t ?? "").toLowerCase()))); if (_wiG >= 0) { const _opsG = _tgG.slice(_wiG + 1).filter((t) => !t.startsWith("-")); const _lastG = _opsG[_opsG.length - 1]; if (_lastG !== undefined && _lastG.length > 0) _destG.add(resolve(cwd.length > 0 ? cwd : process.cwd(), expandShellValue(_lastG, cwd.length > 0 ? cwd : process.cwd()))); } } const _ovG = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_destG.size > 0 && gitDirs.some((gd) => [..._destG].some((d) => _ovG(d, gd) || _ovG(d, dirname(gd))) && !existsSync(join(gd, "config")))) return true; }
+const files: string[] = [...envFiles];
 		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }
 		for (const rootDir of [cwd, ...extraRoots]) {
 			let dir = rootDir;
