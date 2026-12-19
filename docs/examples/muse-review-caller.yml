@@ -14,11 +14,12 @@
 # upgrade reviews under current law on its next run - the 2026-12-19
 # console train sat scoreless until main was merged into every branch
 # precisely because each branch's own caller pinned the pre-legs
-# reviewer - and editing the pin in a branch's caller cannot choose
-# that PR's judge, because the value is never read from the executing
-# file. The local REVIEWER_REF below remains as the executing caller's
-# declaration, used only for drift comparison; drift is printed on the
-# verdict.
+# reviewer - and editing only the REVIEWER_REF value in a branch's
+# caller does not change that PR's judge, because the value is never
+# read from the executing file. A PR that rewrites the resolution step
+# itself is outside this guarantee (see the boundary below). The local
+# REVIEWER_REF below remains as the executing caller's declaration,
+# used only for drift comparison; drift is printed on the verdict.
 #
 # Boundary, stated precisely (Omega-Prime PR #156, finding F-1): on
 # pull_request events GitHub executes the workflow file from the PR's
@@ -131,8 +132,10 @@ jobs:
       # SHA, so a dispatch run falls back to the live base tip
       # (gh pr view baseRefOid) as of the run; the pin
       # value written in the executing caller file is never read, so
-      # editing it cannot change which reviewer grades the PR. A stale
-      # branch therefore reviews under current law on its next run.
+      # editing only that value does not change which reviewer grades
+      # the PR (a PR that edits this step itself is not covered - see
+      # below). A stale branch therefore reviews under current law on
+      # its next run.
       # Resolution failure stops the job before any review runs; there
       # is no fallback to the local pin. Drift between the local and
       # base pins is declared to the driver (MUSE_REVIEW_CONFIG_DRIFT)

@@ -229,9 +229,11 @@ async function postReviewCall(opts: {
 }): Promise<string> {
 	let body = opts.body;
 	// Set once the first reply was empty and an escalated retry is sent: if
-	// the retry itself fails (e.g. the provider rejects the raised cap for
-	// this model), the error still carries the first reply's diagnosis.
+	// the retry itself fails (network, HTTP, or another empty reply), the
+	// error still carries the first reply's diagnosis.
 	let firstEmpty: string | undefined;
+	const withFirstEmpty = (failure: string): string =>
+		firstEmpty ? `${firstEmpty}; the escalated retry failed: ${failure}` : failure;
 	for (let attempt = 0; ; attempt++) {
 		let response: Response;
 		try {
@@ -243,7 +245,10 @@ async function postReviewCall(opts: {
 			});
 		} catch (error) {
 			throw new Error(
-				redactSecrets(`${opts.label} request failed: ${errorText(error)}`, opts.apiKey),
+				redactSecrets(
+					withFirstEmpty(`${opts.label} request failed: ${errorText(error)}`),
+					opts.apiKey,
+				),
 			);
 		}
 		const raw = await response.text();
@@ -256,12 +261,7 @@ async function postReviewCall(opts: {
 				opts.keyEnv,
 				opts.modelEnv,
 			);
-			throw new Error(
-				redactSecrets(
-					firstEmpty ? `${firstEmpty}; the escalated retry failed: ${failure}` : failure,
-					opts.apiKey,
-				),
-			);
+			throw new Error(redactSecrets(withFirstEmpty(failure), opts.apiKey));
 		}
 		let parsed: unknown;
 		try {
@@ -279,7 +279,7 @@ async function postReviewCall(opts: {
 			body = opts.bodyFor(retryMax);
 			continue;
 		}
-		throw new Error(redactSecrets(empty, opts.apiKey));
+		throw new Error(redactSecrets(withFirstEmpty(empty), opts.apiKey));
 	}
 }
 

@@ -323,7 +323,7 @@ describe("createDeepseekReviewCompleter", () => {
 				fetchFn: always.fetchFn,
 			})("s", "u"),
 		).rejects.toThrow(
-			/returned no completion text \(finish_reason=length, reasoning_content=present\)/,
+			/returned no completion text \(finish_reason=length, reasoning_content=present\).*escalated retry failed: .*returned no completion text \(finish_reason=length/,
 		);
 		expect(always.calls).toHaveLength(2);
 
