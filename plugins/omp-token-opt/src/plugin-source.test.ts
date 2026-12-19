@@ -112,7 +112,10 @@ describe("targetsPluginSource", () => {
 					reason: expect.stringContaining("requires approval"),
 				});
 				// Outside the tree omp must not block: it cannot ask, so a block is a hard failure (live A/B: 10 of 10 script runs blocked).
-				expect(await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}), command).toBeUndefined();
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toBeUndefined();
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
