@@ -1,10 +1,10 @@
 {
-  "briefHash": "391f7bd5b6368ca4b14782183f2ccc57f786a49390f77654bd89e2a9f55142a1",
+  "briefHash": "fb4e213ec2cb4338afd54f9f4b5ee30d2faff389d00a03e93d000502aaaeabba",
   "verdict": {
-    "briefHash": "391f7bd5b6368ca4b14782183f2ccc57f786a49390f77654bd89e2a9f55142a1",
+    "briefHash": "fb4e213ec2cb4338afd54f9f4b5ee30d2faff389d00a03e93d000502aaaeabba",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 555,
-    "headSha": "7b2605cdee501de0b39735a192addf8a085a5776",
+    "pr": 554,
+    "headSha": "2d796193b6102aa64d9ed5518a5a0f1612366da0",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,7 +28,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 2 files"
+        "detail": "1 parts across 9 files"
       },
       {
         "stage": "ember",
@@ -53,7 +53,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -162,8 +162,8 @@
         }
       ]
     },
-    "synthesisAt": 1797664958020,
-    "signature": "81f33d03b3e47e433bb0c52e949fe1bbc7d285b9cc88d894b9d1614bfe4544cd"
+    "synthesisAt": 1797660326651,
+    "signature": "4a2a0c4a3b4224a3995bbaa0ccc059712b0bee562732c72a52301d56c5d3490f"
   },
   "panelScore": {
     "score": 4,
@@ -183,13 +183,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 0,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "ai-security"
@@ -209,7 +209,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -221,7 +221,11 @@
     "agreed": [],
     "panelOnly": [],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|security|The tool-call guard now passes script executions (`./x.sh`, `bash build.sh`, `python3 run.py`) on cannot-ask hosts whene"
+      "plugins/omp-token-opt/bench/blob-ab-results.json|correctness|The committed results file records `pass: false` for two non-blob fixtures (`bash-long-log` and `read-src-index`), where",
+      "plugins/omp-token-opt/bench/blob-ab.ts|test-quality|The A/B gate's recovery check only compares span length against the marker's char count (`span.length < Number(m[1])`). ",
+      "plugins/omp-token-opt/bench/fixtures/flags-off/tool-base64-dump.json|test-quality|`fixtures/flags-off/tool-base64-dump.json` contains a `token-opt:savings` event log, not a tool result. Its `tokens` fig",
+      "plugins/omp-token-opt/src/core.ts|correctness|When the shrink cap cuts the marker out, the fallback appends a recovery-key line after the output, which can push the r",
+      "plugins/omp-token-opt/src/elide.ts|correctness|For blobs longer than 200 lines, the multi-line marker's range is clamped to `Math.min(j, i + SPAN_LINES)`, so `read_spa"
     ]
   },
   "perLens": [
@@ -262,7 +266,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-555-7b2605cdee50",
+    "runId": "ci-swcstudiospace/ultrathink-554-2d796193b610",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

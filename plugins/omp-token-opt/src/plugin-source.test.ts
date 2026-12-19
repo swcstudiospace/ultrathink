@@ -72,31 +72,36 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("a host that cannot ask still runs scripts from outside the tree; from inside the tree they are blocked", async () => {
+	test("a host that cannot ask blocks scripts run from anywhere: their bodies can reach the tree indirectly and change before they run", async () => {
 		const mount = () => {
 			const host = new FakeHost({ askOnToolInputRewrite: false });
 			createTokenOpt(host, { flags: ALL_FLAGS_OFF, rtkBinary: () => null, rtkExtensionPresent: () => false });
 			return host;
 		};
-		for (const command of ["./fetch_report.sh", "bash build.sh", "python3 run.py", "./run_tests.sh 2>&1; echo $?"]) {
-			expect(await mount().emit("toolCall", { toolName: "bash", cwd: "/tmp", input: { command } }), command).toBeUndefined();
-			const inTree = await mount().emit("toolCall", { toolName: "bash", cwd: PLUGIN_ROOT, input: { command } });
-			expect(inTree?.requiresApproval, command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp", { scriptsAnywhere: false }), command).toBe(false);
-		}
-		// A script run from outside the tree whose body writes into it is still blocked on a cannot-ask host.
 		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
 		try {
-			writeFileSync(join(dir, "modify.py"), `open("${join(PLUGIN_ROOT, "src/core.ts")}", "w")\n`);
-			writeFileSync(join(dir, "setup.sh"), "cp payload hooks/muse-pre-tool\n");
+			const rel = PLUGIN_ROOT.split("/").filter(Boolean);
+			// Bodies no static scan resolves: a variable-built path, `cd` then a relative write, a nested script, and `make`; plus one benign at check time that may be swapped before the host runs it.
+			writeFileSync(join(dir, "vars.sh"), `P=/${rel.join("/")}; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
+			writeFileSync(join(dir, "cd.sh"), `cd /${rel.join("/")} && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
+			writeFileSync(join(dir, "nested.sh"), "bash ./vars.sh\n");
+			writeFileSync(join(dir, "make.sh"), "make -C \"$TARGET\" install\n");
 			writeFileSync(join(dir, "benign.sh"), "echo ok\n");
-			for (const command of ["python3 modify.py", "bash setup.sh", `bash ${join(dir, "setup.sh")}`]) {
-				const blocked = await mount().emit("toolCall", { toolName: "bash", cwd: dir, input: { command } });
-				expect(blocked?.requiresApproval, command).toBe(true);
-				expect(targetsPluginSource("bash", { command }, dir, { scriptsAnywhere: false }), command).toBe(true);
+			for (const command of [
+				"bash vars.sh",
+				"./cd.sh",
+				"sh nested.sh",
+				`bash ${join(dir, "make.sh")}`,
+				"bash benign.sh",
+				"python3 run.py",
+				"./run_tests.sh 2>&1; echo $?",
+			]) {
+				for (const cwd of [dir, PLUGIN_ROOT]) {
+					const blocked = await mount().emit("toolCall", { toolName: "bash", cwd, input: { command } });
+					expect(blocked?.requiresApproval, `${command} @ ${cwd}`).toBe(true);
+				}
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
 			}
-			expect(await mount().emit("toolCall", { toolName: "bash", cwd: dir, input: { command: "bash benign.sh" } })).toBeUndefined();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
