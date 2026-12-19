@@ -5,7 +5,8 @@
 # identical edits in every caller repo.
 #
 # Base-governed resolution (review-hardening, 2026-12-19): the pin that
-# grades a PR is read from the PR's BASE branch at run time (see the
+# grades a PR is read from the PR's BASE branch as of the event payload
+# (github.event.pull_request.base.sha, not the live base tip; see the
 # "Resolve reviewer from the PR base branch" step), never from the pin
 # value in the executing caller file. A branch cut before a reviewer
 # upgrade reviews under current law on its next run - the 2026-12-19
@@ -121,7 +122,9 @@ jobs:
       # Base-governed reviewer resolution (review-hardening, 2026-12-19).
       # What this step guarantees is exactly one property, stated no
       # wider than the code enforces: the pin VALUE that grades a PR is
-      # read from the PR's BASE branch (API, at the base SHA); the pin
+      # read from the PR's BASE branch (API, at the base SHA recorded in
+      # the event payload - not the live base tip, so a base that moved
+      # after the event is not seen until the next event); the pin
       # value written in the executing caller file is never read, so
       # editing it cannot change which reviewer grades the PR. A stale
       # branch therefore reviews under current law on its next run.
