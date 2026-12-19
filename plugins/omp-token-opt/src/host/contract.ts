@@ -176,6 +176,28 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			expect(lastSnapshot(h)?.points).toEqual([]);
 		});
 
+		test("rtk output is capped at 65536 bytes: exactly at the cap is the rewrite, over it never is", async () => {
+			const cwd = tempDir("token-opt-contract-cwd-");
+			const printer = (bytes: number) => {
+				const bin = join(tempDir("token-opt-contract-bin-"), "rtk");
+				const body = `printf 'rtk '; head -c ${bytes} /dev/zero | tr '\\0' x; echo; exit 0`;
+				writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rewrite ]; then ${body}; fi\n`, { mode: 0o755 });
+				return bin;
+			};
+			const event = { toolName: "bash", cwd, input: { command: "git status" } };
+			const atCap = printer(65531);
+			const at = await mount({ askOnToolInputRewrite: false }, { rtkBinary: () => atCap }).emit(
+				"toolCall",
+				event,
+			);
+			expect(at?.input.command).toBe(`rtk ${"x".repeat(65531)}`);
+			const over = await mount(
+				{ askOnToolInputRewrite: false },
+				{ rtkBinary: () => printer(65540) },
+			).emit("toolCall", event);
+			expect(over?.input.command ?? "git status").toBe("git status");
+		});
+
 		test("rtk exit 0 is an allow-path rewrite (approval only where the host can ask); exit 3 and failures ask on the original where the host can ask and pass through where it cannot", async () => {
 			const cwd = tempDir("token-opt-contract-cwd-");
 			const script = (code: number, prints: boolean) => {
