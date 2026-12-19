@@ -1,0 +1,93 @@
+{
+  "method": "estimateTokens, DEFAULT_CAP applied in both arms; median of 200 after 30 warm-up",
+  "rows": [
+    {
+      "fixture": "bash-long-log-b",
+      "hasBlob": false,
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 0.995,
+      "onP50Ms": 0.687,
+      "recoveryExact": true,
+      "pass": true
+    },
+    {
+      "fixture": "bash-long-log",
+      "hasBlob": false,
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 0.34,
+      "onP50Ms": 0.403,
+      "recoveryExact": true,
+      "pass": false
+    },
+    {
+      "fixture": "empty-grep",
+      "hasBlob": false,
+      "offTokens": 4,
+      "onTokens": 4,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "recoveryExact": true,
+      "pass": true
+    },
+    {
+      "fixture": "read-src-index",
+      "hasBlob": false,
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 0.529,
+      "onP50Ms": 0.677,
+      "recoveryExact": true,
+      "pass": false
+    },
+    {
+      "fixture": "repeat-first",
+      "hasBlob": false,
+      "offTokens": 94,
+      "onTokens": 94,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "recoveryExact": true,
+      "pass": true
+    },
+    {
+      "fixture": "repeat-second",
+      "hasBlob": false,
+      "offTokens": 94,
+      "onTokens": 94,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0,
+      "recoveryExact": true,
+      "pass": true
+    },
+    {
+      "fixture": "test-run-ansi",
+      "hasBlob": false,
+      "offTokens": 1506,
+      "onTokens": 1506,
+      "cutPct": 0,
+      "offP50Ms": 0.236,
+      "onP50Ms": 0.263,
+      "recoveryExact": true,
+      "pass": true
+    },
+    {
+      "fixture": "tool-base64-dump",
+      "hasBlob": true,
+      "offTokens": 1009,
+      "onTokens": 29,
+      "cutPct": 97.1,
+      "offP50Ms": 0.001,
+      "onP50Ms": 0.014,
+      "recoveryExact": true,
+      "pass": true
+    }
+  ]
+}

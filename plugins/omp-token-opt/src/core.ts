@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
 import { balanceDirectionalIsolates, DEFAULT_CAP, headTail, shrinkToolText } from "./compress.ts";
+import { elideBlobs } from "./elide.ts";
 import {
 	escapeSequenceEndAt,
 	normalizeCheckedOutput,
@@ -2107,20 +2108,34 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			// result rewrites even when it grows tokens; it just books no saving.
 			const sanitized = checked?.sanitized ?? false;
 			const preCapped = checked?.preCapped ?? false;
-			const text = normalizedText;
+			// Blobs are never elided from read results: a read is a deliberate request for that content.
+			const blobKey = { value: "" };
+			const elision =
+				flags.blobElision && toolName !== "read"
+					? elideBlobs(normalizedText, () => {
+							blobKey.value = `blob:${createHash("sha256").update(activeSession()).update("\0").update(normalizedText).digest("hex").slice(0, 12)}`;
+							return blobKey.value;
+						})
+					: null;
+			const elided = elision !== null && elision.count > 0;
+			if (elided) rememberSkim(blobKey.value, normalizedText);
+			const text = elision ? elision.text : normalizedText;
 			const shrunk = budget
 				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
 				: shrinkToolText(text);
-			const out = shrunk.saved > 0 ? shrunk.text : text;
+			let out = shrunk.saved > 0 ? shrunk.text : text;
+			// The cap may cut a marker out of the middle; the recovery key must still reach the model.
+			if (elided && !out.includes(blobKey.value))
+				out = `${out}\n[token-opt: blobs elided; read_span path=${blobKey.value}]`;
 			const baseline = estimateTokens(joined);
 			const emitted = rewrite(out, true);
-			if (!sanitized && !preCapped && shrunk.saved === 0) {
+			if (!sanitized && !preCapped && !elided && shrunk.saved === 0) {
 				spendBudget(joined);
 				return undefined;
 			}
 			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the
 			// normalized token count, never a pre-rewrite estimate.
-			const normalizedTokens = estimateTokens(text);
+			const normalizedTokens = estimateTokens(normalizedText);
 			bookTelescoped(baseline, sanitized && !preCapped ? normalizedTokens : baseline, emitted.text);
 			return emitted;
 		} catch {
