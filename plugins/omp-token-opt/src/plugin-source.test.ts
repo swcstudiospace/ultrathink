@@ -91,9 +91,11 @@ describe("targetsPluginSource", () => {
 		try {
 			// The real plugin root as a shell path on every platform (Windows separators become `/`), without the trailing separator.
 			const root = PLUGIN_ROOT.replaceAll("\\", "/").replace(/\/+$/, "");
+			// Single-quoted for the shell, with embedded `'` closed, escaped, and reopened, so any root path yields a well-formed script.
+			const quotedRoot = `'${root.replaceAll("'", `'\\''`)}'`;
 			// Bodies no static scan resolves: a variable-built path, `cd` then a relative write, a nested script, and `make`; plus one benign at check time that may be swapped before the host runs it.
-			writeFileSync(join(dir, "vars.sh"), `P='${root}'; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
-			writeFileSync(join(dir, "cd.sh"), `cd '${root}' && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
+			writeFileSync(join(dir, "vars.sh"), `P=${quotedRoot}; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
+			writeFileSync(join(dir, "cd.sh"), `cd ${quotedRoot} && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
 			writeFileSync(join(dir, "nested.sh"), "bash ./vars.sh\n");
 			writeFileSync(join(dir, "make.sh"), "make -C \"$TARGET\" install\n");
 			writeFileSync(join(dir, "benign.sh"), "echo ok\n");

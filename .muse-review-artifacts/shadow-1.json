@@ -1,10 +1,10 @@
 {
-  "briefHash": "e365d1623965147637166f5489f8b3709a103900103f4ad13cd03ea146700275",
+  "briefHash": "56d7aff4bc2bf47fdfeabbe3ecaea04c30fa88d8808c11669a07b8e57ad2c751",
   "verdict": {
-    "briefHash": "e365d1623965147637166f5489f8b3709a103900103f4ad13cd03ea146700275",
+    "briefHash": "56d7aff4bc2bf47fdfeabbe3ecaea04c30fa88d8808c11669a07b8e57ad2c751",
     "repo": "swcstudiospace/ultrathink",
     "pr": 555,
-    "headSha": "87e1e12dab4e3f35e58e8a806468b2000fb96e0d",
+    "headSha": "f7b7a597d602a173916550fae304b83d9618730c",
     "round": 1,
     "score": {
       "score": 4,
@@ -28,7 +28,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 2 files"
+        "detail": "2 parts across 3 files"
       },
       {
         "stage": "ember",
@@ -53,7 +53,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -162,8 +162,8 @@
         }
       ]
     },
-    "synthesisAt": 1797665359789,
-    "signature": "7560605fd71a16196ef44ca33cbe6ce945bd69e9face325d789b564bc2bea8c7"
+    "synthesisAt": 1797665516256,
+    "signature": "7b69492feb13e5df6eb12144ee9cbd4a2566b410811e94d91b2091b7c452ffac"
   },
   "panelScore": {
     "score": 4,
@@ -187,10 +187,12 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
-    "openNits": 0,
-    "minorDeduction": 1,
-    "caps": [],
+    "openMinors": 1,
+    "openNits": 1,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (ai-security): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "ai-security"
     ],
@@ -209,7 +211,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -221,8 +223,8 @@
     "agreed": [],
     "panelOnly": [],
     "incumbentOnly": [
-      "plugins/omp-token-opt/src/core.ts|correctness|The JSDoc says script runs are flagged \"wherever it is run, on every host\", but the new test is titled for a host that c",
-      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|The new test builds script paths by splitting PLUGIN_ROOT on \"/\" and re-joining with a leading \"/\". This only works for "
+      "plugins/omp-token-opt/src/core.ts|test-quality|The new JSDoc sentence says script runs are flagged \"wherever it is run, on every host\", but this diff changes only the ",
+      "plugins/omp-token-opt/src/plugin-source.test.ts|test-quality|The test writes `P='${root}'` and `cd '${root}'` inside single-quoted shell literals. A plugin root containing a single "
     ]
   },
   "perLens": [
@@ -263,7 +265,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-555-87e1e12dab4e",
+    "runId": "ci-swcstudiospace/ultrathink-555-f7b7a597d602",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
