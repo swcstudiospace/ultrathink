@@ -6,10 +6,10 @@ The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) 
 
 | Order | Leg | Transport | Default model | Model override variable | Credential secret | Signal source |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Muse | `muse exec` CLI | `muse-ember-1.1` (pinned) | — | `MUSE_OAUTH_TOKEN` + `MUSE_AUTH_JSON` | `muse-ember` |
+| 1 | Muse | `muse exec` CLI | `muse-ember-1.1` (pinned) |: | `MUSE_OAUTH_TOKEN` + `MUSE_AUTH_JSON` | `muse-ember` |
 | 2 | Claude | Anthropic Messages API (`api.anthropic.com`) | `claude-haiku-5-5` | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | `ANTHROPIC_API_KEY` | `claude-api` |
 | 3 | DeepSeek | DeepSeek API (`api.deepseek.com`, text diff only) | `deepseek-v4-flash-vision-exp` | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | `DEEPSEEK_API_KEY` | `deepseek-api` |
-| 4 | Qwen | `qwen` CLI | `qwen4-max` | — | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
+| 4 | Qwen | `qwen` CLI | `qwen4-max` |: | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
 | 5 | OpenRouter | `omp -p` CLI | `meta/muse-ember-1.1:free` | `ULTRATHINK_REVIEW_MODEL` / `ULTRATHINK_OPENROUTER_MODEL` | `OPENROUTER_API_KEY` | `omp-openrouter` |
 
 Semantics:
@@ -35,9 +35,9 @@ Semantics:
 
 The org Code Actions composite (`swcstudiospace/.github`, `actions/provider-select`) uses the same provider names (`muse,claude,deepseek,qwen,openrouter`) and reads `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` plus optional probe inputs (`CLAUDE_MODEL`, `DEEPSEEK_MODEL`, `CLAUDE_HTTP_STATUS`, `DEEPSEEK_HTTP_STATUS`, `CLAUDE_PROBE_OUTPUT_FILE`, `DEEPSEEK_PROBE_OUTPUT_FILE`).
 
-## Setup gates — when to put credentials into GitHub
+## Setup gates: when to put credentials into GitHub
 
-### Gate 1 — wiring merged (no new secrets required)
+### Gate 1: wiring merged (no new secrets required)
 
 Merge the wiring PRs in this order:
 
@@ -46,9 +46,9 @@ Merge the wiring PRs in this order:
 
 Local gates must be green first (`bun run check`, `bun run lint`, targeted tests, provider-select unit tests). Nothing in Gate 1 needs the new credentials: absent keys simply skip the Claude and DeepSeek legs.
 
-### Gate 2 — owner adds the credentials (this is when to add them to GitHub)
+### Gate 2: owner adds the credentials (this is when to add them to GitHub)
 
-After Gate 1 is merged and before you rely on the chain to pass the `Ultrathink Muse Review` check, add the two new secrets and two variables under **Settings → Secrets and variables → Actions** (org level, visibility all — the same scope as the existing `MUSE_*` / `OPENROUTER_API_KEY` secrets), or repo level for `swcstudiospace/ultrathink` only. Credentials are entered by a human; never paste values into chat, PRs, commits or logs.
+After Gate 1 is merged and before you rely on the chain to pass the `Ultrathink Muse Review` check, add the two new secrets and two variables under **Settings → Secrets and variables → Actions** (org level, visibility all: the same scope as the existing `MUSE_*` / `OPENROUTER_API_KEY` secrets), or repo level for `swcstudiospace/ultrathink` only. Credentials are entered by a human; never paste values into chat, PRs, commits or logs.
 
 ```sh
 # Read each key from a file via stdin so the value never lands in shell history/argv.
@@ -69,9 +69,9 @@ gh secret list --org swcstudiospace
 gh variable list --org swcstudiospace
 ```
 
-Your Anthropic key must have access to `claude-haiku-5-5`; your DeepSeek key must have access to `deepseek-v4-flash-vision-exp`. If the provider returns 404/400 for the model, the leg fails with `model_not_found` naming the model and the variable to change — no other model is substituted.
+Your Anthropic key must have access to `claude-haiku-5-5`; your DeepSeek key must have access to `deepseek-v4-flash-vision-exp`. If the provider returns 404/400 for the model, the leg fails with `model_not_found` naming the model and the variable to change: no other model is substituted.
 
-### Gate 3 — dry run before depending on it
+### Gate 3: dry run before depending on it
 
 Dispatch the review workflow against a known-safe PR and inspect the run:
 
@@ -90,11 +90,11 @@ Confirm:
 
 The review check name stays `Ultrathink Muse Review`; branch protection on `main` already requires it alongside `Check and test (Bun 1.2.x)` and `Check and test (Bun latest)`. No branch-protection change is needed for these additive legs.
 
-### Gate 4 — rely on the chain for merges
+### Gate 4: rely on the chain for merges
 
 Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict plus all required checks green. A failed/uncredentialed review never approves a merge.
 
-### Gate 5 — rotation and Muse lapse
+### Gate 5: rotation and Muse lapse
 
 - **Rotation:** set the new value with the same `gh secret set` command; the next workflow run reads it. Revoke the old key at the provider. Model changes are a variable update with no code commit.
 - **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then DeepSeek, then Qwen, then OpenRouter; the winning leg's stamp is recorded on the verdict.
