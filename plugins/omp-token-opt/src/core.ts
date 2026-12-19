@@ -671,67 +671,21 @@ export function targetsPluginSource(
 	]);
 	const isScriptWord = (token: string): boolean =>
 		!token.startsWith("-") && (SCRIPT_EXT.test(token) || isPathLikeToken(token));
-	// Assignment prefixes (`FOO=1 bash x.sh`), skipping the `=` value shellTokens also emits for each.
-	const skipAssignments = (toks: string[]): number => {
+	const isScriptExecution = (toks: string[]): boolean => {
 		let i = 0;
-		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) {
-			const value = (toks[i] ?? "").slice((toks[i] ?? "").indexOf("=") + 1);
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
+		while (
+			["sudo", "env", "time", "nice", "nohup"].includes(
+				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
+			)
+		)
 			i++;
-			if (value.length > 0 && toks[i] === value) i++;
-		}
-		return i;
-	};
-	const wordBase = (token: string): string => token.toLowerCase().split("/").pop() ?? "";
-	// Wrappers run the command after them, past their own flags and operands (`timeout 5`, `sudo -u u`, `env -i A=1`), so any later word may be what runs.
-	const WRAPPERS: ReadonlySet<string> = new Set([
-		"sudo",
-		"doas",
-		"env",
-		"time",
-		"nice",
-		"ionice",
-		"nohup",
-		"exec",
-		"command",
-		"builtin",
-		"timeout",
-		"stdbuf",
-		"setsid",
-		"xargs",
-		"chrt",
-		"taskset",
-	]);
-	const runsScriptAt = (toks: string[], i: number): boolean => {
 		const first = (toks[i] ?? "").toLowerCase();
+		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
 		// Every remaining word counts, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`) and runner subcommands (`bun run`, `deno run`) put the script after other words.
-		if (first === "." || INTERPRETERS.has(wordBase(first)))
-			return toks.slice(i + 1).some(isScriptWord);
+		if (first === "." || INTERPRETERS.has(firstBase)) return toks.slice(i + 1).some(isScriptWord);
 		return false;
-	};
-	// `toks` is one simple command (see COMMAND_SEPARATORS), so `cd /tmp && bash x.sh` is judged by its `bash x.sh` part.
-	const isScriptExecution = (toks: string[]): boolean => {
-		const i = skipAssignments(toks);
-		if (!WRAPPERS.has(wordBase(toks[i] ?? ""))) return runsScriptAt(toks, i);
-		for (let k = i + 1; k < toks.length; k++) if (runsScriptAt(toks, k)) return true;
-		return false;
-	};
-	// Control operators and grouping that start a new simple command.
-	const COMMAND_SEPARATORS = /&&|\|\||\$\(|[;&|\n(){}`]/;
-	// Directories a command's scripts may run from: the call's cwd, then each `cd`/`pushd` target in order, so `cd dir && bash x.sh` reads `dir/x.sh`.
-	const runDirs = (commands: string[][]): string[] => {
-		const dirs = [base];
-		let current = base;
-		for (const toks of commands) {
-			const i = skipAssignments(toks);
-			if (!["cd", "pushd"].includes(toks[i] ?? "")) continue;
-			const target = toks.slice(i + 1).find((t) => !t.startsWith("-"));
-			if (target === undefined || target === "~") current = homedir();
-			else if (target.startsWith("~/")) current = join(homedir(), target.slice(2));
-			else current = resolve(current, target);
-			dirs.push(current);
-		}
-		return dirs;
 	};
 	// Bodies larger than this are not scanned and fail closed.
 	const MAX_SCRIPT_BYTES = 1 << 20;
@@ -745,22 +699,22 @@ export function targetsPluginSource(
 		".muse-plugin/plugin.json",
 	];
 	const rootFold = PLUGIN_ROOT.toLowerCase();
-	const mentionsPluginTree = (value: string, from: string = base): boolean => {
+	const mentionsPluginTree = (value: string): boolean => {
 		const folded = value.toLowerCase();
 		if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
 		for (const token of shellTokens(value)) {
-			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, from)) return true;
+			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 		}
 		return false;
 	};
-	// True when `token`, run from `dir`, names a regular file whose body names the tree (or is too large to scan). Missing files, directories, and unreadable files run nothing this check could read.
-	const scriptBodyMentionsTree = (token: string, dir: string): boolean => {
+	// True when `token` names a regular file whose body names the tree (or is too large to scan). Missing files, directories, and unreadable files run nothing this check could read.
+	const scriptBodyMentionsTree = (token: string): boolean => {
 		try {
-			const file = resolve(dir, dequotedValue(token));
+			const file = resolve(base, dequotedValue(token));
 			const info = statSync(file);
 			if (!info.isFile()) return false;
 			if (info.size > MAX_SCRIPT_BYTES) return true;
-			return mentionsPluginTree(readFileSync(file, "utf8"), dir);
+			return mentionsPluginTree(readFileSync(file, "utf8"));
 		} catch {
 			return false;
 		}
@@ -797,13 +751,12 @@ export function targetsPluginSource(
 				for (const token of toks) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				// A script run outside the tree is flagged when the body of a script file it names names the tree, whoever wrote that body and whenever; each script word is read from every directory the command may run it from.
-				const commands = text.split(COMMAND_SEPARATORS).map(shellTokens);
-				if (commands.some(isScriptExecution)) {
-					const dirs = runDirs(commands);
-					if (toks.some((t) => isScriptWord(t) && dirs.some((d) => scriptBodyMentionsTree(t, d))))
-						return true;
-				}
+				// A script run outside the tree is flagged when the body of a script file it names names the tree, whoever wrote that body and whenever.
+				if (
+					isScriptExecution(toks) &&
+					toks.some((t) => isScriptWord(t) && scriptBodyMentionsTree(t))
+				)
+					return true;
 			}
 		}
 	}

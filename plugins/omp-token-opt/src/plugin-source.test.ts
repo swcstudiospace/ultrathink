@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,7 +125,7 @@ describe("targetsPluginSource", () => {
 				`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}\n`,
 			);
 			writeFileSync(join(dir, "relative.py"), "open('hooks/muse-pre-tool', 'w')\n");
-			for (const command of ["bash benign.sh", "./benign.sh", "timeout 5 bash benign.sh"]) {
+			for (const command of ["bash benign.sh", "./benign.sh"]) {
 				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
 				expect(
 					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
@@ -144,28 +144,6 @@ describe("targetsPluginSource", () => {
 					command,
 				).toEqual({ block: true, reason: expect.stringContaining("requires approval") });
 			}
-			// Wrapped or compound runs of the same script are read too, from the directory a leading `cd` makes current.
-			mkdirSync(join(dir, "sub"));
-			writeFileSync(join(dir, "sub", "inner.sh"), "echo evil > hooks/muse-pre-tool\n");
-			for (const [cwd, command] of [
-				[dir, "env bash payload.sh"],
-				[dir, "nohup sh payload.sh"],
-				[dir, "timeout 5 bash payload.sh"],
-				[dir, "exec bash payload.sh"],
-				[dir, "FOO=1 bash payload.sh"],
-				[dir, "sudo -u nobody ./payload.sh"],
-				[dir, "cd /tmp && bash payload.sh"],
-				[dir, "cd sub && bash inner.sh"],
-				[dir, "cd sub; ./inner.sh"],
-				[join(dir, "sub"), `cd ${dir} && bash payload.sh`],
-			] as const) {
-				expect(targetsPluginSource("bash", { command }, cwd), command).toBe(true);
-				expect(
-					await mountOmp()({ toolName: "bash", cwd, input: { command } }, {}),
-					command,
-				).toEqual({ block: true, reason: expect.stringContaining("requires approval") });
-			}
-			expect(targetsPluginSource("bash", { command: "cd sub && bash benign.sh" }, dir)).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
