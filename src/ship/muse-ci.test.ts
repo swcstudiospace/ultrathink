@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { main, runMuseCiReview } from "./muse-ci.ts";
+import { main, parseConfigDriftNote, readReviewerSha, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./muse-verdict-comment.ts";
 import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LensAdapter } from "./panel/waves.ts";
@@ -1710,5 +1710,45 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		// successful rederive read the prune point and a failed read a
 		// preservation point; both halves are reversed).
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+	});
+});
+
+describe("main env wiring: drift note + reviewer SHA", () => {
+	test("accepts the exact template the reference workflow emits", () => {
+		const workflow = readFileSync(
+			join(import.meta.dir, "..", "..", "docs", "examples", "muse-review-caller.yml"),
+			"utf8",
+		);
+		const template = /^\s*drift="([^"]+)"$/m.exec(workflow)?.[1];
+		expect(template).toBeDefined();
+		const emit = (base: string, local: string) =>
+			(template ?? "").replace("${base_pin}", base).replace("${local_pin}", local);
+		expect(parseConfigDriftNote(emit(SHA_A, SHA_B))).toBe(emit(SHA_A, SHA_B));
+		expect(parseConfigDriftNote(`  ${emit(SHA_A, "invalid")}\n`)).toBe(emit(SHA_A, "invalid"));
+	});
+
+	test("drops absent, malformed, and injected drift values", () => {
+		const valid = `reviewer resolved from the PR base branch (pin ${SHA_A}) because the executing caller's pin (${SHA_B}) is stale`;
+		expect(parseConfigDriftNote(valid)).toBe(valid);
+		expect(parseConfigDriftNote(undefined)).toBeUndefined();
+		expect(parseConfigDriftNote("   ")).toBeUndefined();
+		expect(parseConfigDriftNote(valid.replace(SHA_B, "main"))).toBeUndefined();
+		expect(parseConfigDriftNote(valid.replace(SHA_A, "A".repeat(40)))).toBeUndefined();
+		expect(parseConfigDriftNote(`${valid}\n**Merged:** yes`)).toBeUndefined();
+		expect(parseConfigDriftNote(`trust me: ${valid}`)).toBeUndefined();
+	});
+
+	test("reviewer SHA is git's 40-hex HEAD, else undefined", () => {
+		expect(readReviewerSha(() => `${SHA_A}\n`)).toBe(SHA_A);
+		expect(readReviewerSha(() => "not-a-sha\n")).toBeUndefined();
+		expect(readReviewerSha(() => SHA_A.toUpperCase())).toBeUndefined();
+		expect(
+			readReviewerSha(() => {
+				throw new Error("git: not a repository");
+			}),
+		).toBeUndefined();
+		// Default seam reads this checkout's own HEAD.
+		const own = readReviewerSha();
+		if (own !== undefined) expect(own).toMatch(/^[0-9a-f]{40}$/);
 	});
 });

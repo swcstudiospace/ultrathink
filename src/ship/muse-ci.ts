@@ -1506,6 +1506,41 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 }
 
 /**
+ * The drift note is caller-supplied env: accept only the exact shape the
+ * reference workflow (docs/examples/muse-review-caller.yml) emits - two
+ * pins, the local one possibly "invalid"; anything else is dropped rather
+ * than printed on the verdict. muse-ci.test.ts pins the workflow's emitted
+ * template to this pattern so the two cannot drift apart silently.
+ */
+export const CONFIG_DRIFT_NOTE_PATTERN =
+	/^reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale$/;
+
+export function parseConfigDriftNote(raw: string | undefined): string | undefined {
+	const note = raw?.trim();
+	return note && CONFIG_DRIFT_NOTE_PATTERN.test(note) ? note : undefined;
+}
+
+/**
+ * The driver's own HEAD, read from its own checkout: the one reviewer
+ * declaration a caller cannot fabricate, printed on every verdict.
+ * Undefined when git fails or prints anything but a 40-hex SHA.
+ */
+export function readReviewerSha(
+	revParse: () => string = () =>
+		execFileSync("git", ["-C", join(import.meta.dir, "..", ".."), "rev-parse", "HEAD"], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}),
+): string | undefined {
+	try {
+		const out = revParse().trim();
+		return /^[0-9a-f]{40}$/.test(out) ? out : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
  * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
  * otherwise shell out to the real `gh` for the degraded verdict.
@@ -1582,33 +1617,11 @@ export async function main(
 	// `muse exec` children via `defaultRun`'s inherited env: minting above
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
 	scrubMuseBotSecrets(env);
-	// The drift note is caller-supplied env: accept only the exact shape the
-	// reference workflow emits (two pins, the local one possibly "invalid");
-	// anything else is dropped rather than printed on the verdict.
 	const rawDrift = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
-	const configDriftNote =
-		rawDrift &&
-		/^reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale$/.test(
-			rawDrift,
-		)
-			? rawDrift
-			: undefined;
+	const configDriftNote = parseConfigDriftNote(rawDrift);
 	if (rawDrift && !configDriftNote)
 		console.error("muse-ci: ignoring malformed MUSE_REVIEW_CONFIG_DRIFT");
-	// The driver's own HEAD, read from its own checkout: the one reviewer
-	// declaration a caller cannot fabricate, printed on every verdict.
-	const reviewerSha = ((): string | undefined => {
-		try {
-			const out = execFileSync(
-				"git",
-				["-C", join(import.meta.dir, "..", ".."), "rev-parse", "HEAD"],
-				{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-			).trim();
-			return /^[0-9a-f]{40}$/.test(out) ? out : undefined;
-		} catch {
-			return undefined;
-		}
-	})();
+	const reviewerSha = readReviewerSha();
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
