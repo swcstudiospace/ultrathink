@@ -1476,4 +1476,46 @@ describe("reconcileRound with parsed diff evidence", () => {
 		expect(addressed).toEqual([]);
 		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
+
+	test.each([
+		["a rewrite", ["@@ -3 +3 @@", "-uses: actions/deploy@main", "+uses: actions/deploy@v4"]],
+		["a deletion", ["@@ -3 +2,0 @@", "-uses: actions/deploy@main"]],
+	])(
+		"%s of the flagged line settles both the path-only finding and the line finding",
+		(_, hunk) => {
+			const ledger = createLedger("acme/app", 7);
+			reconcileRound(
+				ledger,
+				[
+					{
+						...raw({
+							body: "console-ci.yml: workflow runs with default token permissions",
+							path: ".github/workflows/console-ci.yml",
+							severity: "minor",
+						}),
+						line: undefined,
+					},
+					raw({
+						body: "console-ci.yml: deploy step uses an unpinned action",
+						path: ".github/workflows/console-ci.yml",
+						line: 3,
+						severity: "minor",
+					}),
+				],
+				{ round: 1, headSha: "a".repeat(40) },
+			);
+			const diff = [
+				"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+				"--- a/.github/workflows/console-ci.yml",
+				"+++ b/.github/workflows/console-ci.yml",
+				...hunk,
+			].join("\n");
+			const { addressed } = reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				changedSince: () => changedRangesFromDiff(diff),
+			});
+			expect(addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		},
+	);
 });

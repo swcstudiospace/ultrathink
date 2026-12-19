@@ -104,17 +104,42 @@ describe("insertions never clear a finding", () => {
 		expect(locationChanged(guard, "g.ts", 11)).toBe(false);
 	});
 
-	test("an insertion-only file does not register as changed", () => {
+	test("an insertion-only file does not register as changed, whatever the insertion shape", () => {
 		const perms = changedRangesFromDiff(
 			[
 				"diff --git a/ci.yml b/ci.yml",
 				"--- a/ci.yml",
 				"+++ b/ci.yml",
-				"@@ -2,0 +3,2 @@",
+				"@@ -0,0 +1 @@",
+				"+# header",
+				"@@ -2,0 +4,2 @@",
+				"+permissions:",
+				"+  contents: read",
+				"@@ -9 +11,0 @@",
+				"diff --git a/other.yml b/other.yml",
+				"--- a/other.yml",
+				"+++ b/other.yml",
+				"@@ -3 +3 @@",
+				"-old",
+				"+new",
+			].join("\n"),
+		);
+		// ci.yml's last hunk is a deletion of line 9, so only that line counts.
+		expect(perms.get("ci.yml")).toEqual([[9, 9]]);
+		// A rewrite in the same diff does register its file.
+		expect(perms.get("other.yml")).toEqual([[3, 3]]);
+		const insertOnly = changedRangesFromDiff(
+			[
+				"diff --git a/ci.yml b/ci.yml",
+				"--- a/ci.yml",
+				"+++ b/ci.yml",
+				"@@ -0,0 +1 @@",
+				"+# header",
+				"@@ -2,0 +4,2 @@",
 				"+permissions:",
 				"+  contents: read",
 			].join("\n"),
 		);
-		expect(perms.has("ci.yml")).toBe(false);
+		expect(insertOnly.size).toBe(0);
 	});
 });
