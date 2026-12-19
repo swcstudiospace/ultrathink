@@ -430,8 +430,6 @@ function errorClassName(err: unknown): string {
 export interface Ledger {
 	load(sessionId: string): TokenSavingsSnapshot;
 	record(point: SavingsPoint): TokenSavingsSnapshot;
-	/** Records several points in one snapshot commit, so a telescoping normalize+compress pair is never half-booked (F-1). */
-	recordMany(points: SavingsPoint[]): TokenSavingsSnapshot;
 	snapshot(): TokenSavingsSnapshot | null;
 	notePerf(fields: PerfFields): TokenSavingsSnapshot;
 	addProviderUsage(
@@ -617,26 +615,16 @@ export function createLedger(options?: {
 		return next;
 	}
 
-	function recordMany(pointsToAdd: SavingsPoint[]): TokenSavingsSnapshot {
-		if (!Array.isArray(pointsToAdd) || pointsToAdd.length === 0) {
-			throw new LedgerReject("invalid savings point");
-		}
-		for (const point of pointsToAdd) {
-			if (!isValidPoint(point)) throw new LedgerReject("invalid savings point");
-		}
+	function record(point: SavingsPoint): TokenSavingsSnapshot {
+		if (!isValidPoint(point)) throw new LedgerReject("invalid savings point");
 		const { id, previous } = requireActive();
-		const room = Math.max(0, MAX_POINTS - pointsToAdd.length);
 		const points =
-			previous.points.length > room
-				? previous.points.slice(previous.points.length - room)
+			previous.points.length >= MAX_POINTS
+				? previous.points.slice(previous.points.length - (MAX_POINTS - 1))
 				: previous.points.slice();
-		let baselineTokens = previous.baselineTokens;
-		let currentTokens = previous.currentTokens;
-		for (const point of pointsToAdd) {
-			points.push(point);
-			baselineTokens += point.baseline;
-			currentTokens += point.current;
-		}
+		points.push(point);
+		const baselineTokens = previous.baselineTokens + point.baseline;
+		const currentTokens = previous.currentTokens + point.current;
 		const next: TokenSavingsSnapshot = {
 			v: 1,
 			sessionId: id,
@@ -648,10 +636,6 @@ export function createLedger(options?: {
 		};
 		copyPerf(previous, next);
 		return commit(next, id);
-	}
-
-	function record(point: SavingsPoint): TokenSavingsSnapshot {
-		return recordMany([point]);
 	}
 
 	function notePerf(fields: PerfFields): TokenSavingsSnapshot {
@@ -765,7 +749,6 @@ export function createLedger(options?: {
 	return {
 		load,
 		record,
-		recordMany,
 		notePerf,
 		addProviderUsage,
 		snapshot(): TokenSavingsSnapshot | null {

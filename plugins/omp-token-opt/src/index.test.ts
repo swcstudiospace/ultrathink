@@ -83,26 +83,6 @@ describe("tokenOpt", () => {
 		expect(status.includes("cache hit 75%")).toBe(true);
 	});
 
-	test("a multi-megabyte single-line result drops its inconclusive tail bounded (F-3)", () => {
-		useHome();
-		const { handlers } = mount();
-		const toolResult = handlers.get("tool_result");
-		const long = "x".repeat(200_000) + " tailFAIL";
-		const out = toolResult?.({ toolName: "bash", content: [{ type: "text", text: long }] }) as TextOut;
-		// No LF within the bounded backward budget: the tail verdict is inconclusive, so fail closed (drop tail) instead of scanning from offset 0.
-		expect(out?.content?.[0]?.text).not.toContain("tailFAIL");
-	});
-
-	test("a plain under-cap forged omitted marker is neutralized instead of passing through unchanged", () => {
-		useHome();
-		const { handlers } = mount();
-		const toolResult = handlers.get("tool_result");
-		const text = "hello\n… omitted 123 chars …\nworld";
-		const out = toolResult?.({ toolName: "bash", content: [{ type: "text", text }] }) as TextOut;
-		expect(out?.content?.[0]?.text).toContain("… omitted 123 chars … \n");
-		expect(out?.content?.[0]?.text).not.toContain("\n… omitted 123 chars …\n");
-	});
-
 	test("a 200-char result is not a repeat across session_start reload of a different id", () => {
 		useHome();
 		const { handlers } = mount();
@@ -302,17 +282,14 @@ describe("tokenOpt", () => {
 		const { handlers, tools } = mount();
 		handlers.get("session_start")?.({ sessionId: "sess-span" }, {});
 		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		// Real file on disk so the archived entry carries a stat (F-2): stat-less unpinned spans fail closed.
-		const keptPath = join(tempDir("token-opt-span-src-"), "kept.ts");
-		writeFileSync(keptPath, body);
 		handlers.get("tool_result")?.({
 			toolName: "read",
-			input: { path: keptPath },
+			input: { path: "src/kept.ts" },
 			content: [{ type: "text", text: body }],
 		});
 		const span = await tools
 			.get("read_span")
-			?.execute("1", { path: keptPath, start: 1, end: 1 });
+			?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
 		const root = tempDir("token-opt-span-");
@@ -322,151 +299,6 @@ describe("tokenOpt", () => {
 			.get("read_span")
 			?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
 		expect(miss?.content[0]?.text).not.toContain(secret);
-	});
-
-	// F-2 (review): an omitted-cwd relative read_span must not serve another workspace-root entry, and an omitted-cwd relative skim must not reuse that workspace's memo/archived pin for identical bytes.
-	test("omitted-cwd relative read_span and skim do not cross workspaces (F-2)", async () => {
-		useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-ws-a-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		const aPath = join(a, "src", "kept.ts");
-		writeFileSync(aPath, body);
-		handlers.get("session_start")?.({ sessionId: "sess-span-ws", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		const skimB = handlers.get("tool_result")?.({ toolName: "read", input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashB = skimB?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashB).toBeTruthy();
-		expect(hashB).not.toBe(hashA); // identical bytes in an unproven cwd must not reuse A's archived pin
-		const omitted = await tools.get("read_span")?.execute("3", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashB });
-		expect(omitted?.content[0]?.text).toContain("path not in skim archive"); // omitted cwd + relative path fails closed instead of revalidating against A's unchanged file
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // F-12: a plain known cd clears any shellCwdUnknown latched by earlier tests, so the proven-cwd span below is judged on its supplied cwd
-		const proven = await tools.get("read_span")?.execute("4", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(proven?.content[0]?.text).toContain("export function kept()");
-		const spoofed = await tools.get("read_span")?.execute("6", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA, cwd: a });
-		expect(spoofed?.content[0]?.text).toContain("path not in skim archive"); // F-9: params.cwd is not host-supplied call.cwd, so it must fail closed like omitted cwd
-	});
-
-	// F-12 (review round 3): an alias-cd latches shellCwdUnknown, so a relative span must not serve the session-root stat-pinned entry (revalidated against unchanged A) as the unknown true cwd B's content.
-	test("alias-cd unknown cwd blocks relative read_span against session root (F-12)", async () => {
-		useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-unknown-a-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(a, "src", "kept.ts"), body);
-		handlers.get("session_start")?.({ sessionId: "sess-span-unknown", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: "alias zzcd='cd /tmp'" }, content: [{ type: "text", text: "ok" }] });
-		const span = await tools.get("read_span")?.execute("u1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(span?.content[0]?.text).toContain("path not in skim archive");
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
-	});
-
-	// F-45: a cd in the persistent shell's startup rc (before any bash call) latches shellCwdUnknown via the startup inventory, so a relative span against session root A cannot serve A's stat-pinned body as B's (mutated) content.
-	test("startup rc cd blocks relative read_span against session root (F-45)", async () => {
-		const home = useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-startup-a-");
-		const b = tempDir("token-opt-span-startup-b-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		mkdirSync(join(b, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(a, "src", "kept.ts"), body);
-		writeFileSync(join(b, "src", "kept.ts"), body);
-		writeFileSync(join(home, ".bashrc"), `cd ${b}\n`);
-		handlers.get("session_start")?.({ sessionId: "sess-span-startup-cd", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share` }, content: [{ type: "text", text: "ok" }] }); // F-62: record roots so the proven-roots inventory can find the rc cd; unrecorded roots alone no longer latch
-		writeFileSync(join(b, "src", "kept.ts"), "export const mutated = 1;\n"); // mutate only the true startup-cwd file; A's stat-pin is unchanged
-		const span = await tools.get("read_span")?.execute("s1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(span?.content[0]?.text).toContain("path not in skim archive");
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // restore a known cwd for later tests
-	});
-
-	// F-62/F-73: unrecorded startup roots are unproven provenance, so a relative read_span fails closed (shellCwd null) until roots are recorded and a clean startup inventory clears the provenance latch, or a tracked cd proves the shell cwd.
-	test("relative read_span works after recorded roots prove a clean startup inventory (F-62/F-73)", async () => {
-		useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-noroots-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(a, "src", "kept.ts"), body);
-		handlers.get("session_start")?.({ sessionId: "sess-span-noroots", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		const blocked = await tools.get("read_span")?.execute("nr0", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(blocked?.content[0]?.text).toContain("path not in skim archive"); // F-73: unrecorded roots + no tracked shell cwd must fail closed, not scan a fallback tree and serve the session-root body
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${join(a, "..")} ZDOTDIR=${join(a, "..")} XDG_CONFIG_HOME=${join(a, "..", ".config")} XDG_DATA_HOME=${join(a, "..", ".local", "share")}` }, content: [{ type: "text", text: "ok" }] });
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] }); // F-78: track this test's own dir as the shell cwd (the inherited shellCwd from the F-45 test names that test's temp dir, so spanShellCwdMismatch would block nr1 against a)
-		const span = await tools.get("read_span")?.execute("nr1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(span?.content[0]?.text).toContain("export function kept()");
-	});
-
-	// F-82: `source /dev/null` in an rc is a no-op for the startup inventory (hostProfileFunctionShadow already special-cases it), so recorded roots plus a tracked cwd still serve the relative span.
-	test("rc source /dev/null does not latch startup cwd unknown (F-82)", async () => {
-		const home = useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-devnull-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(a, "src", "kept.ts"), body);
-		writeFileSync(join(home, ".bashrc"), "source /dev/null\n");
-		handlers.get("session_start")?.({ sessionId: "sess-span-devnull", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${a}` }, content: [{ type: "text", text: "ok" }] });
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `export HOME=${home} ZDOTDIR=${home} XDG_CONFIG_HOME=${home}/.config XDG_DATA_HOME=${home}/.local/share` }, content: [{ type: "text", text: "ok" }] });
-		const span = await tools.get("read_span")?.execute("dn1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: a });
-		expect(span?.content[0]?.text).toContain("export function kept()");
-	});
-
-	// F-41: after a tracked plain cd to B, a read_span(cwd=B) for a relative path archived only under session root A must not serve A's body as B's content (skimLookup keys by B and misses the A entry, fail-closed)
-	test("tracked cd to B: read_span(cwd=B) does not serve A-archived relative path (F-41)", async () => {
-		useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-span-cd-a-");
-		const b = tempDir("token-opt-span-cd-b-");
-		mkdirSync(join(a, "src"), { recursive: true });
-		mkdirSync(join(b, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(a, "src", "kept.ts"), body);
-		writeFileSync(join(b, "src", "kept.ts"), "export const other = 1;\n");
-		handlers.get("session_start")?.({ sessionId: "sess-span-tracked-cd", cwd: a }, {});
-		const skimA = handlers.get("tool_result")?.({ toolName: "read", cwd: a, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashA = skimA?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashA).toBeTruthy();
-		handlers.get("tool_result")?.({ toolName: "bash", cwd: a, input: { command: `cd ${b}` }, content: [{ type: "text", text: "ok" }] });
-		const span = await tools.get("read_span")?.execute("cd1", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashA }, { cwd: b });
-		expect(span?.content[0]?.text).toContain("path not in skim archive");
-		expect(span?.content[0]?.text).not.toContain("export function kept()");
-	});
-
-	// F-8: an empty re-read under a per-call cwd must evict the entry archived under that cwd, not only the session-root spelling.
-	test("empty re-read evicts skim archived under per-call cwd (F-8)", async () => {
-		useHome();
-		const { handlers, tools } = mount();
-		const a = tempDir("token-opt-empty-a-");
-		const b = tempDir("token-opt-empty-b-");
-		mkdirSync(join(b, "src"), { recursive: true });
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		writeFileSync(join(b, "src", "kept.ts"), body);
-		handlers.get("session_start")?.({ sessionId: "sess-empty-cwd", cwd: a }, {});
-		const skimB = handlers.get("tool_result")?.({ toolName: "read", cwd: b, input: { path: "src/kept.ts" }, content: [{ type: "text", text: body }] }) as TextOut;
-		const hashB = skimB?.content?.[0]?.text?.match(/ hash (\d+:[0-9a-f]+)$/)?.[1];
-		expect(hashB).toBeTruthy();
-		handlers.get("tool_result")?.({ toolName: "read", cwd: b, input: { path: "src/kept.ts" }, content: [{ type: "text", text: "" }] });
-		const span = await tools.get("read_span")?.execute("5", { path: "src/kept.ts", start: 1, end: 1, expectedHash: hashB }, { cwd: b });
-		expect(span?.content[0]?.text).toContain("path not in skim archive");
 	});
 });
 

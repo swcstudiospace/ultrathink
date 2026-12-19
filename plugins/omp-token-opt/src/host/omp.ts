@@ -31,9 +31,8 @@ interface TextBlock {
 
 interface ToolResultLike {
 	toolName?: string;
-	cwd?: unknown;
 	isError?: boolean;
-	input?: { command?: unknown; path?: unknown; url?: unknown; query?: unknown };
+	input?: { command?: unknown; path?: unknown };
 	content?: TextBlock[];
 }
 
@@ -86,7 +85,7 @@ export interface PiLike {
 	on(event: "session_compact", handler: () => unknown): void;
 	on(event: "turn_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 	on(event: "tool_call", handler: (event: ToolCallLike, ctx: unknown) => unknown): void;
-	on(event: "tool_result", handler: (event: ToolResultLike, ctx?: unknown) => unknown): void;
+	on(event: "tool_result", handler: (event: ToolResultLike) => unknown): void;
 	on(event: "before_provider_request", handler: (event: { payload?: unknown }) => unknown): void;
 	on(event: "message_end", handler: (event: { message?: AssistantMessage }) => unknown): void;
 	on(event: "session_shutdown", handler: () => unknown): void;
@@ -181,14 +180,8 @@ export function ompCoreDeps(): CoreDeps {
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
-			const listener = (event: unknown, ctx: unknown) => {
-				const evCwd = event && typeof event === "object" && "cwd" in event ? (event as { cwd?: unknown }).cwd : undefined;
-				const ctxCwd = ctx && typeof ctx === "object" && "cwd" in ctx ? (ctx as { cwd?: unknown }).cwd : undefined;
-				handler({
-					sessionId: sessionIdFrom(event, ctx),
-					cwd: typeof evCwd === "string" ? evCwd : typeof ctxCwd === "string" ? ctxCwd : undefined,
-				});
-			};
+			const listener = (event: unknown, ctx: unknown) =>
+				handler({ sessionId: sessionIdFrom(event, ctx) });
 			pi.on("session_start", listener);
 			pi.on("session_switch", listener);
 		},
@@ -199,27 +192,22 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("turn_start", () => handler());
 		},
 		toolCall(handler) {
-			pi.on("tool_call", (event, _ctx) => {
-				// F-19: never synthesize per-call event.cwd from ctx.cwd (session/workspace root): core's omitted-cwd fail-closed guards key on cwd absence, so an omitted per-call cwd while the true cwd is another workspace would be treated as proven session cwd and could serve that workspace's archived body for the other. Omit cwd instead.
-				return handler({
+			pi.on("tool_call", (event) =>
+				handler({
 					toolName: event.toolName,
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
-				});
-			});
+				}),
+			);
 		},
 		toolResult(handler) {
-			pi.on("tool_result", (event, _ctx) => {
+			pi.on("tool_result", (event) => {
 				try {
-					// F-19: as toolCall above — a host-omitted per-call cwd stays omitted, never ctx.cwd.
 					const translated: ToolResultEvent = {
 						toolName: event.toolName,
-						cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 						isError: event.isError,
 						input: event.input,
-						// Error texts must reach the core too (F-8): dropping them left
-						// undersize flag-off errors unspent/unrewritten forever.
-						texts: textsOf(event.content),
+						texts: event.isError ? [] : textsOf(event.content),
 					};
 					const rewrite = handler(translated);
 					if (!rewrite) return undefined;

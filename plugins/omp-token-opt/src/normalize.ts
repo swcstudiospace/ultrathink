@@ -48,7 +48,7 @@ const EMOJI_PRESENTATION_RE = unicodeRegExp("\\p{Emoji_Presentation}");
 const WIDE_RE = unicodeRegExp("\\p{East_Asian_Width=Wide}|\\p{East_Asian_Width=Fullwidth}");
 
 function hasProperty(re: RegExp | null, cp: number): boolean {
-	if (re === null || cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
+	if (re === null || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return false;
 	return re.test(String.fromCodePoint(cp));
 }
 
@@ -88,8 +88,7 @@ function isSupplementaryVariationSelector(cp: number): boolean {
  * Keycap bases (digits, '#', '*') are excluded: they are emoji only as a keycap sequence base+FE0F?+U+20E3, never
  * a ZWJ component, and a stray FE0F after one is not part of an emoji sequence. Their FE0F-before-U+20E3 case and
  * two-cell width are handled explicitly by the caller (see the FE0F branch and charWidth). */
-export function isEmojiCodePoint(cp: number): boolean {
-	if (cp < 0 || cp > 0x10ffff) return false;
+function isEmojiCodePoint(cp: number): boolean {
 	if (isKeycapBase(cp)) return false;
 	if (cp < 0x2000) return cp === 0x00a9 || cp === 0x00ae || hasProperty(EMOJI_RE, cp);
 	if (cp >= 0x1f000 && cp <= 0x1faff)
@@ -118,11 +117,8 @@ function codePointAt(text: string, index: number): { cp: number; len: number } |
 
 const LETTER_RE = unicodeRegExp("\\p{L}");
 const DIGIT_RE = unicodeRegExp("\\p{Nd}");
-const RTL_SCRIPT_RE = unicodeRegExp(
-	"\\p{Script=Arabic}|\\p{Script=Hebrew}|\\p{Script=Syriac}|\\p{Script=Thaana}|\\p{Script=Nko}|\\p{Script=Samaritan}|\\p{Script=Mandaic}|\\p{Script=Adlam}|\\p{Script=Hanifi_Rohingya}|\\p{Script=Yezidi}|\\p{Script=Chorasmian}|\\p{Script=Phoenician}|\\p{Script=Palmyrene}|\\p{Script=Hatran}|\\p{Script=Nabataean}|\\p{Script=Old_South_Arabian}|\\p{Script=Old_North_Arabian}|\\p{Script=Manichaean}|\\p{Script=Avestan}|\\p{Script=Pahlavi}|\\p{Script=Psalter_Pahlavi}|\\p{Script=Old_Hungarian}|\\p{Script=Old_Turkic}|\\p{Script=Imperial_Aramaic}|\\p{Script=Parthian}|\\p{Script=Inscriptional_Parthian}|\\p{Script=Inscriptional_Pahlavi}|\\p{Script=Garay}|\\p{Script=Kharoshthi}|\\p{Script=Old_Sogdian}|\\p{Script=Old_Uyghur}|\\p{Script=Old_Persian}",
-);
 
-/** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam, Hanifi Rohingya, Yezidi, Chorasmian and other RTL blocks, plus presentation forms). */
+/** Strong RTL letters (Hebrew/Arabic/Syriac/Thaana/Nko/Samaritan/Mandaic/Adlam and presentation forms). */
 function isStrongRtl(cp: number): boolean {
 	const inRange =
 		(cp >= 0x0590 && cp <= 0x05ff) ||
@@ -131,40 +127,13 @@ function isStrongRtl(cp: number): boolean {
 		(cp >= 0x0750 && cp <= 0x077f) ||
 		(cp >= 0x0780 && cp <= 0x07bf) ||
 		(cp >= 0x07c0 && cp <= 0x07ff) ||
-		(cp >= 0x0800 && cp <= 0x086f) ||
-		(cp >= 0x0870 && cp <= 0x089f) ||
+		(cp >= 0x0800 && cp <= 0x085f) ||
 		(cp >= 0x08a0 && cp <= 0x08ff) ||
-		(cp >= 0x10380 && cp <= 0x1039f) ||
-		(cp >= 0x10840 && cp <= 0x1085f) ||
-		(cp >= 0x10860 && cp <= 0x1087f) ||
-		(cp >= 0x10870 && cp <= 0x108af) ||
-		(cp >= 0x108e0 && cp <= 0x108ff) ||
-		(cp >= 0x10900 && cp <= 0x1091f) ||
-		(cp >= 0x10a60 && cp <= 0x10a7f) ||
-		(cp >= 0x10a80 && cp <= 0x10a9f) ||
-		(cp >= 0x10ac0 && cp <= 0x10aff) ||
-		(cp >= 0x10b00 && cp <= 0x10b3f) ||
-		(cp >= 0x10b40 && cp <= 0x10b5f) ||
-		(cp >= 0x10b60 && cp <= 0x10b7f) ||
-		(cp >= 0x10b80 && cp <= 0x10baf) ||
-		(cp >= 0x10c00 && cp <= 0x10c4f) ||
-		(cp >= 0x10c80 && cp <= 0x10cff) ||
-		(cp >= 0x10d00 && cp <= 0x10d8f) ||
-		(cp >= 0x10a00 && cp <= 0x10a5f) ||
-		(cp >= 0x10f30 && cp <= 0x10f6f) ||
-		(cp >= 0x10f70 && cp <= 0x10f8f) ||
-		(cp >= 0x10e80 && cp <= 0x10ebf) ||
-		(cp >= 0x10efd && cp <= 0x10eff) ||
-		(cp >= 0x10fb0 && cp <= 0x10fdf) ||
-		(cp >= 0x1e800 && cp <= 0x1e8df) ||
-		(cp >= 0x1e900 && cp <= 0x1e95f) ||
 		(cp >= 0xfb1d && cp <= 0xfb4f) ||
 		(cp >= 0xfb50 && cp <= 0xfdff) ||
-		(cp >= 0xfe70 && cp <= 0xfeff);
-	return (
-		(inRange || hasProperty(RTL_SCRIPT_RE, cp)) &&
-		(LETTER_RE === null || hasProperty(LETTER_RE, cp))
-	);
+		(cp >= 0xfe70 && cp <= 0xfeff) ||
+		(cp >= 0x1e900 && cp <= 0x1e95f);
+	return inRange && (LETTER_RE === null || hasProperty(LETTER_RE, cp));
 }
 
 /**
@@ -175,8 +144,6 @@ function isStrongRtl(cp: number): boolean {
 function neutralizeMixedDirection(text: string): { text: string; runs: number } {
 	let runs = 0;
 	const lines = text.split("\n").map((line) => {
-		// ASCII lines hold no strong RTL point, so the pass below returns them unchanged; skip its per-point work.
-		if (!/[\u0080-\uffff]/.test(line)) return line;
 		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "digit" | "other" }[] = [];
 		for (let i = 0; i < line.length; ) {
 			const d = codePointAt(line, i);
@@ -223,46 +190,27 @@ function neutralizeMixedDirection(text: string): { text: string; runs: number } 
 	return { text: lines.join("\n"), runs };
 }
 
-/** True when any line mixes strong LTR and strong RTL letters (the lines neutralizeMixedDirection isolate-wraps). */
-export function hasMixedStrongDirection(text: string): boolean {
-	for (const line of text.split("\n")) {
-		if (!/[\u0080-\uffff]/.test(line)) continue;
-		let ltr = false;
-		let rtl = false;
-		for (let i = 0; i < line.length; ) {
-			const d = codePointAt(line, i);
-			if (!d) break;
-			if (isStrongRtl(d.cp)) rtl = true;
-			else if (hasProperty(LETTER_RE, d.cp)) ltr = true;
-			i += d.len;
-			if (ltr && rtl) return true;
-		}
-	}
-	return false;
-}
-
 // CSI body after ESC[ or U+009B: parameter bytes (0x30-0x3F), intermediates (0x20-0x2F), one final byte (0x40-0x7E).
 // A parameter byte after intermediates is malformed: consume the printable payload to the next abort (ESC, C1, a C0/DEL
 // control, or EOF) so payload bytes never leak as text. Any other non-final byte aborts the sequence unconsumed.
-function scanCsi(text: string, start: number, maxEnd?: number): number {
-	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
+function scanCsi(text: string, start: number): number {
 	let i = start;
-	while (i < lim) {
+	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code < 0x30 || code > 0x3f) break;
 		i += 1;
 	}
 	const intermediatesStart = i;
-	while (i < lim) {
+	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code < 0x20 || code > 0x2f) break;
 		i += 1;
 	}
-	if (i >= lim) return i;
+	if (i >= text.length) return i;
 	const code = text.charCodeAt(i);
 	if (code >= 0x40 && code <= 0x7e) return i + 1;
 	if (i > intermediatesStart && code >= 0x30 && code <= 0x3f) {
-		while (i < lim) {
+		while (i < text.length) {
 			const next = text.charCodeAt(i);
 			if (next < 0x20 || next > 0x7e) break;
 			i += 1;
@@ -274,13 +222,12 @@ function scanCsi(text: string, start: number, maxEnd?: number): number {
 // String body after ESC]/P/X/^_ or a C1 string introducer (U+009D/U+0090/U+0098/U+009E/U+009F). Terminated by BEL or ST
 // (ESC\ or U+009C, consumed); aborted unconsumed by ESC, a C1 control, or any C0/DEL control (CAN, SUB, LF, ...) so an
 // unterminated sequence eats at most the rest of its own line instead of all following output.
-function scanString(text: string, start: number, maxEnd?: number): number {
-	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
+function scanString(text: string, start: number): number {
 	let i = start;
-	while (i < lim) {
+	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code === BEL || code === 0x9c) return i + 1;
-		if (code === ESC) return i + 1 < lim && text.charCodeAt(i + 1) === 0x5c ? i + 2 : i;
+		if (code === ESC) return i + 1 < text.length && text.charCodeAt(i + 1) === 0x5c ? i + 2 : i;
 		if (code < 0x20 || code === 0x7f || isC1(code)) return i;
 		i += 1;
 	}
@@ -289,15 +236,14 @@ function scanString(text: string, start: number, maxEnd?: number): number {
 
 // Other ESC sequence after ESC: intermediates (0x20-0x2F), then one final byte (0x30-0x7E). A non-final byte aborts
 // the sequence unconsumed.
-function scanOtherEsc(text: string, start: number, maxEnd?: number): number {
-	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
+function scanOtherEsc(text: string, start: number): number {
 	let i = start;
-	while (i < lim) {
+	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code < 0x20 || code > 0x2f) break;
 		i += 1;
 	}
-	if (i >= lim) return i;
+	if (i >= text.length) return i;
 	const code = text.charCodeAt(i);
 	return code >= 0x30 && code <= 0x7e ? i + 1 : i;
 }
@@ -530,7 +476,7 @@ function isRegionalIndicator(cp: number): boolean {
 	return cp >= 0x1f1e6 && cp <= 0x1f1ff;
 }
 
-export function isKeycapBase(cp: number): boolean {
+function isKeycapBase(cp: number): boolean {
 	return cp === 0x23 || cp === 0x2a || (cp >= 0x30 && cp <= 0x39);
 }
 
@@ -551,21 +497,9 @@ function charWidth(
 	nextNextCp: number | null,
 	unpairedRegionalIndicator: boolean,
 ): number {
-	if (afterZwj) return 0;
-	if ((afterVirama || isVirama(prevCp)) && (LETTER_RE === null || hasProperty(LETTER_RE, cp))) return 0;
-	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell (F-4: significant predecessor — an emitted mark/selector/ZWJ between base and modifier does not break it, exactly as hasSkinBase preserves it; only prevCp itself or such an intervening extend on the base extends).
-	if (
-		cp >= 0x1f3fb &&
-		cp <= 0x1f3ff &&
-		(isEmojiCodePoint(prevCp) ||
-			((prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-				(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
-				prevCp === 0x200d ||
-				hasProperty(MARK_RE, prevCp) ||
-				hasProperty(SPACE_MARK_RE, prevCp)) &&
-				isEmojiCodePoint(prevSignificantCp))
-	)
-		return 0;
+	if (afterZwj || afterVirama || isVirama(prevCp)) return 0;
+	// A skin-tone modifier extends the preceding emoji's single grapheme instead of adding a cell.
+	if (cp >= 0x1f3fb && cp <= 0x1f3ff && isEmojiCodePoint(prevSignificantCp)) return 0;
 	if (hasProperty(SPACE_MARK_RE, cp)) {
 		const standalone =
 			prevCp === 0 ||
@@ -604,19 +538,18 @@ function charWidth(
  * strips it there; that index is never copied to the output, so no live escape can survive via recombination.
  */
 /** End index (exclusive) of the escape/C1 sequence whose introducer is at `start`, per the scanners above. */
-export function escapeSequenceEndAt(text: string, start: number, maxEnd?: number): number {
-	const lim = maxEnd === undefined ? text.length : Math.min(Math.max(maxEnd, start), text.length);
+export function escapeSequenceEndAt(text: string, start: number): number {
 	const code = text.charCodeAt(start);
 	if (code === ESC) {
-		if (start + 1 >= lim) return start + 1;
+		if (start + 1 >= text.length) return start + 1;
 		const next = text.charCodeAt(start + 1);
-		if (next === 0x5b) return scanCsi(text, start + 2, lim);
+		if (next === 0x5b) return scanCsi(text, start + 2);
 		if (next === 0x5d || next === 0x50 || next === 0x58 || next === 0x5e || next === 0x5f)
-			return scanString(text, start + 2, lim);
-		return scanOtherEsc(text, start + 1, lim);
+			return scanString(text, start + 2);
+		return scanOtherEsc(text, start + 1);
 	}
-	if (code === 0x9b) return scanCsi(text, start + 1, lim);
-	return scanString(text, start + 1, lim);
+	if (code === 0x9b) return scanCsi(text, start + 1);
+	return scanString(text, start + 1);
 }
 
 /**
@@ -631,11 +564,7 @@ export function escapeSequenceEndAt(text: string, start: number, maxEnd?: number
  * U+00A9+U+200B+U+FE0F count the base as one cell while the FE0F was preserved, expanding a
  * following TAB by one extra space (F-3).
  */
-function nextSignificantCp(
-	text: string,
-	start: number,
-	skipEmittedMarks = true,
-): { cp: number; end: number } | null {
+function nextSignificantCp(text: string, start: number): { cp: number; end: number } | null {
 	let idx = start;
 	while (idx < text.length) {
 		const code = text.charCodeAt(idx);
@@ -669,14 +598,7 @@ function nextSignificantCp(
 			return { cp, end: idx + d.len };
 		if (
 			cp === 0x200d ||
-			// Width lookahead passes skipEmittedMarks=false (F-5): only points the scanner
-			// drops are skipped there, so an emitted combining/spacing mark (or a virama)
-			// between a base and its FE0F/U+20E3 breaks the keycap/emoji adjacency a
-			// terminal actually renders, exactly as emitted adjacency requires. The
-			// scanner's own prevSignificantCp preservation keeps the default (skips marks).
-			(skipEmittedMarks &&
-				cp !== 0x20e3 &&
-				(hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
+			(cp !== 0x20e3 && (hasProperty(MARK_RE, cp) || hasProperty(SPACE_MARK_RE, cp))) ||
 			(cp >= 0xfe00 && cp <= 0xfe0e) ||
 			isFormatCodePoint(cp) ||
 			isSupplementaryVariationSelector(cp) ||
@@ -732,33 +654,6 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 	// the following consonant joins that base regardless of intervening zero-width/dropped points.
 	let afterVirama = false;
 	let unpairedRegionalIndicator = false;
-	// Grapheme-spoof bases (F-4): a combining mark needs a letter/digit/mark/emoji
-	// base (a ZWJ defers to the significant predecessor), and a skin tone needs
-	// an emoji base (skipping a preserved FE0F), mirroring hasFlagOffControl.
-	const hasMarkBase = (): boolean => {
-		const b = prevCp === 0x200d ? prevSignificantCp : prevCp;
-		return (
-			b > 0 &&
-			(hasProperty(LETTER_RE, b) ||
-				hasProperty(DIGIT_RE, b) ||
-				hasProperty(MARK_RE, b) ||
-				hasProperty(SPACE_MARK_RE, b) ||
-				isEmojiCodePoint(b) ||
-				isKeycapBase(b))
-		);
-	};
-	const hasSkinBase = (): boolean => {
-		// Significant predecessor (F-4): an emoji base, or one extended by a preserved FE0F/selector/ZWJ or an emitted combining/spacing mark (prevCp is the mark, prevSignificantCp the base), extends; the grapheme cluster spans the mark.
-		const b =
-			prevCp === 0x200d ||
-			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
-			hasProperty(MARK_RE, prevCp) ||
-			hasProperty(SPACE_MARK_RE, prevCp)
-				? prevSignificantCp
-				: prevCp;
-		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
-	};
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
 		if (code === ESC) {
@@ -824,11 +719,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			if (
 				decoded !== null &&
 				decoded.len === 2 &&
-				(isFormatCodePoint(decoded.cp) ||
-					isSupplementaryVariationSelector(decoded.cp) ||
-					((decoded.cp >= 0x1f3fb && decoded.cp <= 0x1f3ff) && !hasSkinBase()) ||
-					((hasProperty(MARK_RE, decoded.cp) || hasProperty(SPACE_MARK_RE, decoded.cp)) &&
-						!hasMarkBase()))
+				(isFormatCodePoint(decoded.cp) || isSupplementaryVariationSelector(decoded.cp))
 			) {
 				sanitized = true;
 				i += 2;
@@ -836,64 +727,29 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			}
 		}
 		if (code === 0x200d) {
-			// Emitted adjacency (F-5): prevCp is the last emitted code point and
-			// nextSignificantCp(false) skips only dropped points, so a ZWJ flanked
-			// by an emitted mark (or a dropped escape's neighbours in the output)
-			// is judged by the neighbours the terminal actually renders.
-			const next = nextSignificantCp(text, i + 1, false);
+			const next = codePointAt(text, i + 1);
 			const preserved =
 				!afterZwj &&
-				isEmojiCodePoint(prevCp) &&
+				isEmojiCodePoint(prevSignificantCp) &&
 				next !== null &&
 				isEmojiCodePoint(next.cp);
 			if (!preserved) {
 				sanitized = true;
-				expectLowSurrogate = false;
 				i += 1;
 				continue;
 			}
-			expectLowSurrogate = false;
 			// Preserved: fall through to the output branch, which counts it zero-width and joins the next point.
 		} else if (code >= 0xfe00 && code <= 0xfe0f) {
-			// F-5: significant predecessor (skipping emitted marks) matches width
-			// lookahead, so '1'+mark+FE0F+20E3 preserves FE0F as the keycap does.
-			// Emitted adjacency (F-6): FE0F is preserved only directly after its emoji/keycap base (prevCp, the last emitted point). A mark between base and FE0F breaks the sequence, exactly as a terminal renders it; lookahead likewise skips only dropped points (false), not emitted marks.
-			// F-5: emitted adjacency only — an emitted mark before FE0F breaks the sequence (fe0fBase is prevCp, never the mark-skipping prevSignificantCp), matching the width lookahead's nextSignificantCp(false) below.
-			const fe0fBase = prevCp;
 			const keycapFe0f =
 				code === 0xfe0f &&
-				isKeycapBase(fe0fBase) &&
-				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
-			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
+				isKeycapBase(prevSignificantCp) &&
+				nextSignificantCp(text, i + 1)?.cp === 0x20e3;
+			if (!(code === 0xfe0f && (isEmojiCodePoint(prevSignificantCp) || keycapFe0f))) {
 				sanitized = true;
 				i += 1;
 				continue;
 			}
 			// Preserved U+FE0F: fall through (zero-width, and the base already counted two cells).
-		} else if (code === 0x20e3) {
-			// Stray keycap mark (F-4): kept only on a keycap base (FE0F-skipping).
-			// Skip a preserved FE0F and any emitted combining/spacing mark (F-3):
-			// the significant predecessor is the keycap base they extend.
-			// Emitted adjacency (F-6): only a directly preceding keycap base, or a preserved FE0F that directly followed it (prevSignificantCp then is that base, since FE0F itself does not update it), keeps U+20E3. A mark before FE0F/U+20E3 breaks the keycap sequence.
-			const keycapOk = isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp));
-			if (!keycapOk) {
-				sanitized = true;
-				i += 1;
-				continue;
-			}
-		} else if (code >= 0x20d0 && code <= 0x20ff) {
-			// Enclosing marks other than a valid keycap mark (F-4).
-			sanitized = true;
-			i += 1;
-			continue;
-		} else if (
-			(hasProperty(MARK_RE, code) || hasProperty(SPACE_MARK_RE, code)) &&
-			!hasMarkBase()
-		) {
-			// Combining/spacing mark with no grapheme base (F-4).
-			sanitized = true;
-			i += 1;
-			continue;
 		} else if (isFormatCodePoint(code)) {
 			sanitized = true;
 			i += 1;
@@ -949,16 +805,8 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 					len = 2;
 				}
 			}
-			// Emitted neighbours (F-5): lookahead skips only points the scanner drops, the
-			// same adjacency notion as the ZWJ/FE0F preservation above, so a dropped point
-			// between a base and its FE0F/U+20E3 cannot mis-width the base or a following TAB.
-			// F-6: pass the real significant predecessor (not a duplicate prevCp
-			// shifting every later argument) so a skin tone after an intervening
-			// mark zero-widths exactly as hasSkinBase preserves it; F-5: lookahead
-			// skips emitted marks so keycap/emoji FE0F width matches preservation.
-			// F-5: width lookahead uses the same emitted adjacency as preservation (false: only dropped points are skipped, an emitted mark breaks FE0F/keycap adjacency exactly as it breaks preservation).
-			const nextSig = nextSignificantCp(text, i + len, false);
-			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end, false);
+			const nextSig = nextSignificantCp(text, i + len);
+			const nextNextSig = nextSig === null ? null : nextSignificantCp(text, nextSig.end);
 			col += charWidth(
 				cp,
 				prevCp,
@@ -972,6 +820,7 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 			if (isRegionalIndicator(cp)) {
 				unpairedRegionalIndicator = !afterZwj && !unpairedRegionalIndicator;
 			}
+			afterZwj = cp === 0x200d;
 			prevCp = cp;
 			const isMarkOrSelector =
 				cp === 0x200d ||
@@ -979,9 +828,6 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 				isSupplementaryVariationSelector(cp) ||
 				hasProperty(MARK_RE, cp) ||
 				hasProperty(SPACE_MARK_RE, cp);
-			// Only a preserved ZWJ itself joins the next point (F-6): an intervening emitted
-			// mark breaks emitted adjacency, so it must not carry the join width forward.
-			afterZwj = cp === 0x200d;
 			if (isVirama(cp)) afterVirama = true;
 			else if (!isMarkOrSelector) afterVirama = false;
 			if (!isMarkOrSelector) {
@@ -991,7 +837,6 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 		}
 		i += 1;
 	}
-	void prevSignificantCp;
 	const neutralized = neutralizeMixedDirection(out);
 	if (neutralized.runs > 0) sanitized = true;
 	return { text: neutralized.text, sanitized };
@@ -999,172 +844,4 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 
 export function normalizeOutput(text: string): string {
 	return normalizeCheckedOutput(text).text;
-}
-
-/** Code units normalizeCheckedOutput drops from `text` judged in `text` coordinates (F-1): mirrors the scanner above branch-for-branch using its own helpers and state updates (prevCp/prevSignificantCp update only for emitted points, FE00-FE0E/E0100-E01EF decided before the generic mark branch, skin-tone/keycap bases from the significant predecessor via nextSignificantCp(false)), so the count equals the scanner's actual drops from this exact segment. Folds (CR/CRLF/line separators) and TAB expansion are transforms, not drops, except the LF of a CRLF pair which the scanner consumes without emitting. */
-export function countStrippedUnits(text: string): number {
-	let drops = 0;
-	let prevCp = 0;
-	let prevSignificantCp = 0;
-	let afterZwj = false;
-	const hasMarkBase = (): boolean => {
-		const b = prevCp === 0x200d ? prevSignificantCp : prevCp;
-		return (
-			b > 0 &&
-			(hasProperty(LETTER_RE, b) ||
-				hasProperty(DIGIT_RE, b) ||
-				hasProperty(MARK_RE, b) ||
-				hasProperty(SPACE_MARK_RE, b) ||
-				isEmojiCodePoint(b) ||
-				isKeycapBase(b))
-		);
-	};
-	const hasSkinBase = (): boolean => {
-		// Mirror normalizeCheckedOutput significant predecessor (F-4): an emitted mark between base and skin tone does not break it.
-		const b =
-			prevCp === 0x200d ||
-			(prevCp >= 0xfe00 && prevCp <= 0xfe0f) ||
-			(prevCp >= 0xe0100 && prevCp <= 0xe01ef) ||
-			hasProperty(MARK_RE, prevCp) ||
-			hasProperty(SPACE_MARK_RE, prevCp)
-				? prevSignificantCp
-				: prevCp;
-		return b > 0 && !(b >= 0x1f3fb && b <= 0x1f3ff) && isEmojiCodePoint(b);
-	};
-	const emit = (cp: number): void => {
-		const isMarkOrSelector =
-			cp === 0x200d ||
-			(cp >= 0xfe00 && cp <= 0xfe0f) ||
-			isSupplementaryVariationSelector(cp) ||
-			hasProperty(MARK_RE, cp) ||
-			hasProperty(SPACE_MARK_RE, cp);
-		prevCp = cp;
-		afterZwj = cp === 0x200d;
-		if (!isMarkOrSelector) prevSignificantCp = cp;
-	};
-	for (let i = 0; i < text.length; ) {
-		const code = text.charCodeAt(i);
-		if (code === ESC || code === 0x9b || code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
-			const end = Math.max(escapeSequenceEndAt(text, i), i + 1);
-			drops += end - i;
-			i = end;
-			continue;
-		}
-		if (code === CR || code === 0x2028 || code === 0x2029 || code === 0x85 || code === 0x0b || code === 0x0c) {
-			const crlf = code === CR && i + 1 < text.length && text.charCodeAt(i + 1) === LF;
-			if (crlf) drops += 1;
-			prevCp = code;
-			prevSignificantCp = code;
-			afterZwj = false;
-			i += crlf ? 2 : 1;
-			continue;
-		}
-		if (code === TAB) {
-			prevCp = TAB;
-			prevSignificantCp = TAB;
-			afterZwj = false;
-			i += 1;
-			continue;
-		}
-		if (code >= 0xd800 && code <= 0xdbff) {
-			const decoded = codePointAt(text, i);
-			if (
-				decoded !== null &&
-				decoded.len === 2 &&
-				(isFormatCodePoint(decoded.cp) ||
-					isSupplementaryVariationSelector(decoded.cp) ||
-					((decoded.cp >= 0x1f3fb && decoded.cp <= 0x1f3ff) && !hasSkinBase()) ||
-					((hasProperty(MARK_RE, decoded.cp) || hasProperty(SPACE_MARK_RE, decoded.cp)) &&
-						!hasMarkBase()))
-			) {
-				drops += 2;
-				i += 2;
-				continue;
-			}
-			if (!decoded || decoded.len === 1) {
-				drops += 1;
-				i += 1;
-				continue;
-			}
-			emit(decoded.cp);
-			i += 2;
-			continue;
-		}
-		if (code === 0x200d) {
-			const next = nextSignificantCp(text, i + 1, false);
-			const preserved =
-				!afterZwj &&
-				isEmojiCodePoint(prevCp) &&
-				next !== null &&
-				isEmojiCodePoint(next.cp);
-			if (!preserved) {
-				drops += 1;
-				i += 1;
-				continue;
-			}
-			emit(code);
-			i += 1;
-			continue;
-		} else if (code >= 0xfe00 && code <= 0xfe0f) {
-			// F-5: mirror the scanner's emitted adjacency (prevCp base, lookahead skips only dropped points).
-			const fe0fBase = prevCp;
-			const keycapFe0f =
-				code === 0xfe0f &&
-				isKeycapBase(fe0fBase) &&
-				nextSignificantCp(text, i + 1, false)?.cp === 0x20e3;
-			if (!(code === 0xfe0f && (isEmojiCodePoint(fe0fBase) || keycapFe0f))) {
-				drops += 1;
-				i += 1;
-				continue;
-			}
-			emit(code);
-			i += 1;
-			continue;
-		} else if (code === 0x20e3) {
-			if (!(isKeycapBase(prevCp) || (prevCp === 0xfe0f && isKeycapBase(prevSignificantCp)))) {
-				drops += 1;
-				i += 1;
-				continue;
-			}
-			emit(code);
-			i += 1;
-			continue;
-		} else if (code >= 0x20d0 && code <= 0x20ff) {
-			drops += 1;
-			i += 1;
-			continue;
-		} else if (
-			(hasProperty(MARK_RE, code) || hasProperty(SPACE_MARK_RE, code)) &&
-			!hasMarkBase()
-		) {
-			drops += 1;
-			i += 1;
-			continue;
-		} else if (isFormatCodePoint(code)) {
-			drops += 1;
-			i += 1;
-			continue;
-		}
-		if (isBidiControl(code) || isC1(code) || code === 0x7f || (code < 0x20 && code !== TAB && code !== LF)) {
-			drops += 1;
-			i += 1;
-			continue;
-		}
-		if (code >= 0xdc00 && code <= 0xdfff) {
-			// A low surrogate whose high half was emitted above is consumed with it (i advanced by 2); any low surrogate reaching here is lone.
-			drops += 1;
-			i += 1;
-			continue;
-		}
-		if (code === LF) {
-			prevCp = code;
-			prevSignificantCp = code;
-			afterZwj = false;
-			i += 1;
-			continue;
-		}
-		emit(code);
-		i += 1;
-	}
-	return drops;
 }

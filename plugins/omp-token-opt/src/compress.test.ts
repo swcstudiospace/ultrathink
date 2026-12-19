@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { balanceDirectionalIsolates, balanceInfo, copiedPrefixCoverage, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -9,28 +9,6 @@ describe("shrinkToolText", () => {
 		expect(out.text).toBe(text);
 		expect(out.saved).toBe(0);
 		expect(out.current).toBe(out.baseline);
-	});
-
-	test("balanceInfo stray-PDI coverage skips a lone surrogate at the trim boundary", () => {
-		const text = "aaaaa\ud800\u2069bbbbb";
-		const info = balanceInfo(text, 5);
-		expect(info.retainedOut).toBe("aaaaa");
-		expect(info.retainedInput).toBe(6);
-	});
-
-	test("copiedPrefixCoverage excludes lone surrogates before a stray PDI and before copied points (F-4)", () => {
-		const text = "aaaaa\ud800\u2069bbbbb";
-		expect(copiedPrefixCoverage(text, 5)).toBe(6);
-		expect(copiedPrefixCoverage("aa\ud800bb", 3)).toBe(3);
-	});
-
-	test("balanceInfo drops lone surrogates/Cf inside escape payloads and coverage agrees (F-4)", () => {
-		const text = "aa\u001b]8;;http://x\ud800\u200bzz\u0007bb";
-		const info = balanceInfo(text);
-		expect(info.retainedOut).not.toContain("\ud800");
-		expect(info.retainedOut).not.toContain("\u200b");
-		expect(info.retainedInput).toBe(text.length - 2);
-		expect(copiedPrefixCoverage(text, info.retainedOut.length)).toBe(info.retainedInput);
 	});
 
 	test("reduces a 20k repeated-log blob", () => {
@@ -43,38 +21,6 @@ describe("shrinkToolText", () => {
 		expect(out.text).toContain("×");
 	});
 
-	test("pure collapse under cap discloses dropped duplicates with a consistent marker (F-1)", () => {
-		const text = Array.from({ length: 300 }, () => "duplicate log line xyz").join("\n");
-		const out = shrinkToolText(text, 6000, true);
-		const m = out.text.match(/\n… omitted (\d+) chars …\n$/);
-		expect(m).not.toBeNull();
-		const head = out.text.slice(0, out.text.lastIndexOf("\n… omitted"));
-		expect(Number(m?.[1] ?? -1) + head.length).toBe(text.length);
-		expect(out.saved).toBeGreaterThan(0);
-	});
-
-	test("pure collapse marker counts lone surrogates dropped from retained text (F-1)", () => {
-		const line = "duplicate\ud800line xyz";
-		const text = Array.from({ length: 300 }, () => line).join("\n");
-		const out = shrinkToolText(text, 6000, true);
-		const m = out.text.match(/\n… omitted (\d+) chars …\n$/);
-		expect(m).not.toBeNull();
-		const head = out.text.slice(0, out.text.lastIndexOf("\n… omitted"));
-		// The retained collapsed line carries one lone surrogate that balance accounting excludes from retained input.
-		expect(Number(m?.[1] ?? -1) + head.length - 1).toBe(text.length);
-	});
-
-	test("head/tail marker does not double-count lone surrogates in retained slices (F-1)", () => {
-		// Distinct lines (no collapse) each carrying a lone surrogate: balance drops them from the retained head/tail slices, so headTail's retainedOut accounting already counts them once; the collapse extra must be the raw delta (0 here), not the retainedInput delta.
-		const text = Array.from({ length: 300 }, (_, i) => `row ${i} value\ud800 ${(i * 7919) % 10007}`).join("\n");
-		const out = shrinkToolText(text, 500, true).text;
-		const m = out.match(/\n… omitted (\d+) chars …\n/);
-		expect(m).not.toBeNull();
-		const head = out.slice(0, out.indexOf("\n… omitted"));
-		const tail = out.slice(out.indexOf("\n… omitted") + (m?.[0].length ?? 0));
-		expect(Number(m?.[1] ?? -1) + head.length + tail.length).toBe(text.length);
-	});
-
 	test("does not rewrite hashline source", () => {
 		const body = "const value = 1;\n".repeat(2000);
 		const text = `[src/index.ts#A1B2]\n${body}`;
@@ -82,14 +28,6 @@ describe("shrinkToolText", () => {
 		const out = shrinkToolText(text);
 		expect(out.text).toBe(text);
 		expect(out.saved).toBe(0);
-	});
-
-	test("repeated identical tail RI orphan cut is judged per call (F-2)", () => {
-		const make = (): string => `${"a".repeat(405)}${"\u{1f1e6}\u{1f1e7}"}${"x".repeat(189)}`;
-		const first = shrinkToolText(make(), 500, true).text;
-		const second = shrinkToolText(make(), 500, true).text;
-		expect(second).toBe(first);
-		expect(second.slice(second.lastIndexOf("\n") + 1).startsWith("x")).toBe(true);
 	});
 
 	describe("cap parameter", () => {
@@ -143,12 +81,6 @@ describe("shrinkToolText", () => {
 		expect(bal(tail)).toBe(true);
 	});
 
-	test("isolates closed before the tail cut leave no spurious tail re-openers (F-2)", () => {
-		const text = "\u2066".repeat(1500) + "\u2069".repeat(1500) + "a".repeat(1000) + "b".repeat(200);
-		const out = shrinkToolText(text, 500).text;
-		expect(out.endsWith("b".repeat(200))).toBe(true);
-	});
-
 	test("balanceDirectionalIsolates records stray-PDI boundaries under maxLen (F-5)", () => {
 		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 4)).toBe("\u2066a\u2069");
 		const text = "\u2069" + "\u2066x\u2069".repeat(200) + "\n" + "filler line\n".repeat(100);
@@ -157,53 +89,24 @@ describe("shrinkToolText", () => {
 		expect(omitted).toBeGreaterThanOrEqual(0);
 		expect(out.length).toBeLessThan(600);
 	});
-	test("headTail omitted counts stray PDIs dropped by balance in retained slices (F-1)", () => {
-		// Head slice (300 of cap 500) is all stray PDIs: balance drops them from the
-		// emitted output, so they count as omitted (300 PDIs + 300 a's between cuts,
-		// 200 b's retained in the tail) — the claim must match omission recomputed
-		// from the emitted segments.
+	test("headTail omitted does not count stray PDIs dropped by balance in retained slices (F-3)", () => {
+		// Head slice (300 of cap 500) is all stray PDIs: balance drops them, but they were
+		// retained-range chars, not cut chars - omitted is only the 300 a's between cuts.
 		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
 		const out = shrinkToolText(text, 500).text;
 		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted).toBe(700);
-		// One stray PDI inside the retained head after 299 copied chars is likewise omitted.
+		expect(omitted).toBe(400);
+		// One stray PDI inside the retained head after 299 copied chars is likewise not omitted.
 		const text2 = "a".repeat(299) + "\u2069".repeat(50) + "c".repeat(451);
 		const out2 = shrinkToolText(text2, 500).text;
 		const omitted2 = Number(out2.match(/omitted (\d+) chars/)?.[1] ?? -1);
-		expect(omitted2).toBe(301);
+		expect(omitted2).toBe(300);
 	});
 
 	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {
 		const out = balanceDirectionalIsolates("\u2066\u2066a\u2069", 3);
 		expect(out).toBe("\u2066\u2069");
 		expect(out.length).toBeLessThanOrEqual(3);
-	});
-
-	test("balanceDirectionalIsolates trim is exact at stray-PDI boundaries (F-2)", () => {
-		expect(balanceDirectionalIsolates("\u2069\u2066\u2066a\u2069\u2069b", 3)).toBe("\u2066\u2069");
-		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 3)).toBe("\u2066a\u2069");
-	});
-	test("balanceDirectionalIsolates recomputes closers from the retained prefix (F-3)", () => {
-		for (const [text, maxLen] of [
-			["\u2066\u2066a\u2069\u2069", 4],
-			["\u2066a\u2069\u2069\u2066\u2066b", 3],
-			["\u2069\u2066\u2066\u2066abc\u2069", 2],
-			["\u2066\u2066\u2066a\u2069\u2069\u2069b", 5],
-			["ab\u2066cd\u2069ef\u2066gh", 4],
-			["\u2066\u2066\u2066abc\u2069\u2069\u2069", 0],
-			["\u2066\u2066\u2066abc\u2069\u2069\u2069", 1],
-			["\u2066".repeat(10), 0],
-		] as const) {
-			const out = balanceDirectionalIsolates(text, maxLen);
-			expect(out.length).toBeLessThanOrEqual(maxLen);
-			let depth = 0;
-			for (const ch of out) {
-				if (ch === "\u2066" || ch === "\u2067" || ch === "\u2068") depth += 1;
-				else if (ch === "\u2069") depth -= 1;
-				expect(depth).toBeGreaterThanOrEqual(0);
-			}
-			expect(depth).toBe(0);
-		}
 	});
 
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {
