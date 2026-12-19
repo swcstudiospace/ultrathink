@@ -96,7 +96,11 @@ export function elideBlobs(text: string, key: () => string): Elision {
 				chars += (lines[j] as string).length;
 				j += 1;
 			}
-			if (j - i >= 2 && chars >= BLOB_MIN_CHARS && distinctAtLeast(lines.slice(i, j).join(""), MIN_DISTINCT)) {
+			if (
+				j - i >= 2 &&
+				chars >= BLOB_MIN_CHARS &&
+				distinctAtLeast(lines.slice(i, j).join(""), MIN_DISTINCT)
+			) {
 				out.push(marker(chars, keyOnce(), i + 1, Math.min(j, i + SPAN_LINES)));
 				count += 1;
 				i = j;

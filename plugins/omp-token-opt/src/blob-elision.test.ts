@@ -54,7 +54,10 @@ describe("blobElision through the core", () => {
 		await host.emit("sessionStart", { sessionId: "blob-read" });
 		expect(await host.emit("toolResult", { toolName: "read", texts: [dump] })).toBeUndefined();
 		expect(
-			await host.emit("toolResult", { toolName: "bash", texts: ["plain output line\n".repeat(30)] }),
+			await host.emit("toolResult", {
+				toolName: "bash",
+				texts: ["plain output line\n".repeat(30)],
+			}),
 		).toBeUndefined();
 	});
 });

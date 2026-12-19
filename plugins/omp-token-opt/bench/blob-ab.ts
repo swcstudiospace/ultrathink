@@ -15,14 +15,19 @@ import { estimateTokens } from "../src/estimate.ts";
 
 const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "tool-results");
 
-function pipeline(text: string, on: boolean): { tokens: number; same: boolean; recovered: boolean } {
+function pipeline(
+	text: string,
+	on: boolean,
+): { tokens: number; same: boolean; recovered: boolean } {
 	const elision = on ? elideBlobs(text, () => "blob:bench") : { text, count: 0 };
 	const shrunk = shrinkToolText(elision.text, DEFAULT_CAP);
 	const out = shrunk.saved > 0 ? shrunk.text : elision.text;
 	let recovered = true;
 	if (elision.count > 0) {
 		const lines = text.split("\n");
-		for (const m of elision.text.matchAll(/blob of (\d+) chars elided; read_span path=blob:bench start=(\d+) end=(\d+)\]/g)) {
+		for (const m of elision.text.matchAll(
+			/blob of (\d+) chars elided; read_span path=blob:bench start=(\d+) end=(\d+)\]/g,
+		)) {
 			const span = lines.slice(Number(m[2]) - 1, Number(m[3])).join("\n");
 			if (span.length < Number(m[1])) recovered = false;
 		}
