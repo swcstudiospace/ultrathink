@@ -49,6 +49,24 @@ describe("blobElision through the core", () => {
 		expect(host.savings().at(-1)?.savedTokens).toBeGreaterThan(800);
 	});
 
+	test("on: when the cap cuts the marker out, the appended recovery key keeps the result within the cap", async () => {
+		const host = mount(true);
+		await host.emit("sessionStart", { sessionId: "blob-cap" });
+		const log = (tag: string) =>
+			Array.from({ length: 120 }, (_, i) => `${tag} step ${i}: compiled module ${i * 37} ok`).join(
+				"\n",
+			);
+		const reply = await host.emit("toolResult", {
+			toolName: "bash",
+			texts: [`${log("head")}\n${blob}\n${log("tail")}`],
+		});
+		const text = reply?.text ?? "";
+		expect(text).toMatch(/\n\[token-opt: blobs elided; read_span path=blob:[0-9a-f]{12}\]$/);
+		expect(text).not.toContain("chars elided");
+		// headTail adds its "… omitted N chars …" line on top of the cap; the key line must fit inside it.
+		expect(text.length).toBeLessThanOrEqual(6000 + "\n… omitted 00000 chars …\n".length);
+	});
+
 	test("on: a read result keeps its blob, and a result with no blob is left alone", async () => {
 		const host = mount(true);
 		await host.emit("sessionStart", { sessionId: "blob-read" });

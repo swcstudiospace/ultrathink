@@ -2120,13 +2120,16 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			const elided = elision !== null && elision.count > 0;
 			if (elided) rememberSkim(blobKey.value, normalizedText);
 			const text = elision ? elision.text : normalizedText;
-			const shrunk = budget
-				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(text);
+			const cap = capNow();
+			const shrunk = shrinkToolText(text, cap);
 			let out = shrunk.saved > 0 ? shrunk.text : text;
-			// The cap may cut a marker out of the middle; the recovery key must still reach the model.
-			if (elided && !out.includes(blobKey.value))
-				out = `${out}\n[token-opt: blobs elided; read_span path=${blobKey.value}]`;
+			// The cap may cut a marker out of the middle; the recovery key must still reach the model. The text is
+			// re-cut with room for the key line, so appending it cannot push the result back over the cap.
+			if (elided && !out.includes(blobKey.value)) {
+				const keyLine = `\n[token-opt: blobs elided; read_span path=${blobKey.value}]`;
+				const room = shrinkToolText(text, cap - keyLine.length);
+				out = `${room.saved > 0 ? room.text : text}${keyLine}`;
+			}
 			const baseline = estimateTokens(joined);
 			const emitted = rewrite(out, true);
 			if (!sanitized && !preCapped && !elided && shrunk.saved === 0) {

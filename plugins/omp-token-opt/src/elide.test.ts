@@ -30,13 +30,27 @@ describe("elideBlobs", () => {
 		expect(text.split("\n")[1]).toContain(blob);
 	});
 
-	test("a wrapped dump collapses to one marker spanning its lines, capped at the 200-line span", () => {
+	test("a wrapped dump longer than one read_span splits into span-sized markers that cover every line", () => {
 		const body = wrap(b64(64 * 300), 64);
-		const r = elideBlobs(`-----BEGIN-----\n${body}\n-----END-----`, () => "blob:k2");
+		const text = `-----BEGIN-----\n${body}\n-----END-----`;
+		const r = elideBlobs(text, () => "blob:k2");
 		expect(r.count).toBe(1);
 		expect(r.text).toBe(
-			"-----BEGIN-----\n[token-opt: blob of 19200 chars elided; read_span path=blob:k2 start=2 end=201]\n-----END-----",
+			[
+				"-----BEGIN-----",
+				"[token-opt: blob of 5888 chars elided; read_span path=blob:k2 start=2 end=93]",
+				"[token-opt: blob of 5888 chars elided; read_span path=blob:k2 start=94 end=185]",
+				"[token-opt: blob of 5888 chars elided; read_span path=blob:k2 start=186 end=277]",
+				"[token-opt: blob of 1536 chars elided; read_span path=blob:k2 start=278 end=301]",
+				"-----END-----",
+			].join("\n"),
 		);
+		const lines = text.split("\n");
+		const spans = [...r.text.matchAll(/start=(\d+) end=(\d+)\]/g)].map((m) =>
+			lines.slice(Number(m[1]) - 1, Number(m[2])).join("\n"),
+		);
+		for (const span of spans) expect(span.length).toBeLessThanOrEqual(6000);
+		expect(spans.join("\n")).toBe(body);
 	});
 
 	test("hex runs are elided and the key is requested once for several blobs", () => {
