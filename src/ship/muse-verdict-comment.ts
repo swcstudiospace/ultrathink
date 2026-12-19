@@ -313,6 +313,14 @@ export function buildVerdictComment(input: {
 	 * the verdict then carries no five-suite section at all.
 	 */
 	ciSuites?: CiSuitesVerdictInfo;
+	/**
+	 * Review-configuration drift declared by the caller for this run: the
+	 * reviewer that graded this PR was resolved from the PR's base branch
+	 * because the executing caller's own pin was stale (or the reverse).
+	 * Rendered verbatim (sanitised) so a score is never mistaken for one
+	 * produced under a different reviewer than the verdict names.
+	 */
+	configDrift?: string;
 	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
@@ -349,6 +357,8 @@ export function buildVerdictComment(input: {
 	];
 	if (input.driverScore)
 		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
+	if (input.configDrift)
+		lines.push("", `**Review configuration:** ${safeVerdictText(input.configDrift)}`);
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));

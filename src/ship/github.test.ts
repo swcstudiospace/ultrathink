@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionRecord } from "../claude/state.ts";
 import type { TrackPlan } from "../track/types.ts";
-import { classifyChecks, createGithub } from "./github.ts";
+import { classifyChecks, createGithub, failedCheckNames } from "./github.ts";
 import type { ReviewThread, ReviewThreads } from "./github.ts";
 import { mergeGate } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
@@ -286,6 +286,77 @@ describe("createGithub", () => {
 			},
 		];
 		expect(classifyChecks(rollup)).toBe("passing");
+	});
+
+	test("classifyChecks: a stale API-posted verdict filed under another workflow does not fail green CI (PR #147 shape)", () => {
+		// Omega-Prime PR #147, head 4ccaa382: the 2026-12-18 degraded verdict
+		// was posted under the workflow token and filed by GitHub under
+		// workflowName "ci" with a bare /runs/ details URL. The 2026-12-19
+		// re-drive scored 5/5, yet the driver read this historical
+		// ACTION_REQUIRED as failing CI and exited 1 (run 50486952996).
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "Muse Review",
+				status: "COMPLETED",
+				conclusion: "FAILURE",
+				detailsUrl:
+					"https://github.com/swcstudiospace/Omega-Prime/actions/runs/50194992154/job/154801593874",
+			},
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "ACTION_REQUIRED",
+				detailsUrl: "https://github.com/swcstudiospace/Omega-Prime/runs/154802940254",
+			},
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+				detailsUrl: "https://github.com/swcstudiospace",
+			},
+			{
+				__typename: "CheckRun",
+				name: "verify (3.12)",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+				detailsUrl:
+					"https://github.com/swcstudiospace/Omega-Prime/actions/runs/50194992180/job/154801594063",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("passing");
+		expect(failedCheckNames(rollup)).toEqual([]);
+	});
+
+	test("classifyChecks: a like-named job from another workflow still counts as CI", () => {
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "FAILURE",
+				detailsUrl:
+					"https://github.com/swcstudiospace/Omega-Prime/actions/runs/50194992154/job/154801593874",
+			},
+			{
+				__typename: "CheckRun",
+				name: "verify (3.12)",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+				detailsUrl:
+					"https://github.com/swcstudiospace/Omega-Prime/actions/runs/50194992180/job/154801594063",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("failing");
+		expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
 	});
 
 	test("prStatus parses fields and normalizes mergeable", () => {

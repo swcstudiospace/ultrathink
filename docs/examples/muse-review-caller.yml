@@ -4,6 +4,17 @@
 # workflow (ADR-0021 rejected both). REVIEWER_REF bumps are deliberate,
 # identical edits in every caller repo.
 #
+# Base-governed resolution (review-hardening, 2026-12-19): the pin that
+# grades a PR is read from the PR's BASE branch at run time (see the
+# "Resolve reviewer from the PR base branch" step), never from the
+# executing caller file. A branch cut before a reviewer upgrade reviews
+# under current law on its next run - the 2026-12-19 console train sat
+# scoreless until main was merged into every branch precisely because
+# each branch's own caller pinned the pre-legs reviewer - and a PR can
+# never choose its own judge by editing its branch's caller. The local
+# REVIEWER_REF below remains as the executing caller's declaration, used
+# only for drift comparison; drift is printed on the verdict.
+#
 # Mechanics follow the W1 reference workflow in ultrathink (the CI driver
 # src/ship/muse-ci.ts: review, cap-10 fix loop, verdict check run, GitHub
 # auto-merge), which supersedes the pre-W1 blueprint step list in two named
@@ -93,6 +104,45 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "author=$author" >> "$GITHUB_OUTPUT"
 
+      # Base-governed reviewer resolution (review-hardening, 2026-12-19):
+      # the reviewer that grades this PR is the pin recorded on the PR's
+      # BASE branch, read through the API at the base SHA - never the pin
+      # in the executing caller file. A stale branch reviews under current
+      # law on its next run, and a PR cannot choose its own judge by
+      # editing its branch's caller. Resolution failure stops the job
+      # before any review runs; there is no fallback to the local pin.
+      # Drift between the local and base pins is declared to the driver
+      # (MUSE_REVIEW_CONFIG_DRIFT) and printed on the verdict.
+      - name: Resolve reviewer from the PR base branch
+        id: reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          LOCAL_PIN: ${{ env.REVIEWER_REF }}
+        run: |
+          set -euo pipefail
+          base_sha="$BASE_SHA"
+          if [ -z "$base_sha" ]; then
+            base_sha="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefOid --jq .baseRefOid)"
+          fi
+          if [ -z "$base_sha" ]; then
+            echo "::error::could not resolve the PR base SHA; refusing to review under the executing caller's pin" >&2
+            exit 1
+          fi
+          caller_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/muse-review.yml?ref=$base_sha" --jq .content)"
+          base_pin="$(printf '%s' "$caller_b64" | base64 -d | grep -oE 'REVIEWER_REF: "[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}' || true)"
+          if ! printf '%s' "$base_pin" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "::error::no 40-hex REVIEWER_REF in the base branch's muse-review.yml; refusing to review" >&2
+            exit 1
+          fi
+          echo "ref=$base_pin" >> "$GITHUB_OUTPUT"
+          if [ "$base_pin" != "$LOCAL_PIN" ]; then
+            drift="reviewer resolved from the PR base branch (pin ${base_pin}) because the executing caller's pin (${LOCAL_PIN}) is stale"
+            echo "drift=$drift" >> "$GITHUB_OUTPUT"
+            echo "::notice::review-configuration drift: $drift"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.sha }}
@@ -173,7 +223,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: swcstudiospace/ultrathink
-          ref: ${{ env.REVIEWER_REF }}
+          ref: ${{ steps.reviewer.outputs.ref }}
           path: .muse-reviewer
           persist-credentials: false
 
@@ -229,4 +279,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_REF: ${{ steps.pr.outputs.ref }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
+          # Set only when the executing caller's pin differed from the
+          # base branch's: the driver prints it on the verdict.
+          MUSE_REVIEW_CONFIG_DRIFT: ${{ steps.reviewer.outputs.drift }}
         run: bun ./.muse-reviewer/src/ship/muse-ci.ts

@@ -25,6 +25,13 @@ export const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 export const ANTHROPIC_VERSION = "2023-06-01";
 /** Output token cap for one API review call. */
 export const API_REVIEW_MAX_TOKENS = 4096;
+/**
+ * Ceiling for the DeepSeek leg's single budget-escalation retry: a reply
+ * that spent the whole first cap in `reasoning_content` (see
+ * `inspectOpenAiReply`) is retried once at four times the configured cap,
+ * never above this ceiling.
+ */
+export const DEEPSEEK_REVIEW_RETRY_MAX_TOKENS = 16384;
 /** Default Claude review model (owner-selected: Claude Haiku 5.5). */
 export const CLAUDE_REVIEW_API_DEFAULT_MODEL = "claude-haiku-5-5";
 /** Default DeepSeek review model (owner-selected: DeepSeek V4 Flash Vision Exp). */
@@ -136,6 +143,39 @@ function claudeReplyText(body: unknown): string | undefined {
 	return parts.join("");
 }
 
+/** What an OpenAI-compatible reply carries besides its text: the finish reason and whether a reasoning channel was present. */
+interface OpenAiReplyInspection {
+	finishReason?: string;
+	reasoningPresent: boolean;
+}
+
+/**
+ * Inspects an OpenAI-compatible chat-completions reply's first choice. A
+ * reasoning model (the DeepSeek leg's) spends its output budget in
+ * `reasoning_content` first; when the budget runs out there, the reply
+ * arrives with `content: ""`, `finish_reason: "length"` and a long
+ * reasoning trace - the exact signature behind the scoreless Realm and
+ * Substrate rounds of 2026-12-19 (substrate run 50485147626, realm run
+ * 50486171790: `content:""`, `reasoning_content:"Let me analyze this
+ * diff…"`). The hierarchy discarded those legs as generic no-text
+ * failures because nothing surfaced this shape.
+ */
+function inspectOpenAiReply(body: unknown): OpenAiReplyInspection {
+	if (body === null || typeof body !== "object") return { reasoningPresent: false };
+	const choices = (body as { choices?: unknown }).choices;
+	if (!Array.isArray(choices) || choices.length === 0) return { reasoningPresent: false };
+	const first = choices[0] as { message?: unknown; finish_reason?: unknown } | undefined;
+	const message =
+		first?.message !== null && typeof first?.message === "object"
+			? (first.message as Record<string, unknown>)
+			: undefined;
+	const reasoning = message?.reasoning_content;
+	return {
+		...(typeof first?.finish_reason === "string" ? { finishReason: first.finish_reason } : {}),
+		reasoningPresent: typeof reasoning === "string" && reasoning.length > 0,
+	};
+}
+
 /** Assistant text from an OpenAI-compatible chat-completions reply: `choices[0].message.content`. */
 function openAiReplyText(body: unknown): string | undefined {
 	if (body === null || typeof body !== "object") return undefined;
@@ -161,49 +201,70 @@ async function postReviewCall(opts: {
 	url: string;
 	headers: Record<string, string>;
 	body: unknown;
+	/** Rebuilds the request body for a retry at a different output-token cap; required when `emptyRetry` is. */
+	bodyFor?: (maxTokens: number) => unknown;
 	apiKey: string;
 	keyEnv: string;
 	modelEnv: string;
 	model: string;
 	fetchFn: DecisionsFetch;
 	parse: (body: unknown) => string | undefined;
+	/**
+	 * Given a reply that parsed to no completion text, returns the
+	 * output-token cap for ONE retry, or undefined to fail the leg. Only a
+	 * reply whose shape proves the budget - not the model - was the problem
+	 * may retry; anything else fails on the first reply.
+	 */
+	emptyRetryMaxTokens?: (body: unknown) => number | undefined;
+	/** One-line diagnosis of a no-text reply (finish reason, token counts), embedded in the failure. */
+	emptyDetail?: (body: unknown) => string;
 	signal?: AbortSignal;
 }): Promise<string> {
-	let response: Response;
-	try {
-		response = await opts.fetchFn(opts.url, {
-			method: "POST",
-			headers: opts.headers,
-			body: JSON.stringify(opts.body),
-			signal: opts.signal,
-		});
-	} catch (error) {
-		throw new Error(
-			redactSecrets(`${opts.label} request failed: ${errorText(error)}`, opts.apiKey),
-		);
-	}
-	const raw = await response.text();
-	if (!response.ok) {
+	let body = opts.body;
+	for (let attempt = 0; ; attempt++) {
+		let response: Response;
+		try {
+			response = await opts.fetchFn(opts.url, {
+				method: "POST",
+				headers: opts.headers,
+				body: JSON.stringify(body),
+				signal: opts.signal,
+			});
+		} catch (error) {
+			throw new Error(
+				redactSecrets(`${opts.label} request failed: ${errorText(error)}`, opts.apiKey),
+			);
+		}
+		const raw = await response.text();
+		if (!response.ok) {
+			throw new Error(
+				redactSecrets(
+					failureMessage(opts.label, response.status, raw, opts.model, opts.keyEnv, opts.modelEnv),
+					opts.apiKey,
+				),
+			);
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			parsed = undefined;
+		}
+		const text = opts.parse(parsed);
+		if (text !== undefined && text !== "") return text;
+		const retryMax = attempt === 0 ? opts.emptyRetryMaxTokens?.(parsed) : undefined;
+		if (retryMax !== undefined && opts.bodyFor) {
+			body = opts.bodyFor(retryMax);
+			continue;
+		}
+		const detail = opts.emptyDetail?.(parsed);
 		throw new Error(
 			redactSecrets(
-				failureMessage(opts.label, response.status, raw, opts.model, opts.keyEnv, opts.modelEnv),
+				`${opts.label} returned no completion text${detail ? ` (${detail})` : ""}: ${raw.slice(0, 300)}`,
 				opts.apiKey,
 			),
 		);
 	}
-	let body: unknown;
-	try {
-		body = JSON.parse(raw);
-	} catch {
-		body = undefined;
-	}
-	const text = opts.parse(body);
-	if (text === undefined || text === "") {
-		throw new Error(
-			redactSecrets(`${opts.label} returned no completion text: ${raw.slice(0, 300)}`, opts.apiKey),
-		);
-	}
-	return text;
 }
 
 /**
@@ -255,6 +316,15 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 		if (!apiKey) throw new Error(`deepseek review: ${DEEPSEEK_API_KEY_ENV} is not set`);
 		const model = resolveDeepseekReviewModel(env, opts.model);
 		const maxTokens = opts.maxTokens ?? API_REVIEW_MAX_TOKENS;
+		const bodyFor = (cap: number) => ({
+			model,
+			max_tokens: cap,
+			stream: false,
+			messages: [
+				{ role: "system", content: system },
+				{ role: "user", content: user },
+			],
+		});
 		return postReviewCall({
 			label: "deepseek review",
 			url: DEEPSEEK_API_URL,
@@ -262,21 +332,33 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 				"content-type": "application/json",
 				authorization: `Bearer ${apiKey}`,
 			},
-			body: {
-				model,
-				max_tokens: maxTokens,
-				stream: false,
-				messages: [
-					{ role: "system", content: system },
-					{ role: "user", content: user },
-				],
-			},
+			body: bodyFor(maxTokens),
+			bodyFor,
 			apiKey,
 			keyEnv: DEEPSEEK_API_KEY_ENV,
 			modelEnv: DEEPSEEK_REVIEW_API_MODEL_ENV,
 			model,
 			fetchFn: opts.fetchFn ?? globalThis.fetch,
 			parse: openAiReplyText,
+			// The reasoning-budget signature only: the reply carried a
+			// reasoning trace but no answer text, either explicitly cut off
+			// (`finish_reason: "length"`) or with the trace present. A reply
+			// with neither is a provider failure, not a budget problem, and
+			// fails without a retry.
+			emptyRetryMaxTokens: (reply) => {
+				const inspection = inspectOpenAiReply(reply);
+				if (inspection.finishReason !== "length" && !inspection.reasoningPresent)
+					return undefined;
+				if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
+				return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
+			},
+			emptyDetail: (reply) => {
+				const inspection = inspectOpenAiReply(reply);
+				return [
+					`finish_reason=${inspection.finishReason ?? "unknown"}`,
+					`reasoning_content=${inspection.reasoningPresent ? "present" : "absent"}`,
+				].join(", ");
+			},
 			signal,
 		});
 	};

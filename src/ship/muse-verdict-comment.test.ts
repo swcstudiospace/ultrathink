@@ -42,6 +42,23 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("auto-merge is armed");
 	});
 
+	test("a caller-declared review-configuration drift renders on the verdict", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			configDrift:
+				"reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		});
+		expect(body).toContain(
+			"**Review configuration:** reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Review configuration:**");
+	});
+
 	test("findings addressed across rounds vs outstanding in the final round", () => {
 		const body = buildVerdictComment({
 			rounds: [

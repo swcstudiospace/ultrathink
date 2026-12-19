@@ -42,7 +42,7 @@ import {
 	type StageRun,
 } from "./findings.ts";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
-import { createGithub, type Github } from "./github.ts";
+import { createGithub, failedCheckNames, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
 	countKbOmittedFiles,
@@ -123,6 +123,13 @@ export interface MuseCiInput {
 	 * exactly as before.
 	 */
 	bot?: { token: string; author: MuseFixAuthor };
+	/**
+	 * Review-configuration drift note declared by the caller (the reviewer
+	 * was resolved from the PR's base branch, not the executing caller's
+	 * pin); rendered on the verdict comment. Absent on callers that predate
+	 * base-governed resolution.
+	 */
+	configDriftNote?: string;
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
 	review?: (headSha: string) => Promise<ReviewResult>;
@@ -345,16 +352,17 @@ function failedCheckNamesWithGh(input: {
 	timeoutMs?: number;
 	prNumber: number;
 }): string[] {
-	const reply = input.run(["gh", "pr", "checks", String(input.prNumber), "--json", "name,bucket"], {
-		cwd: input.cwd,
-		timeoutMs: input.timeoutMs,
-	});
+	const reply = input.run(
+		["gh", "pr", "view", String(input.prNumber), "--json", "statusCheckRollup"],
+		{
+			cwd: input.cwd,
+			timeoutMs: input.timeoutMs,
+		},
+	);
 	if (reply.exitCode !== 0) return [];
 	try {
-		const rows = JSON.parse(reply.stdout) as { name?: unknown; bucket?: unknown }[];
-		return rows
-			.filter((row) => row.bucket === "fail" && typeof row.name === "string")
-			.map((row) => row.name as string);
+		const parsed = JSON.parse(reply.stdout) as { statusCheckRollup?: unknown };
+		return failedCheckNames(parsed.statusCheckRollup);
 	} catch {
 		return [];
 	}
@@ -1309,6 +1317,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					rounds,
 					outcome,
 					...(stopNote ? { stopNote } : {}),
+					...(input.configDriftNote ? { configDrift: input.configDriftNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
 					driverScoreGate: driverScoreGateMode(config),
@@ -1565,12 +1574,14 @@ export async function main(
 	// `muse exec` children via `defaultRun`'s inherited env: minting above
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
 	scrubMuseBotSecrets(env);
+	const configDriftNote = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
 		prNumber,
 		...(headRef ? { headRef } : {}),
 		...(bot ? { bot } : {}),
+		...(configDriftNote ? { configDriftNote } : {}),
 	});
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =

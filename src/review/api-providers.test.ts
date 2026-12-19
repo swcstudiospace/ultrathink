@@ -246,6 +246,66 @@ describe("createDeepseekReviewCompleter", () => {
 		expect(requestBody(calls[0]?.init).model).toBe("deepseek-v4-pro");
 	});
 
+	test("a reasoning-exhausted reply (empty content, reasoning trace, finish length) retries once at the escalated cap", async () => {
+		// The 2026-12-19 Realm/Substrate signature (substrate run
+		// 50485147626): the model spent the whole 4096-token cap in
+		// reasoning_content and never emitted its answer.
+		const exhausted = {
+			choices: [
+				{
+					finish_reason: "length",
+					message: {
+						role: "assistant",
+						content: "",
+						reasoning_content: "Let me analyze this diff for concrete issues…",
+					},
+				},
+			],
+			usage: { completion_tokens: API_REVIEW_MAX_TOKENS },
+		};
+		let n = 0;
+		const { fetchFn, calls } = fakeFetch(() => jsonResponse(n++ === 0 ? exhausted : DEEPSEEK_REPLY));
+		const text = await createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn,
+		})("s", "u");
+		expect(text).toBe('{"score":5,"comments":[]}');
+		expect(calls).toHaveLength(2);
+		expect(requestBody(calls[0]?.init).max_tokens).toBe(API_REVIEW_MAX_TOKENS);
+		expect(requestBody(calls[1]?.init).max_tokens).toBe(16384);
+	});
+
+	test("a still-empty reply after the retry fails naming the finish reason; a plain empty reply never retries", async () => {
+		const exhausted = {
+			choices: [
+				{
+					finish_reason: "length",
+					message: { role: "assistant", content: "", reasoning_content: "thinking…" },
+				},
+			],
+			usage: { completion_tokens: API_REVIEW_MAX_TOKENS },
+		};
+		const always = fakeFetch(() => jsonResponse(exhausted));
+		await expect(
+			createDeepseekReviewCompleter({
+				env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+				fetchFn: always.fetchFn,
+			})("s", "u"),
+		).rejects.toThrow(/returned no completion text \(finish_reason=length, reasoning_content=present\)/);
+		expect(always.calls).toHaveLength(2);
+
+		const plain = fakeFetch(() =>
+			jsonResponse({ choices: [{ finish_reason: "stop", message: { content: "" } }] }),
+		);
+		await expect(
+			createDeepseekReviewCompleter({
+				env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+				fetchFn: plain.fetchFn,
+			})("s", "u"),
+		).rejects.toThrow(/finish_reason=stop, reasoning_content=absent/);
+		expect(plain.calls).toHaveLength(1);
+	});
+
 	test("missing key throws before fetch; HTTP errors classify and redact", async () => {
 		const none = fakeFetch(() => jsonResponse(DEEPSEEK_REPLY));
 		await expect(
