@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
@@ -409,30 +409,82 @@ describe("muse binding", () => {
 	});
 
 	test("shipped integrity pins are populated, cover every executed module, and hash-match; hook coverage is unconditional (F-8/F-10)", async () => {
-	const root = fileURLToPath(new URL("../..", import.meta.url));
-	const { readdirSync } = await import("node:fs");
-	const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
-	const pinLines = integrity.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#"));
-	const pinned = new Map<string, string>();
-	for (const line of pinLines) { const [hash, path] = line.split(/\s+/); expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `well-formed pin: ${line}`).toBe(true); expect(path ?? "").not.toContain("|"); pinned.set(path ?? "", (hash ?? "").toLowerCase()); }
-	// F-7/F-10: shipped pins must be populated and cover every executed module (non-vacuous); hooks fail closed on an empty set, and any present pin is hash-checked below.
-	const required = ["hooks/muse-pre-tool", "hooks/muse-prompt", ".muse-plugin/plugin.json", ...readdirSync(join(root, "src")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts").map((n) => `src/${n}`), ...readdirSync(join(root, "src/host")).filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "contract.ts" && n !== "fake-host.ts").map((n) => `src/host/${n}`)];
-	expect(pinLines.length, "shipped integrity pin set must be non-empty (populated atomically before release; empty fails closed in both hooks)").toBeGreaterThan(0);
-	for (const req of required) expect(pinned.has(req), `shipped pins cover executed module ${req}`).toBe(true);
-	for (const hook of ["muse-pre-tool", "muse-prompt"]) {
-		const hookText = readFileSync(join(root, "hooks", hook), "utf8");
-		expect(hookText, `${hook} pin coverage is unconditional, never gated on empty _seen (F-8)`).not.toContain('if [ -n "$_seen" ]; then');
-		expect(hookText, `${hook} empty shipped pin set must fail closed (F-8)`).not.toContain('[ -n "$_seen" ] ||');
-		expect(hookText, `${hook} shipped _req loop requires hooks and manifest pinned unconditionally`).toContain('for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json');
-		expect(hookText, `${hook} shipped coverage case`).toContain('case "|$_seen|" in *"|$_req|"*)');
-		expect(hookText, `${hook} F-9 bun pin enforced when configured`).toContain('if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then');
-		expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned bun`).toContain('[ "$_bun_owner" != "0" ]');
-		expect(hookText, `${hook} F-10 symlinked sha256sum/shasum resolved via canonical target`).toContain('sha256sum|shasum|busybox');
-	}
-	for (const [req, hash] of pinned) expect(createHash("sha256").update(readFileSync(join(root, req))).digest("hex")).toBe(hash);
-});
+		const root = fileURLToPath(new URL("../..", import.meta.url));
+		const { readdirSync } = await import("node:fs");
+		const integrity = readFileSync(join(root, "hooks/integrity.sha256"), "utf8");
+		const pinLines = integrity
+			.split("\n")
+			.map((l) => l.trim())
+			.filter((l) => l.length > 0 && !l.startsWith("#"));
+		const pinned = new Map<string, string>();
+		for (const line of pinLines) {
+			const [hash, path] = line.split(/\s+/);
+			expect(/^[0-9a-fA-F]{64}$/.test(hash ?? ""), `well-formed pin: ${line}`).toBe(true);
+			expect(path ?? "").not.toContain("|");
+			pinned.set(path ?? "", (hash ?? "").toLowerCase());
+		}
+		// F-7/F-10: shipped pins must be populated and cover every executed module (non-vacuous); hooks fail closed on an empty set, and any present pin is hash-checked below.
+		const required = [
+			"hooks/muse-pre-tool",
+			"hooks/muse-prompt",
+			".muse-plugin/plugin.json",
+			...readdirSync(join(root, "src"))
+				.filter(
+					(n) => n.endsWith(".ts") && !n.endsWith(".test.ts") && n !== "index-test-helpers.ts",
+				)
+				.map((n) => `src/${n}`),
+			...readdirSync(join(root, "src/host"))
+				.filter(
+					(n) =>
+						n.endsWith(".ts") &&
+						!n.endsWith(".test.ts") &&
+						n !== "contract.ts" &&
+						n !== "fake-host.ts",
+				)
+				.map((n) => `src/host/${n}`),
+		];
+		expect(
+			pinLines.length,
+			"shipped integrity pin set must be non-empty (populated atomically before release; empty fails closed in both hooks)",
+		).toBeGreaterThan(0);
+		for (const req of required)
+			expect(pinned.has(req), `shipped pins cover executed module ${req}`).toBe(true);
+		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
+			const hookText = readFileSync(join(root, "hooks", hook), "utf8");
+			expect(
+				hookText,
+				`${hook} pin coverage is unconditional, never gated on empty _seen (F-8)`,
+			).not.toContain('if [ -n "$_seen" ]; then');
+			expect(hookText, `${hook} empty shipped pin set must fail closed (F-8)`).not.toContain(
+				'[ -n "$_seen" ] ||',
+			);
+			expect(
+				hookText,
+				`${hook} shipped _req loop requires hooks and manifest pinned unconditionally`,
+			).toContain("for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json");
+			expect(hookText, `${hook} shipped coverage case`).toContain(
+				'case "|$_seen|" in *"|$_req|"*)',
+			);
+			expect(hookText, `${hook} F-9 bun pin enforced when configured`).toContain(
+				'if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then',
+			);
+			expect(hookText, `${hook} F-9 no-pin bun trust restricted to root-owned bun`).toContain(
+				'[ "$_bun_owner" != "0" ]',
+			);
+			expect(
+				hookText,
+				`${hook} F-10 symlinked sha256sum/shasum resolved via canonical target`,
+			).toContain("sha256sum|shasum|busybox");
+		}
+		for (const [req, hash] of pinned)
+			expect(
+				createHash("sha256")
+					.update(readFileSync(join(root, req)))
+					.digest("hex"),
+			).toBe(hash);
+	});
 
-test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {
+	test("TOKEN_OPT_BUN=/bin/cat is rejected by both hooks instead of forwarding cat output", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const run = spawnSync(
 				"sh",

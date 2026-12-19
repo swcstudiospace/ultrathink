@@ -193,7 +193,10 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				dangerous: true,
 			};
 			const rewriteBin = script(0, true);
-			const onRewriteAsk = { input: { command: `${rewriteBin} fake git status` }, requiresApproval: true };
+			const onRewriteAsk = {
+				input: { command: `${rewriteBin} fake git status` },
+				requiresApproval: true,
+			};
 			const onRewriteAllowed = {
 				input: { command: `${rewriteBin} fake git status` },
 				requiresApproval: false,

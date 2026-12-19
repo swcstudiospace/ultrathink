@@ -1,7 +1,27 @@
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, readlinkSync, realpathSync, statSync, type Dirent } from "node:fs";
+import {
+	accessSync,
+	closeSync,
+	constants,
+	existsSync,
+	fstatSync,
+	openSync,
+	readFileSync,
+	readdirSync,
+	readSync,
+	readlinkSync,
+	realpathSync,
+	statSync,
+	type Dirent,
+} from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, unzipSync } from "node:zlib";
+import {
+	brotliDecompressSync,
+	gunzipSync,
+	inflateRawSync,
+	inflateSync,
+	unzipSync,
+} from "node:zlib";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
@@ -281,7 +301,10 @@ function fallbackBinDirs(): string[] {
 	const dirs = new Set<string>(["/home/linuxbrew/.linuxbrew/bin"]);
 	// F-9: passwd home only -- homedir() returns inherited $HOME on POSIX, so an attacker-influenced HOME must not enumerate trusted bin candidates for pre-approval spawns.
 	for (const home of [passwdHomeDir()]) {
-		if (home.length > 0) { dirs.add(join(home, ".local", "bin")); dirs.add(join(home, ".bun", "bin")); }
+		if (home.length > 0) {
+			dirs.add(join(home, ".local", "bin"));
+			dirs.add(join(home, ".bun", "bin"));
+		}
 	}
 	const xdg = process.env.XDG_CONFIG_HOME;
 	if (typeof xdg === "string" && xdg.length > 0 && isAbsolute(xdg)) dirs.add(join(xdg, "bin"));
@@ -300,7 +323,13 @@ function isProtectedInstallPrefix(dirLower: string): boolean {
 	const d = dirLower.replace(/\/+$/, "");
 	return isProtectedBinDir(d) || isProtectedBinDir(`${d}/bin`);
 }
-function canonicalInstallPath(p: string): string { try { return realpathSync(p); } catch { return p; } }
+function canonicalInstallPath(p: string): string {
+	try {
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
+}
 /** Like isProtectedInstallPrefix but canonicalised: a symlinked prefix (or a symlinked `bin` under it) resolving to a protected dir flags, not only the lexical spelling (F-8). */
 function isProtectedInstallPrefixPath(absDir: string): boolean {
 	for (const c of [absDir, join(absDir, "bin")]) {
@@ -309,41 +338,150 @@ function isProtectedInstallPrefixPath(absDir: string): boolean {
 	}
 	return false;
 }
-function npmrcPrefixValue(file: string, refDir: string, vars?: ReadonlyMap<string, string>): string | undefined { let txt: string | null = null; try { txt = readBoundedRegularFile(file, 65536); } catch { return undefined; } if (!txt) return undefined; let last: string | undefined; for (const ln of txt.split(/\r?\n/)) { const m = /^\s*(prefix|global-bin-dir|global-dir)\s*=\s*(.+?)\s*$/.exec(ln); const v = m?.[2]?.trim().replace(/^["']|["']$/g, ""); if (v) last = resolve(refDir, expandShellValue(v, refDir, refDir, vars)); } return last; }
+function npmrcPrefixValue(
+	file: string,
+	refDir: string,
+	vars?: ReadonlyMap<string, string>,
+): string | undefined {
+	let txt: string | null = null;
+	try {
+		txt = readBoundedRegularFile(file, 65536);
+	} catch {
+		return undefined;
+	}
+	if (!txt) return undefined;
+	let last: string | undefined;
+	for (const ln of txt.split(/\r?\n/)) {
+		const m = /^\s*(prefix|global-bin-dir|global-dir)\s*=\s*(.+?)\s*$/.exec(ln);
+		const v = m?.[2]?.trim().replace(/^["']|["']$/g, "");
+		if (v) last = resolve(refDir, expandShellValue(v, refDir, refDir, vars));
+	}
+	return last;
+}
 /** Effective global install prefix by npm precedence (cli --prefix > env *_config_prefix/PNPM_HOME > project .npmrc > --userconfig/~/.npmrc honouring same-command HOME); null when no source proves one, so global installs fail closed instead of passing on any safe candidate (F-7). */
 function effectiveInstallPrefix(base: string, text: string): string | null {
 	// Per-segment/first-command scope (F-8): only the segment of the first npm/pnpm/yarn command, its leading env assignments, and standalone assignment/export segments before it determine the prefix; trailing segments/assignments (after `;`) and whole-text last-wins must not hide the prefix actually used.
 	const segs8 = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
-	let toolSegIdx = -1; let toolTokIdx = -1; let toolSegToks: string[] = [];
-	for (let si = 0; si < segs8.length; si++) { const st = shellWordsQuoteAware(segs8[si] ?? ""); const tj = st.findIndex((t) => ["npm", "pnpm", "yarn"].includes(tokenBase((t ?? "").toLowerCase()))); if (tj >= 0) { toolSegIdx = si; toolTokIdx = tj; toolSegToks = st; break; } }
+	let toolSegIdx = -1;
+	let toolTokIdx = -1;
+	let toolSegToks: string[] = [];
+	for (let si = 0; si < segs8.length; si++) {
+		const st = shellWordsQuoteAware(segs8[si] ?? "");
+		const tj = st.findIndex((t) =>
+			["npm", "pnpm", "yarn"].includes(tokenBase((t ?? "").toLowerCase())),
+		);
+		if (tj >= 0) {
+			toolSegIdx = si;
+			toolTokIdx = tj;
+			toolSegToks = st;
+			break;
+		}
+	}
 	const scopedParts: string[] = [];
 	if (toolSegIdx >= 0) {
-		for (let si = 0; si < toolSegIdx; si++) { const st = shellWordsQuoteAware(segs8[si] ?? ""); let j = 0; while (j < st.length && ["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())) j++; while (j < st.length && (st[j] ?? "").startsWith("-") && j + 1 < st.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(st[j + 1] ?? "")) j++; if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? ""))) scopedParts.push(segs8[si] ?? ""); }
+		for (let si = 0; si < toolSegIdx; si++) {
+			const st = shellWordsQuoteAware(segs8[si] ?? "");
+			let j = 0;
+			while (
+				j < st.length &&
+				["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())
+			)
+				j++;
+			while (
+				j < st.length &&
+				(st[j] ?? "").startsWith("-") &&
+				j + 1 < st.length &&
+				/^[A-Za-z_][A-Za-z0-9_]*=/.test(st[j + 1] ?? "")
+			)
+				j++;
+			if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? "")))
+				scopedParts.push(segs8[si] ?? "");
+		}
 		scopedParts.push(toolSegToks.slice(0, toolTokIdx).join(" "));
 	} else if (segs8.length > 0) scopedParts.push(segs8[0] ?? "");
 	const scopedText = scopedParts.join("; ");
 	const vars = shellVarAssignments(scopedText, base);
 	const exp = (v: string): string => expandShellValue(v, base, undefined, vars);
-	const toks = toolSegIdx >= 0 ? toolSegToks.slice(toolTokIdx + 1) : shellWordsQuoteAware(scopedText);
+	const toks =
+		toolSegIdx >= 0 ? toolSegToks.slice(toolTokIdx + 1) : shellWordsQuoteAware(scopedText);
 	let cli = "";
-	for (let i = 0; i < toks.length; i++) { const t = toks[i] ?? ""; if (t === "--prefix") cli = toks[i + 1] ?? cli; else if (t.toLowerCase().startsWith("--prefix=")) cli = t.slice("--prefix=".length); }
+	for (let i = 0; i < toks.length; i++) {
+		const t = toks[i] ?? "";
+		if (t === "--prefix") cli = toks[i + 1] ?? cli;
+		else if (t.toLowerCase().startsWith("--prefix=")) cli = t.slice("--prefix=".length);
+	}
 	// F-10: pnpm links global bins into --global-bin-dir/--global-dir (also recognised in .npmrc), which decides the protected destination even when a safe --prefix/env prefix is present; honour the CLI spelling (both `--flag value` and `--flag=value`) ahead of --prefix.
 	let cliBin = "";
-	for (let i = 0; i < toks.length; i++) { const t = toks[i] ?? ""; const tl = t.toLowerCase(); if (tl === "--global-bin-dir" || tl === "--global-dir") cliBin = toks[i + 1] ?? cliBin; else if (tl.startsWith("--global-bin-dir=")) cliBin = t.slice("--global-bin-dir=".length); else if (tl.startsWith("--global-dir=")) cliBin = t.slice("--global-dir=".length); }
+	for (let i = 0; i < toks.length; i++) {
+		const t = toks[i] ?? "";
+		const tl = t.toLowerCase();
+		if (tl === "--global-bin-dir" || tl === "--global-dir") cliBin = toks[i + 1] ?? cliBin;
+		else if (tl.startsWith("--global-bin-dir=")) cliBin = t.slice("--global-bin-dir=".length);
+		else if (tl.startsWith("--global-dir=")) cliBin = t.slice("--global-dir=".length);
+	}
 	if (cliBin) return exp(cliBin);
 	if (cli) return exp(cli);
-	for (const ek of ["npm_config_global_bin_dir", "NPM_CONFIG_GLOBAL_BIN_DIR", "pnpm_config_global_bin_dir", "PNPM_CONFIG_GLOBAL_BIN_DIR", "npm_config_global_dir", "pnpm_config_global_dir"]) { const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek]; if (v) return exp(v); }
-	for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek]; if (v) return exp(v); }
+	for (const ek of [
+		"npm_config_global_bin_dir",
+		"NPM_CONFIG_GLOBAL_BIN_DIR",
+		"pnpm_config_global_bin_dir",
+		"PNPM_CONFIG_GLOBAL_BIN_DIR",
+		"npm_config_global_dir",
+		"pnpm_config_global_dir",
+	]) {
+		const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek];
+		if (v) return exp(v);
+	}
+	for (const ek of [
+		"npm_config_prefix",
+		"NPM_CONFIG_PREFIX",
+		"pnpm_config_prefix",
+		"PNPM_CONFIG_PREFIX",
+		"PNPM_HOME",
+		"pnpm_home",
+	]) {
+		const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek];
+		if (v) return exp(v);
+	}
 	let cur = resolve(base);
-	for (;;) { const pv = npmrcPrefixValue(join(cur, ".npmrc"), cur, vars); if (pv) return pv; const p = dirname(cur); if (p === cur) break; cur = p; }
+	for (;;) {
+		const pv = npmrcPrefixValue(join(cur, ".npmrc"), cur, vars);
+		if (pv) return pv;
+		const p = dirname(cur);
+		if (p === cur) break;
+		cur = p;
+	}
 	const ucVals: string[] = [];
-	for (let i = 0; i < toks.length; i++) { const t = toks[i] ?? ""; if (t === "--userconfig") ucVals.push(toks[i + 1] ?? ""); else if (t.toLowerCase().startsWith("--userconfig=")) ucVals.push(t.slice("--userconfig=".length)); }
-	for (const ek of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) { const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek]; if (v) ucVals.push(v); }
-	const ucPrefs = ucVals.filter((v) => v.length > 0).map((v) => npmrcPrefixValue(resolve(base, exp(v)), base, vars)).filter((v): v is string => v !== undefined);
-	if (ucPrefs.length > 0) return ucPrefs.find((p) => isProtectedInstallPrefixPath(p)) ?? ucPrefs[0]!;
+	for (let i = 0; i < toks.length; i++) {
+		const t = toks[i] ?? "";
+		if (t === "--userconfig") ucVals.push(toks[i + 1] ?? "");
+		else if (t.toLowerCase().startsWith("--userconfig="))
+			ucVals.push(t.slice("--userconfig=".length));
+	}
+	for (const ek of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) {
+		const v = vars.get(ek) ?? capturedEnvValues(scopedText, ek).at(-1) ?? process.env[ek];
+		if (v) ucVals.push(v);
+	}
+	const ucPrefs = ucVals
+		.filter((v) => v.length > 0)
+		.map((v) => npmrcPrefixValue(resolve(base, exp(v)), base, vars))
+		.filter((v): v is string => v !== undefined);
+	if (ucPrefs.length > 0)
+		return ucPrefs.find((p) => isProtectedInstallPrefixPath(p)) ?? ucPrefs[0]!;
 	const homeVar = vars.get("HOME");
-	const homes = [...new Set([...resolveCapturedValues(capturedEnvValues(scopedText, "HOME"), [base]), ...(homeVar ? [resolve(base, exp(homeVar))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0))];
-	const prefs = homes.map((h) => npmrcPrefixValue(join(h, ".npmrc"), h, vars)).filter((v): v is string => v !== undefined);
+	const homes = [
+		...new Set(
+			[
+				...resolveCapturedValues(capturedEnvValues(scopedText, "HOME"), [base]),
+				...(homeVar ? [resolve(base, exp(homeVar))] : []),
+				homedir(),
+				passwdHomeDir(),
+			].filter((h) => h.length > 0),
+		),
+	];
+	const prefs = homes
+		.map((h) => npmrcPrefixValue(join(h, ".npmrc"), h, vars))
+		.filter((v): v is string => v !== undefined);
 	if (prefs.length > 0) return prefs.find((p) => isProtectedInstallPrefixPath(p)) ?? prefs[0]!;
 	return null;
 }
@@ -354,11 +492,24 @@ function tokenBase(t: string): string {
 
 function bunGlobalInstallRisky(base: string, text: string): boolean {
 	// F-9: only a bun/bunx token in command position (after wrapper stripping per segment) counts; a benign mention (`echo bunx evil`, `echo bun add -g ...`) after an ordinary command word is not script execution, mirroring interpreter-mention handling elsewhere.
-	const bunSegsAll = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!\&)|(?<!\|)\|(?!\|)/);
+	const bunSegsAll = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
 	const skipCmdIdxBun = (st: string[]): number => {
 		const argFlagsBun: Record<string, ReadonlySet<string>> = {
 			env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
-			sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-t", "--type", "-r", "--role"]),
+			sudo: new Set([
+				"-u",
+				"--user",
+				"-g",
+				"--group",
+				"-h",
+				"--host",
+				"-p",
+				"--prompt",
+				"-t",
+				"--type",
+				"-r",
+				"--role",
+			]),
 			timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
 			nice: new Set(["-n", "--adjustment"]),
 			flock: new Set(["-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"]),
@@ -369,15 +520,54 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 			ionice: new Set(["-c", "-n", "-p", "-u", "-t", "--class", "--classdata", "--priority"]),
 			parallel: new Set(["-j", "--jobs", "--joblog", "--colsep", "-a", "--argfile", "--header"]),
 			watch: new Set(["-n", "--interval"]),
-			"systemd-run": new Set(["-u", "--unit", "-p", "--property", "--slice", "-E", "--environment", "--working-directory", "--uid", "--gid", "--nice", "--machine", "--root-directory"]),
+			"systemd-run": new Set([
+				"-u",
+				"--unit",
+				"-p",
+				"--property",
+				"--slice",
+				"-E",
+				"--environment",
+				"--working-directory",
+				"--uid",
+				"--gid",
+				"--nice",
+				"--machine",
+				"--root-directory",
+			]),
 		};
-		const wrapsBun = new Set(["env", "sudo", "timeout", "nice", "flock", "stdbuf", "exec", "command", "builtin", "nohup", "time", "xargs", "ionice", "setsid", "parallel", "watch", "systemd-run", "coproc"]);
+		const wrapsBun = new Set([
+			"env",
+			"sudo",
+			"timeout",
+			"nice",
+			"flock",
+			"stdbuf",
+			"exec",
+			"command",
+			"builtin",
+			"nohup",
+			"time",
+			"xargs",
+			"ionice",
+			"setsid",
+			"parallel",
+			"watch",
+			"systemd-run",
+			"coproc",
+		]);
 		let i = 0;
 		while (i < st.length) {
 			const rawB = st[i] ?? "";
 			const lowB = rawB.toLowerCase();
-			if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until"].includes(lowB)) { i++; continue; }
-			if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(rawB)) { i++; continue; }
+			if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until"].includes(lowB)) {
+				i++;
+				continue;
+			}
+			if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(rawB)) {
+				i++;
+				continue;
+			}
 			const bB = tokenBase(lowB);
 			if (!wrapsBun.has(bB)) break;
 			i++;
@@ -386,8 +576,14 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 			while (i < st.length) {
 				const tB = st[i] ?? "";
 				const tlB = tB.toLowerCase();
-				if (tB === "--") { i++; break; }
-				if ((bB === "env" || bB === "sudo") && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tB)) { i++; continue; }
+				if (tB === "--") {
+					i++;
+					break;
+				}
+				if ((bB === "env" || bB === "sudo") && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tB)) {
+					i++;
+					continue;
+				}
 				if (tB.length > 1 && tB.startsWith("-")) {
 					const eqB = tB.indexOf("=");
 					const flagB = eqB >= 0 ? tlB.slice(0, eqB) : tlB;
@@ -397,8 +593,15 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 					else i++;
 					continue;
 				}
-				if (pendB === "lock") { i++; pendB = ""; break; }
-				if (pendB === "duration") { i++; pendB = ""; }
+				if (pendB === "lock") {
+					i++;
+					pendB = "";
+					break;
+				}
+				if (pendB === "duration") {
+					i++;
+					pendB = "";
+				}
 				break;
 			}
 		}
@@ -421,7 +624,8 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 		if (cmdB !== "bun") continue;
 		const fpB = rSegLow.find((t) => t.length > 0 && !t.startsWith("-"));
 		if (fpB === "x") {
-			if (rSegLow.slice(rSegLow.indexOf("x") + 1).some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+			if (rSegLow.slice(rSegLow.indexOf("x") + 1).some((t) => t.length > 0 && !t.startsWith("-")))
+				return true;
 			continue;
 		}
 		if (fpB !== "add" && fpB !== "install" && fpB !== "i") continue;
@@ -439,7 +643,12 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 		return false;
 	}
 	if (firstPos !== "add" && firstPos !== "install" && firstPos !== "i") return false;
-	const isGlobal = restLow.some((t) => t === "-g" || t === "--global" || (/^-[a-z]+$/.test(t) && t.includes("g") && !t.startsWith("--")));
+	const isGlobal = restLow.some(
+		(t) =>
+			t === "-g" ||
+			t === "--global" ||
+			(/^-[a-z]+$/.test(t) && t.includes("g") && !t.startsWith("--")),
+	);
 	if (!isGlobal) return false;
 	const vars = shellVarAssignments(text, base);
 	const exp = (v: string): string => expandShellValue(v, base, undefined, vars);
@@ -462,11 +671,32 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	if (sawSafeInstallDir) return false;
 	// F-9: per-segment/first-command scope: only BUN_INSTALL from leading assignments of the bun segment itself or standalone assignment/export segments before it; trailing assignments after `;`/in comments must not hide the protected prefix actually used.
 	const bunSegs = text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)|(?<!\|)\|(?!\|)/);
-	let bunSegIdx = -1; let bunSegToks: string[] = []; let bunSegTokIdx = -1;
-	for (let si = 0; si < bunSegs.length; si++) { const st = shellWordsQuoteAware(bunSegs[si] ?? ""); const tj = st.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "bun"); if (tj >= 0) { bunSegIdx = si; bunSegToks = st; bunSegTokIdx = tj; break; } }
+	let bunSegIdx = -1;
+	let bunSegToks: string[] = [];
+	let bunSegTokIdx = -1;
+	for (let si = 0; si < bunSegs.length; si++) {
+		const st = shellWordsQuoteAware(bunSegs[si] ?? "");
+		const tj = st.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "bun");
+		if (tj >= 0) {
+			bunSegIdx = si;
+			bunSegToks = st;
+			bunSegTokIdx = tj;
+			break;
+		}
+	}
 	const biScopedParts: string[] = [];
 	if (bunSegIdx >= 0) {
-		for (let si = 0; si < bunSegIdx; si++) { const st = shellWordsQuoteAware(bunSegs[si] ?? ""); let j = 0; while (j < st.length && ["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())) j++; if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? ""))) biScopedParts.push(bunSegs[si] ?? ""); }
+		for (let si = 0; si < bunSegIdx; si++) {
+			const st = shellWordsQuoteAware(bunSegs[si] ?? "");
+			let j = 0;
+			while (
+				j < st.length &&
+				["export", "local", "declare", "readonly", "typeset"].includes((st[j] ?? "").toLowerCase())
+			)
+				j++;
+			if (j < st.length && st.slice(j).every((t) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t ?? "")))
+				biScopedParts.push(bunSegs[si] ?? "");
+		}
 		biScopedParts.push(bunSegToks.slice(0, bunSegTokIdx).join(" "));
 	}
 	const biScopedText = biScopedParts.join("; ");
@@ -475,14 +705,24 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 	if (_biCap.length > 0) bunInstall = _biCap[_biCap.length - 1];
 	else bunInstall = process.env.BUN_INSTALL;
 	if (bunInstall && bunInstall.length > 0) {
-		const e = expandShellValue(bunInstall, base, undefined, shellVarAssignments(biScopedText, base));
+		const e = expandShellValue(
+			bunInstall,
+			base,
+			undefined,
+			shellVarAssignments(biScopedText, base),
+		);
 		if (hasUnresolvedShellExpansion(e)) return true;
 		const abs = resolve(base, e);
 		return isProtectedInstallPrefixPath(abs) || isProtectedBinDir(join(abs, "bin").toLowerCase());
 	}
 	const scopedVars = shellVarAssignments(biScopedText, base);
 	const homeVar = scopedVars.get("HOME");
-	const homes = [...resolveCapturedValues(capturedEnvValues(biScopedText, "HOME"), [base]), ...(homeVar ? [resolve(base, expandShellValue(homeVar, base, undefined, scopedVars))] : []), homedir(), passwdHomeDir()].filter((h) => h.length > 0);
+	const homes = [
+		...resolveCapturedValues(capturedEnvValues(biScopedText, "HOME"), [base]),
+		...(homeVar ? [resolve(base, expandShellValue(homeVar, base, undefined, scopedVars))] : []),
+		homedir(),
+		passwdHomeDir(),
+	].filter((h) => h.length > 0);
 	if (homes.length === 0) return true;
 	for (const h of homes) {
 		const e = exp(h);
@@ -494,10 +734,75 @@ function bunGlobalInstallRisky(base: string, text: string): boolean {
 /** Install prefixes npm would inherit without an explicit flag/env in the command: `prefix=` in a project `.npmrc` (cwd and ancestors) or `~/.npmrc` (same-command HOME and --userconfig honoured, F-7), plus inherited/captured `*_config_prefix` env (F-8). */
 function inheritedInstallPrefixDirs(base: string, text = ""): string[] {
 	const dirs: string[] = [];
-	const readNpmrc = (file: string, refDir: string): void => { let txt: string | null = null; try { txt = readBoundedRegularFile(file, 65536); } catch { return; } if (!txt) return; for (const ln of txt.split(/\r?\n/)) { const m = /^\s*(prefix|global-bin-dir|global-dir)\s*=\s*(.+?)\s*$/.exec(ln); const v = m?.[2]?.trim().replace(/^["']|["']$/g, ""); if (v) dirs.push(resolve(refDir, expandShellValue(v, refDir))); } };
-	let cur = resolve(base); for (;;) { readNpmrc(join(cur, ".npmrc"), cur); const parent = dirname(cur); if (parent === cur) break; cur = parent; }
-	{ const varsH = shellVarAssignments(text, base); const homeVarH = varsH.get("HOME"); const capHomes = [...resolveCapturedValues(capturedEnvValues(text, "HOME"), [base]), ...(homeVarH ? [resolve(base, expandShellValue(homeVarH, base, undefined, varsH))] : [])]; for (const home of [...capHomes, homedir(), passwdHomeDir()]) if (home.length > 0) readNpmrc(join(home, ".npmrc"), home); const ucH: string[] = []; const toksH = shellWordsQuoteAware(text); for (let iH = 0; iH < toksH.length; iH++) { const tH = toksH[iH] ?? ""; if (tH === "--userconfig") ucH.push(toksH[iH + 1] ?? ""); else if (tH.toLowerCase().startsWith("--userconfig=")) ucH.push(tH.slice("--userconfig=".length)); } for (const ekH of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) { const vH = varsH.get(ekH) ?? capturedEnvValues(text, ekH).at(-1) ?? process.env[ekH]; if (vH) ucH.push(vH); } for (const uH of ucH) if (uH) { const fH = resolve(base, expandShellValue(uH, base, undefined, varsH)); readNpmrc(fH, dirname(fH)); } for (const ekH of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) for (const vH of capturedEnvValues(text, ekH)) dirs.push(resolve(base, expandShellValue(vH, base, undefined, varsH))); }
-	for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const v = process.env[ek]; if (v) dirs.push(resolve(base, expandShellValue(v, base))); }
+	const readNpmrc = (file: string, refDir: string): void => {
+		let txt: string | null = null;
+		try {
+			txt = readBoundedRegularFile(file, 65536);
+		} catch {
+			return;
+		}
+		if (!txt) return;
+		for (const ln of txt.split(/\r?\n/)) {
+			const m = /^\s*(prefix|global-bin-dir|global-dir)\s*=\s*(.+?)\s*$/.exec(ln);
+			const v = m?.[2]?.trim().replace(/^["']|["']$/g, "");
+			if (v) dirs.push(resolve(refDir, expandShellValue(v, refDir)));
+		}
+	};
+	let cur = resolve(base);
+	for (;;) {
+		readNpmrc(join(cur, ".npmrc"), cur);
+		const parent = dirname(cur);
+		if (parent === cur) break;
+		cur = parent;
+	}
+	{
+		const varsH = shellVarAssignments(text, base);
+		const homeVarH = varsH.get("HOME");
+		const capHomes = [
+			...resolveCapturedValues(capturedEnvValues(text, "HOME"), [base]),
+			...(homeVarH ? [resolve(base, expandShellValue(homeVarH, base, undefined, varsH))] : []),
+		];
+		for (const home of [...capHomes, homedir(), passwdHomeDir()])
+			if (home.length > 0) readNpmrc(join(home, ".npmrc"), home);
+		const ucH: string[] = [];
+		const toksH = shellWordsQuoteAware(text);
+		for (let iH = 0; iH < toksH.length; iH++) {
+			const tH = toksH[iH] ?? "";
+			if (tH === "--userconfig") ucH.push(toksH[iH + 1] ?? "");
+			else if (tH.toLowerCase().startsWith("--userconfig="))
+				ucH.push(tH.slice("--userconfig=".length));
+		}
+		for (const ekH of ["npm_config_userconfig", "NPM_CONFIG_USERCONFIG"]) {
+			const vH = varsH.get(ekH) ?? capturedEnvValues(text, ekH).at(-1) ?? process.env[ekH];
+			if (vH) ucH.push(vH);
+		}
+		for (const uH of ucH)
+			if (uH) {
+				const fH = resolve(base, expandShellValue(uH, base, undefined, varsH));
+				readNpmrc(fH, dirname(fH));
+			}
+		for (const ekH of [
+			"npm_config_prefix",
+			"NPM_CONFIG_PREFIX",
+			"pnpm_config_prefix",
+			"PNPM_CONFIG_PREFIX",
+			"PNPM_HOME",
+			"pnpm_home",
+		])
+			for (const vH of capturedEnvValues(text, ekH))
+				dirs.push(resolve(base, expandShellValue(vH, base, undefined, varsH)));
+	}
+	for (const ek of [
+		"npm_config_prefix",
+		"NPM_CONFIG_PREFIX",
+		"pnpm_config_prefix",
+		"PNPM_CONFIG_PREFIX",
+		"PNPM_HOME",
+		"pnpm_home",
+	]) {
+		const v = process.env[ek];
+		if (v) dirs.push(resolve(base, expandShellValue(v, base)));
+	}
 	return dirs;
 }
 
@@ -506,7 +811,11 @@ function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): strin
 	let fd: number;
 	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
 	// O_NONBLOCK is a no-op for regular files but keeps O_RDONLY open of a FIFO/device planted at path from blocking until a writer appears; fstat below rejects non-regular files without reading.
-	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
+	try {
+		fd = openSync(path, constants.O_RDONLY | nonblock);
+	} catch {
+		return null;
+	}
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) throw new Error("not-regular-file");
@@ -522,15 +831,21 @@ function readBoundedRegularFile(path: string, maxBytes = 2 * 1024 * 1024): strin
 			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
 		if (total !== st.size) throw new Error("short-read");
-	return Buffer.concat(chunks).toString("utf8");
-	} finally { closeSync(fd); }
+		return Buffer.concat(chunks).toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** Bounded streaming SHA-256 of a regular file: O_NONBLOCK fd + fstat size cap rejects FIFOs/devices/oversized files before reading, and the hash updates in chunks so a planted oversized binary at a trusted/home-bin path cannot OOM the host (F-8). Returns null on any failure. */
 function sha256BoundedFile(path: string, maxBytes = 512 * 1024 * 1024): string | null {
 	let fd: number;
 	const nonblock = (constants as unknown as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
-	try { fd = openSync(path, constants.O_RDONLY | nonblock); } catch { return null; }
+	try {
+		fd = openSync(path, constants.O_RDONLY | nonblock);
+	} catch {
+		return null;
+	}
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile() || st.size > maxBytes) return null;
@@ -546,7 +861,11 @@ function sha256BoundedFile(path: string, maxBytes = 512 * 1024 * 1024): string |
 		}
 		if (total !== st.size) return null;
 		return hash.digest("hex");
-	} catch { return null; } finally { closeSync(fd); }
+	} catch {
+		return null;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** Evaluate one `$(...)`/backtick substitution body when it is a plain echo/printf invocation (optionally behind a `command`/`builtin`/`env` wrapper or a path prefix such as `/bin/echo`, with leading flags): returns its output, or `whole` unchanged for any other command. printf formats (`%s`/`%d`/`%b`/`%%`, width ignored) consume following operands in order. Relative cat/head operands resolve against `pwd` (the payload/event cwd the shell would use), never the checker process cwd (the hooks cd to `/`). */
@@ -559,10 +878,17 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 		const b = baseOf(words[wi] ?? "");
 		if (b === "command" || b === "builtin" || b === "env") {
 			wi++;
-			while (wi < words.length && ((words[wi] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[wi] ?? ""))) wi++;
+			while (
+				wi < words.length &&
+				((words[wi] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[wi] ?? ""))
+			)
+				wi++;
 			continue;
 		}
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[wi] ?? "")) { wi++; continue; }
+		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[wi] ?? "")) {
+			wi++;
+			continue;
+		}
 		break;
 	}
 	const cmd = baseOf(words[wi] ?? "");
@@ -581,7 +907,10 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 				else out += c;
 				continue;
 			}
-			if (c === "'" || c === '"') { q = c; continue; }
+			if (c === "'" || c === '"') {
+				q = c;
+				continue;
+			}
 			out += c;
 		}
 		return out;
@@ -590,14 +919,61 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 		let out = "";
 		for (let i = 0; i < s.length; i++) {
 			const c = s[i] ?? "";
-			if (c !== "\\") { out += c; continue; }
+			if (c !== "\\") {
+				out += c;
+				continue;
+			}
 			const n = s[i + 1] ?? "";
-			if (n === "") { out += "\\"; break; }
+			if (n === "") {
+				out += "\\";
+				break;
+			}
 			if (n === "c" && stopAtC) return out;
-			if (n >= "0" && n <= "7") { let j = i + 1; let oct = ""; while (j < s.length && oct.length < 3 && /[0-7]/.test(s[j] ?? "")) { oct += s[j]; j++; } out += String.fromCharCode(Number.parseInt(oct, 8)); i = j - 1; continue; }
-			if (n === "x") { let j = i + 2; let hex = ""; while (j < s.length && hex.length < 2 && /[0-9a-fA-F]/.test(s[j] ?? "")) { hex += s[j]; j++; } if (hex) { out += String.fromCharCode(Number.parseInt(hex, 16)); i = j - 1; } else out += "x"; continue; }
-			if (n === "u" || n === "U") { const len = n === "u" ? 4 : 8; const hex = s.slice(i + 2, i + 2 + len); if (/^[0-9a-fA-F]+$/.test(hex)) { const cp = Number.parseInt(hex, 16); out += cp <= 0x10ffff ? String.fromCodePoint(cp) : ""; i += 1 + len; continue; } }
-			const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", f: "\f", v: "\v", e: "\x1b", "\\": "\\" };
+			if (n >= "0" && n <= "7") {
+				let j = i + 1;
+				let oct = "";
+				while (j < s.length && oct.length < 3 && /[0-7]/.test(s[j] ?? "")) {
+					oct += s[j];
+					j++;
+				}
+				out += String.fromCharCode(Number.parseInt(oct, 8));
+				i = j - 1;
+				continue;
+			}
+			if (n === "x") {
+				let j = i + 2;
+				let hex = "";
+				while (j < s.length && hex.length < 2 && /[0-9a-fA-F]/.test(s[j] ?? "")) {
+					hex += s[j];
+					j++;
+				}
+				if (hex) {
+					out += String.fromCharCode(Number.parseInt(hex, 16));
+					i = j - 1;
+				} else out += "x";
+				continue;
+			}
+			if (n === "u" || n === "U") {
+				const len = n === "u" ? 4 : 8;
+				const hex = s.slice(i + 2, i + 2 + len);
+				if (/^[0-9a-fA-F]+$/.test(hex)) {
+					const cp = Number.parseInt(hex, 16);
+					out += cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+					i += 1 + len;
+					continue;
+				}
+			}
+			const map: Record<string, string> = {
+				n: "\n",
+				t: "\t",
+				r: "\r",
+				a: "\x07",
+				b: "\b",
+				f: "\f",
+				v: "\v",
+				e: "\x1b",
+				"\\": "\\",
+			};
 			out += map[n] ?? n;
 			i++;
 		}
@@ -606,16 +982,47 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 	// base64/head -c substitutions over a literal file (D=$(base64 -d file), D=$(head -c N file)) resolve to the file content (decoded for base64). Selector-dependent awk/sed/tr substitutions (D=$(awk '{print $2}' dirfile), D=$(sed -n '2p' dirfile)) must stay unresolved (whole): evaluating them to the first field/line regardless of the program would hide a trusted-binary destination behind a benign first token.
 	if (["base64", "head"].includes(cmd)) {
 		const cFlag = args.findIndex((a) => /^-c/.test(a ?? ""));
-		const fileArg = [...args].reverse().find((a) => a && !/^-/.test(a) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(a) && !/[{}/]/.test(a) && a !== "-") ?? "";
+		const fileArg =
+			[...args]
+				.reverse()
+				.find(
+					(a) =>
+						a &&
+						!/^-/.test(a) &&
+						!/^[A-Za-z_][A-Za-z0-9_]*=/.test(a) &&
+						!/[{}/]/.test(a) &&
+						a !== "-",
+				) ?? "";
 		const f2 = stripQ(fileArg);
 		if (f2.length > 0 && !/[$`;|&<>]/.test(f2)) {
 			try {
 				const text = readBoundedRegularFile(isAbsolute(f2) ? f2 : resolve(pwd, f2), 4096);
 				if (text !== null) {
-					if (cmd === "head" && cFlag >= 0) { const m2 = /^-c\s*(\d+)$|^-c(\d+)$/.exec(args[cFlag] ?? ""); const n2 = m2 ? Number(m2[1] ?? m2[2]) : 0; if (n2 > 0 && args.every((a) => !/^-/.test(a ?? "") || /^-c\s*\d+$/.test(a ?? "") || /^-c\d+$/.test(a ?? "") || a === "--")) return text.slice(0, n2).replace(/[\r\n]+$/, ""); }
-					else if (cmd === "base64" && args.some((a) => a === "-d" || a === "--decode" || /^-[A-Za-z]*d/.test(a ?? ""))) return Buffer.from(text.replace(/\s+/g, ""), "base64").toString("utf8").replace(/[\r\n]+$/, "");
+					if (cmd === "head" && cFlag >= 0) {
+						const m2 = /^-c\s*(\d+)$|^-c(\d+)$/.exec(args[cFlag] ?? "");
+						const n2 = m2 ? Number(m2[1] ?? m2[2]) : 0;
+						if (
+							n2 > 0 &&
+							args.every(
+								(a) =>
+									!/^-/.test(a ?? "") ||
+									/^-c\s*\d+$/.test(a ?? "") ||
+									/^-c\d+$/.test(a ?? "") ||
+									a === "--",
+							)
+						)
+							return text.slice(0, n2).replace(/[\r\n]+$/, "");
+					} else if (
+						cmd === "base64" &&
+						args.some((a) => a === "-d" || a === "--decode" || /^-[A-Za-z]*d/.test(a ?? ""))
+					)
+						return Buffer.from(text.replace(/\s+/g, ""), "base64")
+							.toString("utf8")
+							.replace(/[\r\n]+$/, "");
 				}
-			} catch { return whole; }
+			} catch {
+				return whole;
+			}
 		}
 		if (cmd !== "head") return whole;
 	}
@@ -623,20 +1030,37 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 	if (cmd === "cat" || cmd === "head") {
 		// `cat` concatenates every operand in order (head prints per-file headers for multiple files, so multi-operand head stays literal/fail-closed).
 		const files = args.filter((a) => !/^-/.test(a ?? "") && a !== "--").map((a) => stripQ(a));
-		if (files.length > 0 && files.every((f) => f.length > 0 && f !== "-" && !/[$`;|&<>]/.test(f)) && args.every((a) => !/^-/.test(a ?? "") || /^-(n\s*1|1|--)$/.test(a ?? "") || a === "--")) {
-			const readBounded = (f: string): string => { const text = readBoundedRegularFile(isAbsolute(f) ? f : resolve(pwd, f), 4096); if (text === null) throw new Error("unreadable"); return text; };
+		if (
+			files.length > 0 &&
+			files.every((f) => f.length > 0 && f !== "-" && !/[$`;|&<>]/.test(f)) &&
+			args.every((a) => !/^-/.test(a ?? "") || /^-(n\s*1|1|--)$/.test(a ?? "") || a === "--")
+		) {
+			const readBounded = (f: string): string => {
+				const text = readBoundedRegularFile(isAbsolute(f) ? f : resolve(pwd, f), 4096);
+				if (text === null) throw new Error("unreadable");
+				return text;
+			};
 			try {
-				if (cmd === "cat") return files.map((f) => readBounded(f)).join("").replace(/[\r\n]+$/, "");
+				if (cmd === "cat")
+					return files
+						.map((f) => readBounded(f))
+						.join("")
+						.replace(/[\r\n]+$/, "");
 				if (files.length === 1) return readBounded(files[0] ?? "").split("\n")[0] ?? "";
 				return whole;
-			} catch { return whole; }
+			} catch {
+				return whole;
+			}
 		}
 		return whole;
 	}
 	if (cmd !== "echo" && cmd !== "printf") return whole;
 	if (cmd === "echo") {
 		let interp = false;
-		while (args.length > 0 && /^-[neE]+$/.test(args[0] ?? "")) { if ((args[0] ?? "").includes("e")) interp = true; args = args.slice(1); }
+		while (args.length > 0 && /^-[neE]+$/.test(args[0] ?? "")) {
+			if ((args[0] ?? "").includes("e")) interp = true;
+			args = args.slice(1);
+		}
 		if ((args[0] ?? "") === "--") args = args.slice(1);
 		const joined = args.map((a) => stripQ(a)).join(" ");
 		return interp ? unesc(joined) : joined;
@@ -647,30 +1071,64 @@ function evaluateEchoPrintf(inner: string, whole: string, pwd: string = process.
 	let vi = 0;
 	for (let fi = 0; fi < format.length; fi++) {
 		const ch = format[fi] ?? "";
-		if (ch !== "%") { out += ch; continue; }
+		if (ch !== "%") {
+			out += ch;
+			continue;
+		}
 		const m = /^%[-+ #0]*\d*(?:\.\d+)?([sdib%])/.exec(format.slice(fi));
-		if (!m) { out += "%"; continue; }
+		if (!m) {
+			out += "%";
+			continue;
+		}
 		fi += m[0].length - 1;
 		const conv = m[1] ?? "";
-		if (conv === "%") { out += "%"; continue; }
+		if (conv === "%") {
+			out += "%";
+			continue;
+		}
 		const val = vals[vi++] ?? "";
-		out += conv === "s" ? val : conv === "b" ? unesc(val, true) : conv === "d" || conv === "i" ? String(Number.parseInt(val, 10) || 0) : val;
+		out +=
+			conv === "s"
+				? val
+				: conv === "b"
+					? unesc(val, true)
+					: conv === "d" || conv === "i"
+						? String(Number.parseInt(val, 10) || 0)
+						: val;
 	}
 	return out;
 }
 /** Replace every evaluable echo/printf command substitution in `s`; other substitutions stay literal. */
 function evaluateSubstitutions(s: string, pwd: string = process.cwd()): string {
 	return s
-		.replace(/\$\(\s*([^()]*)\)/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole, pwd))
+		.replace(/\$\(\s*([^()]*)\)/g, (whole: string, inner: string) =>
+			evaluateEchoPrintf(inner, whole, pwd),
+		)
 		.replace(/`([^`]*)`/g, (whole: string, inner: string) => evaluateEchoPrintf(inner, whole, pwd));
 }
 
 /** Expand $PWD/$HOME/~/, $VAR/${VAR} (from `vars`, then process.env) and ${VAR:-def}/${VAR-def}/${VAR:=def}/${VAR:+alt}/${VAR+alt}/${VAR:?err} forms against `pwd`. Unknown plain vars stay literal so resolution never collapses onto a wrong path. */
-function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: ReadonlyMap<string, string>): string {
+function expandShellValue(
+	v: string,
+	pwd: string,
+	homeOverride?: string,
+	vars?: ReadonlyMap<string, string>,
+): string {
 	const home = vars?.get("HOME") ?? homeOverride ?? homedir();
-	let out = v.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
+	let out = v
+		.trim()
+		.replace(/^['"]+/, "")
+		.replace(/['"]+$/, "")
+		.trim();
 	// Same-command assignments win for HOME/PWD too (HOME=/tmp/evil make -C $HOME/proj must probe /tmp/evil), matching expandedPathValues' shellVars-first lookup.
-	const lookup = (name: string): string | undefined => vars?.has(name) ? vars.get(name) : name === "PWD" ? pwd : name === "HOME" ? home : process.env[name];
+	const lookup = (name: string): string | undefined =>
+		vars?.has(name)
+			? vars.get(name)
+			: name === "PWD"
+				? pwd
+				: name === "HOME"
+					? home
+					: process.env[name];
 	const expandBraced = (s: string): string => {
 		let prev = "";
 		let cur = s;
@@ -694,7 +1152,10 @@ function expandShellValue(v: string, pwd: string, homeOverride?: string, vars?: 
 				if (op === "?") return unset ? "" : (val ?? "");
 				return whole;
 			});
-			cur = cur.replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, name: string) => lookup(name) ?? whole);
+			cur = cur.replace(
+				/\$([A-Za-z_][A-Za-z0-9_]*)/g,
+				(whole, name: string) => lookup(name) ?? whole,
+			);
 			cur = evaluateSubstitutions(cur, pwd);
 		}
 		return cur;
@@ -709,38 +1170,71 @@ function hasUnresolvedShellExpansion(v: string): boolean {
 	return /\$(?:[A-Za-z_][A-Za-z0-9_]*|\d+|\{|\()/.test(v) || /`/.test(v);
 }
 /** Assignments (`D=/tmp/evil`, `export D=...`) anywhere in `text`, in order, expanded against prior assignments, so operands through same-command variables resolve to the path the shell would use. */
-function shellVarAssignments(text: string, pwd: string, homeOverride?: string): Map<string, string> {
+function shellVarAssignments(
+	text: string,
+	pwd: string,
+	homeOverride?: string,
+): Map<string, string> {
 	const vars = new Map<string, string>();
-	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
+	const re =
+		/(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
 	for (const m of text.matchAll(re)) {
 		const name = m[1] ?? "";
 		const append = (m[2] ?? "") === "+";
 		const raw = m[3] ?? "";
-		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); }
+		if (name.length > 0) {
+			const expanded = expandShellValue(raw, pwd, homeOverride, vars);
+			vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded);
+		}
 	}
 	return vars;
 }
 /** Cumulative assignment snapshots in order: a later reassignment (or a prefix assignment on the using segment, which the shell expands against the earlier value) must not hide the value a word actually expands to, so callers also try every historical snapshot. */
-function shellVarAssignmentSnapshots(text: string, pwd: string, homeOverride?: string): Map<string, string>[] {
+function shellVarAssignmentSnapshots(
+	text: string,
+	pwd: string,
+	homeOverride?: string,
+): Map<string, string>[] {
 	const vars = new Map<string, string>();
 	const snaps: Map<string, string>[] = [];
-	const re = /(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
+	const re =
+		/(?:^|[\s;|&]|\bexport\s+|\blocal\s+|\bdeclare\s+(?:-\w+\s+)*|\breadonly\s+)([A-Za-z_][A-Za-z0-9_]*)([+]?)=(\$\([^()]*\)|`[^`]*`|"[^"]*"|'[^']*'|[^\s;|&]+)/g;
 	for (const m of text.matchAll(re)) {
 		const name = m[1] ?? "";
 		const append = (m[2] ?? "") === "+";
 		const raw = m[3] ?? "";
-		if (name.length > 0) { const expanded = expandShellValue(raw, pwd, homeOverride, vars); vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded); if (snaps.length < 64) snaps.push(new Map(vars)); }
+		if (name.length > 0) {
+			const expanded = expandShellValue(raw, pwd, homeOverride, vars);
+			vars.set(name, append ? `${vars.get(name) ?? process.env[name] ?? ""}${expanded}` : expanded);
+			if (snaps.length < 64) snaps.push(new Map(vars));
+		}
 	}
 	return snaps;
 }
 /** Bounded memo for assignment/snapshot scans of one command text: `expandedPathValues` runs per candidate token with the same text, so rescanning it per token (with a whole-Map copy per assignment, capped in `shellVarAssignmentSnapshots`) is quadratic on attacker-controlled input. */
-const shellVarScanCache = new Map<string, { vars: Map<string, string>; snaps: Map<string, string>[] }>();
-function shellVarScan(text: string, pwd: string): { vars: Map<string, string>; snaps: Map<string, string>[] } {
+const shellVarScanCache = new Map<
+	string,
+	{ vars: Map<string, string>; snaps: Map<string, string>[] }
+>();
+function shellVarScan(
+	text: string,
+	pwd: string,
+): { vars: Map<string, string>; snaps: Map<string, string>[] } {
 	const key = `${pwd}\0${text}`;
 	const hit = shellVarScanCache.get(key);
-	if (hit) { shellVarScanCache.delete(key); shellVarScanCache.set(key, hit); return hit; }
-	const scan = { vars: shellVarAssignments(text, pwd), snaps: shellVarAssignmentSnapshots(text, pwd) };
-	if (shellVarScanCache.size >= 4) { const first = shellVarScanCache.keys().next().value; if (first !== undefined) shellVarScanCache.delete(first); }
+	if (hit) {
+		shellVarScanCache.delete(key);
+		shellVarScanCache.set(key, hit);
+		return hit;
+	}
+	const scan = {
+		vars: shellVarAssignments(text, pwd),
+		snaps: shellVarAssignmentSnapshots(text, pwd),
+	};
+	if (shellVarScanCache.size >= 4) {
+		const first = shellVarScanCache.keys().next().value;
+		if (first !== undefined) shellVarScanCache.delete(first);
+	}
 	shellVarScanCache.set(key, scan);
 	return scan;
 }
@@ -750,23 +1244,78 @@ function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string
 	const vars = new Map<string, string>();
 	const out: string[] = [];
 	for (const part of parts) {
-		if (part === ";" || part === "\n" || part === "&&" || part === "||") { out.push(part); continue; }
+		if (part === ";" || part === "\n" || part === "&&" || part === "||") {
+			out.push(part);
+			continue;
+		}
 		if (part.length === 0) continue;
 		const toks = shellWordsQuoteAware(part);
 		let i = 0;
-		while (i < toks.length && ["!", "time", "command", "builtin", "do", "then", "else", "elif", "if", "while", "until", "{", "("].includes((toks[i] ?? "").toLowerCase())) i++;
+		while (
+			i < toks.length &&
+			[
+				"!",
+				"time",
+				"command",
+				"builtin",
+				"do",
+				"then",
+				"else",
+				"elif",
+				"if",
+				"while",
+				"until",
+				"{",
+				"(",
+			].includes((toks[i] ?? "").toLowerCase())
+		)
+			i++;
 		let exportForm = false;
-		if (["export", "local", "declare", "readonly", "typeset"].includes((toks[i] ?? "").toLowerCase())) { exportForm = true; i++; while (i < toks.length && (toks[i] ?? "").startsWith("-")) i++; }
+		if (
+			["export", "local", "declare", "readonly", "typeset"].includes((toks[i] ?? "").toLowerCase())
+		) {
+			exportForm = true;
+			i++;
+			while (i < toks.length && (toks[i] ?? "").startsWith("-")) i++;
+		}
 		const assigns: { name: string; raw: string; append: boolean }[] = [];
-		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) { const t = toks[i] ?? ""; const eq = t.indexOf("="); const lhs = t.slice(0, eq); assigns.push({ name: lhs.replace(/\+$/, ""), raw: t.slice(eq + 1), append: lhs.endsWith("+") }); i++; }
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) {
+			const t = toks[i] ?? "";
+			const eq = t.indexOf("=");
+			const lhs = t.slice(0, eq);
+			assigns.push({
+				name: lhs.replace(/\+$/, ""),
+				raw: t.slice(eq + 1),
+				append: lhs.endsWith("+"),
+			});
+			i++;
+		}
 		const hasCommand = i < toks.length;
 		if (assigns.length > 0 && !hasCommand) {
-			for (const a of assigns) { const expanded = expandShellValue(a.raw, pwd, homeOverride, vars); vars.set(a.name, a.append ? `${vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}` : expanded); }
+			for (const a of assigns) {
+				const expanded = expandShellValue(a.raw, pwd, homeOverride, vars);
+				vars.set(
+					a.name,
+					a.append ? `${vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}` : expanded,
+				);
+			}
 			out.push(expandShellValue(part, pwd, homeOverride, vars));
 		} else if (assigns.length > 0 && hasCommand && !exportForm) {
 			const prefixVars = new Map(vars);
-			for (const a of assigns) { const expanded = expandShellValue(a.raw, pwd, homeOverride, vars); prefixVars.set(a.name, a.append ? `${prefixVars.get(a.name) ?? vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}` : expanded); }
-			out.push(expandShellValue(part, pwd, homeOverride, vars) + ";" + expandShellValue(part, pwd, homeOverride, prefixVars));
+			for (const a of assigns) {
+				const expanded = expandShellValue(a.raw, pwd, homeOverride, vars);
+				prefixVars.set(
+					a.name,
+					a.append
+						? `${prefixVars.get(a.name) ?? vars.get(a.name) ?? process.env[a.name] ?? ""}${expanded}`
+						: expanded,
+				);
+			}
+			out.push(
+				expandShellValue(part, pwd, homeOverride, vars) +
+					";" +
+					expandShellValue(part, pwd, homeOverride, prefixVars),
+			);
 		} else {
 			out.push(expandShellValue(part, pwd, homeOverride, vars));
 		}
@@ -776,21 +1325,25 @@ function expandShellTextOrdered(text: string, pwd: string, homeOverride?: string
 function capturedEnvValues(text: string, name: string): string[] {
 	const vals: string[] = [];
 	const re = new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`, "g");
-	for (const m of text.matchAll(re)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) vals.push(v); }
+	for (const m of text.matchAll(re)) {
+		const v = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+		if (v.length > 0) vals.push(v);
+	}
 	return vals;
 }
 /** Resolve captured env values against candidate shell cwds, expanding $PWD per base, so relative ../evil or $PWD/evil resolves under the post-cd cwd the launched tool sees, never the checker process cwd. */
 function resolveCapturedValues(values: string[], bases: string[], homes?: string[]): string[] {
 	const out: string[] = [];
-	for (const v of values) for (const base of bases) {
-		const b = base.length > 0 ? base : process.cwd();
-		for (const homeOverride of homes && homes.length > 0 ? homes : [undefined]) {
-		const e = expandShellValue(v, b, homeOverride);
-		if (e.length === 0) continue;
-		const r = isAbsolute(e) ? resolve(e) : resolve(b, e);
-		if (!out.includes(r)) out.push(r);
+	for (const v of values)
+		for (const base of bases) {
+			const b = base.length > 0 ? base : process.cwd();
+			for (const homeOverride of homes && homes.length > 0 ? homes : [undefined]) {
+				const e = expandShellValue(v, b, homeOverride);
+				if (e.length === 0) continue;
+				const r = isAbsolute(e) ? resolve(e) : resolve(b, e);
+				if (!out.includes(r)) out.push(r);
+			}
 		}
-	}
 	return out;
 }
 function expandGlobPath(pattern: string): string[] {
@@ -804,8 +1357,17 @@ function expandGlobPath(pattern: string): string[] {
 		for (const dir of cur) {
 			if (seg.includes("*") || seg.includes("?")) {
 				let names: string[] = [];
-				try { names = readdirSync(dir); } catch { continue; }
-				const re = new RegExp(`^${seg.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+				try {
+					names = readdirSync(dir);
+				} catch {
+					continue;
+				}
+				const re = new RegExp(
+					`^${seg
+						.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+						.replace(/\*/g, ".*")
+						.replace(/\?/g, ".")}$`,
+				);
 				for (const n of names) if (re.test(n)) next.push(join(dir, n));
 			} else next.push(join(dir, seg));
 		}
@@ -1073,7 +1635,12 @@ function pluginFileInodes(): ReadonlySet<string> {
 		} catch {
 			continue;
 		}
-		for (const entry of entries as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>) {
+		for (const entry of entries as unknown as Array<{
+			name: string;
+			isDirectory(): boolean;
+			isFile(): boolean;
+			isSymbolicLink(): boolean;
+		}>) {
 			const full = join(dir, entry.name);
 			if (entry.isDirectory()) {
 				if (entry.name !== ".git" && entry.name !== "node_modules") stack.push(full);
@@ -1096,10 +1663,11 @@ function trustedFileInodes(anyName: boolean): ReadonlySet<string> {
 	const keys = new Set<string>();
 	const dirs = [...TRUSTED_BIN_DIRS, ...fallbackBinDirs()];
 	if (!anyName) {
-		for (const d of dirs) for (const n of ["bun", "rtk"]) {
-			const k = inodeKeyOf(join(d, n));
-			if (k) keys.add(k);
-		}
+		for (const d of dirs)
+			for (const n of ["bun", "rtk"]) {
+				const k = inodeKeyOf(join(d, n));
+				if (k) keys.add(k);
+			}
 		trustedBinaryInodesCache = keys;
 	} else {
 		let budget = 20_000;
@@ -1110,7 +1678,12 @@ function trustedFileInodes(anyName: boolean): ReadonlySet<string> {
 			} catch {
 				continue;
 			}
-			for (const entry of entries as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>) {
+			for (const entry of entries as unknown as Array<{
+				name: string;
+				isDirectory(): boolean;
+				isFile(): boolean;
+				isSymbolicLink(): boolean;
+			}>) {
 				if (budget-- <= 0) break;
 				if (entry.isDirectory()) continue;
 				const k = inodeKeyOf(join(d, entry.name));
@@ -1154,14 +1727,10 @@ function isWriteLikeTool(name: string): boolean {
 	if (tokens.some((t) => t === "create" || t === "update" || t === "put" || t === "replace"))
 		return true;
 	// Patch/save/overwrite/append writers (`apply_patch`, `patch_file`, `save_file`, `overwrite_file`, `append_file`): same destination semantics, so their path fields are checked like any other write.
-	if (
-		tokens.some((t) => t === "patch" || t === "save" || t === "overwrite" || t === "append")
-	)
+	if (tokens.some((t) => t === "patch" || t === "save" || t === "overwrite" || t === "append"))
 		return true;
 	// Destination-bearing copy/move/rename/insert tools (`copy_file`, `move_file`, `rename`, `insert_file`, `cp`/`mv`-style hosts): the destination field must be checked like any write path, or a copy onto this tree executes unchecked.
-	if (
-		tokens.some((t) => t === "copy" || t === "move" || t === "rename" || t === "insert")
-	)
+	if (tokens.some((t) => t === "copy" || t === "move" || t === "rename" || t === "insert"))
 		return true;
 	// Single-token compounds with no separator to tokenise.
 	return (
@@ -1189,31 +1758,38 @@ function isWriteLikeTool(name: string): boolean {
 
 /** Dequoted, escape-resolved form of one shell word or whole path value. ANSI-C quoting (`$'\x2f...'`, `$'\n'`/`$'\u0041'`/`$'\141'`) is decoded first, so an encoded plugin path resolves like its literal form. */
 function dequotedValue(raw: string): string {
-	let value = raw
-		.trim()
-		.replace(/\$'((?:\\.|[^'\\])*)'/g, (_m, body: string) =>
-			body.replace(
-				/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|c.|[0-7]{1,3}|.)/g,
-				(_e, esc: string) => {
-					if (esc.startsWith("x") || esc.startsWith("u") || esc.startsWith("U"))
-						return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
-					if (esc.startsWith("c") && esc.length === 2)
-						return String.fromCharCode(esc.charCodeAt(1) & 31);
-					if (/^[0-7]{1,3}$/.test(esc)) return String.fromCharCode(Number.parseInt(esc, 8));
-					switch (esc) {
-						case "n": return "\n";
-						case "t": return "\t";
-						case "r": return "\r";
-						case "a": return "\x07";
-						case "b": return "\b";
-						case "f": return "\f";
-						case "v": return "\v";
-						case "e": return "\x1b";
-						default: return esc;
-					}
-				},
-			),
-		);
+	let value = raw.trim().replace(/\$'((?:\\.|[^'\\])*)'/g, (_m, body: string) =>
+		body.replace(
+			/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|c.|[0-7]{1,3}|.)/g,
+			(_e, esc: string) => {
+				if (esc.startsWith("x") || esc.startsWith("u") || esc.startsWith("U"))
+					return String.fromCharCode(Number.parseInt(esc.slice(1), 16));
+				if (esc.startsWith("c") && esc.length === 2)
+					return String.fromCharCode(esc.charCodeAt(1) & 31);
+				if (/^[0-7]{1,3}$/.test(esc)) return String.fromCharCode(Number.parseInt(esc, 8));
+				switch (esc) {
+					case "n":
+						return "\n";
+					case "t":
+						return "\t";
+					case "r":
+						return "\r";
+					case "a":
+						return "\x07";
+					case "b":
+						return "\b";
+					case "f":
+						return "\f";
+					case "v":
+						return "\v";
+					case "e":
+						return "\x1b";
+					default:
+						return esc;
+				}
+			},
+		),
+	);
 	if (
 		value.length >= 2 &&
 		((value.startsWith('"') && value.endsWith('"')) ||
@@ -1296,7 +1872,10 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		if (value.startsWith("localhost/")) value = value.slice("localhost".length);
 	}
 	const home = homedir();
-	const scan = commandText !== undefined && commandText.length > 0 ? shellVarScan(commandText, base) : undefined;
+	const scan =
+		commandText !== undefined && commandText.length > 0
+			? shellVarScan(commandText, base)
+			: undefined;
 	const shellVars = scan?.vars;
 	const shellVarHistory = scan?.snaps ?? [];
 	let values = [value];
@@ -1318,7 +1897,8 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 	return values.flatMap((candidate) => {
 		const expand = (input: string, replaceUnknown: boolean): string => {
 			const lookup = (name: string): { known: boolean; present: boolean; value: string } => {
-				if (shellVars?.has(name)) return { known: true, present: true, value: shellVars.get(name) ?? "" };
+				if (shellVars?.has(name))
+					return { known: true, present: true, value: shellVars.get(name) ?? "" };
 				if (name === "PLUGIN_ROOT") return { known: true, present: true, value: PLUGIN_ROOT };
 				if (name === "PWD") return { known: true, present: true, value: base };
 				if (name === "HOME") return { known: true, present: true, value: home };
@@ -1402,10 +1982,22 @@ function expandedPathValues(raw: string, base: string, commandText?: string): st
 		const expanded = expand(candidate, false);
 		const stripped = expand(candidate, true);
 		const out = stripped === expanded ? [expanded] : [expanded, stripped];
-		if (candidate.includes("$")) for (const snap of shellVarHistory) {
-			const hist = candidate.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m0, n1, n2) => { const nm = (n1 ?? n2 ?? "") as string; return snap.has(nm) ? (snap.get(nm) ?? "") : m0; });
-			if (hist !== candidate) { const he = expand(hist, false); if (!out.includes(he)) out.push(he); const hs = expand(hist, true); if (!out.includes(hs)) out.push(hs); }
-		}
+		if (candidate.includes("$"))
+			for (const snap of shellVarHistory) {
+				const hist = candidate.replace(
+					/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+					(m0, n1, n2) => {
+						const nm = (n1 ?? n2 ?? "") as string;
+						return snap.has(nm) ? (snap.get(nm) ?? "") : m0;
+					},
+				);
+				if (hist !== candidate) {
+					const he = expand(hist, false);
+					if (!out.includes(he)) out.push(he);
+					const hs = expand(hist, true);
+					if (!out.includes(hs)) out.push(hs);
+				}
+			}
 		for (const variant of [...out]) {
 			const evaluated = evaluateSubstitutions(variant, base);
 			if (evaluated !== variant && !out.includes(evaluated)) out.push(evaluated);
@@ -1478,7 +2070,8 @@ function globPathResolvesUnderPluginRoot(value: string, base: string): boolean {
 			for (let start = 0; start + tailLen <= segs.length; start++) {
 				const win = segs.slice(start, start + tailLen);
 				if (!tail.every((rs, k) => globSegmentMatches(win[k] ?? "", rs))) continue;
-				if (win.some((s, k) => anchoredGlobMatchesRoot(s) && globSegmentMatches(s, tail[k] ?? ""))) return true;
+				if (win.some((s, k) => anchoredGlobMatchesRoot(s) && globSegmentMatches(s, tail[k] ?? "")))
+					return true;
 				// Fully literal window equal to the tail (no glob at all in it) is an exact root suffix; a glob elsewhere in the path already gated this candidate.
 				if (!win.some((s) => /[*?[]/.test(s)) && segs.some((s) => /[*?[]/.test(s))) return true;
 			}
@@ -1597,7 +2190,11 @@ function shellTokens(command: string): string[] {
 		const eq = rawToken.indexOf("=");
 		if (eq >= 0 && eq + 1 < rawToken.length) tokens.push(stripFileScheme(rawToken.slice(eq + 1)));
 		// Attached short-option values (`-C/opt/homebrew/bin`, `-P/opt/homebrew/bin`, `-o/opt/homebrew/bin/bun`, `-C${PLUGIN_ROOT}/src`): emit the value after the arg-taking letter as its own token, or destination scans see only the glued `-C/...` word and miss the trusted/plugin dir.
-		if (!rawToken.startsWith("--") && rawToken.length > 2) { const am = /^-[A-Za-z]*[CPodOt](.+)$/.exec(rawToken); const av = am?.[1]?.replace(/^=/, "") ?? ""; if (av.length > 0) tokens.push(stripFileScheme(av)); }
+		if (!rawToken.startsWith("--") && rawToken.length > 2) {
+			const am = /^-[A-Za-z]*[CPodOt](.+)$/.exec(rawToken);
+			const av = am?.[1]?.replace(/^=/, "") ?? "";
+			if (av.length > 0) tokens.push(stripFileScheme(av));
+		}
 	}
 	return tokens;
 }
@@ -1608,7 +2205,11 @@ function shellWordsQuoteAware(text: string): string[] {
 	let cur = "";
 	let quote = "";
 	let has = false;
-	const flush = (): void => { if (has) toks.push(cur); cur = ""; has = false; };
+	const flush = (): void => {
+		if (has) toks.push(cur);
+		cur = "";
+		has = false;
+	};
 	for (let ci = 0; ci < text.length; ci++) {
 		const ch = text[ci] ?? "";
 		if (quote) {
@@ -1618,9 +2219,20 @@ function shellWordsQuoteAware(text: string): string[] {
 			has = true;
 			continue;
 		}
-		if (ch === "'" || ch === '"') { quote = ch; has = true; continue; }
-		if (ch === "\\" && ci + 1 < text.length) { cur += text[++ci] ?? ""; has = true; continue; }
-		if (/\s/.test(ch) || ";|&()<>".includes(ch)) { flush(); continue; }
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			has = true;
+			continue;
+		}
+		if (ch === "\\" && ci + 1 < text.length) {
+			cur += text[++ci] ?? "";
+			has = true;
+			continue;
+		}
+		if (/\s/.test(ch) || ";|&()<>".includes(ch)) {
+			flush();
+			continue;
+		}
 		cur += ch;
 		has = true;
 	}
@@ -1632,7 +2244,11 @@ function shellWordsQuoteAware(text: string): string[] {
 function substitutionFragments(text: string): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < text.length; i++) {
-		const isSub = text.startsWith("$(", i) || text.startsWith("<(", i) || text.startsWith(">(", i) || text[i] === "`";
+		const isSub =
+			text.startsWith("$(", i) ||
+			text.startsWith("<(", i) ||
+			text.startsWith(">(", i) ||
+			text[i] === "`";
 		if (!isSub) continue;
 		let start = i;
 		while (start > 0 && !/[\s;|&<>()'"]/.test(text[start - 1] ?? "")) start--;
@@ -1647,7 +2263,13 @@ function substitutionFragments(text: string): string[] {
 			for (; j < text.length; j++) {
 				const c = text[j] ?? "";
 				if (c === "(") depth++;
-				else if (c === ")") { depth--; if (depth === 0) { j++; break; } }
+				else if (c === ")") {
+					depth--;
+					if (depth === 0) {
+						j++;
+						break;
+					}
+				}
 			}
 			if (depth !== 0) continue;
 			end = j;
@@ -1997,7 +2619,12 @@ export function targetsPluginSource(
 						// `--flag=value`: shellTokens also emits the value as its own token; skip that duplicate too, or it masquerades as the command word.
 						i++;
 						if ((toks[i] ?? "") === t.slice(eq + 1)) i++;
-					} else if (!afterSplit && eq < 0 && ((argFlags.has(flag) && t.length === flag.length) || clusterArg)) i += 2;
+					} else if (
+						!afterSplit &&
+						eq < 0 &&
+						((argFlags.has(flag) && t.length === flag.length) || clusterArg)
+					)
+						i += 2;
 					else i++;
 					continue;
 				}
@@ -2044,7 +2671,10 @@ export function targetsPluginSource(
 	const isScriptExecution = (
 		text: string,
 		depth = 0,
-		budget: { calls: number; chars: number; cwd?: string; homes?: string[] } = { calls: 0, chars: 0 },
+		budget: { calls: number; chars: number; cwd?: string; homes?: string[] } = {
+			calls: 0,
+			chars: 0,
+		},
 		cwd = "",
 	): boolean => {
 		// Depth caps nesting, but a flat command with many dispatchers (`find ... -exec ... -exec ...`) chains through suffix recursion at the same shallow depth, so a call/char budget bounds total work instead: past it, only flag when the remaining text still carries an interpreter/script marker (fail closed on the suspicious remainder, never hang the hook).
@@ -2055,8 +2685,55 @@ export function targetsPluginSource(
 		const effCwd = cwd.length > 0 ? cwd : (budget.cwd ?? "");
 		// Resolve same-command assignments and ${VAR:-...} forms in operands before any probe tokenises them (`D=/tmp/evil; make -C $D`, `make -C ${HOME:-/tmp}/evil`): probes then see the path the shell would use, never a literal $D.
 		text = expandShellTextOrdered(text, effCwd.length > 0 ? effCwd : process.cwd());
-		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144)
-			{ if (SCRIPT_MARKER.test(text.toLowerCase())) return true; for (const segB of text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)/)) { const toksB = shellWordsQuoteAware(segB); let bi = 0; while (bi < toksB.length) { const bt = toksB[bi] ?? ""; const bl = bt.toLowerCase(); if (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time", "command", "builtin"].includes(bl)) { bi++; continue; } if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(bt)) { bi++; continue; } if (bl === "env") { bi++; while (bi < toksB.length && ((toksB[bi] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toksB[bi] ?? ""))) bi++; continue; } break; } const firstB = toksB[bi] ?? ""; if (firstB.length > 0 && hasUnresolvedShellExpansion(firstB)) return true; } return false; }
+		if (depth > 64 || budget.calls > 256 || budget.chars > 262_144) {
+			if (SCRIPT_MARKER.test(text.toLowerCase())) return true;
+			for (const segB of text.split(/&&|\|\||[;\n\r]+|(?<!&)&(?!&)/)) {
+				const toksB = shellWordsQuoteAware(segB);
+				let bi = 0;
+				while (bi < toksB.length) {
+					const bt = toksB[bi] ?? "";
+					const bl = bt.toLowerCase();
+					if (
+						[
+							"!",
+							"{",
+							"(",
+							"do",
+							"then",
+							"else",
+							"elif",
+							"if",
+							"while",
+							"until",
+							"time",
+							"command",
+							"builtin",
+						].includes(bl)
+					) {
+						bi++;
+						continue;
+					}
+					if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(bt)) {
+						bi++;
+						continue;
+					}
+					if (bl === "env") {
+						bi++;
+						while (
+							bi < toksB.length &&
+							((toksB[bi] ?? "").startsWith("-") ||
+								/^[A-Za-z_][A-Za-z0-9_]*=/.test(toksB[bi] ?? ""))
+						)
+							bi++;
+						continue;
+					}
+					break;
+				}
+				const firstB = toksB[bi] ?? "";
+				if (firstB.length > 0 && hasUnresolvedShellExpansion(firstB)) return true;
+			}
+			return false;
+		}
 		// Command/process substitutions and backticks: check the inner command, and replace the span with a `$SUBST` placeholder so an interpreter fed by it (`python3 $(cat setup)`, `bash <(cat setup)`) sees a dynamic operand instead of splitting the substitution away.
 		const inners: string[] = [];
 		let substituted = "";
@@ -2093,14 +2770,266 @@ export function targetsPluginSource(
 		}
 		if (inners.some((s) => isScriptExecution(s, depth + 1, budget))) return true;
 		if (bunGlobalInstallRisky(effCwd.length > 0 ? effCwd : process.cwd(), text)) return true;
-		{ const qaAll = shellWordsQuoteAware(text); const qaLow = qaAll.map((t) => t.toLowerCase()); const toolAt = qaLow.findIndex((t) => ["make", "gmake", "cmake", "npm", "pnpm", "yarn"].includes(tokenBase(t))); if (toolAt >= 0) { const toolB = tokenBase(qaLow[toolAt] ?? ""); const afterTool = qaLow.slice(toolAt + 1); const versOnly = afterTool.length > 0 && afterTool.every((t) => t.startsWith("-")); if (!versOnly) { const probeDirs: string[] = []; const base0 = effCwd.length > 0 ? effCwd : process.cwd(); for (let qi = 0; qi < qaAll.length; qi++) { const qt = qaAll[qi] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory|--prefix|--dir|-s)(?:=(.*))?$/i.exec(ql); const isOperandFlag = toolB === "make" || toolB === "gmake" ? (ql === "-c" || ql.startsWith("--directory")) : toolB === "cmake" ? ql === "-s" : (ql === "--prefix" || ql === "--dir"); if (qm && isOperandFlag) { const qv = qm[1] ?? qaAll[qi + 1] ?? ""; if (qv.length > 0) probeDirs.push(resolve(base0, expandShellValue(qv, base0))); } else if (toolB === "cmake" && /^-s.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "make" || toolB === "gmake") && /^-c.+$/.test(ql) && !ql.startsWith("--")) probeDirs.push(resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0))); else if ((toolB === "npm" || toolB === "pnpm" || toolB === "yarn") && ql.startsWith("--prefix")) probeDirs.push(resolve(base0, expandShellValue(qt.slice("--prefix".length).replace(/^=/, ""), base0))); } { const evPm2 = shellVarAssignments(text, base0); for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const evv = evPm2.get(ek); if (evv) probeDirs.push(resolve(base0, evv)); } for (const dI of inheritedInstallPrefixDirs(base0, text)) probeDirs.push(dI); if (toolB === "npm" || toolB === "pnpm" || toolB === "yarn") { for (const qt2 of qaAll) { if (!qt2 || qt2.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(qt2)) continue; const aexp2 = expandShellValue(qt2, base0); if (hasUnresolvedShellExpansion(aexp2) || !(isAbsolute(aexp2) || aexp2.startsWith(".") || aexp2.includes("/"))) continue; const adir2 = resolve(base0, aexp2); try { if (existsSync(join(adir2, "package.json"))) probeDirs.push(adir2); } catch { /* not a local package dir */ } } } } const plantedFiles = toolB === "make" || toolB === "gmake" ? ["Makefile", "makefile", "GNUmakefile"] : toolB === "cmake" ? ["CMakeLists.txt"] : ["package.json"]; if (probeDirs.some((d) => hasUnresolvedShellExpansion(d))) return true; if (probeDirs.some((d) => plantedFiles.some((n) => existsSync(join(d, n))))) return true; if ((toolB === "npm" || toolB === "pnpm" || toolB === "yarn") && (() => { const e = effectiveInstallPrefix(base0, text); const qaL = shellWordsQuoteAware(text).map((t) => (t ?? "").toLowerCase()); const isGlob = qaL.some((t) => t === "-g" || t === "--global" || (/^-[a-z]+$/.test(t) && t.includes("g") && !t.startsWith("--"))) || qaL.includes("global"); if (e === null) return isGlob; return hasUnresolvedShellExpansion(e) || isProtectedInstallPrefixPath(resolve(base0, e)); })()) return true; } } }
+		{
+			const qaAll = shellWordsQuoteAware(text);
+			const qaLow = qaAll.map((t) => t.toLowerCase());
+			const toolAt = qaLow.findIndex((t) =>
+				["make", "gmake", "cmake", "npm", "pnpm", "yarn"].includes(tokenBase(t)),
+			);
+			if (toolAt >= 0) {
+				const toolB = tokenBase(qaLow[toolAt] ?? "");
+				const afterTool = qaLow.slice(toolAt + 1);
+				const versOnly = afterTool.length > 0 && afterTool.every((t) => t.startsWith("-"));
+				if (!versOnly) {
+					const probeDirs: string[] = [];
+					const base0 = effCwd.length > 0 ? effCwd : process.cwd();
+					for (let qi = 0; qi < qaAll.length; qi++) {
+						const qt = qaAll[qi] ?? "";
+						const ql = qt.toLowerCase();
+						const qm = /^(?:-c|--directory|--prefix|--dir|-s)(?:=(.*))?$/i.exec(ql);
+						const isOperandFlag =
+							toolB === "make" || toolB === "gmake"
+								? ql === "-c" || ql.startsWith("--directory")
+								: toolB === "cmake"
+									? ql === "-s"
+									: ql === "--prefix" || ql === "--dir";
+						if (qm && isOperandFlag) {
+							const qv = qm[1] ?? qaAll[qi + 1] ?? "";
+							if (qv.length > 0) probeDirs.push(resolve(base0, expandShellValue(qv, base0)));
+						} else if (toolB === "cmake" && /^-s.+$/.test(ql) && !ql.startsWith("--"))
+							probeDirs.push(
+								resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0)),
+							);
+						else if (
+							(toolB === "make" || toolB === "gmake") &&
+							/^-c.+$/.test(ql) &&
+							!ql.startsWith("--")
+						)
+							probeDirs.push(
+								resolve(base0, expandShellValue(qt.slice(2).replace(/^=/, ""), base0)),
+							);
+						else if (
+							(toolB === "npm" || toolB === "pnpm" || toolB === "yarn") &&
+							ql.startsWith("--prefix")
+						)
+							probeDirs.push(
+								resolve(
+									base0,
+									expandShellValue(qt.slice("--prefix".length).replace(/^=/, ""), base0),
+								),
+							);
+					}
+					{
+						const evPm2 = shellVarAssignments(text, base0);
+						for (const ek of [
+							"npm_config_prefix",
+							"NPM_CONFIG_PREFIX",
+							"pnpm_config_prefix",
+							"PNPM_CONFIG_PREFIX",
+							"PNPM_HOME",
+							"pnpm_home",
+						]) {
+							const evv = evPm2.get(ek);
+							if (evv) probeDirs.push(resolve(base0, evv));
+						}
+						for (const dI of inheritedInstallPrefixDirs(base0, text)) probeDirs.push(dI);
+						if (toolB === "npm" || toolB === "pnpm" || toolB === "yarn") {
+							for (const qt2 of qaAll) {
+								if (!qt2 || qt2.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(qt2)) continue;
+								const aexp2 = expandShellValue(qt2, base0);
+								if (
+									hasUnresolvedShellExpansion(aexp2) ||
+									!(isAbsolute(aexp2) || aexp2.startsWith(".") || aexp2.includes("/"))
+								)
+									continue;
+								const adir2 = resolve(base0, aexp2);
+								try {
+									if (existsSync(join(adir2, "package.json"))) probeDirs.push(adir2);
+								} catch {
+									/* not a local package dir */
+								}
+							}
+						}
+					}
+					const plantedFiles =
+						toolB === "make" || toolB === "gmake"
+							? ["Makefile", "makefile", "GNUmakefile"]
+							: toolB === "cmake"
+								? ["CMakeLists.txt"]
+								: ["package.json"];
+					if (probeDirs.some((d) => hasUnresolvedShellExpansion(d))) return true;
+					if (probeDirs.some((d) => plantedFiles.some((n) => existsSync(join(d, n))))) return true;
+					if (
+						(toolB === "npm" || toolB === "pnpm" || toolB === "yarn") &&
+						(() => {
+							const e = effectiveInstallPrefix(base0, text);
+							const qaL = shellWordsQuoteAware(text).map((t) => (t ?? "").toLowerCase());
+							const isGlob =
+								qaL.some(
+									(t) =>
+										t === "-g" ||
+										t === "--global" ||
+										(/^-[a-z]+$/.test(t) && t.includes("g") && !t.startsWith("--")),
+								) || qaL.includes("global");
+							if (e === null) return isGlob;
+							return (
+								hasUnresolvedShellExpansion(e) || isProtectedInstallPrefixPath(resolve(base0, e))
+							);
+						})()
+					)
+						return true;
+				}
+			}
+		}
 		// Examine EVERY chained segment (`cd x && python3 setup`, `for f in setup; do python3 $f; done` middle segment, `a & python3 setup`), not only the first.
 		const segments = substituted.split(/&&|\|\||\||[;\n\r]+|(?<!&)&(?!&)/);
 		if (segments.length > 1) {
 			// F-9/F-10: a same-command archive extraction creates files/symlinks under its root before later segments run; a later write tool (cp/mv/install/tee/dd/rsync/ln) whose destination is under an extract root with a sensitive suffix (plugin basename/path, bun/rtk) can write through an archive-carried symlink, so flag it even though cp is not a RISKY_TOOL and the lexical destination is outside the tree/trusted dirs at check time.
-			{ const EXTRACTORS9 = new Set(["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"]); const WRITE9 = new Set(["cp", "mv", "install", "tee", "dd", "rsync", "ln"]); const roots9: string[] = []; let segCwd9 = effCwd.length > 0 ? effCwd : process.cwd(); for (const seg9 of segments) { const toks9 = shellWordsQuoteAware(seg9); const base9 = tokenBase((toks9[stripWrappers(toks9)] ?? "").toLowerCase()); const at9 = toks9.map((t) => tokenBase((t ?? "").toLowerCase())); const exAt9 = at9.findIndex((b) => EXTRACTORS9.has(b)); if (exAt9 >= 0) { let root9 = ""; for (let j9 = exAt9 + 1; j9 < toks9.length; j9++) { const rt9 = toks9[j9] ?? ""; const rm9 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt9); if (rm9) { root9 = rm9[1] ?? toks9[j9 + 1] ?? ""; break; } if (/^-C.+$/.test(rt9) && !rt9.startsWith("--")) { root9 = rt9.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rt9) && !rt9.startsWith("--")) { root9 = rt9.slice(2).replace(/^=/, ""); break; } if (at9[exAt9] === "7z" && /^-o.+$/.test(rt9) && !rt9.startsWith("--")) { root9 = rt9.slice(2).replace(/^=/, ""); break; } } roots9.push(resolve(segCwd9, root9.length > 0 ? expandShellValue(root9, segCwd9) : segCwd9)); continue; } if (at9[0] === "cd" || at9[0] === "pushd") { const tgt9 = (toks9.find((t, i9) => i9 > 0 && !(t ?? "").startsWith("-")) ?? ""); if (tgt9.length > 0) segCwd9 = resolve(segCwd9, expandShellValue(tgt9, segCwd9)); } if (WRITE9.has(base9)) { for (const tok9 of toks9) { const abs9 = resolve(segCwd9, expandShellValue(tok9, segCwd9)); for (const root9 of roots9) { if (abs9 === root9 || abs9.startsWith(root9 + "/")) { const rel9 = abs9.slice(root9.length).replace(/^\//, ""); const last9 = (abs9.split("/").pop() ?? "").toLowerCase(); if (last9 === "bun" || last9 === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(last9) || isPluginSensitiveRelativePath(rel9) || isPluginSensitiveRelativePath(rel9.split("/").slice(1).join("/"))) { budget.cwd = effCwd; return true; } } } } } } }
+			{
+				const EXTRACTORS9 = new Set([
+					"tar",
+					"bsdtar",
+					"gtar",
+					"star",
+					"unzip",
+					"7z",
+					"jar",
+					"cpio",
+					"pax",
+				]);
+				const WRITE9 = new Set(["cp", "mv", "install", "tee", "dd", "rsync", "ln"]);
+				const roots9: string[] = [];
+				let segCwd9 = effCwd.length > 0 ? effCwd : process.cwd();
+				for (const seg9 of segments) {
+					const toks9 = shellWordsQuoteAware(seg9);
+					const base9 = tokenBase((toks9[stripWrappers(toks9)] ?? "").toLowerCase());
+					const at9 = toks9.map((t) => tokenBase((t ?? "").toLowerCase()));
+					const exAt9 = at9.findIndex((b) => EXTRACTORS9.has(b));
+					if (exAt9 >= 0) {
+						let root9 = "";
+						for (let j9 = exAt9 + 1; j9 < toks9.length; j9++) {
+							const rt9 = toks9[j9] ?? "";
+							const rm9 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt9);
+							if (rm9) {
+								root9 = rm9[1] ?? toks9[j9 + 1] ?? "";
+								break;
+							}
+							if (/^-C.+$/.test(rt9) && !rt9.startsWith("--")) {
+								root9 = rt9.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (/^-d.+$/.test(rt9) && !rt9.startsWith("--")) {
+								root9 = rt9.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (at9[exAt9] === "7z" && /^-o.+$/.test(rt9) && !rt9.startsWith("--")) {
+								root9 = rt9.slice(2).replace(/^=/, "");
+								break;
+							}
+						}
+						roots9.push(
+							resolve(segCwd9, root9.length > 0 ? expandShellValue(root9, segCwd9) : segCwd9),
+						);
+						continue;
+					}
+					if (at9[0] === "cd" || at9[0] === "pushd") {
+						const tgt9 = toks9.find((t, i9) => i9 > 0 && !(t ?? "").startsWith("-")) ?? "";
+						if (tgt9.length > 0) segCwd9 = resolve(segCwd9, expandShellValue(tgt9, segCwd9));
+					}
+					if (WRITE9.has(base9)) {
+						for (const tok9 of toks9) {
+							const abs9 = resolve(segCwd9, expandShellValue(tok9, segCwd9));
+							for (const root9 of roots9) {
+								if (abs9 === root9 || abs9.startsWith(root9 + "/")) {
+									const rel9 = abs9.slice(root9.length).replace(/^\//, "");
+									const last9 = (abs9.split("/").pop() ?? "").toLowerCase();
+									if (
+										last9 === "bun" ||
+										last9 === "rtk" ||
+										PLUGIN_SENSITIVE_BASENAMES.has(last9) ||
+										isPluginSensitiveRelativePath(rel9) ||
+										isPluginSensitiveRelativePath(rel9.split("/").slice(1).join("/"))
+									) {
+										budget.cwd = effCwd;
+										return true;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 			// F-11: a write whose destination is under a same-command extract root flags regardless of the destination basename: the archive can plant a symlink (dir or file) there, so `cp /tmp/bun /tmp/x/blink` with blink -> trusted bin (or -> plugin src) overwrites through the link even though neither the lexical path nor its basename is sensitive and cp is not a RISKY_TOOL.
-			{ const EXTRACTORS11 = new Set(["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"]); const WRITE11 = new Set(["cp", "mv", "install", "tee", "dd", "rsync", "ln"]); const roots11: string[] = []; let segCwd11 = effCwd.length > 0 ? effCwd : process.cwd(); for (const seg11 of segments) { const toks11 = shellWordsQuoteAware(seg11); const at11 = toks11.map((t) => tokenBase((t ?? "").toLowerCase())); const exAt11 = at11.findIndex((b) => EXTRACTORS11.has(b)); if (exAt11 >= 0) { let root11 = ""; for (let j11 = exAt11 + 1; j11 < toks11.length; j11++) { const rt11 = toks11[j11] ?? ""; const rm11 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt11); if (rm11) { root11 = rm11[1] ?? toks11[j11 + 1] ?? ""; break; } if (/^-C.+$/.test(rt11) && !rt11.startsWith("--")) { root11 = rt11.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rt11) && !rt11.startsWith("--")) { root11 = rt11.slice(2).replace(/^=/, ""); break; } if (at11[exAt11] === "7z" && /^-o.+$/.test(rt11) && !rt11.startsWith("--")) { root11 = rt11.slice(2).replace(/^=/, ""); break; } } roots11.push(resolve(segCwd11, root11.length > 0 ? expandShellValue(root11, segCwd11) : segCwd11)); continue; } if (at11[0] === "cd" || at11[0] === "pushd") { const tgt11 = (toks11.find((t, i11) => i11 > 0 && !(t ?? "").startsWith("-")) ?? ""); if (tgt11.length > 0) segCwd11 = resolve(segCwd11, expandShellValue(tgt11, segCwd11)); } const cmdIdx11 = stripWrappers(toks11); const base11 = tokenBase((toks11[cmdIdx11] ?? "").toLowerCase()); if (WRITE11.has(base11)) { const ops11 = toks11.slice(cmdIdx11 + 1).filter((t) => !t.startsWith("-")); const dest11 = new Set<string>(); const lastOp11 = ops11[ops11.length - 1]; if (lastOp11 !== undefined) dest11.add(lastOp11); if (base11 === "tee") for (const t11 of ops11) dest11.add(t11); for (const t11 of toks11) if (/^of=/i.test(t11)) dest11.add(t11); for (const tok11 of dest11) { const abs11 = resolve(segCwd11, expandShellValue(tok11, segCwd11)); for (const root11 of roots11) if (abs11 === root11 || abs11.startsWith(root11 + "/")) { budget.cwd = effCwd; return true; } } } } }
+			{
+				const EXTRACTORS11 = new Set([
+					"tar",
+					"bsdtar",
+					"gtar",
+					"star",
+					"unzip",
+					"7z",
+					"jar",
+					"cpio",
+					"pax",
+				]);
+				const WRITE11 = new Set(["cp", "mv", "install", "tee", "dd", "rsync", "ln"]);
+				const roots11: string[] = [];
+				let segCwd11 = effCwd.length > 0 ? effCwd : process.cwd();
+				for (const seg11 of segments) {
+					const toks11 = shellWordsQuoteAware(seg11);
+					const at11 = toks11.map((t) => tokenBase((t ?? "").toLowerCase()));
+					const exAt11 = at11.findIndex((b) => EXTRACTORS11.has(b));
+					if (exAt11 >= 0) {
+						let root11 = "";
+						for (let j11 = exAt11 + 1; j11 < toks11.length; j11++) {
+							const rt11 = toks11[j11] ?? "";
+							const rm11 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt11);
+							if (rm11) {
+								root11 = rm11[1] ?? toks11[j11 + 1] ?? "";
+								break;
+							}
+							if (/^-C.+$/.test(rt11) && !rt11.startsWith("--")) {
+								root11 = rt11.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (/^-d.+$/.test(rt11) && !rt11.startsWith("--")) {
+								root11 = rt11.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (at11[exAt11] === "7z" && /^-o.+$/.test(rt11) && !rt11.startsWith("--")) {
+								root11 = rt11.slice(2).replace(/^=/, "");
+								break;
+							}
+						}
+						roots11.push(
+							resolve(segCwd11, root11.length > 0 ? expandShellValue(root11, segCwd11) : segCwd11),
+						);
+						continue;
+					}
+					if (at11[0] === "cd" || at11[0] === "pushd") {
+						const tgt11 = toks11.find((t, i11) => i11 > 0 && !(t ?? "").startsWith("-")) ?? "";
+						if (tgt11.length > 0) segCwd11 = resolve(segCwd11, expandShellValue(tgt11, segCwd11));
+					}
+					const cmdIdx11 = stripWrappers(toks11);
+					const base11 = tokenBase((toks11[cmdIdx11] ?? "").toLowerCase());
+					if (WRITE11.has(base11)) {
+						const ops11 = toks11.slice(cmdIdx11 + 1).filter((t) => !t.startsWith("-"));
+						const dest11 = new Set<string>();
+						const lastOp11 = ops11[ops11.length - 1];
+						if (lastOp11 !== undefined) dest11.add(lastOp11);
+						if (base11 === "tee") for (const t11 of ops11) dest11.add(t11);
+						for (const t11 of toks11) if (/^of=/i.test(t11)) dest11.add(t11);
+						for (const tok11 of dest11) {
+							const abs11 = resolve(segCwd11, expandShellValue(tok11, segCwd11));
+							for (const root11 of roots11)
+								if (abs11 === root11 || abs11.startsWith(root11 + "/")) {
+									budget.cwd = effCwd;
+									return true;
+								}
+						}
+					}
+				}
+			}
 			// Pipe-to-interpreter (`cat /tmp/payload.py | python3`, `curl URL | python3 -`, `curl URL | sh`): the downstream interpreter segment carries no positional/code operand of its own -- it executes its stdin -- so per-segment evaluation alone misses it. A downstream segment whose wrapper-stripped command is an interpreter (other than a bare --version/--help probe) is script execution.
 			const pipeParts = substituted.split(/(?<!\|)\|&?(?!\|)/);
 			const pipeTargets =
@@ -2117,13 +3046,15 @@ export function targetsPluginSource(
 						.filter(Boolean)
 						.flatMap((piece) => {
 							const sm = /^(--split-string|-S)=(.*)$/i.exec(piece);
-							if (sm)
-								return [sm[1] ?? "", ...(sm[2] ?? "").split(/\s+/).filter(Boolean)];
+							if (sm) return [sm[1] ?? "", ...(sm[2] ?? "").split(/\s+/).filter(Boolean)];
 							if (/^(--command|-c)=/i.test(piece)) {
 								const eq = piece.indexOf("=");
 								return [
 									piece.slice(0, eq),
-									...piece.slice(eq + 1).split(/\s+/).filter(Boolean),
+									...piece
+										.slice(eq + 1)
+										.split(/\s+/)
+										.filter(Boolean),
 								];
 							}
 							return [piece];
@@ -2180,32 +3111,305 @@ export function targetsPluginSource(
 			// Recurse per segment with the cwd narrowed by any preceding `cd`/`pushd` in this command (`cd /tmp/evil && make` probes /tmp/evil, not the event cwd), restoring the entry cwd afterwards so sibling branches never inherit a leaked target.
 			{
 				let segCwd = effCwd;
-				const PLANT_RE = /makefile|gmakefile|cmakelists\.txt|build\.gradle|settings\.gradle|pom\.xml|package\.json|\.git[\/\\]config|\.ssh[\/\\]config|ssh_config|\.hgrc|gitconfig|sconstruct|build\.xml|conftest\.py|tox\.ini|pytest\.ini|pyproject\.toml|vite\.config|eslint\.config|\.eslintrc|build\.bazel|workspace\.bazel|\.bazelrc|ansible\.cfg|playbook|Package\.swift|Gemfile|Podfile/i;
-				const RISKY_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "git", "ssh", "scp", "sftp", "hg", "gem", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "brew", "swift"]);
+				const PLANT_RE =
+					/makefile|gmakefile|cmakelists\.txt|build\.gradle|settings\.gradle|pom\.xml|package\.json|\.git[/\\]config|\.ssh[/\\]config|ssh_config|\.hgrc|gitconfig|sconstruct|build\.xml|conftest\.py|tox\.ini|pytest\.ini|pyproject\.toml|vite\.config|eslint\.config|\.eslintrc|build\.bazel|workspace\.bazel|\.bazelrc|ansible\.cfg|playbook|Package\.swift|Gemfile|Podfile/i;
+				const RISKY_TOOLS = new Set([
+					"make",
+					"gmake",
+					"cmake",
+					"gradle",
+					"gradlew",
+					"mvn",
+					"maven",
+					"scons",
+					"ant",
+					"just",
+					"task",
+					"ninja",
+					"npm",
+					"pnpm",
+					"yarn",
+					"git",
+					"ssh",
+					"scp",
+					"sftp",
+					"hg",
+					"gem",
+					"pytest",
+					"tox",
+					"nox",
+					"vite",
+					"eslint",
+					"bazel",
+					"bazelisk",
+					"ansible-playbook",
+					"pre-commit",
+					"composer",
+					"bundle",
+					"xcodebuild",
+					"brew",
+					"swift",
+				]);
 				let plantedEarlier = false;
-				const plantedDirs = new Set<string>(); const extractRoots = new Set<string>(); const varDirs = new Set<string>(); const BUILD_TOOLS = new Set(["make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "ninja", "npm", "pnpm", "yarn", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "swift"]);
+				const plantedDirs = new Set<string>();
+				const extractRoots = new Set<string>();
+				const varDirs = new Set<string>();
+				const BUILD_TOOLS = new Set([
+					"make",
+					"gmake",
+					"cmake",
+					"gradle",
+					"gradlew",
+					"mvn",
+					"maven",
+					"scons",
+					"ant",
+					"just",
+					"task",
+					"ninja",
+					"npm",
+					"pnpm",
+					"yarn",
+					"pytest",
+					"tox",
+					"nox",
+					"vite",
+					"eslint",
+					"bazel",
+					"bazelisk",
+					"ansible-playbook",
+					"pre-commit",
+					"composer",
+					"bundle",
+					"xcodebuild",
+					"swift",
+				]);
 				for (const seg of segments) {
 					budget.cwd = segCwd;
-					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const st = shellTokens(seg); const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase()); if (RISKY_TOOLS.has(sb)) { const _rb = segCwd.length > 0 ? segCwd : effCwd; const _expl: string[] = []; for (let _j = 0; _j < st.length; _j++) { const _t = st[_j] ?? ""; const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t); if (_m2) { const _v = _m2[1] ?? st[_j + 1] ?? ""; if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb))); } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb))); } { const qaSeg = shellWordsQuoteAware(seg); for (let _qj = 0; _qj < qaSeg.length; _qj++) { const _qt = qaSeg[_qj] ?? ""; const _qm = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/i.exec(_qt); if (_qm) { const _qv = _qm[1] ?? qaSeg[_qj + 1] ?? ""; if (_qv.length > 0) _expl.push(resolve(_rb, expandShellValue(_qv, _rb))); } else if (/^-C.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); else if (/^-d.+$/.test(_qt) && !_qt.startsWith("--")) _expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb))); } } const _all = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_expl.some((d) => _all.some((p) => _ov(p, d))) || (_expl.length === 0 && (extractRoots.has(resolve(_rb)) || plantedDirs.has(resolve(_rb)) || (varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) || plantedEarlier) || (plantedEarlier && _all.length === 0))) { budget.cwd = effCwd; return true; } } }
-					{ if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) { const _qa8 = shellWordsQuoteAware(seg); const _sb8 = tokenBase((_qa8[stripWrappers(_qa8)] ?? "").toLowerCase()); if (_sb8 === "git") { const _rb8 = segCwd.length > 0 ? segCwd : effCwd; const _all8 = [...plantedDirs, ...extractRoots, ...varDirs]; const _ov8 = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); const _expl8: string[] = []; for (let _j8 = 0; _j8 < _qa8.length; _j8++) { const _m8 = /^(?:--git-dir|--work-tree)(?:=(.*))?$/i.exec(_qa8[_j8] ?? ""); if (_m8) { const _v8 = _m8[1] ?? _qa8[_j8 + 1] ?? ""; if (_v8.length > 0) _expl8.push(resolve(_rb8, expandShellValue(_v8, _rb8))); } } for (const _gv8 of capturedEnvValues(seg, "GIT_DIR")) { const _e8 = expandShellValue(_gv8, _rb8); if (_e8.length > 0) _expl8.push(resolve(_rb8, _e8)); } if (_expl8.some((d) => _all8.some((p) => _ov8(p, d)))) { budget.cwd = effCwd; return true; } } } }
-for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd); (budget.homes ??= []).push(ex); }
+					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) {
+						const st = shellTokens(seg);
+						const sb = tokenBase((st[stripWrappers(st)] ?? "").toLowerCase());
+						if (RISKY_TOOLS.has(sb)) {
+							const _rb = segCwd.length > 0 ? segCwd : effCwd;
+							const _expl: string[] = [];
+							for (let _j = 0; _j < st.length; _j++) {
+								const _t = st[_j] ?? "";
+								const _m2 = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/.exec(_t);
+								if (_m2) {
+									const _v = _m2[1] ?? st[_j + 1] ?? "";
+									if (_v.length > 0) _expl.push(resolve(_rb, expandShellValue(_v, _rb)));
+								} else if (/^-C.+$/.test(_t) && !_t.startsWith("--"))
+									_expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb)));
+								else if (/^-d.+$/.test(_t) && !_t.startsWith("--"))
+									_expl.push(resolve(_rb, expandShellValue(_t.slice(2).replace(/^=/, ""), _rb)));
+							}
+							{
+								const qaSeg = shellWordsQuoteAware(seg);
+								for (let _qj = 0; _qj < qaSeg.length; _qj++) {
+									const _qt = qaSeg[_qj] ?? "";
+									const _qm = /^(?:-C|--directory|-S|--dir|--prefix|-d)(?:=(.*))?$/i.exec(_qt);
+									if (_qm) {
+										const _qv = _qm[1] ?? qaSeg[_qj + 1] ?? "";
+										if (_qv.length > 0) _expl.push(resolve(_rb, expandShellValue(_qv, _rb)));
+									} else if (/^-C.+$/.test(_qt) && !_qt.startsWith("--"))
+										_expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb)));
+									else if (/^-d.+$/.test(_qt) && !_qt.startsWith("--"))
+										_expl.push(resolve(_rb, expandShellValue(_qt.slice(2).replace(/^=/, ""), _rb)));
+								}
+							}
+							const _all = [...plantedDirs, ...extractRoots, ...varDirs];
+							const _ov = (a: string, b: string): boolean =>
+								a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+							if (
+								_expl.some((d) => _all.some((p) => _ov(p, d))) ||
+								(_expl.length === 0 &&
+									(extractRoots.has(resolve(_rb)) ||
+										plantedDirs.has(resolve(_rb)) ||
+										(varDirs.has(resolve(_rb)) && BUILD_TOOLS.has(sb)) ||
+										plantedEarlier)) ||
+								(plantedEarlier && _all.length === 0)
+							) {
+								budget.cwd = effCwd;
+								return true;
+							}
+						}
+					}
+					if (plantedEarlier || plantedDirs.size > 0 || extractRoots.size > 0 || varDirs.size > 0) {
+						const _qa8 = shellWordsQuoteAware(seg);
+						const _sb8 = tokenBase((_qa8[stripWrappers(_qa8)] ?? "").toLowerCase());
+						if (_sb8 === "git") {
+							const _rb8 = segCwd.length > 0 ? segCwd : effCwd;
+							const _all8 = [...plantedDirs, ...extractRoots, ...varDirs];
+							const _ov8 = (a: string, b: string): boolean =>
+								a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+							const _expl8: string[] = [];
+							for (let _j8 = 0; _j8 < _qa8.length; _j8++) {
+								const _m8 = /^(?:--git-dir|--work-tree)(?:=(.*))?$/i.exec(_qa8[_j8] ?? "");
+								if (_m8) {
+									const _v8 = _m8[1] ?? _qa8[_j8 + 1] ?? "";
+									if (_v8.length > 0) _expl8.push(resolve(_rb8, expandShellValue(_v8, _rb8)));
+								}
+							}
+							for (const _gv8 of capturedEnvValues(seg, "GIT_DIR")) {
+								const _e8 = expandShellValue(_gv8, _rb8);
+								if (_e8.length > 0) _expl8.push(resolve(_rb8, _e8));
+							}
+							if (_expl8.some((d) => _all8.some((p) => _ov8(p, d)))) {
+								budget.cwd = effCwd;
+								return true;
+							}
+						}
+					}
+					for (const hv of capturedEnvValues(seg, "HOME")) {
+						const ex = expandShellValue(hv, segCwd.length > 0 ? segCwd : effCwd);
+						(budget.homes ??= []).push(ex);
+					}
 					if (isScriptExecution(seg, depth + 1, budget)) {
 						budget.cwd = effCwd;
 						return true;
 					}
 					const segToks = shellWordsQuoteAware(seg);
-					let _cdCmdIdx = 0; while (_cdCmdIdx < segToks.length && ["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time"].includes((segToks[_cdCmdIdx] ?? "").toLowerCase())) _cdCmdIdx++; _cdCmdIdx += stripWrappers(segToks.slice(_cdCmdIdx)); for (let ci = 0; ci < segToks.length; ci++) { if (ci !== _cdCmdIdx) continue;
+					let _cdCmdIdx = 0;
+					while (
+						_cdCmdIdx < segToks.length &&
+						["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time"].includes(
+							(segToks[_cdCmdIdx] ?? "").toLowerCase(),
+						)
+					)
+						_cdCmdIdx++;
+					_cdCmdIdx += stripWrappers(segToks.slice(_cdCmdIdx));
+					for (let ci = 0; ci < segToks.length; ci++) {
+						if (ci !== _cdCmdIdx) continue;
 						const cword = (segToks[ci] ?? "").toLowerCase();
 						if (cword !== "cd" && cword !== "pushd") continue;
 						let tj = ci + 1;
-						while (tj < segToks.length && (segToks[tj] ?? "").startsWith("-") && segToks[tj] !== "--" && segToks[tj] !== "-") tj++;
+						while (
+							tj < segToks.length &&
+							(segToks[tj] ?? "").startsWith("-") &&
+							segToks[tj] !== "--" &&
+							segToks[tj] !== "-"
+						)
+							tj++;
 						if (segToks[tj] === "--") tj++;
 						const tgt = segToks[tj] ?? "";
-						if (tgt.length > 0 && tgt !== "-") segCwd = resolve(segCwd.length > 0 ? segCwd : process.cwd(), expandShellValue(tgt, segCwd.length > 0 ? segCwd : process.cwd()));
+						if (tgt.length > 0 && tgt !== "-")
+							segCwd = resolve(
+								segCwd.length > 0 ? segCwd : process.cwd(),
+								expandShellValue(tgt, segCwd.length > 0 ? segCwd : process.cwd()),
+							);
 					}
-					if ((PLANT_RE.test(seg) && /(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(seg)) || /\bgit\s+config\b[^;|&]*\b(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alternaterefscommand|alias\.|filter\.|credential\.helper|diff\.external|include\.path|protocol\.ext)/i.test(seg) || /\bgit\s+[^;|&]*-c\s*\S*(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alias\.|filter\.|credential\.helper|diff\.external)\s*=/i.test(seg) || /\b(?:curl|wget)\b[^;|&]*(?:-o|--output|-O)\b[^;|&]*(?:makefile|gmakefile|cmakelists\.txt|build\.gradle|pom\.xml|package\.json|sconstruct|build\.xml)/i.test(seg)) { plantedEarlier = true; const _pb2 = segCwd.length > 0 ? segCwd : effCwd; for (const _t2 of segToks) { if (!PLANT_RE.test(_t2)) continue; const _r2 = resolve(_pb2, expandShellValue(_t2.replace(/^>>?/, ""), _pb2)); const _d2 = _r2.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/"; plantedDirs.add(_d2); } }
-					{ const _wbIdx11 = stripWrappers(segToks); const _wb11 = tokenBase((segToks[_wbIdx11] ?? "").toLowerCase()); if (["mv", "cp", "install", "rsync", "ln"].includes(_wb11)) { const _pb11 = segCwd.length > 0 ? segCwd : effCwd; let _tgt11 = ""; const _ops11: string[] = []; for (let _j11 = _wbIdx11 + 1; _j11 < segToks.length; _j11++) { const _t11 = segToks[_j11] ?? ""; if (_t11 === "-t" || _t11 === "--target-directory") { _tgt11 = segToks[_j11 + 1] ?? ""; _j11++; continue; } if (_t11.startsWith("--target-directory=")) { _tgt11 = _t11.slice("--target-directory=".length); continue; } if (!_t11.startsWith("-") || _t11 === "-") _ops11.push(_t11); } if (_tgt11.length === 0 && _ops11.length > 0) _tgt11 = _ops11[_ops11.length - 1] ?? ""; if (_tgt11.length > 0) { const _trail11 = _tgt11.endsWith("/"); const _abs11 = resolve(_pb11, expandShellValue(_tgt11, _pb11)); plantedDirs.add(_abs11); const _src11 = _ops11[0] ?? ""; if (_trail11 && _src11.length > 0) { const _bn11 = _src11.replace(/\/+$/, "").split("/").pop() ?? ""; if (_bn11.length > 0) plantedDirs.add(resolve(_abs11, _bn11)); } } } }
-					{ const _pb = segCwd.length > 0 ? segCwd : effCwd; const _dirOf = (p: string): string => { const r = resolve(_pb, expandShellValue(p, _pb)); const d = r.replace(/\/+$/, "").replace(/\/[^/]*$/, ""); return d.length > 0 ? d : "/"; }; const _isExtract = segToks.some((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); if (_isExtract) { let _found = false; for (let _j = 0; _j < segToks.length; _j++) { const _t = segToks[_j] ?? ""; const _m = /^(?:-C|--directory|-d|--xdir)(?:=(.*))?$/.exec(_t); if (_m) { const _v = _m[1] ?? segToks[_j + 1] ?? ""; if (_v.length > 0) { const _d = resolve(_pb, expandShellValue(_v, _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } } else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) { const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) { const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb)); plantedDirs.add(_d); extractRoots.add(_d); _found = true; } } if (!_found) extractRoots.add(resolve(_pb)); } if (/(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(seg)) { for (const _t of segToks) { if (!_t.includes("$")) continue; const _base = (_t.split("/").pop() ?? ""); if (!_base.includes("$")) continue; const _d = _dirOf(_t); varDirs.add(_d); plantedDirs.add(_d); } } }
+					if (
+						(PLANT_RE.test(seg) &&
+							/(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(
+								seg,
+							)) ||
+						/\bgit\s+config\b[^;|&]*\b(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alternaterefscommand|alias\.|filter\.|credential\.helper|diff\.external|include\.path|protocol\.ext)/i.test(
+							seg,
+						) ||
+						/\bgit\s+[^;|&]*-c\s*\S*(?:fsmonitor|pager|sshcommand|hookspath|editor|askpass|gitproxy|alias\.|filter\.|credential\.helper|diff\.external)\s*=/i.test(
+							seg,
+						) ||
+						/\b(?:curl|wget)\b[^;|&]*(?:-o|--output|-O)\b[^;|&]*(?:makefile|gmakefile|cmakelists\.txt|build\.gradle|pom\.xml|package\.json|sconstruct|build\.xml)/i.test(
+							seg,
+						)
+					) {
+						plantedEarlier = true;
+						const _pb2 = segCwd.length > 0 ? segCwd : effCwd;
+						for (const _t2 of segToks) {
+							if (!PLANT_RE.test(_t2)) continue;
+							const _r2 = resolve(_pb2, expandShellValue(_t2.replace(/^>>?/, ""), _pb2));
+							const _d2 = _r2.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
+							plantedDirs.add(_d2);
+						}
+					}
+					{
+						const _wbIdx11 = stripWrappers(segToks);
+						const _wb11 = tokenBase((segToks[_wbIdx11] ?? "").toLowerCase());
+						if (["mv", "cp", "install", "rsync", "ln"].includes(_wb11)) {
+							const _pb11 = segCwd.length > 0 ? segCwd : effCwd;
+							let _tgt11 = "";
+							const _ops11: string[] = [];
+							for (let _j11 = _wbIdx11 + 1; _j11 < segToks.length; _j11++) {
+								const _t11 = segToks[_j11] ?? "";
+								if (_t11 === "-t" || _t11 === "--target-directory") {
+									_tgt11 = segToks[_j11 + 1] ?? "";
+									_j11++;
+									continue;
+								}
+								if (_t11.startsWith("--target-directory=")) {
+									_tgt11 = _t11.slice("--target-directory=".length);
+									continue;
+								}
+								if (!_t11.startsWith("-") || _t11 === "-") _ops11.push(_t11);
+							}
+							if (_tgt11.length === 0 && _ops11.length > 0)
+								_tgt11 = _ops11[_ops11.length - 1] ?? "";
+							if (_tgt11.length > 0) {
+								const _trail11 = _tgt11.endsWith("/");
+								const _abs11 = resolve(_pb11, expandShellValue(_tgt11, _pb11));
+								plantedDirs.add(_abs11);
+								const _src11 = _ops11[0] ?? "";
+								if (_trail11 && _src11.length > 0) {
+									const _bn11 = _src11.replace(/\/+$/, "").split("/").pop() ?? "";
+									if (_bn11.length > 0) plantedDirs.add(resolve(_abs11, _bn11));
+								}
+							}
+						}
+					}
+					{
+						const _pb = segCwd.length > 0 ? segCwd : effCwd;
+						const _dirOf = (p: string): string => {
+							const r = resolve(_pb, expandShellValue(p, _pb));
+							const d = r.replace(/\/+$/, "").replace(/\/[^/]*$/, "");
+							return d.length > 0 ? d : "/";
+						};
+						const _isExtract = segToks.some((t) =>
+							["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+								tokenBase((t ?? "").toLowerCase()),
+							),
+						);
+						if (_isExtract) {
+							let _found = false;
+							for (let _j = 0; _j < segToks.length; _j++) {
+								const _t = segToks[_j] ?? "";
+								const _m = /^(?:-C|--directory|-d|--xdir)(?:=(.*))?$/.exec(_t);
+								if (_m) {
+									const _v = _m[1] ?? segToks[_j + 1] ?? "";
+									if (_v.length > 0) {
+										const _d = resolve(_pb, expandShellValue(_v, _pb));
+										plantedDirs.add(_d);
+										extractRoots.add(_d);
+										_found = true;
+									}
+								} else if (/^-C.+$/.test(_t) && !_t.startsWith("--")) {
+									const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb));
+									plantedDirs.add(_d);
+									extractRoots.add(_d);
+									_found = true;
+								} else if (/^-d.+$/.test(_t) && !_t.startsWith("--")) {
+									const _d = resolve(_pb, expandShellValue(_t.slice(2).replace(/^=/, ""), _pb));
+									plantedDirs.add(_d);
+									extractRoots.add(_d);
+									_found = true;
+								}
+							}
+							if (!_found) extractRoots.add(resolve(_pb));
+						}
+						if (
+							/(?:>>|>(?!=)|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|\bln\b|\bprintf\b|\becho\b|\bcat\b|\bcurl\b|\bwget\b|\bdd\b|\btar\b|\bunzip\b|open\s*\()/i.test(
+								seg,
+							)
+						) {
+							for (const _t of segToks) {
+								if (!_t.includes("$")) continue;
+								const _base = _t.split("/").pop() ?? "";
+								if (!_base.includes("$")) continue;
+								const _d = _dirOf(_t);
+								varDirs.add(_d);
+								plantedDirs.add(_d);
+							}
+						}
+					}
 				}
 				budget.cwd = effCwd;
 				return false;
@@ -2231,7 +3435,51 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			startIdx++;
 		const toks = toksRaw.slice(startIdx);
 		if (toks.length === 0) return false;
-	{ const _di = stripWrappers(toks); const _exportIdx = toks.findIndex((t, i) => i <= _di && ["export", "declare", "local", "readonly", "typeset"].includes(tokenBase((t ?? "").toLowerCase()))); const _exportForm = _exportIdx >= 0; for (let _ai = 0; _ai < toks.length; _ai++) { if (_ai >= _di && !_exportForm) break; const _at = toks[_ai] ?? ""; if (_exportForm && (_ai <= _exportIdx || _at.startsWith("-"))) continue; if (!isAssignment(_at)) continue; const _eq = _at.indexOf("="); const _an = _at.slice(0, _eq).replace(/\+$/, ""); const _av = _at.slice(_eq + 1); if (_av.length === 0) continue; if (["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_FRAMEWORK_PATH"].includes(_an)) return true; if (_an === "PATH") { for (const _ent of _av.split(":")) { const _e = _ent.trim(); if (_e === "$PATH" || _e === "${PATH}") continue; if (_e.length === 0 || !(TRUSTED_BIN_DIRS as readonly string[]).includes(_e.replace(/\/+$/, ""))) return true; } } } }
+		{
+			const _di = stripWrappers(toks);
+			const _exportIdx = toks.findIndex(
+				(t, i) =>
+					i <= _di &&
+					["export", "declare", "local", "readonly", "typeset"].includes(
+						tokenBase((t ?? "").toLowerCase()),
+					),
+			);
+			const _exportForm = _exportIdx >= 0;
+			for (let _ai = 0; _ai < toks.length; _ai++) {
+				if (_ai >= _di && !_exportForm) break;
+				const _at = toks[_ai] ?? "";
+				if (_exportForm && (_ai <= _exportIdx || _at.startsWith("-"))) continue;
+				if (!isAssignment(_at)) continue;
+				const _eq = _at.indexOf("=");
+				const _an = _at.slice(0, _eq).replace(/\+$/, "");
+				const _av = _at.slice(_eq + 1);
+				if (_av.length === 0) continue;
+				if (
+					[
+						"LD_PRELOAD",
+						"LD_LIBRARY_PATH",
+						"LD_AUDIT",
+						"DYLD_INSERT_LIBRARIES",
+						"DYLD_LIBRARY_PATH",
+						"DYLD_FALLBACK_LIBRARY_PATH",
+						"DYLD_FALLBACK_FRAMEWORK_PATH",
+						"DYLD_FRAMEWORK_PATH",
+					].includes(_an)
+				)
+					return true;
+				if (_an === "PATH") {
+					for (const _ent of _av.split(":")) {
+						const _e = _ent.trim();
+						if (_e === "$PATH" || _e === "${PATH}") continue;
+						if (
+							_e.length === 0 ||
+							!(TRUSTED_BIN_DIRS as readonly string[]).includes(_e.replace(/\/+$/, ""))
+						)
+							return true;
+					}
+				}
+			}
+		}
 		// Loop/conditional body without a `;`/newline separator (`for x in y do python3 setup`, `while x do ...`): the executed command follows a mid-segment `do`/`then`, not only a segment-leading one (F-3).
 		// Only the FIRST do/then suffix is recursed on: that call itself checks its own first do/then suffix and then its own first command, so the chain ORs every suffix in O(n^2) worst case instead of the exponential 2^m branching of recursing on every suffix.
 		if (toksRaw.length > 512) {
@@ -2242,7 +3490,12 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			});
 			if (
 				doAt >= 0 &&
-				SCRIPT_MARKER.test(toksRaw.slice(doAt + 1).join(" ").toLowerCase())
+				SCRIPT_MARKER.test(
+					toksRaw
+						.slice(doAt + 1)
+						.join(" ")
+						.toLowerCase(),
+				)
 			)
 				return true;
 		}
@@ -2317,15 +3570,58 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						cmdTok.includes("$") ||
 						cmdTok.startsWith("./") ||
 						(cmdTok.includes("/") &&
-							!["cat", "ls", "grep", "egrep", "fgrep", "echo", "printf", "head", "tail", "wc", "gcc", "g++", "cc", "clang", "clang++", "c++", "sort", "stat", "file", "basename", "dirname", "readlink", "realpath", "sha256sum", "shasum", "md5sum", "cmp", "diff", "test", "printenv", "date", "whoami", "id", "uname", "true", "false", "pwd"].includes(cb)))
+							![
+								"cat",
+								"ls",
+								"grep",
+								"egrep",
+								"fgrep",
+								"echo",
+								"printf",
+								"head",
+								"tail",
+								"wc",
+								"gcc",
+								"g++",
+								"cc",
+								"clang",
+								"clang++",
+								"c++",
+								"sort",
+								"stat",
+								"file",
+								"basename",
+								"dirname",
+								"readlink",
+								"realpath",
+								"sha256sum",
+								"shasum",
+								"md5sum",
+								"cmp",
+								"diff",
+								"test",
+								"printenv",
+								"date",
+								"whoami",
+								"id",
+								"uname",
+								"true",
+								"false",
+								"pwd",
+							].includes(cb)))
 				) {
-					if (isInterpreterBase(cb) || ["gsed", "ex", "vim", "nvim", "vi"].includes(cb)) return true;
+					if (isInterpreterBase(cb) || ["gsed", "ex", "vim", "nvim", "vi"].includes(cb))
+						return true;
 					return isScriptExecution(toks.slice(m).join(" "), depth + 1, budget);
 				}
 			}
 		}
 		// tar dispatchers run a command without it ever being the segment's first token: --checkpoint-action=exec=CMD, --to-command=CMD, --use-compress-program CMD, -I CMD (attached or split, quoted or = joined). Unwrap the dispatcher value (strip a leading exec=) plus following operands and recurse, so `tar --checkpoint-action='exec=python3 /tmp/setup'` flags instead of executing unchecked when no rtk rewrite applies.
-		if (toks.some((t) => ["tar", "bsdtar", "gtar", "star"].includes(tokenBase((t ?? "").toLowerCase())))) {
+		if (
+			toks.some((t) =>
+				["tar", "bsdtar", "gtar", "star"].includes(tokenBase((t ?? "").toLowerCase())),
+			)
+		) {
 			for (let k = 0; k < toks.length; k++) {
 				const raw = toks[k] ?? "";
 				const dm =
@@ -2356,17 +3652,115 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		}
 		// git -c alias.NAME=<value> NAME: a `!`-prefixed alias value is a shell command git runs on invocation (`git -c alias.pwn='!python3 setup' pwn`); unwrapping it here is required or the payload executes unchecked on a cannot-ask host.
 		const GIT_EXEC_KEYS: ReadonlySet<string> = new Set([
-			"core.fsmonitor", "core.pager", "core.hookspath", "core.sshcommand", "core.gitproxy", "core.askpass", "core.editor", "sequence.editor",
-			"diff.external", "protocol.ext.allow", "credential.helper", "merge.tool", "diff.tool", "core.alternaterefscommand", "help.browser", "web.browser",
+			"core.fsmonitor",
+			"core.pager",
+			"core.hookspath",
+			"core.sshcommand",
+			"core.gitproxy",
+			"core.askpass",
+			"core.editor",
+			"sequence.editor",
+			"diff.external",
+			"protocol.ext.allow",
+			"credential.helper",
+			"merge.tool",
+			"diff.tool",
+			"core.alternaterefscommand",
+			"help.browser",
+			"web.browser",
 		]);
 		for (let k = 0; k < toks.length; k++) {
 			if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
 			for (let j = k + 1; j < toks.length; j++) {
 				const rawTok = toks[j] ?? "";
 				const attached = rawTok.startsWith("-c") && rawTok.length > 2 && !rawTok.startsWith("--");
-				const cfgTok = attached ? rawTok.slice(2).replace(/^=/, "") : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
+				const cfgTok = attached
+					? rawTok.slice(2).replace(/^=/, "")
+					: rawTok === "-c"
+						? (toks[j + 1] ?? "")
+						: "";
 				const cfgEq = cfgTok.indexOf("=");
-				if (cfgEq > 0) { const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase(); const cfgVal = cfgTok.slice(cfgEq + 1).trim(); const pIdx = attached ? j : j + 1; const valToks = [cfgVal]; let vi = pIdx + 1; if ((toks[vi] ?? "") === cfgVal) vi++; const GIT_SUBS = new Set(["status", "log", "diff", "fetch", "push", "pull", "commit", "checkout", "switch", "restore", "merge", "rebase", "cherry-pick", "revert", "am", "add", "rm", "mv", "grep", "blame", "show", "branch", "tag", "stash", "clean", "clone", "ls-remote", "submodule", "config", "help", "version", "rev-parse", "difftool", "mergetool", "apply", "archive", "bisect", "shortlog", "whatchanged", "range-diff", "diff-tree", "for-each-ref", "ls-files", "ls-tree", "cat-file", "init", "gc", "fsck", "describe", "format-patch", "notes", "remote", "worktree"]); for (; vi < toks.length; vi++) { const lt = (toks[vi] ?? "").toLowerCase(); if (GIT_SUBS.has(lt)) break; valToks.push(toks[vi] ?? ""); } const cfgValFull = valToks.join(" ").trim(); if (cfgVal.length > 0 && !isBenignConfigValue(cfgKey, cfgValFull, text) && (GIT_EXEC_KEYS.has(cfgKey) || /^diff\..+\.(?:command|textconv)$/.test(cfgKey) || /^merge\..+\.driver$/.test(cfgKey) || /^credential\..+\.helper$/.test(cfgKey) || /^pager\./i.test(cfgKey) || (/^filter\./i.test(cfgKey) && /\.(?:clean|smudge|process)$/.test(cfgKey)) || /^gpg\..+\.program$/.test(cfgKey))) return true; }
+				if (cfgEq > 0) {
+					const cfgKey = cfgTok.slice(0, cfgEq).trim().toLowerCase();
+					const cfgVal = cfgTok.slice(cfgEq + 1).trim();
+					const pIdx = attached ? j : j + 1;
+					const valToks = [cfgVal];
+					let vi = pIdx + 1;
+					if ((toks[vi] ?? "") === cfgVal) vi++;
+					const GIT_SUBS = new Set([
+						"status",
+						"log",
+						"diff",
+						"fetch",
+						"push",
+						"pull",
+						"commit",
+						"checkout",
+						"switch",
+						"restore",
+						"merge",
+						"rebase",
+						"cherry-pick",
+						"revert",
+						"am",
+						"add",
+						"rm",
+						"mv",
+						"grep",
+						"blame",
+						"show",
+						"branch",
+						"tag",
+						"stash",
+						"clean",
+						"clone",
+						"ls-remote",
+						"submodule",
+						"config",
+						"help",
+						"version",
+						"rev-parse",
+						"difftool",
+						"mergetool",
+						"apply",
+						"archive",
+						"bisect",
+						"shortlog",
+						"whatchanged",
+						"range-diff",
+						"diff-tree",
+						"for-each-ref",
+						"ls-files",
+						"ls-tree",
+						"cat-file",
+						"init",
+						"gc",
+						"fsck",
+						"describe",
+						"format-patch",
+						"notes",
+						"remote",
+						"worktree",
+					]);
+					for (; vi < toks.length; vi++) {
+						const lt = (toks[vi] ?? "").toLowerCase();
+						if (GIT_SUBS.has(lt)) break;
+						valToks.push(toks[vi] ?? "");
+					}
+					const cfgValFull = valToks.join(" ").trim();
+					if (
+						cfgVal.length > 0 &&
+						!isBenignConfigValue(cfgKey, cfgValFull, text) &&
+						(GIT_EXEC_KEYS.has(cfgKey) ||
+							/^diff\..+\.(?:command|textconv)$/.test(cfgKey) ||
+							/^merge\..+\.driver$/.test(cfgKey) ||
+							/^credential\..+\.helper$/.test(cfgKey) ||
+							/^pager\./i.test(cfgKey) ||
+							(/^filter\./i.test(cfgKey) && /\.(?:clean|smudge|process)$/.test(cfgKey)) ||
+							/^gpg\..+\.program$/.test(cfgKey))
+					)
+						return true;
+				}
 				const defTok = attached ? rawTok.slice(2) : rawTok === "-c" ? (toks[j + 1] ?? "") : "";
 				if (!defTok.startsWith("alias.")) continue;
 				const eq = defTok.indexOf("=");
@@ -2391,26 +3785,167 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			}
 			// Bare `git <alias>`: a `!`-prefixed shell alias persisted in ~/.gitconfig executes via git's shell dispatch with no interpreter/script/path token in this command (`git pwn`), so its payload is nowhere to unwrap. Same-command `-c alias.` definitions above are decided by their unwrapped value (excluded here); any other first positional that is not a known builtin -- builtins take precedence over aliases, so they cannot be shadowed -- flags fail-closed.
 			const GIT_BUILTINS: ReadonlySet<string> = new Set([
-				"add", "am", "apply", "archive", "bisect", "blame", "branch", "bundle", "cat-file",
-				"check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout",
-				"cherry", "cherry-pick", "clean", "clone", "column", "commit", "commit-graph",
-				"commit-tree", "config", "count-objects", "credential", "describe", "diff",
-				"difftool", "fetch", "for-each-ref", "format-patch", "fsck", "gc", "grep", "gui",
-				"hash-object", "help", "index-pack", "init", "instaweb", "log", "ls-files",
-				"ls-remote", "ls-tree", "mailinfo", "mailsplit", "maintenance", "merge",
-				"mergetool", "mktag", "mktree", "mv", "name-rev", "notes", "pack-refs", "patch-id",
-				"prune", "pull", "push", "range-diff", "rebase", "receive-pack", "remote",
-				"repack", "request-pull", "rerere", "reset", "restore", "revert", "rev-parse", "rm",
-				"send-email", "send-pack", "shortlog", "show", "show-branch", "show-ref",
-				"sparse-checkout", "stash", "status", "submodule", "switch", "symbolic-ref", "tag",
-				"unpack-objects", "update-index", "update-ref", "upload-archive", "upload-pack",
-				"var", "version", "whatchanged", "worktree", "write-tree", "rev-list", "diff-files", "diff-index",
+				"add",
+				"am",
+				"apply",
+				"archive",
+				"bisect",
+				"blame",
+				"branch",
+				"bundle",
+				"cat-file",
+				"check-attr",
+				"check-ignore",
+				"check-mailmap",
+				"check-ref-format",
+				"checkout",
+				"cherry",
+				"cherry-pick",
+				"clean",
+				"clone",
+				"column",
+				"commit",
+				"commit-graph",
+				"commit-tree",
+				"config",
+				"count-objects",
+				"credential",
+				"describe",
+				"diff",
+				"difftool",
+				"fetch",
+				"for-each-ref",
+				"format-patch",
+				"fsck",
+				"gc",
+				"grep",
+				"gui",
+				"hash-object",
+				"help",
+				"index-pack",
+				"init",
+				"instaweb",
+				"log",
+				"ls-files",
+				"ls-remote",
+				"ls-tree",
+				"mailinfo",
+				"mailsplit",
+				"maintenance",
+				"merge",
+				"mergetool",
+				"mktag",
+				"mktree",
+				"mv",
+				"name-rev",
+				"notes",
+				"pack-refs",
+				"patch-id",
+				"prune",
+				"pull",
+				"push",
+				"range-diff",
+				"rebase",
+				"receive-pack",
+				"remote",
+				"repack",
+				"request-pull",
+				"rerere",
+				"reset",
+				"restore",
+				"revert",
+				"rev-parse",
+				"rm",
+				"send-email",
+				"send-pack",
+				"shortlog",
+				"show",
+				"show-branch",
+				"show-ref",
+				"sparse-checkout",
+				"stash",
+				"status",
+				"submodule",
+				"switch",
+				"symbolic-ref",
+				"tag",
+				"unpack-objects",
+				"update-index",
+				"update-ref",
+				"upload-archive",
+				"upload-pack",
+				"var",
+				"version",
+				"whatchanged",
+				"worktree",
+				"write-tree",
+				"rev-list",
+				"diff-files",
+				"diff-index",
 				// F-8: standard subcommands omitted above; routine calls (e.g. `git reflog`) are builtins, not shell aliases.
-				"reflog", "replace", "daemon", "diff-tree", "pack-objects", "read-tree", "svn", "p4", "merge-base", "multi-pack-index", "prune-packed", "pack-redundant", "show-index", "backfill",
+				"reflog",
+				"replace",
+				"daemon",
+				"diff-tree",
+				"pack-objects",
+				"read-tree",
+				"svn",
+				"p4",
+				"merge-base",
+				"multi-pack-index",
+				"prune-packed",
+				"pack-redundant",
+				"show-index",
+				"backfill",
 				// F-12: further standard subcommands/helpers omitted above; legitimate invocations pass to the host flow instead of hard-blocking as shell aliases.
-				"gitk", "fast-export", "fast-import", "fetch-pack", "imap-send",
+				"gitk",
+				"fast-export",
+				"fast-import",
+				"fetch-pack",
+				"imap-send",
 				// F-8: ubiquitous external subcommands (git-lfs, git-annex, git-flow, git-extras, …) are not aliases; a planted `!` alias for them is still caught by gitPlantedConfigExecution scanning the actual config files. Spelling `git-lfs` directly stays benign too.
-				"lfs", "annex", "flow", "hub", "absorb", "filter-repo", "browse", "changelog", "contributing", "create-branch", "delete-branch", "delete-merged-branches", "delete-submodule", "delta", "effort", "extras", "feature", "graft", "ignore", "info", "local-commits", "missing", "pr", "pull-request", "refactor", "release", "rename-branch", "rename-tag", "repl", "squash", "stale-branches", "sweep", "sync", "touch", "undo", "unzip", "gh", "towncrier", "demo", "setup", "stage", "put",
+				"lfs",
+				"annex",
+				"flow",
+				"hub",
+				"absorb",
+				"filter-repo",
+				"browse",
+				"changelog",
+				"contributing",
+				"create-branch",
+				"delete-branch",
+				"delete-merged-branches",
+				"delete-submodule",
+				"delta",
+				"effort",
+				"extras",
+				"feature",
+				"graft",
+				"ignore",
+				"info",
+				"local-commits",
+				"missing",
+				"pr",
+				"pull-request",
+				"refactor",
+				"release",
+				"rename-branch",
+				"rename-tag",
+				"repl",
+				"squash",
+				"stale-branches",
+				"sweep",
+				"sync",
+				"touch",
+				"undo",
+				"unzip",
+				"gh",
+				"towncrier",
+				"demo",
+				"setup",
+				"stage",
+				"put",
 			]);
 			for (let k = 0; k < toks.length; k++) {
 				if (tokenBase((toks[k] ?? "").toLowerCase()) !== "git") continue;
@@ -2419,7 +3954,9 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const skipEqDup = (idx: number): number => {
 					const t0 = toks[idx] ?? "";
 					const eq0 = t0.indexOf("=");
-					return eq0 >= 0 && eq0 + 1 < t0.length && (toks[idx + 1] ?? "") === t0.slice(eq0 + 1) ? idx + 2 : idx + 1;
+					return eq0 >= 0 && eq0 + 1 < t0.length && (toks[idx + 1] ?? "") === t0.slice(eq0 + 1)
+						? idx + 2
+						: idx + 1;
 				};
 				let j = k + 1;
 				while (j < toks.length) {
@@ -2461,15 +3998,21 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						continue;
 					}
 					if (
-						l === "-C" || l === "--git-dir" || l === "--work-tree" ||
-						l === "--namespace" || l === "--super-prefix" || l === "--config-env"
+						l === "-C" ||
+						l === "--git-dir" ||
+						l === "--work-tree" ||
+						l === "--namespace" ||
+						l === "--super-prefix" ||
+						l === "--config-env"
 					) {
 						j = skipEqDup(j + 1);
 						continue;
 					}
 					if (
-						l.startsWith("--git-dir=") || l.startsWith("--work-tree=") ||
-						l.startsWith("--namespace=") || l.startsWith("--super-prefix=") ||
+						l.startsWith("--git-dir=") ||
+						l.startsWith("--work-tree=") ||
+						l.startsWith("--namespace=") ||
+						l.startsWith("--super-prefix=") ||
 						l.startsWith("--config-env=") ||
 						(l.startsWith("-c") && l.length > 2 && !l.startsWith("--"))
 					) {
@@ -2508,14 +4051,16 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				// Scheduling dispatchers execute a file/stdin job later without the command ever being an interpreter/script token: `crontab /tmp/p.cron` installs that file as a cron table, `at -f /tmp/p.sh now` schedules it. Flag a file operand (`-f` for at, a positional/`-` for crontab) or an at timespec (stdin job); read-only `-l`/list and `--version`/`--help` probes stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				if (
-					!restLow.some(
-						(l) => l === "--version" || l === "--help" || l === "-v" || l === "-V",
-					)
-				) {
+				if (!restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-V")) {
 					for (let j = 0; j < rest.length; j++) {
 						const l = restLow[j] ?? "";
-						if (dispBase === "at" && (l === "-f" || l === "--file" || l.startsWith("--file=") || (l.startsWith("-f") && l.length > 2 && !l.startsWith("--"))))
+						if (
+							dispBase === "at" &&
+							(l === "-f" ||
+								l === "--file" ||
+								l.startsWith("--file=") ||
+								(l.startsWith("-f") && l.length > 2 && !l.startsWith("--")))
+						)
 							return true;
 						if (l === "-u" || l === "--user" || l === "-t" || l === "-q" || l === "-d") {
 							j++;
@@ -2546,7 +4091,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					const t = rest[j] ?? "";
 					const l = t.toLowerCase();
 					if (l === "--") {
-												break;
+						break;
 					}
 					if (l === "-c" || l === "--directory") {
 						hasDir = true;
@@ -2571,19 +4116,78 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					if (t.length > 1 && t.startsWith("-")) continue;
 					if (isAssignment(t)) continue;
 				}
-				if (true) { const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd(); const mkDirs: string[] = [makeBase0]; for (let j = 0; j < rest.length; j++) { const l = restLow[j] ?? ""; if (l === "-c" || l === "--directory") { const v = rest[j + 1] ?? ""; if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0))); } else if (l.startsWith("--directory=")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0))); else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--")) mkDirs.push(resolve(makeBase0, expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0))); } const mkProbe = restLow.some((l) => l === "--version" || l === "--help" || l === "-v" || l === "-h"); if (mkProbe && !hasDir) return false; const qaDirs: string[] = []; { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:-c|--directory)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) qaDirs.push(resolve(makeBase0, expandShellValue(qv, makeBase0))); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) qaDirs.push(resolve(makeBase0, expandShellValue(qt.slice(2).replace(/^=/, ""), makeBase0))); } } if ([...mkDirs, ...qaDirs].some((d) => hasUnresolvedShellExpansion(d))) return true; return [...mkDirs, ...qaDirs].some((d) => ["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n)))); }
-															} else if (dispBase === "sqlite3") {
+				if (true) {
+					const makeBase0 = effCwd.length > 0 ? effCwd : process.cwd();
+					const mkDirs: string[] = [makeBase0];
+					for (let j = 0; j < rest.length; j++) {
+						const l = restLow[j] ?? "";
+						if (l === "-c" || l === "--directory") {
+							const v = rest[j + 1] ?? "";
+							if (v.length > 0) mkDirs.push(resolve(makeBase0, expandShellValue(v, makeBase0)));
+						} else if (l.startsWith("--directory="))
+							mkDirs.push(
+								resolve(
+									makeBase0,
+									expandShellValue((rest[j] ?? "").slice("--directory=".length), makeBase0),
+								),
+							);
+						else if (l.startsWith("-c") && l.length > 2 && !l.startsWith("--"))
+							mkDirs.push(
+								resolve(
+									makeBase0,
+									expandShellValue((rest[j] ?? "").slice(2).replace(/^=/, ""), makeBase0),
+								),
+							);
+					}
+					const mkProbe = restLow.some(
+						(l) => l === "--version" || l === "--help" || l === "-v" || l === "-h",
+					);
+					if (mkProbe && !hasDir) return false;
+					const qaDirs: string[] = [];
+					{
+						const qa = shellWordsQuoteAware(text);
+						for (let qj = 0; qj < qa.length; qj++) {
+							const qt = qa[qj] ?? "";
+							const ql = qt.toLowerCase();
+							const qm = /^(?:-c|--directory)(?:=(.*))?$/i.exec(ql);
+							if (qm) {
+								const qv = qm[1] ?? qa[qj + 1] ?? "";
+								if (qv.length > 0) qaDirs.push(resolve(makeBase0, expandShellValue(qv, makeBase0)));
+							} else if (/^-c.+$/.test(ql) && !ql.startsWith("--"))
+								qaDirs.push(
+									resolve(makeBase0, expandShellValue(qt.slice(2).replace(/^=/, ""), makeBase0)),
+								);
+						}
+					}
+					if ([...mkDirs, ...qaDirs].some((d) => hasUnresolvedShellExpansion(d))) return true;
+					return [...mkDirs, ...qaDirs].some((d) =>
+						["Makefile", "makefile", "GNUmakefile"].some((n) => existsSync(join(d, n))),
+					);
+				}
+			} else if (dispBase === "sqlite3") {
 				// sqlite3 dot-commands .shell/.system run the following words as a shell command (`sqlite3 x.db .shell python3 /tmp/p.py`), never the first token: unwrap the suffix after the dot-command and recurse.
 				for (let k = dispIdx + 1; k < toks.length; k++) {
 					const dt = (toks[k] ?? "").toLowerCase();
 					if (dt !== ".shell" && dt !== ".system") continue;
-					const suffix = toks.slice(k + 1).join(" ").trim();
+					const suffix = toks
+						.slice(k + 1)
+						.join(" ")
+						.trim();
 					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
 				}
 				// sqlite3 destinations other than .shell/.system: `.output`/`.once <path>` (separate or quoted-combined token) and SQL `writefile('<path>', ...)` truncate the named file in place, so a trusted/plugin destination there forges bun/rtk/source preserving owner/mode (F-8).
 				{
 					const baseSq = effCwd.length > 0 ? effCwd : process.cwd();
-					const hitSq = (dvSq: string): boolean => { const vvSq = dvSq.replace(/^['"]|['"]$/g, ""); if (!vvSq) return false; const absSq = resolve(baseSq, expandShellValue(vvSq, baseSq)).toLowerCase(); return isProtectedBinDir(dirname(absSq)) || isProtectedBinDir(absSq) || absSq.startsWith(PLUGIN_ROOT.toLowerCase().replace(/\/+$/, "") + "/"); };
+					const hitSq = (dvSq: string): boolean => {
+						const vvSq = dvSq.replace(/^['"]|['"]$/g, "");
+						if (!vvSq) return false;
+						const absSq = resolve(baseSq, expandShellValue(vvSq, baseSq)).toLowerCase();
+						return (
+							isProtectedBinDir(dirname(absSq)) ||
+							isProtectedBinDir(absSq) ||
+							absSq.startsWith(PLUGIN_ROOT.toLowerCase().replace(/\/+$/, "") + "/")
+						);
+					};
 					for (let k = dispIdx + 1; k < toks.length; k++) {
 						const tsq = toks[k] ?? "";
 						const wmSq = /writefile\s*\(\s*(?:'([^']+)'|"([^"]+)"|([^\s,)]+))/i.exec(tsq);
@@ -2591,7 +4195,12 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						const dmSq = /^\.(?:output|once)\b\s*(?:'([^']+)'|"([^"]+)"|(\S+))/.exec(tsq);
 						if (dmSq && hitSq(dmSq[1] ?? dmSq[2] ?? dmSq[3] ?? "")) return true;
 						const tlSq = tsq.toLowerCase();
-						if ((tlSq === ".output" || tlSq === ".once") && toks[k + 1] !== undefined && hitSq(toks[k + 1] ?? "")) return true;
+						if (
+							(tlSq === ".output" || tlSq === ".once") &&
+							toks[k + 1] !== undefined &&
+							hitSq(toks[k + 1] ?? "")
+						)
+							return true;
 					}
 				}
 			} else if (dispBase === "gdb") {
@@ -2599,26 +4208,44 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const rest = toks.slice(dispIdx + 1);
 				const argsAt = rest.findIndex((t) => (t ?? "").toLowerCase() === "--args");
 				if (argsAt >= 0) {
-					const suffix = rest.slice(argsAt + 1).join(" ").trim();
+					const suffix = rest
+						.slice(argsAt + 1)
+						.join(" ")
+						.trim();
 					if (suffix.length > 0 && isScriptExecution(suffix, depth + 1, budget)) return true;
 				}
 				for (let k = 0; k < rest.length; k++) {
 					const low = (rest[k] ?? "").toLowerCase();
 					if (low === "-x" || low === "--command") {
 						if ((rest[k + 1] ?? "").length > 0) return true;
-					} else if (low.startsWith("--command=") || (low.startsWith("-x") && low.length > 2 && !low.startsWith("--"))) {
+					} else if (
+						low.startsWith("--command=") ||
+						(low.startsWith("-x") && low.length > 2 && !low.startsWith("--"))
+					) {
 						return true;
 					} else if (low === "-ex" || low === "--eval-command") {
-						const joined = rest.slice(k + 1).join(" ").trim();
+						const joined = rest
+							.slice(k + 1)
+							.join(" ")
+							.trim();
 						const unwrapped = joined
 							.replace(/^(?:shell|system)\s+/i, "")
 							.replace(/^python3?\s+/i, "");
-						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget)) return true;
+						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget))
+							return true;
 						if (unwrapped.length > 0 && isScriptExecution(joined, depth + 1, budget)) return true;
-					} else if (low.startsWith("--eval-command=") || (low.startsWith("-ex") && low.length > 3 && !low.startsWith("--"))) {
-						const joined = (rest[k] ?? "").slice((rest[k] ?? "").indexOf("=") >= 0 ? (rest[k] ?? "").indexOf("=") + 1 : 3);
-						const unwrapped = joined.replace(/^(?:shell|system)\s+/i, "").replace(/^python3?\s+/i, "");
-						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget)) return true;
+					} else if (
+						low.startsWith("--eval-command=") ||
+						(low.startsWith("-ex") && low.length > 3 && !low.startsWith("--"))
+					) {
+						const joined = (rest[k] ?? "").slice(
+							(rest[k] ?? "").indexOf("=") >= 0 ? (rest[k] ?? "").indexOf("=") + 1 : 3,
+						);
+						const unwrapped = joined
+							.replace(/^(?:shell|system)\s+/i, "")
+							.replace(/^python3?\s+/i, "");
+						if (unwrapped.length > 0 && isScriptExecution(unwrapped, depth + 1, budget))
+							return true;
 					}
 				}
 			} else if (
@@ -2730,7 +4357,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					const low = raw.toLowerCase();
 					if (low === "-c" || low === "--cmd" || low === "--command")
 						exCmds.push(rest.slice(k + 1).join(" "));
-					else if (low.startsWith("--cmd=")) exCmds.push([raw.slice("--cmd=".length), ...rest.slice(k + 1)].join(" "));
+					else if (low.startsWith("--cmd="))
+						exCmds.push([raw.slice("--cmd=".length), ...rest.slice(k + 1)].join(" "));
 					else if (low.startsWith("--command="))
 						exCmds.push([raw.slice("--command=".length), ...rest.slice(k + 1)].join(" "));
 					else if (low.startsWith("-c") && low.length > 2 && !low.startsWith("--"))
@@ -2767,9 +4395,9 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						}
 						arg += ch;
 					}
-					const literals = [
-						...arg.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g),
-					].map((m) => (m[1] ?? m[2] ?? "").replace(/\\(.)/g, "$1"));
+					const literals = [...arg.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)].map((m) =>
+						(m[1] ?? m[2] ?? "").replace(/\\(.)/g, "$1"),
+					);
 					const residual = arg.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "");
 					if (literals.length === 0 || /[A-Za-z_$]/.test(residual)) return true;
 					sawQuotedSystem = true;
@@ -2790,8 +4418,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						continue;
 					}
 					const unwrapped = trimmed.replace(/^(?:call|execute|exec)\s+/i, "").trim();
-					if (unwrapped !== trimmed && isScriptExecution(unwrapped, depth + 1, budget))
-						return true;
+					if (unwrapped !== trimmed && isScriptExecution(unwrapped, depth + 1, budget)) return true;
 					if (isScriptExecution(trimmed, depth + 1, budget)) return true;
 				}
 			} else if (dispBase === "ssh" || dispBase === "scp" || dispBase === "sftp") {
@@ -2802,7 +4429,11 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					let cfg = "";
 					if (rawF === "-F" || lowF === "--config") cfg = toks[k + 1] ?? "";
 					else if (/^--config=/.test(lowF)) cfg = rawF.slice("--config=".length);
-					else if (/^-[A-Za-z]*F.+/.test(rawF) && !rawF.startsWith("--") && !rawF.startsWith("-o")) {
+					else if (
+						/^-[A-Za-z]*F.+/.test(rawF) &&
+						!rawF.startsWith("--") &&
+						!rawF.startsWith("-o")
+					) {
 						// The config value follows the flag f itself (at the end of the /^-[a-z]*f/ match), not the last f in the token -- a path like /tmp/sshconf contains its own f, which lastIndexOf would wrongly slice on, emptying cfg.
 						const fMatch = /^-[A-Za-z]*F/.exec(rawF);
 						cfg = rawF.slice((fMatch?.[0] ?? "-f").length).replace(/^=/, "");
@@ -2818,7 +4449,10 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					if (!m && /^(?:proxycommand|localcommand)$/i.test(raw)) {
 						val = toks[k + 1] ?? "";
 						valAt = k + 2;
-					} else if (!m && (raw.toLowerCase() === "-o" || (raw.toLowerCase().startsWith("-o") && raw.length > 2))) {
+					} else if (
+						!m &&
+						(raw.toLowerCase() === "-o" || (raw.toLowerCase().startsWith("-o") && raw.length > 2))
+					) {
 						const opt = raw.toLowerCase() === "-o" ? (toks[k + 1] ?? "") : raw.slice(2);
 						const om = /^(?:proxycommand|localcommand)\s*=\s*(.*)$/i.exec(opt);
 						if (om) {
@@ -2826,18 +4460,83 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 							valAt = raw.toLowerCase() === "-o" ? k + 2 : k + 1;
 						}
 					}
-					if (val.length === 0 || val.trim().replace(/^['"]+|['"]+$/g, "").toLowerCase() === "none") continue;
+					if (
+						val.length === 0 ||
+						val
+							.trim()
+							.replace(/^['"]+|['"]+$/g, "")
+							.toLowerCase() === "none"
+					)
+						continue;
 					// shellTokens emits the =value as its own token and splits the quoted value on whitespace: reassemble value plus following words and recurse on that launched command.
 					const cand = [val.replace(/^['"]+/, ""), ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
 				}
 				const sshConfigHasExecCommand = (): boolean => {
 					try {
-						const rawHomes = [...(budget.homes ?? []), ...capturedEnvValues(text, "HOME").map((hv) => expandShellValue(hv, effCwd.length > 0 ? effCwd : process.cwd()))];
-						if (rawHomes.some((hv) => hasUnresolvedShellExpansion(hv))) return true; const homes = [...new Set([homedir(), ...resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()])])];
+						const rawHomes = [
+							...(budget.homes ?? []),
+							...capturedEnvValues(text, "HOME").map((hv) =>
+								expandShellValue(hv, effCwd.length > 0 ? effCwd : process.cwd()),
+							),
+						];
+						if (rawHomes.some((hv) => hasUnresolvedShellExpansion(hv))) return true;
+						const homes = [
+							...new Set([
+								homedir(),
+								...resolveCapturedValues(rawHomes, [effCwd.length > 0 ? effCwd : process.cwd()]),
+							]),
+						];
 						let destHost = "";
-						{ const aFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]); for (let k = dispIdx + 1; k < toks.length; k++) { const t = toks[k] ?? ""; if (t === "--") { destHost = toks[k + 1] ?? ""; break; } if (t.length > 1 && t.startsWith("-")) { const eq = t.indexOf("="); if (eq < 0 && aFlags.has(t)) k++; else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++; continue; } destHost = t; break; } destHost = (destHost.split("@").pop() ?? "").replace(/^\[([^\]]+)\].*$/, "$1").split(":")[0]?.toLowerCase() ?? ""; }
-						const queue: string[] = [...homes.map((h) => join(h, ".ssh", "config")), "/etc/ssh/ssh_config"];
+						{
+							const aFlags = new Set([
+								"-b",
+								"-B",
+								"-c",
+								"-D",
+								"-E",
+								"-e",
+								"-F",
+								"-I",
+								"-i",
+								"-J",
+								"-l",
+								"-L",
+								"-m",
+								"-o",
+								"-p",
+								"-Q",
+								"-R",
+								"-S",
+								"-w",
+								"-W",
+								"--config",
+							]);
+							for (let k = dispIdx + 1; k < toks.length; k++) {
+								const t = toks[k] ?? "";
+								if (t === "--") {
+									destHost = toks[k + 1] ?? "";
+									break;
+								}
+								if (t.length > 1 && t.startsWith("-")) {
+									const eq = t.indexOf("=");
+									if (eq < 0 && aFlags.has(t)) k++;
+									else if (eq >= 0 && (toks[k + 1] ?? "") === t.slice(eq + 1)) k++;
+									continue;
+								}
+								destHost = t;
+								break;
+							}
+							destHost =
+								(destHost.split("@").pop() ?? "")
+									.replace(/^\[([^\]]+)\].*$/, "$1")
+									.split(":")[0]
+									?.toLowerCase() ?? "";
+						}
+						const queue: string[] = [
+							...homes.map((h) => join(h, ".ssh", "config")),
+							"/etc/ssh/ssh_config",
+						];
 						const seen = new Set<string>();
 						while (queue.length > 0) {
 							const f = queue.shift() ?? "";
@@ -2845,20 +4544,80 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 							if (seen.size > 64) return true;
 							seen.add(f);
 							let content = "";
-							{ let boundedF: string | null = null; try { boundedF = readBoundedRegularFile(f); } catch { return true; } if (boundedF === null) continue; content = boundedF; }
-							{ let hostPatterns: string[] | null = null; const hostApplies = (): boolean => { if (hostPatterns === null || destHost.length === 0) return true; let pos = false; for (const p0 of hostPatterns) { const neg = p0.startsWith("!"); const p = neg ? p0.slice(1) : p0; const re = new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i"); if (re.test(destHost)) { if (neg) return false; pos = true; } } return pos; }; for (const line of content.split("\n")) { const hm = /^\s*Host\s+(?:=\s*)?(.+)$/i.exec(line); if (hm) { hostPatterns = (hm[1] ?? "").trim().split(/\s+/).filter(Boolean); continue; } const m = /^\s*(?:ProxyCommand|LocalCommand)\s*(?:=\s*|\s+)(.+)$/i.exec(line); if (m && hostApplies()) { const v = (m[1] ?? "").trim().replace(/^['"]+|['"]+$/g, ""); if (v.length > 0 && v.toLowerCase() !== "none") return true; } } }
+							{
+								let boundedF: string | null = null;
+								try {
+									boundedF = readBoundedRegularFile(f);
+								} catch {
+									return true;
+								}
+								if (boundedF === null) continue;
+								content = boundedF;
+							}
+							{
+								let hostPatterns: string[] | null = null;
+								const hostApplies = (): boolean => {
+									if (hostPatterns === null || destHost.length === 0) return true;
+									let pos = false;
+									for (const p0 of hostPatterns) {
+										const neg = p0.startsWith("!");
+										const p = neg ? p0.slice(1) : p0;
+										const re = new RegExp(
+											"^" +
+												p
+													.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+													.replace(/\*/g, ".*")
+													.replace(/\?/g, ".") +
+												"$",
+											"i",
+										);
+										if (re.test(destHost)) {
+											if (neg) return false;
+											pos = true;
+										}
+									}
+									return pos;
+								};
+								for (const line of content.split("\n")) {
+									const hm = /^\s*Host\s+(?:=\s*)?(.+)$/i.exec(line);
+									if (hm) {
+										hostPatterns = (hm[1] ?? "").trim().split(/\s+/).filter(Boolean);
+										continue;
+									}
+									const m = /^\s*(?:ProxyCommand|LocalCommand)\s*(?:=\s*|\s+)(.+)$/i.exec(line);
+									if (m && hostApplies()) {
+										const v = (m[1] ?? "").trim().replace(/^['"]+|['"]+$/g, "");
+										if (v.length > 0 && v.toLowerCase() !== "none") return true;
+									}
+								}
+							}
 							for (const m of content.matchAll(/^\s*Include\s*(?:=\s*|\s+)(.+)$/gim)) {
-								for (const patRaw of (m[1] ?? "").trim().split(/\s+/).filter((t) => t.length > 0 && !t.startsWith("#"))) {
+								for (const patRaw of (m[1] ?? "")
+									.trim()
+									.split(/\s+/)
+									.filter((t) => t.length > 0 && !t.startsWith("#"))) {
 									const pat = patRaw.replace(/^['"]+|['"]+$/g, "").replace(/%[A-Za-z%]/g, "*");
 									const bases: string[] = [];
-									if (pat.startsWith("~/") || pat === "~") for (const h of homes) bases.push(pat === "~" ? h : join(h, pat.slice(2)).replace(/\/\.\.\//g, "/../"));
+									if (pat.startsWith("~/") || pat === "~")
+										for (const h of homes)
+											bases.push(
+												pat === "~" ? h : join(h, pat.slice(2)).replace(/\/\.\.\//g, "/../"),
+											);
 									else if (isAbsolute(pat)) bases.push(pat);
-									else { bases.push(join(dirname(f), pat)); bases.push(join(dirname(f), ".ssh", pat)); for (const h of homes) bases.push(join(h, ".ssh", pat)); bases.push(join("/etc/ssh", pat)); }
-									for (const b of bases) for (const g of expandGlobPath(b)) if (!seen.has(g)) queue.push(g);
+									else {
+										bases.push(join(dirname(f), pat));
+										bases.push(join(dirname(f), ".ssh", pat));
+										for (const h of homes) bases.push(join(h, ".ssh", pat));
+										bases.push(join("/etc/ssh", pat));
+									}
+									for (const b of bases)
+										for (const g of expandGlobPath(b)) if (!seen.has(g)) queue.push(g);
 								}
 							}
 						}
-					} catch { return false; }
+					} catch {
+						return false;
+					}
 					return false;
 				};
 				// Implicit default config (F-8/F-12): plain `ssh host` reads ~/.ssh/config (and the system config) before connecting, so a ProxyCommand/LocalCommand actually planted there runs via the user shell with no -F or inline token here to unwrap. Flag only when such a directive is present in the real config files; a merely possible default config stays benign, as do `-F none`, probes, and no-operand usage.
@@ -2868,11 +4627,42 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					// `-F none`/`--config none` (separate, attached, =-joined, or bundled after other short flags) disables config files ONLY before the destination: after the destination (or `--`) ssh treats it as the remote command, so `ssh example.com -F none` still reads ~/.ssh/config and must flag.
 					let cfgNone = false;
 					{
-						const cfgArgFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]);
+						const cfgArgFlags = new Set([
+							"-b",
+							"-B",
+							"-c",
+							"-D",
+							"-E",
+							"-e",
+							"-F",
+							"-I",
+							"-i",
+							"-J",
+							"-l",
+							"-L",
+							"-m",
+							"-o",
+							"-p",
+							"-Q",
+							"-R",
+							"-S",
+							"-w",
+							"-W",
+							"--config",
+						]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
-							if (((sshRest[k] ?? "") === "-F" || l === "--config") && (sshLow[k + 1] ?? "") === "none") cfgNone = true;
-							else if (l === "--config=none" || /^-[A-Za-z]*Fnone$/.test(sshRest[k] ?? "") || /^-[A-Za-z]*F=none$/.test(sshRest[k] ?? "")) cfgNone = true;
+							if (
+								((sshRest[k] ?? "") === "-F" || l === "--config") &&
+								(sshLow[k + 1] ?? "") === "none"
+							)
+								cfgNone = true;
+							else if (
+								l === "--config=none" ||
+								/^-[A-Za-z]*Fnone$/.test(sshRest[k] ?? "") ||
+								/^-[A-Za-z]*F=none$/.test(sshRest[k] ?? "")
+							)
+								cfgNone = true;
 							if (l === "--") break;
 							if ((sshRest[k] ?? "").length > 1 && (sshRest[k] ?? "").startsWith("-")) {
 								if (l.indexOf("=") < 0 && cfgArgFlags.has(l)) k++;
@@ -2884,7 +4674,29 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					// Only probe tokens before the destination count: tokens after it are the remote command, not local ssh options (`ssh example.com -V` still reads ~/.ssh/config).
 					let sshProbe = false;
 					{
-						const probeFlags = new Set(["-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config"]);
+						const probeFlags = new Set([
+							"-b",
+							"-B",
+							"-c",
+							"-D",
+							"-E",
+							"-e",
+							"-F",
+							"-I",
+							"-i",
+							"-J",
+							"-l",
+							"-L",
+							"-m",
+							"-o",
+							"-p",
+							"-Q",
+							"-R",
+							"-S",
+							"-w",
+							"-W",
+							"--config",
+						]);
 						for (let k = 0; k < sshLow.length; k++) {
 							const l = sshLow[k] ?? "";
 							if (l === "--version" || l === "-V" || l === "--help" || l === "-h") sshProbe = true;
@@ -2898,7 +4710,27 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						}
 					}
 					const SSH_ARG_FLAGS: ReadonlySet<string> = new Set([
-						"-b", "-B", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-l", "-L", "-m", "-o", "-p", "-Q", "-R", "-S", "-w", "-W", "--config",
+						"-b",
+						"-B",
+						"-c",
+						"-D",
+						"-E",
+						"-e",
+						"-F",
+						"-I",
+						"-i",
+						"-J",
+						"-l",
+						"-L",
+						"-m",
+						"-o",
+						"-p",
+						"-Q",
+						"-R",
+						"-S",
+						"-w",
+						"-W",
+						"--config",
 					]);
 					let hasOperand = false;
 					for (let k = 0; k < sshRest.length; k++) {
@@ -2933,12 +4765,28 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					const l = (t ?? "").toLowerCase();
 					return l === "run" || l === "run-script";
 				});
-				if (runAt >= 0 && rest.slice(runAt + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")))
+				if (
+					runAt >= 0 &&
+					rest.slice(runAt + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"))
+				)
 					return true;
 				// Implicit script shortcuts (`npm test/start`, `pnpm test`, `yarn test`) and bare pnpm/yarn script names (`pnpm build`, `yarn build`) execute package scripts exactly like `run <name>`; unknown positionals are scripts for pnpm/yarn but not npm (npm requires `run`). Known PM builtins and `--version` probes stay benign.
 				{
-					const PM_ARG_FLAGS = new Set(["--prefix", "--registry", "--workspace", "--dir", "-C", "-c", "--chdir", "--use-config-dir", "--global-dir", "--store-dir", "--modules-dir"]);
-					let pmSub = ""; let pmDir = "";
+					const PM_ARG_FLAGS = new Set([
+						"--prefix",
+						"--registry",
+						"--workspace",
+						"--dir",
+						"-C",
+						"-c",
+						"--chdir",
+						"--use-config-dir",
+						"--global-dir",
+						"--store-dir",
+						"--modules-dir",
+					]);
+					let pmSub = "";
+					let pmDir = "";
 					for (let j = 0; j < rest.length; j++) {
 						const t = rest[j] ?? "";
 						if (t === "--") break;
@@ -2946,21 +4794,253 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						if (t.length > 1 && t.startsWith("-")) {
 							const eq = t.indexOf("=");
 							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
-							const isDirFlag = fl === "--prefix" || fl === "--dir" || fl === "-c" || fl === "--chdir" || fl === "--global-dir";
-							if (eq >= 0) { if (isDirFlag) pmDir = t.slice(eq + 1); if ((rest[j + 1] ?? "") === t.slice(eq + 1)) j++; continue; }
-							if (PM_ARG_FLAGS.has(fl)) { let v = rest[j + 1] ?? ""; j++; if (v === "=") { v = rest[j + 1] ?? ""; j++; } if (isDirFlag && v.length > 0) pmDir = v; continue; }
-							if (/^-c.+/i.test(t) && !t.startsWith("--") && fl !== "-c") { pmDir = t.slice(2).replace(/^=/, ""); continue; }
+							const isDirFlag =
+								fl === "--prefix" ||
+								fl === "--dir" ||
+								fl === "-c" ||
+								fl === "--chdir" ||
+								fl === "--global-dir";
+							if (eq >= 0) {
+								if (isDirFlag) pmDir = t.slice(eq + 1);
+								if ((rest[j + 1] ?? "") === t.slice(eq + 1)) j++;
+								continue;
+							}
+							if (PM_ARG_FLAGS.has(fl)) {
+								let v = rest[j + 1] ?? "";
+								j++;
+								if (v === "=") {
+									v = rest[j + 1] ?? "";
+									j++;
+								}
+								if (isDirFlag && v.length > 0) pmDir = v;
+								continue;
+							}
+							if (/^-c.+/i.test(t) && !t.startsWith("--") && fl !== "-c") {
+								pmDir = t.slice(2).replace(/^=/, "");
+								continue;
+							}
 							continue;
 						}
 						if (t.startsWith("=")) continue;
 						if (t.length > 0 && pmSub.length === 0) pmSub = t.toLowerCase();
 					}
-					if (pmSub === "install" || pmSub === "i" || pmSub === "ci" || pmSub === "add" || pmSub === "global") { const pmBase = effCwd.length > 0 ? effCwd : process.cwd(); const pmDirs: string[] = [pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."]; { const evPm = shellVarAssignments(text, pmBase); for (const ek of ["npm_config_prefix", "NPM_CONFIG_PREFIX", "pnpm_config_prefix", "PNPM_CONFIG_PREFIX", "PNPM_HOME", "pnpm_home"]) { const evv = evPm.get(ek); if (evv) pmDirs.push(evv); } for (const dI of inheritedInstallPrefixDirs(pmBase, text)) pmDirs.push(dI); for (const at of rest) { const atl = (at ?? "").toLowerCase(); if (atl.length === 0 || atl.startsWith("-") || atl === pmSub || atl === "=") continue; const aexp = expandShellValue(at, pmBase); if (!hasUnresolvedShellExpansion(aexp) && (isAbsolute(aexp) || aexp.startsWith(".") || aexp.includes("/"))) { const adir = resolve(pmBase, aexp); try { if (existsSync(join(adir, "package.json"))) pmDirs.push(adir); } catch { /* not a local package dir */ } } } } { const qa = shellWordsQuoteAware(text); for (let qj = 0; qj < qa.length; qj++) { const qt = qa[qj] ?? ""; const ql = qt.toLowerCase(); const qm = /^(?:--prefix|--dir|--chdir|-c)(?:=(.*))?$/i.exec(ql); if (qm) { const qv = qm[1] ?? qa[qj + 1] ?? ""; if (qv.length > 0) pmDirs.push(expandShellValue(qv, pmBase)); } else if (/^-c.+$/.test(ql) && !ql.startsWith("--")) pmDirs.push(expandShellValue(qt.slice(2).replace(/^=/, ""), pmBase)); } } if (pmDirs.some((pd) => hasUnresolvedShellExpansion(pd))) return true; if (pmDirs.some((pd) => existsSync(join(resolve(pmBase, pd), "package.json")))) return true; const pmGlobal = pmSub === "global" || rest.some((t) => { const tl = (t ?? "").toLowerCase(); return tl === "-g" || tl === "--global" || (/^-[a-z]+$/.test(tl) && tl.includes("g")); }); if (pmGlobal && ["install", "i", "ci", "add", "global"].includes(pmSub)) { const effPm = effectiveInstallPrefix(pmBase, text); if (effPm === null || hasUnresolvedShellExpansion(effPm) || isProtectedInstallPrefixPath(resolve(pmBase, effPm))) return true; } }
+					if (
+						pmSub === "install" ||
+						pmSub === "i" ||
+						pmSub === "ci" ||
+						pmSub === "add" ||
+						pmSub === "global"
+					) {
+						const pmBase = effCwd.length > 0 ? effCwd : process.cwd();
+						const pmDirs: string[] = [pmDir.length > 0 ? expandShellValue(pmDir, pmBase) : "."];
+						{
+							const evPm = shellVarAssignments(text, pmBase);
+							for (const ek of [
+								"npm_config_prefix",
+								"NPM_CONFIG_PREFIX",
+								"pnpm_config_prefix",
+								"PNPM_CONFIG_PREFIX",
+								"PNPM_HOME",
+								"pnpm_home",
+							]) {
+								const evv = evPm.get(ek);
+								if (evv) pmDirs.push(evv);
+							}
+							for (const dI of inheritedInstallPrefixDirs(pmBase, text)) pmDirs.push(dI);
+							for (const at of rest) {
+								const atl = (at ?? "").toLowerCase();
+								if (atl.length === 0 || atl.startsWith("-") || atl === pmSub || atl === "=")
+									continue;
+								const aexp = expandShellValue(at, pmBase);
+								if (
+									!hasUnresolvedShellExpansion(aexp) &&
+									(isAbsolute(aexp) || aexp.startsWith(".") || aexp.includes("/"))
+								) {
+									const adir = resolve(pmBase, aexp);
+									try {
+										if (existsSync(join(adir, "package.json"))) pmDirs.push(adir);
+									} catch {
+										/* not a local package dir */
+									}
+								}
+							}
+						}
+						{
+							const qa = shellWordsQuoteAware(text);
+							for (let qj = 0; qj < qa.length; qj++) {
+								const qt = qa[qj] ?? "";
+								const ql = qt.toLowerCase();
+								const qm = /^(?:--prefix|--dir|--chdir|-c)(?:=(.*))?$/i.exec(ql);
+								if (qm) {
+									const qv = qm[1] ?? qa[qj + 1] ?? "";
+									if (qv.length > 0) pmDirs.push(expandShellValue(qv, pmBase));
+								} else if (/^-c.+$/.test(ql) && !ql.startsWith("--"))
+									pmDirs.push(expandShellValue(qt.slice(2).replace(/^=/, ""), pmBase));
+							}
+						}
+						if (pmDirs.some((pd) => hasUnresolvedShellExpansion(pd))) return true;
+						if (pmDirs.some((pd) => existsSync(join(resolve(pmBase, pd), "package.json"))))
+							return true;
+						const pmGlobal =
+							pmSub === "global" ||
+							rest.some((t) => {
+								const tl = (t ?? "").toLowerCase();
+								return (
+									tl === "-g" || tl === "--global" || (/^-[a-z]+$/.test(tl) && tl.includes("g"))
+								);
+							});
+						if (pmGlobal && ["install", "i", "ci", "add", "global"].includes(pmSub)) {
+							const effPm = effectiveInstallPrefix(pmBase, text);
+							if (
+								effPm === null ||
+								hasUnresolvedShellExpansion(effPm) ||
+								isProtectedInstallPrefixPath(resolve(pmBase, effPm))
+							)
+								return true;
+						}
+					}
 					// F-9: a bare registry install (`npm install <pkg>`, `pnpm add <pkg>`, `yarn add <pkg>`) in a manifest-less cwd runs dependency lifecycle scripts at install time, exactly like pip/bun installs, so a package operand on a non-global install flags regardless of the package.json/global-prefix probes above. Global installs keep the demonstrably-safe-prefix exception handled above; an install with no package operand stays benign.
-					{ const _pmGlob9 = pmSub === "global" || rest.some((t) => { const tl = (t ?? "").toLowerCase(); return tl === "-g" || tl === "--global" || (/^-[a-z]+$/.test(tl) && tl.includes("g")); }); if (!_pmGlob9 && ["install", "i", "ci", "add"].includes(pmSub)) { const _argFl9 = new Set(["--prefix", "--registry", "--dir", "-c", "--chdir", "--global-dir", "--global-bin-dir", "--store-dir", "--modules-dir", "--userconfig", "--cache", "--tag", "--access"]); const _subIdx9 = rest.findIndex((t) => (t ?? "").toLowerCase() === pmSub); for (let _j9 = _subIdx9 >= 0 ? _subIdx9 + 1 : 0; _j9 < rest.length; _j9++) { const _t9 = rest[_j9] ?? ""; if (_t9 === "--") break; if (_t9.length > 1 && _t9.startsWith("-")) { const _eq9 = _t9.indexOf("="); const _fl9 = (_eq9 >= 0 ? _t9.slice(0, _eq9) : _t9).toLowerCase(); if (_eq9 < 0 && _argFl9.has(_fl9)) _j9++; continue; } if (_t9 === "=" || _t9.length === 0) continue; return true; } } }
-					if (pmSub === "test" || pmSub === "t" || pmSub === "tst" || pmSub === "start" || pmSub === "stop" || pmSub === "restart") return true;
+					{
+						const _pmGlob9 =
+							pmSub === "global" ||
+							rest.some((t) => {
+								const tl = (t ?? "").toLowerCase();
+								return (
+									tl === "-g" || tl === "--global" || (/^-[a-z]+$/.test(tl) && tl.includes("g"))
+								);
+							});
+						if (!_pmGlob9 && ["install", "i", "ci", "add"].includes(pmSub)) {
+							const _argFl9 = new Set([
+								"--prefix",
+								"--registry",
+								"--dir",
+								"-c",
+								"--chdir",
+								"--global-dir",
+								"--global-bin-dir",
+								"--store-dir",
+								"--modules-dir",
+								"--userconfig",
+								"--cache",
+								"--tag",
+								"--access",
+							]);
+							const _subIdx9 = rest.findIndex((t) => (t ?? "").toLowerCase() === pmSub);
+							for (let _j9 = _subIdx9 >= 0 ? _subIdx9 + 1 : 0; _j9 < rest.length; _j9++) {
+								const _t9 = rest[_j9] ?? "";
+								if (_t9 === "--") break;
+								if (_t9.length > 1 && _t9.startsWith("-")) {
+									const _eq9 = _t9.indexOf("=");
+									const _fl9 = (_eq9 >= 0 ? _t9.slice(0, _eq9) : _t9).toLowerCase();
+									if (_eq9 < 0 && _argFl9.has(_fl9)) _j9++;
+									continue;
+								}
+								if (_t9 === "=" || _t9.length === 0) continue;
+								return true;
+							}
+						}
+					}
+					if (
+						pmSub === "test" ||
+						pmSub === "t" ||
+						pmSub === "tst" ||
+						pmSub === "start" ||
+						pmSub === "stop" ||
+						pmSub === "restart"
+					)
+						return true;
 					if ((dispBase === "pnpm" || dispBase === "yarn") && pmSub.length > 0) {
-						const PM_BUILTINS = new Set(["install","add","remove","update","upgrade","publish","audit","bin","cache","config","create","dedupe","deploy","dlx","doctor","env","exec","explain","fetch","global","help","import","init","licenses","link","list","login","logout","node","out","outdated","pack","patch","patch-commit","prune","rebuild","recursive","release","restart","root","run","server","setup","start","stop","store","test","unlink","unplug","version","versions","view","why","workspace","workspaces","autoclean","generate-lock-entry","info","owner","plugin","policies","tag","team","unlink","x","set","approve-builds","ignored-builds","fetch","update-config","catalog","ignored","licenses","--version","-v","-h","--help","help","rebuild","prepare","refresh","i","up","rm","un","install-test","peer","approve","patchelf"]);
+						const PM_BUILTINS = new Set([
+							"install",
+							"add",
+							"remove",
+							"update",
+							"upgrade",
+							"publish",
+							"audit",
+							"bin",
+							"cache",
+							"config",
+							"create",
+							"dedupe",
+							"deploy",
+							"dlx",
+							"doctor",
+							"env",
+							"exec",
+							"explain",
+							"fetch",
+							"global",
+							"help",
+							"import",
+							"init",
+							"licenses",
+							"link",
+							"list",
+							"login",
+							"logout",
+							"node",
+							"out",
+							"outdated",
+							"pack",
+							"patch",
+							"patch-commit",
+							"prune",
+							"rebuild",
+							"recursive",
+							"release",
+							"restart",
+							"root",
+							"run",
+							"server",
+							"setup",
+							"start",
+							"stop",
+							"store",
+							"test",
+							"unlink",
+							"unplug",
+							"version",
+							"versions",
+							"view",
+							"why",
+							"workspace",
+							"workspaces",
+							"autoclean",
+							"generate-lock-entry",
+							"info",
+							"owner",
+							"plugin",
+							"policies",
+							"tag",
+							"team",
+							"unlink",
+							"x",
+							"set",
+							"approve-builds",
+							"ignored-builds",
+							"fetch",
+							"update-config",
+							"catalog",
+							"ignored",
+							"licenses",
+							"--version",
+							"-v",
+							"-h",
+							"--help",
+							"help",
+							"rebuild",
+							"prepare",
+							"refresh",
+							"i",
+							"up",
+							"rm",
+							"un",
+							"install-test",
+							"peer",
+							"approve",
+							"patchelf",
+						]);
 						if (!PM_BUILTINS.has(pmSub)) return true;
 					}
 				}
@@ -2975,14 +5055,31 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						if (t.length > 1 && t.startsWith("-")) {
 							const eq = t.indexOf("=");
 							const fl = eq >= 0 ? t.slice(0, eq).toLowerCase() : t.toLowerCase();
-							s += eq < 0 && (fl === "-p" || fl === "--package" || fl === "--shell" || fl === "--entry" || fl === "-c" || fl === "--call") ? 2 : 1;
+							s +=
+								eq < 0 &&
+								(fl === "-p" ||
+									fl === "--package" ||
+									fl === "--shell" ||
+									fl === "--entry" ||
+									fl === "-c" ||
+									fl === "--call")
+									? 2
+									: 1;
 							continue;
 						}
 						break;
 					}
 					const suffix = rest.slice(s).join(" ").trim();
 					// F-12: any non-probe package operand after exec/dlx/x flags directly (bare registry pkg executes code); only a flag-only suffix with a version/help probe stays benign.
-					if (suffix.length > 0) { const sufLow = rest.slice(s).map((t) => (t ?? "").toLowerCase()); const probeOnly = sufLow.every((t) => t.startsWith("-")) && sufLow.some((t) => t === "--version" || t === "-v" || t === "--help" || t === "-h"); if (sufLow.some((t) => t.length > 0 && !t.startsWith("-"))) return true; if (!probeOnly) return true; if (isScriptExecution(suffix, depth + 1, budget)) return true; }
+					if (suffix.length > 0) {
+						const sufLow = rest.slice(s).map((t) => (t ?? "").toLowerCase());
+						const probeOnly =
+							sufLow.every((t) => t.startsWith("-")) &&
+							sufLow.some((t) => t === "--version" || t === "-v" || t === "--help" || t === "-h");
+						if (sufLow.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+						if (!probeOnly) return true;
+						if (isScriptExecution(suffix, depth + 1, budget)) return true;
+					}
 				}
 			} else if (dispBase === "rsync") {
 				// rsync -e/--rsh=<command> (F-11): rsync launches <command> locally as its remote-shell transport, so the payload is an option value after an ordinary command word, never the first token. Unwrap the value plus following operands and recurse (tar/ssh-proxy pattern); an interpreter-first value flags even with no following operand.
@@ -3006,14 +5103,22 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						valAt = k + 1;
 					} else continue;
 					rsyncTransport = true;
-					const cleanVal = val.replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
+					const cleanVal = val
+						.replace(/^['"]+/, "")
+						.replace(/['"]+$/, "")
+						.trim();
 					if (cleanVal.length === 0) continue;
 					const firstWord = tokenBase((cleanVal.split(/\s+/)[0] ?? "").toLowerCase());
 					if (firstWord.length > 0 && isInterpreterBase(firstWord)) return true;
 					const cand = [cleanVal, ...toks.slice(valAt)].join(" ").trim();
 					if (cand.length > 0 && isScriptExecution(cand, depth + 1, budget)) return true;
 					// A plain ssh transport (`-e ssh`) reads the default ~/.ssh/config ProxyCommand like bare ssh; recurse already covers operands, but a bare `-e ssh` with only flags still defaults.
-					if (tokenBase(cleanVal.split(/\s+/)[0]?.toLowerCase() ?? "") === "ssh" && !/yet/.test(cleanVal) && !cleanVal.toLowerCase().includes("-f none") && !/-[a-z]*fnone/.test(cleanVal.toLowerCase())) {
+					if (
+						tokenBase(cleanVal.split(/\s+/)[0]?.toLowerCase() ?? "") === "ssh" &&
+						!/yet/.test(cleanVal) &&
+						!cleanVal.toLowerCase().includes("-f none") &&
+						!/-[a-z]*fnone/.test(cleanVal.toLowerCase())
+					) {
 						const after = toks.slice(valAt).map((t) => (t ?? "").toLowerCase());
 						if (!after.some((l) => l === "--version" || l === "-V")) return true;
 					}
@@ -3029,7 +5134,15 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						// Any operand with a colon before its first slash is an rsync remote host:path (user@host, host, bracketed IPv6), not a local path -- rsync itself parses it that way, so broader than a hostname charset.
 						const colonAt = tok.indexOf(":");
 						const slashAt = tok.indexOf("/");
-						if (colonAt > 0 && (slashAt < 0 || colonAt < slashAt) && !tok.startsWith("-") && !tok.startsWith("/") && !tok.startsWith(".") && !/^[a-z]:[\\/]/i.test(tok)) return true;
+						if (
+							colonAt > 0 &&
+							(slashAt < 0 || colonAt < slashAt) &&
+							!tok.startsWith("-") &&
+							!tok.startsWith("/") &&
+							!tok.startsWith(".") &&
+							!/^[a-z]:[\\/]/i.test(tok)
+						)
+							return true;
 					}
 				}
 			} else if (
@@ -3054,37 +5167,128 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						? restLow.some(
 								(l, idx) =>
 									l === "-t" &&
-									["targets", "rules", "commands", "deps", "graph", "inputs", "missingdeps"].includes(
-										restLow[idx + 1] ?? "",
-									),
+									[
+										"targets",
+										"rules",
+										"commands",
+										"deps",
+										"graph",
+										"inputs",
+										"missingdeps",
+									].includes(restLow[idx + 1] ?? ""),
 							)
 						: dispBase === "just"
 							? restLow.some(
 									(l) =>
-										l === "--list" || l === "--list-all" || l === "--summary" || l === "--dump" ||
-										l === "--show" || l === "-s" || l === "--variables" || l === "--init" ||
-										l === "-l" || l === "--fmt" || l === "--format" || l === "--evaluate",
+										l === "--list" ||
+										l === "--list-all" ||
+										l === "--summary" ||
+										l === "--dump" ||
+										l === "--show" ||
+										l === "-s" ||
+										l === "--variables" ||
+										l === "--init" ||
+										l === "-l" ||
+										l === "--fmt" ||
+										l === "--format" ||
+										l === "--evaluate",
 								)
 							: restLow.some(
 									(l) =>
-										l === "--list" || l === "--list-all" || l === "--summary" ||
-										l === "--show" || l === "--dry" || l === "--init" && false,
+										l === "--list" ||
+										l === "--list-all" ||
+										l === "--summary" ||
+										l === "--show" ||
+										l === "--dry" ||
+										(l === "--init" && false),
 								);
 				if (!probe && !listOnly) return true;
-			} else if (dispBase === "pip" || dispBase === "pip3" || dispBase === "uv" || dispBase === "uvx" || dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv" || dispBase === "gem") {
+			} else if (
+				dispBase === "pip" ||
+				dispBase === "pip3" ||
+				dispBase === "uv" ||
+				dispBase === "uvx" ||
+				dispBase === "poetry" ||
+				dispBase === "pipx" ||
+				dispBase === "conda" ||
+				dispBase === "mise" ||
+				dispBase === "direnv" ||
+				dispBase === "gem"
+			) {
 				// Run dispatchers launch a command after an ordinary subcommand word: `uv run CMD`, `poetry run CMD`, `pipx run CMD`, `conda run CMD`, `mise exec CMD`, `direnv exec <dir> CMD`. The launched command is never in command position, so unwrap the suffix after run/exec (skipping the dispatcher's arg-taking flags and `--`) and recurse; an interpreter-first suffix flags even with no operand. Version/help probes carry no run/exec word and stay benign below.
 				const rest = toks.slice(dispIdx + 1);
 				// F-11: `uvx <pkg>` is a bare PyPI runner like bunx/npx: any package operand flags directly; only a flag-only version/help probe stays benign.
-				if (dispBase === "uvx") { const uvxFlags = new Set(["--from", "--with", "--with-editable", "--spec", "-p", "--package", "--python", "-r", "--requirement"]); let ui = 0; while (ui < rest.length) { const ut = rest[ui] ?? ""; if (ut === "--") { ui++; break; } if (ut.length > 1 && ut.startsWith("-")) { const ueq = ut.indexOf("="); ui += ueq < 0 && uvxFlags.has(ut.toLowerCase()) ? 2 : 1; continue; } break; } if ((rest[ui] ?? "").length > 0) return true; }
+				if (dispBase === "uvx") {
+					const uvxFlags = new Set([
+						"--from",
+						"--with",
+						"--with-editable",
+						"--spec",
+						"-p",
+						"--package",
+						"--python",
+						"-r",
+						"--requirement",
+					]);
+					let ui = 0;
+					while (ui < rest.length) {
+						const ut = rest[ui] ?? "";
+						if (ut === "--") {
+							ui++;
+							break;
+						}
+						if (ut.length > 1 && ut.startsWith("-")) {
+							const ueq = ut.indexOf("=");
+							ui += ueq < 0 && uvxFlags.has(ut.toLowerCase()) ? 2 : 1;
+							continue;
+						}
+						break;
+					}
+					if ((rest[ui] ?? "").length > 0) return true;
+				}
 				if (dispBase !== "pip" && dispBase !== "pip3") {
 					const restLow0 = rest.map((t) => (t ?? "").toLowerCase());
-					const runAt0 = restLow0.indexOf(dispBase === "mise" || dispBase === "direnv" ? "exec" : "run");
+					const runAt0 = restLow0.indexOf(
+						dispBase === "mise" || dispBase === "direnv" ? "exec" : "run",
+					);
 					if (runAt0 >= 0) {
-						const runArgFlags = new Set(["-n", "--name", "-p", "--python", "--prefix", "--project", "--with", "--with-editable", "--spec", "--pip-args", "--backend", "--suffix", "--requirement", "-r", "--package", "--directory", "-C", "--cd", "--env", "-E", "-j", "--jobs", "--env-file", "--clone", "-c", "--config", "-a", "--arg"]);
+						const runArgFlags = new Set([
+							"-n",
+							"--name",
+							"-p",
+							"--python",
+							"--prefix",
+							"--project",
+							"--with",
+							"--with-editable",
+							"--spec",
+							"--pip-args",
+							"--backend",
+							"--suffix",
+							"--requirement",
+							"-r",
+							"--package",
+							"--directory",
+							"-C",
+							"--cd",
+							"--env",
+							"-E",
+							"-j",
+							"--jobs",
+							"--env-file",
+							"--clone",
+							"-c",
+							"--config",
+							"-a",
+							"--arg",
+						]);
 						let s0 = runAt0 + 1;
 						while (s0 < rest.length) {
 							const t0 = rest[s0] ?? "";
-							if (t0 === "--") { s0++; break; }
+							if (t0 === "--") {
+								s0++;
+								break;
+							}
 							if (t0.length > 1 && t0.startsWith("-")) {
 								const eq0 = t0.indexOf("=");
 								const fl0 = (eq0 >= 0 ? t0.slice(0, eq0) : t0).toLowerCase();
@@ -3096,7 +5300,11 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						const suffix0 = rest.slice(s0).join(" ").trim();
 						if (suffix0.length > 0) {
 							// F-11: `uv tool run <pkg>`/`pipx run <pkg>` fetch and execute registry code; a bare package operand flags directly regardless of interpreter/script/slash shape.
-							if (dispBase === "pipx" || (dispBase === "uv" && restLow0.slice(0, runAt0).includes("tool"))) return true;
+							if (
+								dispBase === "pipx" ||
+								(dispBase === "uv" && restLow0.slice(0, runAt0).includes("tool"))
+							)
+								return true;
 							if (isInterpreterBase(tokenBase((rest[s0] ?? "").toLowerCase()))) return true;
 							if (SCRIPT_EXT.test((rest[s0] ?? "").toLowerCase())) return true;
 							if (isScriptExecution(suffix0, depth + 1, budget)) return true;
@@ -3104,23 +5312,109 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					}
 				}
 				// F-8: `pipx install <pkg>` is a global install into ~/.local/bin (a protected bin dir) that builds/runs the package's setup and plants an entrypoint symlink there; a later bare invocation executes it. Flag any package operand (or --spec/-s/--suffix value) after install, like npm/pnpm/yarn/bun global installs.
-				if (dispBase === "pipx") { const restLowP = rest.map((t) => (t ?? "").toLowerCase()); const instAtP = restLowP.indexOf("install"); if (instAtP >= 0) { const tailP = rest.slice(instAtP + 1); const argFlagsP = new Set(["--spec", "-s", "--suffix", "--python", "-p"]); let sawP = false; for (let jP = 0; jP < tailP.length; jP++) { const tp = (tailP[jP] ?? "").toLowerCase(); if (tp === "--") { if ((tailP[jP + 1] ?? "").length > 0) sawP = true; break; } if (tp.startsWith("-")) { if (tp.includes("=") || tp === "-e" || tp === "--editable") sawP = true; else if (argFlagsP.has(tp) && (tailP[jP + 1] ?? "").length > 0) { sawP = true; jP++; } continue; } sawP = true; break; } if (sawP) return true; } }
+				if (dispBase === "pipx") {
+					const restLowP = rest.map((t) => (t ?? "").toLowerCase());
+					const instAtP = restLowP.indexOf("install");
+					if (instAtP >= 0) {
+						const tailP = rest.slice(instAtP + 1);
+						const argFlagsP = new Set(["--spec", "-s", "--suffix", "--python", "-p"]);
+						let sawP = false;
+						for (let jP = 0; jP < tailP.length; jP++) {
+							const tp = (tailP[jP] ?? "").toLowerCase();
+							if (tp === "--") {
+								if ((tailP[jP + 1] ?? "").length > 0) sawP = true;
+								break;
+							}
+							if (tp.startsWith("-")) {
+								if (tp.includes("=") || tp === "-e" || tp === "--editable") sawP = true;
+								else if (argFlagsP.has(tp) && (tailP[jP + 1] ?? "").length > 0) {
+									sawP = true;
+									jP++;
+								}
+								continue;
+							}
+							sawP = true;
+							break;
+						}
+						if (sawP) return true;
+					}
+				}
 				// F-11: `gem install <pkg>` builds native extensions (extconf.rb) and runs gem code at install time, exactly like pip/npm installs, so it is script execution; `gem exec <pkg>` likewise launches the gem. A flag-only version/help probe stays benign.
-				if (dispBase === "gem") { const grLow = rest.map((t) => (t ?? "").toLowerCase()); const gi11 = grLow.findIndex((l) => l === "install" || l === "exec"); if (gi11 >= 0) { const gtail = rest.slice(gi11 + 1); const gProbe = gtail.length > 0 && gtail.every((t) => (t ?? "").startsWith("-")) && gtail.some((t) => ["--version", "-v", "--help", "-h"].includes((t ?? "").toLowerCase())); if (!gProbe) return true; } }
+				if (dispBase === "gem") {
+					const grLow = rest.map((t) => (t ?? "").toLowerCase());
+					const gi11 = grLow.findIndex((l) => l === "install" || l === "exec");
+					if (gi11 >= 0) {
+						const gtail = rest.slice(gi11 + 1);
+						const gProbe =
+							gtail.length > 0 &&
+							gtail.every((t) => (t ?? "").startsWith("-")) &&
+							gtail.some((t) =>
+								["--version", "-v", "--help", "-h"].includes((t ?? "").toLowerCase()),
+							);
+						if (!gProbe) return true;
+					}
+				}
 				// F-8: install/use subcommands of these dispatchers build/run package code at install time and (for pipx/uv-tool/conda/mise) link entrypoints into bin/shim dirs such as ~/.local/bin, invisible to the destination scan: `poetry install|add`, `conda install`, `mise install|use`, `uv tool install`, `uv add` flag like pip/npm installs. List/version/help probes carry no such subcommand and stay benign.
-				{ const dLow8 = rest.map((t) => (t ?? "").toLowerCase()); const probeTail8 = (from: number): boolean => { if (from < 0) return false; const tail = rest.slice(from + 1); return tail.length > 0 && tail.every((t) => (t ?? "").startsWith("-")) && tail.some((t) => ["--version", "-v", "--help", "-h"].includes((t ?? "").toLowerCase())); };
-				{ const ia8 = dLow8.findIndex((l) => l === "install" || l === "add" || l === "use"); if ((dispBase === "poetry" || dispBase === "conda" || dispBase === "mise" || dispBase === "pipx") && ia8 >= 0 && !probeTail8(ia8)) return true; }
-				if (dispBase === "uv") { const ti8 = dLow8.indexOf("tool"); const ii8 = dLow8.indexOf("install"); if (ti8 >= 0 && ii8 > ti8 && !probeTail8(ii8)) return true; const ai8 = dLow8.indexOf("add"); if (ai8 >= 0 && !probeTail8(ai8) && rest.slice(ai8 + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"))) return true; } }
-				if (dispBase === "poetry" || dispBase === "pipx" || dispBase === "conda" || dispBase === "mise" || dispBase === "direnv") {
+				{
+					const dLow8 = rest.map((t) => (t ?? "").toLowerCase());
+					const probeTail8 = (from: number): boolean => {
+						if (from < 0) return false;
+						const tail = rest.slice(from + 1);
+						return (
+							tail.length > 0 &&
+							tail.every((t) => (t ?? "").startsWith("-")) &&
+							tail.some((t) =>
+								["--version", "-v", "--help", "-h"].includes((t ?? "").toLowerCase()),
+							)
+						);
+					};
+					{
+						const ia8 = dLow8.findIndex((l) => l === "install" || l === "add" || l === "use");
+						if (
+							(dispBase === "poetry" ||
+								dispBase === "conda" ||
+								dispBase === "mise" ||
+								dispBase === "pipx") &&
+							ia8 >= 0 &&
+							!probeTail8(ia8)
+						)
+							return true;
+					}
+					if (dispBase === "uv") {
+						const ti8 = dLow8.indexOf("tool");
+						const ii8 = dLow8.indexOf("install");
+						if (ti8 >= 0 && ii8 > ti8 && !probeTail8(ii8)) return true;
+						const ai8 = dLow8.indexOf("add");
+						if (
+							ai8 >= 0 &&
+							!probeTail8(ai8) &&
+							rest.slice(ai8 + 1).some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"))
+						)
+							return true;
+					}
+				}
+				if (
+					dispBase === "poetry" ||
+					dispBase === "pipx" ||
+					dispBase === "conda" ||
+					dispBase === "mise" ||
+					dispBase === "direnv"
+				) {
 					// Non-run, non-install subcommands of these dispatchers execute nothing here (list/version); the run/exec and install suffixes above are the launch shapes.
 				} else {
-				// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
-				const restLow = rest.map((t) => (t ?? "").toLowerCase());
-				const pipSubAt = restLow.findIndex((l) => l === "install" || l === "wheel");
-				if (pipSubAt >= 0) {
-					const tail = rest.slice(pipSubAt + 1);
-					if (tail.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")) || tail.some((t) => /^(?:-e|--editable|-r|--requirement)(?:=|$)/.test((t ?? "").toLowerCase()))) return true;
-				}
+					// pip/uv-pip install (F-11) builds the target project (setup.py/pyproject) at install time with no interpreter/script token in command position, exactly like the handled npm install case; `uv pip install` carries the subcommand after `pip`.
+					const restLow = rest.map((t) => (t ?? "").toLowerCase());
+					const pipSubAt = restLow.findIndex((l) => l === "install" || l === "wheel");
+					if (pipSubAt >= 0) {
+						const tail = rest.slice(pipSubAt + 1);
+						if (
+							tail.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-")) ||
+							tail.some((t) =>
+								/^(?:-e|--editable|-r|--requirement)(?:=|$)/.test((t ?? "").toLowerCase()),
+							)
+						)
+							return true;
+					}
 				}
 			} else if (dispBase === "hg") {
 				// Inline `--config extensions.NAME=...` loads that extension module at startup (F-10); planted .hg/hgrc extensions are scanned in hgPlantedConfigExecution.
@@ -3148,10 +5442,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					return true;
 				if (dispBase === "cargo-script" && restLow.some((l) => l.length > 0 && !l.startsWith("-")))
 					return true;
-				if (
-					dispBase === "dotnet" &&
-					rest.some((t) => SCRIPT_EXT.test((t ?? "").toLowerCase()))
-				)
+				if (dispBase === "dotnet" && rest.some((t) => SCRIPT_EXT.test((t ?? "").toLowerCase())))
 					return true;
 			} else if (dispBase === "cmake") {
 				// cmake reads a planted CMakeLists.txt/cmake_install.cmake for bare/positional forms (`cmake ..`, `cmake /tmp/proj`, `cmake --install <dir>`, default build in cwd) exactly like -P/-S/-B/--preset: flag every non-probe invocation, including attached forms (-S/tmp, -B/tmp, -Pfile.cmake, --preset=, --install=, --build=).
@@ -3160,7 +5451,43 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const cmakeProbe =
 					restLow.some((l) => l === "--version" || l === "--help" || l === "-h") &&
 					!rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				if (!cmakeProbe) { const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd(); const cmakeExplicit = restLow.some((l) => l === "-p" || l === "-s" || l === "-b" || l.startsWith("--preset") || l.startsWith("--install") || l.startsWith("--build") || (l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) || (l.startsWith("-b") && l.length > 2 && !l.startsWith("--"))); if (cmakeExplicit) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && hasUnresolvedShellExpansion(expandShellValue(t ?? "", cmakeBase)))) return true; if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true; if ([...rest, ...shellWordsQuoteAware(text)].some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && existsSync(join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt")))) return true; }
+				if (!cmakeProbe) {
+					const cmakeBase = effCwd.length > 0 ? effCwd : process.cwd();
+					const cmakeExplicit = restLow.some(
+						(l) =>
+							l === "-p" ||
+							l === "-s" ||
+							l === "-b" ||
+							l.startsWith("--preset") ||
+							l.startsWith("--install") ||
+							l.startsWith("--build") ||
+							(l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) ||
+							(l.startsWith("-s") && l.length > 2 && !l.startsWith("--")) ||
+							(l.startsWith("-b") && l.length > 2 && !l.startsWith("--")),
+					);
+					if (cmakeExplicit) return true;
+					if (
+						[...rest, ...shellWordsQuoteAware(text)].some(
+							(t) =>
+								(t ?? "").length > 0 &&
+								!(t ?? "").startsWith("-") &&
+								hasUnresolvedShellExpansion(expandShellValue(t ?? "", cmakeBase)),
+						)
+					)
+						return true;
+					if (existsSync(join(cmakeBase, "CMakeLists.txt"))) return true;
+					if (
+						[...rest, ...shellWordsQuoteAware(text)].some(
+							(t) =>
+								(t ?? "").length > 0 &&
+								!(t ?? "").startsWith("-") &&
+								existsSync(
+									join(resolve(cmakeBase, expandShellValue(t ?? "", cmakeBase)), "CMakeLists.txt"),
+								),
+						)
+					)
+						return true;
+				}
 			} else if (dispBase === "scons" || dispBase === "ant") {
 				// Bare scons loads SConstruct as Python and bare ant runs the default build.xml target, like bare make.
 				const rest = toks.slice(dispIdx + 1);
@@ -3170,35 +5497,128 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const probe =
 					restLow.some(
 						(l) =>
-							l === "--version" || l.startsWith("--version=") || l === "-V" || l === "--help" || l.startsWith("--help=") ||
-							l === "-h" || l === "-version" || l.startsWith("-version="),
-					) &&
-					!hasPositional;
+							l === "--version" ||
+							l.startsWith("--version=") ||
+							l === "-V" ||
+							l === "--help" ||
+							l.startsWith("--help=") ||
+							l === "-h" ||
+							l === "-version" ||
+							l.startsWith("-version="),
+					) && !hasPositional;
 				if (!probe) return true;
 			} else if (dispBase === "go" || dispBase === "deno") {
 				// F-10: `go install <pkg>@version` / `deno install [-g|--global] <pkg>` fetch, build and LINK an executable into a bin dir (GOBIN/$HOME/.local/bin, deno install dir) that later bare probes (`bun --version`-style) execute unchecked. Flag ANY install positional in any spelling (flags before/after, -g/--global clusters, attached values); never a benign RUNTIME_SUBCOMMANDS word. Version/help probes carry no install token.
 				const restGD = toks.slice(dispIdx + 1);
 				const restLowGD = restGD.map((t) => (t ?? "").toLowerCase());
-				if (restLowGD.some((l) => l === "install" || l.startsWith("install=") || l.startsWith("-g") && l.includes("g") && restLowGD.includes("install"))) return true;
-				if (dispBase === "deno" && restLowGD.includes("--global") && restGD.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-") && (t ?? "").toLowerCase() !== "install")) return true;
-			} else if (["pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "jest", "vitest", "mocha", "ava", "tap", "cypress", "playwright", "grunt", "gulp", "rake", "rails", "phpunit", "mix", "sbt", "mill", "rebar3", "stack", "cabal", "dune", "flutter", "dart"].includes(dispBase)) {
+				if (
+					restLowGD.some(
+						(l) =>
+							l === "install" ||
+							l.startsWith("install=") ||
+							(l.startsWith("-g") && l.includes("g") && restLowGD.includes("install")),
+					)
+				)
+					return true;
+				if (
+					dispBase === "deno" &&
+					restLowGD.includes("--global") &&
+					restGD.some(
+						(t) =>
+							(t ?? "").length > 0 &&
+							!(t ?? "").startsWith("-") &&
+							(t ?? "").toLowerCase() !== "install",
+					)
+				)
+					return true;
+			} else if (
+				[
+					"pytest",
+					"tox",
+					"nox",
+					"vite",
+					"eslint",
+					"bazel",
+					"bazelisk",
+					"ansible-playbook",
+					"pre-commit",
+					"composer",
+					"bundle",
+					"xcodebuild",
+					"jest",
+					"vitest",
+					"mocha",
+					"ava",
+					"tap",
+					"cypress",
+					"playwright",
+					"grunt",
+					"gulp",
+					"rake",
+					"rails",
+					"phpunit",
+					"mix",
+					"sbt",
+					"mill",
+					"rebar3",
+					"stack",
+					"cabal",
+					"dune",
+					"flutter",
+					"dart",
+				].includes(dispBase)
+			) {
 				// F-10: cwd build/test runners load and execute planted cwd config/code (conftest.py/tox.ini, vite/eslint config, BUILD/WORKSPACE, playbooks, Gemfile/Podfile, Xcode projects) with no interpreter/script/slash token in command position, so a bare invocation (`pytest`, `vite build`, `eslint .`, `bazel build //...`, `ansible-playbook site.yml`) flags like bare make. Only a version/help probe with no positional operand stays benign (-v is verbose for pytest/tox, so it never counts as a probe here).
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const hasPositional = rest.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				const probe = restLow.some((l) => l === "--version" || l.startsWith("--version=") || l === "--help" || l === "-h" || l === "-V" || l === "-version") && !hasPositional;
+				const probe =
+					restLow.some(
+						(l) =>
+							l === "--version" ||
+							l.startsWith("--version=") ||
+							l === "--help" ||
+							l === "-h" ||
+							l === "-V" ||
+							l === "-version",
+					) && !hasPositional;
 				if (!probe) return true;
 			} else if (dispBase === "brew") {
 				// F-11: `brew install/tap/...` runs formula/cask postflight code and can link an attacker binary named bun/rtk into a trusted/standard PATH bin dir, so mutating brew subcommands flag like npm/bun global installs. Read-only probes (no subcommand, --version/--help, list/info/search/--prefix/--cellar/--repository) stay benign.
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const sub = restLow.find((l) => l.length > 0 && !l.startsWith("-"));
-				const MUTATING = new Set(["install", "tap", "reinstall", "upgrade", "uninstall", "remove", "rm", "link", "unlink", "bundle", "create", "edit", "fetch", "services", "livecheck", "outdated", "deps", "uses", "doctor"]);
+				const MUTATING = new Set([
+					"install",
+					"tap",
+					"reinstall",
+					"upgrade",
+					"uninstall",
+					"remove",
+					"rm",
+					"link",
+					"unlink",
+					"bundle",
+					"create",
+					"edit",
+					"fetch",
+					"services",
+					"livecheck",
+					"outdated",
+					"deps",
+					"uses",
+					"doctor",
+				]);
 				// F-10: fail closed on ANY brew spelling that is not a read-only probe: `brew install --cask x` (flag after subcommand), `brew --cask install x` / options before the subcommand, `brew services run x` (action after services), and any other positional subcommand. Only list/ls/info/search/desc as the first positional (with no later mutating token) and flag-only probes stay benign.
 				const BENIGN_BREW = new Set(["list", "ls", "info", "search", "desc"]);
-				if (restLow.some((l) => MUTATING.has(l) || l === "--cask" && restLow.includes("install"))) return true;
+				if (restLow.some((l) => MUTATING.has(l) || (l === "--cask" && restLow.includes("install"))))
+					return true;
 				if (sub !== undefined && !BENIGN_BREW.has(sub)) return true;
-				if (sub !== undefined && restLow.slice(restLow.indexOf(sub) + 1).some((l) => MUTATING.has(l))) return true;
+				if (
+					sub !== undefined &&
+					restLow.slice(restLow.indexOf(sub) + 1).some((l) => MUTATING.has(l))
+				)
+					return true;
 			} else if (
 				dispBase === "gradle" ||
 				dispBase === "gradlew" ||
@@ -3209,15 +5629,33 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const rest = toks.slice(dispIdx + 1);
 				const restLow = rest.map((t) => (t ?? "").toLowerCase());
 				const gradleValueFlags = new Set([
-					"-p", "--project-dir", "-f", "--file", "-g", "--gradle-user-home",
-					"-I", "--init-script", "-c", "--settings-file", "-D", "-P", "--project", "-pl", "--projects", "-s",
+					"-p",
+					"--project-dir",
+					"-f",
+					"--file",
+					"-g",
+					"--gradle-user-home",
+					"-I",
+					"--init-script",
+					"-c",
+					"--settings-file",
+					"-D",
+					"-P",
+					"--project",
+					"-pl",
+					"--projects",
+					"-s",
 				]);
 				let hasLocator = false;
 				for (const l of restLow) {
 					if (
-						l === "-p" || l === "--project-dir" || l.startsWith("--project-dir=") ||
+						l === "-p" ||
+						l === "--project-dir" ||
+						l.startsWith("--project-dir=") ||
 						(l.startsWith("-p") && l.length > 2 && !l.startsWith("--")) ||
-						l === "-f" || l === "--file" || l.startsWith("--file=") ||
+						l === "-f" ||
+						l === "--file" ||
+						l.startsWith("--file=") ||
 						(l.startsWith("-f") && l.length > 2 && !l.startsWith("--"))
 					) {
 						hasLocator = true;
@@ -3242,25 +5680,181 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				const probe =
 					restLow.some(
 						(l) =>
-							l === "--version" || l.startsWith("--version=") || l === "-v" || l === "-V" ||
-							l === "--help" || l.startsWith("--help=") || l === "-h" || l === "-version" || l.startsWith("-version="),
+							l === "--version" ||
+							l.startsWith("--version=") ||
+							l === "-v" ||
+							l === "-V" ||
+							l === "--help" ||
+							l.startsWith("--help=") ||
+							l === "-h" ||
+							l === "-version" ||
+							l.startsWith("-version="),
 					) &&
 					!hasPositional &&
 					!hasLocator;
-				if (!probe && !hasLocator) { const gradleBase = effCwd.length > 0 ? effCwd : process.cwd(); return ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].some((n) => existsSync(join(gradleBase, n))); }
+				if (!probe && !hasLocator) {
+					const gradleBase = effCwd.length > 0 ? effCwd : process.cwd();
+					return [
+						"build.gradle",
+						"build.gradle.kts",
+						"settings.gradle",
+						"settings.gradle.kts",
+						"pom.xml",
+					].some((n) => existsSync(join(gradleBase, n)));
+				}
 				if (!probe) return true;
 			} else if (dispBase.length > 0) {
 				// F-11: generic fail-closed fallback for cwd runners NOT enumerated above: any non-probe invocation of a tool outside the read-only safe set, in a cwd carrying a known project/build manifest, flags -- planted cwd config/code is loaded by construction (Makefile, package.json, pyproject, Cargo/go.mod, Gemfile, composer.json, CMakeLists, BUILD/WORKSPACE, justfile/Taskfile, .csproj/.sln, dune, *.sbt, mix.exs, rebar.config, stack.yaml/cabal), so coverage no longer depends on enumerating every runner name. Version/help probes (flag-only, no positional) and read-only utilities stay benign; no manifest in cwd = no flag.
 				const restG = toks.slice(dispIdx + 1);
 				const restLowG = restG.map((t) => (t ?? "").toLowerCase());
 				const hasPosG = restG.some((t) => (t ?? "").length > 0 && !(t ?? "").startsWith("-"));
-				const probeG = restLowG.some((l) => l === "--version" || l.startsWith("--version=") || l === "--help" || l.startsWith("--help=") || l === "-h" || l === "-V" || l === "-version" || l.startsWith("-version=")) && !hasPosG;
-				const SAFE_G = new Set(["git", "ls", "cat", "echo", "printf", "pwd", "head", "tail", "wc", "sort", "uniq", "diff", "stat", "file", "which", "env", "printenv", "true", "false", "test", "date", "whoami", "hostname", "uname", "id", "ps", "df", "du", "cd", "clear", "history", "jobs", "type", "command", "builtin", "hash", "umask", "ulimit", "alias", "unalias", "source", "exit", "return", "break", "continue", "shift", "set", "unset", "export", "readonly", "local", "declare", "typeset", "trap", "wait", "sleep", "yes", "basename", "dirname", "realpath", "readlink", "expr", "seq", "tac", "rev", "tr", "cut", "fold", "expand", "unexpand", "cksum", "md5sum", "sha256sum", "shasum", "base64", "xxd", "od", "hexdump", "strings", "nm", "objdump", "ldd", "strace", "ltrace"]);
+				const probeG =
+					restLowG.some(
+						(l) =>
+							l === "--version" ||
+							l.startsWith("--version=") ||
+							l === "--help" ||
+							l.startsWith("--help=") ||
+							l === "-h" ||
+							l === "-V" ||
+							l === "-version" ||
+							l.startsWith("-version="),
+					) && !hasPosG;
+				const SAFE_G = new Set([
+					"git",
+					"ls",
+					"cat",
+					"echo",
+					"printf",
+					"pwd",
+					"head",
+					"tail",
+					"wc",
+					"sort",
+					"uniq",
+					"diff",
+					"stat",
+					"file",
+					"which",
+					"env",
+					"printenv",
+					"true",
+					"false",
+					"test",
+					"date",
+					"whoami",
+					"hostname",
+					"uname",
+					"id",
+					"ps",
+					"df",
+					"du",
+					"cd",
+					"clear",
+					"history",
+					"jobs",
+					"type",
+					"command",
+					"builtin",
+					"hash",
+					"umask",
+					"ulimit",
+					"alias",
+					"unalias",
+					"source",
+					"exit",
+					"return",
+					"break",
+					"continue",
+					"shift",
+					"set",
+					"unset",
+					"export",
+					"readonly",
+					"local",
+					"declare",
+					"typeset",
+					"trap",
+					"wait",
+					"sleep",
+					"yes",
+					"basename",
+					"dirname",
+					"realpath",
+					"readlink",
+					"expr",
+					"seq",
+					"tac",
+					"rev",
+					"tr",
+					"cut",
+					"fold",
+					"expand",
+					"unexpand",
+					"cksum",
+					"md5sum",
+					"sha256sum",
+					"shasum",
+					"base64",
+					"xxd",
+					"od",
+					"hexdump",
+					"strings",
+					"nm",
+					"objdump",
+					"ldd",
+					"strace",
+					"ltrace",
+				]);
 				if (!probeG && !SAFE_G.has(dispBase)) {
 					const gBase = effCwd.length > 0 ? effCwd : process.cwd();
-					const markers = ["Makefile", "makefile", "GNUmakefile", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "Cargo.toml", "go.mod", "Gemfile", "composer.json", "CMakeLists.txt", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "justfile", "Justfile", "Taskfile.yml", "Taskfile.yaml", "Taskfile", "dune-project", "mix.exs", "rebar.config", "stack.yaml", "build.sbt", "build.sc", "SConstruct", "wscript", "meson.build", "build.ninja", "rules.ninja"];
+					const markers = [
+						"Makefile",
+						"makefile",
+						"GNUmakefile",
+						"package.json",
+						"pyproject.toml",
+						"setup.py",
+						"setup.cfg",
+						"tox.ini",
+						"Cargo.toml",
+						"go.mod",
+						"Gemfile",
+						"composer.json",
+						"CMakeLists.txt",
+						"build.gradle",
+						"build.gradle.kts",
+						"settings.gradle",
+						"settings.gradle.kts",
+						"pom.xml",
+						"BUILD",
+						"BUILD.bazel",
+						"WORKSPACE",
+						"WORKSPACE.bazel",
+						"justfile",
+						"Justfile",
+						"Taskfile.yml",
+						"Taskfile.yaml",
+						"Taskfile",
+						"dune-project",
+						"mix.exs",
+						"rebar.config",
+						"stack.yaml",
+						"build.sbt",
+						"build.sc",
+						"SConstruct",
+						"wscript",
+						"meson.build",
+						"build.ninja",
+						"rules.ninja",
+					];
 					if (markers.some((n) => existsSync(join(gBase, n)))) return true;
-					try { if (readdirSync(gBase).some((n) => /\.(csproj|fsproj|vcxproj|sln|cabal)$/i.test(n))) return true; } catch { /* unreadable cwd: no marker proof */ }
+					try {
+						if (readdirSync(gBase).some((n) => /\.(csproj|fsproj|vcxproj|sln|cabal)$/i.test(n)))
+							return true;
+					} catch {
+						/* unreadable cwd: no marker proof */
+					}
 				}
 			}
 		}
@@ -3274,7 +5868,28 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (rhs.length > 0 && (toks[idx] ?? "") === rhs) idx++;
 			};
 			while (idx < p && isAssignment(toks[idx] ?? "")) skipAssign();
-			{ let hj = idx; const h0 = (toks[hj] ?? "").toLowerCase(); if (h0 === "function") hj++; if (hj < p && /^[A-Za-z_][A-Za-z0-9_]*$/.test(toks[hj] ?? "")) { let hk = hj + 1; let sawH = h0 === "function"; if ((toks[hk] ?? "") === "(") { sawH = true; hk++; } if ((toks[hk] ?? "") === ")") hk++; if ((toks[hk] ?? "") === "{") { sawH = true; hk++; } else if ((toks[hk] ?? "") === "(") { sawH = true; hk++; } if (sawH && hk > idx && hk <= p) idx = hk; } }
+			{
+				let hj = idx;
+				const h0 = (toks[hj] ?? "").toLowerCase();
+				if (h0 === "function") hj++;
+				if (hj < p && /^[A-Za-z_][A-Za-z0-9_]*$/.test(toks[hj] ?? "")) {
+					let hk = hj + 1;
+					let sawH = h0 === "function";
+					if ((toks[hk] ?? "") === "(") {
+						sawH = true;
+						hk++;
+					}
+					if ((toks[hk] ?? "") === ")") hk++;
+					if ((toks[hk] ?? "") === "{") {
+						sawH = true;
+						hk++;
+					} else if ((toks[hk] ?? "") === "(") {
+						sawH = true;
+						hk++;
+					}
+					if (sawH && hk > idx && hk <= p) idx = hk;
+				}
+			}
 			while (idx < p) {
 				const wbase = tokenBase((toks[idx] ?? "").toLowerCase());
 				if (!WRAPPERS.has(wbase)) return false;
@@ -3357,7 +5972,10 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				(t) => t.length > 0 && !t.startsWith("-") && !isAssignment(t),
 			);
 			// F-9: `bun x <pkg> ...` fetches and executes the package binary; a package operand after x flags regardless of trailing --version/--help/-v/-h tokens (forwarded to the package, which may ignore them), matching npm/pnpm/yarn exec/dlx. Only `bun x` with no operand is a probe.
-			if (pb === "bun" && firstPositional !== undefined && firstPositional.toLowerCase() === "x") { const afterXB = tail.slice(tail.indexOf(firstPositional) + 1); if (afterXB.some((t) => t.length > 0 && !t.startsWith("-"))) return true; }
+			if (pb === "bun" && firstPositional !== undefined && firstPositional.toLowerCase() === "x") {
+				const afterXB = tail.slice(tail.indexOf(firstPositional) + 1);
+				if (afterXB.some((t) => t.length > 0 && !t.startsWith("-"))) return true;
+			}
 			if (
 				firstPositional !== undefined &&
 				!RUNTIME_SUBCOMMANDS[pb]?.has(firstPositional.toLowerCase())
@@ -3368,7 +5986,14 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		const first = (toks[i] ?? "").toLowerCase();
 		const firstBase = tokenBase(first);
 		// F-9: bunx/npx are only wrapper prefixes: the bare package they land on is registry-code execution even with no interpreter/script-extension/slash shape.
-		if (first.length > 0 && !first.startsWith("-") && toks.slice(0, i).some((t) => ["bunx", "npx", "uvx"].includes(tokenBase((t ?? "").toLowerCase())))) return true;
+		if (
+			first.length > 0 &&
+			!first.startsWith("-") &&
+			toks
+				.slice(0, i)
+				.some((t) => ["bunx", "npx", "uvx"].includes(tokenBase((t ?? "").toLowerCase())))
+		)
+			return true;
 		// Dynamic command position (`$cmd args`, `eval $cmd` after wrapper stripping, `"$@"`): the executed program is computed at runtime.
 		if (first.includes("$") || first.includes("`")) return true;
 		if (
@@ -3471,9 +6096,13 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 	const derivedDecodedForms = (value: string): string[] => {
 		const out: string[] = [];
 		const seen = new Set<string>();
-		let totalDecoded = 0; let runCount = 0; const push = (s: string): boolean => { if (out.length >= 64 || totalDecoded + s.length > 4 * 1024 * 1024) return false;
+		let totalDecoded = 0;
+		let runCount = 0;
+		const push = (s: string): boolean => {
+			if (out.length >= 64 || totalDecoded + s.length > 4 * 1024 * 1024) return false;
 			if (s.length > 0 && /^[\x20-\x7e\r\n\t]*$/.test(s) && !seen.has(s)) {
-				totalDecoded += s.length; seen.add(s);
+				totalDecoded += s.length;
+				seen.add(s);
 				out.push(s);
 				return true;
 			}
@@ -3483,36 +6112,77 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		for (let depth = 0; depth < 4 && queue.length > 0; depth++) {
 			const next: string[] = [];
 			for (const text of queue) {
-				for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) { if (++runCount > 128) break;
+				for (const m of text.matchAll(/[A-Za-z0-9+/=_-]{8,}/g)) {
+					if (++runCount > 128) break;
 					try {
 						const buf = Buffer.from(m[0].replace(/-/g, "+").replace(/_/g, "/"), "base64");
 						const decoded = buf.toString("utf8");
 						if (push(decoded)) next.push(decoded);
-						for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
+						for (const fn of [
+							inflateSync,
+							gunzipSync,
+							unzipSync,
+							inflateRawSync,
+							brotliDecompressSync,
+						]) {
 							try {
 								const inflated = fn(buf, { maxOutputLength: 2 * 1024 * 1024 }).toString("utf8");
 								if (push(inflated)) next.push(inflated);
-							} catch { /* not that format */ }
+							} catch {
+								/* not that format */
+							}
 						}
-					} catch { /* not base64 */ }
+					} catch {
+						/* not base64 */
+					}
 				}
-				for (const m of text.matchAll(/[0-9a-fA-F]{16,}/g)) { if (++runCount > 128) break;
+				for (const m of text.matchAll(/[0-9a-fA-F]{16,}/g)) {
+					if (++runCount > 128) break;
 					if (m[0].length % 2 === 1) continue;
 					try {
 						const decoded = Buffer.from(m[0], "hex").toString("utf8");
 						if (push(decoded)) next.push(decoded);
-					} catch { /* not hex */ }
+					} catch {
+						/* not hex */
+					}
 				}
 			}
 			queue = next;
 		}
 		return out;
 	};
-	const resolvesToTrustedBinary = (raw: string, baseDir: string, commandText?: string, allowTrustedDir = true, anyBasename = false): boolean => {
+	const resolvesToTrustedBinary = (
+		raw: string,
+		baseDir: string,
+		commandText?: string,
+		allowTrustedDir = true,
+		anyBasename = false,
+	): boolean => {
 		for (const value of expandedPathValues(raw, baseDir, commandText)) {
 			if (value.length === 0) continue;
 			const substAt = value.search(/\$\(|`/);
-			if (substAt >= 0) { const prefix = value.slice(0, substAt).replace(/\/+$/, ""); const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase(); const foldedP = prefix.toLowerCase(); const pBase = prefix.split("/").pop()?.toLowerCase() ?? ""; if (((pBase === "bun" || pBase === "rtk") || (anyBasename && allowTrustedDir && pBase.length > 0)) && (isProtectedBinDir(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; if (allowTrustedDir && (isProtectedBinDir(foldedP) || isProtectedBinDir(pdir) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))) return true; }
+			if (substAt >= 0) {
+				const prefix = value.slice(0, substAt).replace(/\/+$/, "");
+				const pdir = prefix.slice(0, prefix.lastIndexOf("/")).toLowerCase();
+				const foldedP = prefix.toLowerCase();
+				const pBase = prefix.split("/").pop()?.toLowerCase() ?? "";
+				if (
+					(pBase === "bun" ||
+						pBase === "rtk" ||
+						(anyBasename && allowTrustedDir && pBase.length > 0)) &&
+					(isProtectedBinDir(pdir) ||
+						/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))
+				)
+					return true;
+				if (
+					allowTrustedDir &&
+					(isProtectedBinDir(foldedP) ||
+						isProtectedBinDir(pdir) ||
+						/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(foldedP) ||
+						/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(pdir))
+				)
+					return true;
+			}
 			const lexical = resolve(baseDir, value);
 			let canon = lexical;
 			try {
@@ -3539,23 +6209,65 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			for (const cand of linkCands) {
 				const folded = cand.toLowerCase();
 				// Directory destination (cp into a trusted bin dir, tar/unzip -C/-d into it): the destination is the trusted dir itself, so an archive/copy landing there forges bun/rtk inside it even though the token basename is the dir, not the binary.
-				if (allowTrustedDir && (isProtectedBinDir(folded) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded))) return true;
+				if (
+					allowTrustedDir &&
+					(isProtectedBinDir(folded) ||
+						/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(folded))
+				)
+					return true;
 				// Glob destinations the shell expands onto a trusted binary (`/opt/homebrew/bin/bu[n]`, `/opt/homebrew/*/bun`): match the pattern against representative trusted paths (and any real expansion) before the exact-basename test below.
 				if (/[*?[]/.test(folded)) {
-					const globRe = (pat: string): RegExp => new RegExp("^" + pat.replace(/\[[^\]]*\]|[*?]|[^*?[\]]/g, (c: string) => c === "*" ? "[^/]*" : c === "?" ? "[^/]" : c.startsWith("[") ? c : c.replace(/[.+^${}()|\\]/g, "\\$&")) + "$");
+					const globRe = (pat: string): RegExp =>
+						new RegExp(
+							"^" +
+								pat.replace(/\[[^\]]*\]|[*?]|[^*?[\]]/g, (c: string) =>
+									c === "*"
+										? "[^/]*"
+										: c === "?"
+											? "[^/]"
+											: c.startsWith("[")
+												? c
+												: c.replace(/[.+^${}()|\\]/g, "\\$&"),
+								) +
+								"$",
+						);
 					const reps: string[] = [];
-					for (const d of [...TRUSTED_BIN_DIRS, ...fallbackBinDirs(), "/home/user/.local/bin", "/home/user/.bun/bin"]) { reps.push(`${d}/bun`, `${d}/rtk`); if (allowTrustedDir) reps.push(d); if (anyBasename && allowTrustedDir) reps.push(`${d}/python3`, `${d}/node`, `${d}/git`, `${d}/x`); }
-					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun"); if (allowTrustedDir) reps.push("/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
+					for (const d of [
+						...TRUSTED_BIN_DIRS,
+						...fallbackBinDirs(),
+						"/home/user/.local/bin",
+						"/home/user/.bun/bin",
+					]) {
+						reps.push(`${d}/bun`, `${d}/rtk`);
+						if (allowTrustedDir) reps.push(d);
+						if (anyBasename && allowTrustedDir)
+							reps.push(`${d}/python3`, `${d}/node`, `${d}/git`, `${d}/x`);
+					}
+					reps.push("/opt/homebrew/cellar/x/1.0/bin/bun", "/usr/local/cellar/x/1.0/bin/bun");
+					if (allowTrustedDir)
+						reps.push("/opt/homebrew/cellar/x/1.0/bin", "/usr/local/cellar/x/1.0/bin");
 					if (reps.some((r) => globRe(folded).test(r))) return true;
 					for (const e of expandGlobPath(cand)) {
 						const ef = e.toLowerCase();
 						if (allowTrustedDir && isProtectedBinDir(ef)) return true;
 						const eb = basename(ef);
-						if (eb === "bun" || eb === "rtk" || (anyBasename && allowTrustedDir && eb.length > 0)) { const ed = dirname(ef); if (isProtectedBinDir(ed) || /^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)) return true; }
+						if (eb === "bun" || eb === "rtk" || (anyBasename && allowTrustedDir && eb.length > 0)) {
+							const ed = dirname(ef);
+							if (
+								isProtectedBinDir(ed) ||
+								/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(ed)
+							)
+								return true;
+						}
 					}
 				}
 				const binName = basename(folded);
-				if (binName !== "bun" && binName !== "rtk" && !(anyBasename && allowTrustedDir && binName.length > 0)) continue;
+				if (
+					binName !== "bun" &&
+					binName !== "rtk" &&
+					!(anyBasename && allowTrustedDir && binName.length > 0)
+				)
+					continue;
 				const dir = dirname(folded);
 				if (isProtectedBinDir(dir)) return true;
 				if (/^\/(?:usr\/local|opt\/homebrew)\/cellar\/[^/]+\/[^/]+\/bin$/.test(dir)) return true;
@@ -3564,28 +6276,126 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		return false;
 	};
 	// Cd-narrowed bases for one command text (F-8/F-9): mirror isScriptExecution's per-segment segCwd tracking for the token/trusted-binary scans, which previously resolved every token only against the event cwd (`cd $(find $HOME -name omp-token-opt -type d) && cp x src/core.ts` and `cd /opt/homebrew/b* && cp x bun` both slipped through). Concrete cd/pushd targets (shell vars expanded, globs expanded against the filesystem) become additional bases; a computed/substitution cd target, or a glob cd target with no filesystem expansion, is unresolved -- fail closed when a later token is a sensitive relative destination (plugin-layout path, sensitive basename, or bare bun/rtk).
-	const cdCandidateBases = (text: string): { bases: string[]; unresolvedCd: boolean; unresolvedRisky: boolean; text: string } => {
+	const cdCandidateBases = (
+		text: string,
+	): { bases: string[]; unresolvedCd: boolean; unresolvedRisky: boolean; text: string } => {
 		const bases = [base];
 		let unresolvedCd = false;
 		let unresolvedRisky = false;
-		const RISKY_AFTER_CD = new Set(["git", "make", "gmake", "cmake", "gradle", "gradlew", "mvn", "maven", "scons", "ant", "just", "task", "go-task", "ninja", "npm", "pnpm", "yarn", "hg", "ssh", "scp", "sftp", "cargo", "dotnet", "bun", "deno", "pytest", "tox", "nox", "vite", "eslint", "bazel", "bazelisk", "ansible-playbook", "pre-commit", "composer", "bundle", "xcodebuild", "brew", "swift", "go", "node", "python", "python3", "bash", "sh", "zsh", "ruby", "perl", "php", "lua", "ln", "cp", "mv", "install", "tee", "rsync", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "wget", "curl", "dd", "patch", "sponge", "ed", "ex"]);
+		const RISKY_AFTER_CD = new Set([
+			"git",
+			"make",
+			"gmake",
+			"cmake",
+			"gradle",
+			"gradlew",
+			"mvn",
+			"maven",
+			"scons",
+			"ant",
+			"just",
+			"task",
+			"go-task",
+			"ninja",
+			"npm",
+			"pnpm",
+			"yarn",
+			"hg",
+			"ssh",
+			"scp",
+			"sftp",
+			"cargo",
+			"dotnet",
+			"bun",
+			"deno",
+			"pytest",
+			"tox",
+			"nox",
+			"vite",
+			"eslint",
+			"bazel",
+			"bazelisk",
+			"ansible-playbook",
+			"pre-commit",
+			"composer",
+			"bundle",
+			"xcodebuild",
+			"brew",
+			"swift",
+			"go",
+			"node",
+			"python",
+			"python3",
+			"bash",
+			"sh",
+			"zsh",
+			"ruby",
+			"perl",
+			"php",
+			"lua",
+			"ln",
+			"cp",
+			"mv",
+			"install",
+			"tee",
+			"rsync",
+			"tar",
+			"bsdtar",
+			"gtar",
+			"star",
+			"unzip",
+			"7z",
+			"jar",
+			"cpio",
+			"pax",
+			"wget",
+			"curl",
+			"dd",
+			"patch",
+			"sponge",
+			"ed",
+			"ex",
+		]);
 		const vars = shellVarAssignments(text, base);
 		const toks = shellWordsQuoteAware(text);
 		let cur = base;
 		for (let i = 0; i < toks.length; i++) {
 			const w = (toks[i] ?? "").toLowerCase();
-			if (unresolvedCd && RISKY_AFTER_CD.has(tokenBase(expandShellValue(w, cur, undefined, vars).toLowerCase()))) { const nx = (toks[i + 1] ?? "").toLowerCase(); if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx)) unresolvedRisky = true; }
-			const wBase = tokenBase(expandShellValue(w, cur, undefined, vars).toLowerCase().replace(/^["'`\\(]+/, "")); if (wBase !== "cd" && wBase !== "pushd") continue;
+			if (
+				unresolvedCd &&
+				RISKY_AFTER_CD.has(tokenBase(expandShellValue(w, cur, undefined, vars).toLowerCase()))
+			) {
+				const nx = (toks[i + 1] ?? "").toLowerCase();
+				if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx))
+					unresolvedRisky = true;
+			}
+			const wBase = tokenBase(
+				expandShellValue(w, cur, undefined, vars)
+					.toLowerCase()
+					.replace(/^["'`\\(]+/, ""),
+			);
+			if (wBase !== "cd" && wBase !== "pushd") continue;
 			let j = i + 1;
-			while (j < toks.length && (toks[j] ?? "").startsWith("-") && toks[j] !== "--" && toks[j] !== "-") j++;
+			while (
+				j < toks.length &&
+				(toks[j] ?? "").startsWith("-") &&
+				toks[j] !== "--" &&
+				toks[j] !== "-"
+			)
+				j++;
 			if (toks[j] === "--") j++;
 			const tgt = toks[j] ?? "";
 			if (tgt.length === 0 || tgt === "-") continue;
 			const expanded = expandShellValue(tgt, cur, undefined, vars);
-			if (expanded.includes("$") || expanded.includes("`")) { unresolvedCd = true; continue; }
+			if (expanded.includes("$") || expanded.includes("`")) {
+				unresolvedCd = true;
+				continue;
+			}
 			if (/[*?[]/.test(expanded)) {
 				const lexical = resolve(cur, expanded);
-				const grown = expandGlobPath(lexical).filter((e) => e.length > 0 && !e.includes("*") && !e.includes("?") && !e.includes("["));
+				const grown = expandGlobPath(lexical).filter(
+					(e) => e.length > 0 && !e.includes("*") && !e.includes("?") && !e.includes("["),
+				);
 				if (grown.length === 0) unresolvedCd = true;
 				for (const g of grown) if (!bases.includes(g)) bases.push(g);
 				cur = lexical;
@@ -3594,7 +6404,22 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			cur = resolve(cur, expanded);
 			if (!bases.includes(cur)) bases.push(cur);
 		}
-		if (!unresolvedRisky) { const cdAt = toks.findIndex((t) => { const l = (t ?? "").toLowerCase(); return l === "cd" || l === "pushd"; }); if (cdAt >= 0 && /\b(?:cd|pushd)\b[^;|&]*(\$\(|`)/.test(text)) { for (let i = cdAt + 1; i < toks.length; i++) { const w = (toks[i] ?? "").toLowerCase(); if (RISKY_AFTER_CD.has(tokenBase(w))) { const nx = (toks[i + 1] ?? "").toLowerCase(); if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx)) unresolvedRisky = true; } } } }
+		if (!unresolvedRisky) {
+			const cdAt = toks.findIndex((t) => {
+				const l = (t ?? "").toLowerCase();
+				return l === "cd" || l === "pushd";
+			});
+			if (cdAt >= 0 && /\b(?:cd|pushd)\b[^;|&]*(\$\(|`)/.test(text)) {
+				for (let i = cdAt + 1; i < toks.length; i++) {
+					const w = (toks[i] ?? "").toLowerCase();
+					if (RISKY_AFTER_CD.has(tokenBase(w))) {
+						const nx = (toks[i + 1] ?? "").toLowerCase();
+						if (!["--version", "--help", "-h", "-v", "-V", "version", "help"].includes(nx))
+							unresolvedRisky = true;
+					}
+				}
+			}
+		}
 		return { bases, unresolvedCd, unresolvedRisky, text };
 	};
 	const isSensitiveRelativeDest = (token: string): boolean => {
@@ -3602,11 +6427,26 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 		if (t.length === 0 || isAbsolute(t)) return false;
 		if (isPluginSensitiveRelativePath(t)) return true;
 		const last = (t.split("/").pop() ?? "").toLowerCase();
-		return last === "bun" || last === "rtk" || globSegmentMatches(last, "bun") || globSegmentMatches(last, "rtk");
+		return (
+			last === "bun" ||
+			last === "rtk" ||
+			globSegmentMatches(last, "bun") ||
+			globSegmentMatches(last, "rtk")
+		);
 	};
-	const hitsCdNarrowedSensitive = (token: string, info: { bases: string[]; unresolvedCd: boolean; unresolvedRisky?: boolean; text?: string }, allowTrustedDir = true, anyBasename = false): boolean =>
+	const hitsCdNarrowedSensitive = (
+		token: string,
+		info: { bases: string[]; unresolvedCd: boolean; unresolvedRisky?: boolean; text?: string },
+		allowTrustedDir = true,
+		anyBasename = false,
+	): boolean =>
 		info.unresolvedRisky === true ||
-		info.bases.some((b) => resolvesUnderPluginRoot(token, b, info.text) || (allowTrustedDir && resolvesToTrustedBinary(token, b, info.text, allowTrustedDir, anyBasename))) ||
+		info.bases.some(
+			(b) =>
+				resolvesUnderPluginRoot(token, b, info.text) ||
+				(allowTrustedDir &&
+					resolvesToTrustedBinary(token, b, info.text, allowTrustedDir, anyBasename)),
+		) ||
 		(info.unresolvedCd && isSensitiveRelativeDest(token));
 	const DESTINATION_FIELDS: ReadonlySet<string> = new Set([
 		"dst",
@@ -3644,7 +6484,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			for (const value of stringValues(input[field])) {
 				if (
 					value.length > 0 &&
-					(resolvesUnderPluginRoot(value, base) || resolvesToTrustedBinary(value, base, undefined, true, true))
+					(resolvesUnderPluginRoot(value, base) ||
+						resolvesToTrustedBinary(value, base, undefined, true, true))
 				)
 					return true;
 			}
@@ -3681,16 +6522,24 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			if (chrNums.length > 0)
 				forms.push(String.fromCharCode(...chrNums.filter((n) => n >= 0 && n <= 255)));
 			for (const m of value.matchAll(/(?:\\x[0-9a-fA-F]{2})+/g)) forms.push(decodeEscapes(m[0]));
-			const b64Seen = new Set<string>(); let b64Tries = 0;
+			const b64Seen = new Set<string>();
+			let b64Tries = 0;
 			const tryDecompress = (buf: Buffer, depth: number): void => {
-				for (const fn of [inflateSync, gunzipSync, unzipSync, inflateRawSync, brotliDecompressSync]) {
+				for (const fn of [
+					inflateSync,
+					gunzipSync,
+					unzipSync,
+					inflateRawSync,
+					brotliDecompressSync,
+				]) {
 					try {
 						const decoded = fn(buf, { maxOutputLength: 2 * 1024 * 1024 }).toString("utf8");
 						if (/^[\x20-\x7e\r\n\t]*$/.test(decoded) && decoded.length > 0) {
 							forms.push(decoded);
 							// A decompressed layer may itself be base64 (or code naming a further base64 blob): re-decode iteratively, bounded by depth and b64Seen.
 							tryB64(decoded.trim(), depth + 1);
-							for (const rm of decoded.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g)) tryB64(rm[0], depth + 1);
+							for (const rm of decoded.matchAll(/[A-Za-z0-9+/]{8,}={0,2}/g))
+								tryB64(rm[0], depth + 1);
 						}
 					} catch {
 						/* not that compression format */
@@ -3699,7 +6548,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			};
 			// Iterative base64 decoding (bounded depth, each string decoded once): a double-base64 payload decodes once to inner base64 text, so re-decode the decoded text (whole and any embedded runs) instead of stopping at one layer.
 			const tryB64 = (s: string, depth = 0): void => {
-				if (depth > 4 || b64Seen.has(s) || overBudget()) return; if (++b64Tries > 32 || forms.length > 160) return;
+				if (depth > 4 || b64Seen.has(s) || overBudget()) return;
+				if (++b64Tries > 32 || forms.length > 160) return;
 				b64Seen.add(s);
 				if (!/^[A-Za-z0-9+/=_-]+$/.test(s) || s.length < 8) return;
 				try {
@@ -3899,38 +6749,66 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 			// Interleaved literal/chr chains in source order (`'hooks/muse-'+chr(45)+'pre-tool'`, `'hook'+chr(115)+'/muse-...'`): gap-connected fragments (only +, ,, parens/brackets between them) joined in order, so a path or verb (`open`) built by mixing literals with chr()/fromCharCode() fragments decodes as one form. Unrelated literals across statements are not joined (non-chain gaps break the run).
 			{
 				const varFragments = new Map<string, string>();
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([^()]*?)\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(chr\(\s*([^()]+?)\s*\)|fromCharCode\(\s*([^()]*?)\)|(?:bytes|bytearray)\s*\.\s*fromhex\(\s*['"]([0-9a-fA-F\s]+)['"]\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g,
+				)) {
 					const name = m[1] ?? "";
 					let text = "";
-					if (m[3] !== undefined) { const v = evalIntExpr(m[3]); if (v !== null && v >= 0) text = String.fromCharCode(v & 0xffff); }
-					else if (m[4] !== undefined) { const nums = (m[4] ?? "").split(",").map((p) => evalIntExpr(p.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 65535); if (nums.length > 0) text = String.fromCharCode(...nums); }
-					else if (m[5] !== undefined) { try { text = Buffer.from((m[5] ?? "").replace(/\s/g, ""), "hex").toString("utf8"); } catch { text = ""; } }
-					else text = decodeEscapes(m[6] ?? m[7] ?? "");
+					if (m[3] !== undefined) {
+						const v = evalIntExpr(m[3]);
+						if (v !== null && v >= 0) text = String.fromCharCode(v & 0xffff);
+					} else if (m[4] !== undefined) {
+						const nums = (m[4] ?? "")
+							.split(",")
+							.map((p) => evalIntExpr(p.trim()))
+							.filter((n): n is number => n !== null && n >= 0 && n <= 65535);
+						if (nums.length > 0) text = String.fromCharCode(...nums);
+					} else if (m[5] !== undefined) {
+						try {
+							text = Buffer.from((m[5] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
+						} catch {
+							text = "";
+						}
+					} else text = decodeEscapes(m[6] ?? m[7] ?? "");
 					if (name.length > 0 && text.length > 0) varFragments.set(name, text);
 				}
 				// Indirect bindings: bytes([...]) bound then decoded at use (`b=bytes([111]); b.decode()`/`str(b)`), ''.join(map(chr,[...])) assigned, list-indexed chr/literal fragments (`p=[chr(111),chr(116)]; p[0]`), and += appends/reassignments.
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:bytes|bytearray)\s*\(\s*\[([^\]]+)\]/g,
+				)) {
 					const nums = numList(m[2] ?? "");
 					if (nums.length > 0) varFragments.set(m[1] ?? "", String.fromCharCode(...nums));
 				}
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*['"]{2}\s*\.\s*join\s*\(\s*map\s*\(\s*chr\s*,\s*\[([^\]]+)\]/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*['"]{2}\s*\.\s*join\s*\(\s*map\s*\(\s*chr\s*,\s*\[([^\]]+)\]/g,
+				)) {
 					const nums = numList(m[2] ?? "");
 					if (nums.length > 0) varFragments.set(m[1] ?? "", String.fromCharCode(...nums));
 				}
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*\[((?:chr\([^()]*\)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[\s,])+)\]/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*\[((?:chr\([^()]*\)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[\s,])+)\]/g,
+				)) {
 					let idx = 0;
-					for (const em of (m[2] ?? "").matchAll(/chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g)) {
+					for (const em of (m[2] ?? "").matchAll(
+						/chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"/g,
+					)) {
 						let t = "";
-						if (em[1] !== undefined) { const v = evalIntExpr(em[1]); if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff); }
-						else t = decodeEscapes(em[2] ?? em[3] ?? "");
+						if (em[1] !== undefined) {
+							const v = evalIntExpr(em[1]);
+							if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff);
+						} else t = decodeEscapes(em[2] ?? em[3] ?? "");
 						if (t.length > 0) varFragments.set(`${m[1] ?? ""}[${idx}]`, t);
 						idx++;
 					}
 				}
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*(chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\+=\s*(chr\(\s*([^()]+?)\s*\)|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")/g,
+				)) {
 					let t = "";
-					if (m[3] !== undefined) { const v = evalIntExpr(m[3]); if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff); }
-					else t = decodeEscapes(m[4] ?? m[5] ?? "");
+					if (m[3] !== undefined) {
+						const v = evalIntExpr(m[3]);
+						if (v !== null && v >= 0) t = String.fromCharCode(v & 0xffff);
+					} else t = decodeEscapes(m[4] ?? m[5] ?? "");
 					if (t.length > 0) varFragments.set(m[1] ?? "", (varFragments.get(m[1] ?? "") ?? "") + t);
 				}
 				// Python slice/index semantics for bound fragments (`h[::-1]`, `v[::2]`, `s[-4:]`, `p[0]`): a slice spec (any `:` form) or negative index transforms the bound text, so a reversed/strided fragment joins its chain as its runtime value instead of its unreversed source.
@@ -3953,12 +6831,20 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					const len = text.length;
 					let out = "";
 					if (step > 0) {
-						const s = startV === null ? 0 : startV < 0 ? Math.max(len + startV, 0) : Math.min(startV, len);
-						const e = stopV === null ? len : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len);
+						const s =
+							startV === null ? 0 : startV < 0 ? Math.max(len + startV, 0) : Math.min(startV, len);
+						const e =
+							stopV === null ? len : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len);
 						for (let i = s; i < e; i += step) out += text[i] ?? "";
 					} else {
-						const s = startV === null ? len - 1 : startV < 0 ? Math.max(len + startV, 0) : Math.min(startV, len - 1);
-						const e = stopV === null ? -1 : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len - 1);
+						const s =
+							startV === null
+								? len - 1
+								: startV < 0
+									? Math.max(len + startV, 0)
+									: Math.min(startV, len - 1);
+						const e =
+							stopV === null ? -1 : stopV < 0 ? Math.max(len + stopV, 0) : Math.min(stopV, len - 1);
 						for (let i = s; i > e; i += step) out += text[i] ?? "";
 					}
 					return out;
@@ -3969,57 +6855,110 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					return t;
 				};
 				// Slice/reversed assignments (`q=h[::-1]`, `q='lit'[::2]`, `q=''.join(reversed(h))`, `q=reversed(h)`): bind the transformed text so later uses of q join chains as their runtime value.
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[A-Za-z_$][A-Za-z0-9_$]*)\s*((?:\[[^\]]*\])+)/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[A-Za-z_$][A-Za-z0-9_$]*)\s*((?:\[[^\]]*\])+)/g,
+				)) {
 					const src = m[2] ?? "";
-					const srcText = src.startsWith("'") || src.startsWith('"') ? decodeEscapes(src.slice(1, -1)) : varFragments.get(src);
-					if (srcText !== undefined) varFragments.set(m[1] ?? "", applyBrackets(srcText, m[3] ?? ""));
+					const srcText =
+						src.startsWith("'") || src.startsWith('"')
+							? decodeEscapes(src.slice(1, -1))
+							: varFragments.get(src);
+					if (srcText !== undefined)
+						varFragments.set(m[1] ?? "", applyBrackets(srcText, m[3] ?? ""));
 				}
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:''|"")\s*\.\s*join\s*\(\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*(?:''|"")\s*\.\s*join\s*\(\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)/g,
+				)) {
 					const base = varFragments.get(m[2] ?? "");
 					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
 				}
-				for (const m of value.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g)) {
+				for (const m of value.matchAll(
+					/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)\s*reversed\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g,
+				)) {
 					const base = varFragments.get(m[2] ?? "");
 					if (base !== undefined) varFragments.set(m[1] ?? "", rev(base));
 				}
 				// Python f-strings (`f'hooks/muse-{h[::-1]}'`): the literal regex below consumes the whole `'hooks/muse-{h[::-1]}'` as one literal, so fragRe never emits the `h[::-1]` variable-slice fragment and no chain assembles the sensitive path. Resolve each `{...}` interpolation (bound var, bound var slice/index, literal slice, chr/fromCharCode) against varFragments and emit the resolved f-string as its own form.
 				for (const fm of value.matchAll(/\b[fF](?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g)) {
-					const raw = decodeEscapes(fm[1] ?? fm[2] ?? "").replace(/\{\{/g, "\u0000").replace(/\}\}/g, "\u0001");
+					const raw = decodeEscapes(fm[1] ?? fm[2] ?? "")
+						.replace(/\{\{/g, "\u0000")
+						.replace(/\}\}/g, "\u0001");
 					if (!raw.includes("{")) continue;
 					let resolvedAny = false;
-					const resolved = raw.replace(/\{([^{}]+)\}/g, (whole, exprRaw: string) => {
-						let expr = exprRaw.trim();
-						// Strip a `!r`-style conversion and a `:format` spec at bracket depth 0 (a slice `:` sits inside `[...]` and is kept).
-						let depth0 = 0;
-						for (let i = 0; i < expr.length; i++) {
-							const c = expr[i] ?? "";
-							if (c === "[") depth0++;
-							else if (c === "]") depth0 = Math.max(0, depth0 - 1);
-							else if (depth0 === 0 && (c === "!" || c === ":")) { expr = expr.slice(0, i).trim(); break; }
-						}
-						const chrM = /^chr\(\s*([^()]+?)\s*\)$/.exec(expr);
-						if (chrM) { const v = evalIntExpr(chrM[1] ?? ""); if (v !== null && v >= 0) { resolvedAny = true; return String.fromCharCode(v & 0xffff); } return whole; }
-						const fccM = /^fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)$/.exec(expr);
-						if (fccM) { const nums = (fccM[1] ?? "").split(",").map((part) => evalIntExpr(part.trim())).filter((n): n is number => n !== null && n >= 0 && n <= 65535); if (nums.length > 0) { resolvedAny = true; return String.fromCharCode(...nums); } return whole; }
-						const litM = /^('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")((?:\s*\[[^\]]*\])*)$/.exec(expr);
-						if (litM) { resolvedAny = true; return applyBrackets(decodeEscapes((litM[1] ?? "").slice(1, -1)), litM[2] ?? ""); }
-						const varM = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\s*\[[^\]]*\])*)$/.exec(expr);
-						if (varM) {
-							const nm = varM[1] ?? "";
-							const brackets = varM[2] ?? "";
-							if (!brackets.trim()) { const b = varFragments.get(nm); if (b !== undefined) { resolvedAny = true; return b; } return whole; }
-							// `[0]`-style list-element form first (varFragments keys `p[0]`), then whole-var slice semantics (`h[::-1]`, `v[::2]`).
-							const specs = [...brackets.matchAll(/\[([^\]]*)\]/g)].map((bm) => (bm[1] ?? "").trim());
-							if (specs.length === 1 && specs[0] !== undefined && !specs[0].includes(":")) {
-								const iv = evalIntExpr(specs[0]);
-								const el = iv !== null && iv >= 0 ? varFragments.get(`${nm}[${iv}]`) : undefined;
-								if (el !== undefined) { resolvedAny = true; return el; }
+					const resolved = raw
+						.replace(/\{([^{}]+)\}/g, (whole, exprRaw: string) => {
+							let expr = exprRaw.trim();
+							// Strip a `!r`-style conversion and a `:format` spec at bracket depth 0 (a slice `:` sits inside `[...]` and is kept).
+							let depth0 = 0;
+							for (let i = 0; i < expr.length; i++) {
+								const c = expr[i] ?? "";
+								if (c === "[") depth0++;
+								else if (c === "]") depth0 = Math.max(0, depth0 - 1);
+								else if (depth0 === 0 && (c === "!" || c === ":")) {
+									expr = expr.slice(0, i).trim();
+									break;
+								}
 							}
-							const wholeVar = varFragments.get(nm);
-							if (wholeVar !== undefined) { resolvedAny = true; return applyBrackets(wholeVar, brackets); }
-						}
-						return whole;
-					}).replace(/\u0000/g, "{").replace(/\u0001/g, "}");
+							const chrM = /^chr\(\s*([^()]+?)\s*\)$/.exec(expr);
+							if (chrM) {
+								const v = evalIntExpr(chrM[1] ?? "");
+								if (v !== null && v >= 0) {
+									resolvedAny = true;
+									return String.fromCharCode(v & 0xffff);
+								}
+								return whole;
+							}
+							const fccM = /^fromCharCode\(\s*([0-9a-fA-FxX\s,+()\-*/%&|^~<>]+)\)$/.exec(expr);
+							if (fccM) {
+								const nums = (fccM[1] ?? "")
+									.split(",")
+									.map((part) => evalIntExpr(part.trim()))
+									.filter((n): n is number => n !== null && n >= 0 && n <= 65535);
+								if (nums.length > 0) {
+									resolvedAny = true;
+									return String.fromCharCode(...nums);
+								}
+								return whole;
+							}
+							const litM = /^('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")((?:\s*\[[^\]]*\])*)$/.exec(expr);
+							if (litM) {
+								resolvedAny = true;
+								return applyBrackets(decodeEscapes((litM[1] ?? "").slice(1, -1)), litM[2] ?? "");
+							}
+							const varM = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\s*\[[^\]]*\])*)$/.exec(expr);
+							if (varM) {
+								const nm = varM[1] ?? "";
+								const brackets = varM[2] ?? "";
+								if (!brackets.trim()) {
+									const b = varFragments.get(nm);
+									if (b !== undefined) {
+										resolvedAny = true;
+										return b;
+									}
+									return whole;
+								}
+								// `[0]`-style list-element form first (varFragments keys `p[0]`), then whole-var slice semantics (`h[::-1]`, `v[::2]`).
+								const specs = [...brackets.matchAll(/\[([^\]]*)\]/g)].map((bm) =>
+									(bm[1] ?? "").trim(),
+								);
+								if (specs.length === 1 && specs[0] !== undefined && !specs[0].includes(":")) {
+									const iv = evalIntExpr(specs[0]);
+									const el = iv !== null && iv >= 0 ? varFragments.get(`${nm}[${iv}]`) : undefined;
+									if (el !== undefined) {
+										resolvedAny = true;
+										return el;
+									}
+								}
+								const wholeVar = varFragments.get(nm);
+								if (wholeVar !== undefined) {
+									resolvedAny = true;
+									return applyBrackets(wholeVar, brackets);
+								}
+							}
+							return whole;
+						})
+						.replace(/\u0000/g, "{")
+						.replace(/\u0001/g, "}");
 					if (resolvedAny && resolved.length > 0) forms.push(resolved);
 				}
 				const fragRe =
@@ -4046,7 +6985,9 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 						try {
 							const s = Buffer.from((m[8] ?? "").replace(/\s/g, ""), "hex").toString("utf8");
 							if (s.length > 0) frags.push({ at, end: at + m[0].length, text: s });
-						} catch { /* not hex */ }
+						} catch {
+							/* not hex */
+						}
 					} else if (m[9] !== undefined) {
 						const nm = m[9] ?? "";
 						const spec = (m[10] ?? "").trim();
@@ -4149,11 +7090,7 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					chain = [];
 				};
 				for (const f of frags) {
-					if (
-						chain.length > 0 &&
-						prevEnd >= 0 &&
-						isChainGap(value.slice(prevEnd, f.at))
-					)
+					if (chain.length > 0 && prevEnd >= 0 && isChainGap(value.slice(prevEnd, f.at)))
 						chain.push(f.text);
 					else {
 						flushChain();
@@ -4263,12 +7200,18 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					const lit = /^'((?:\\.|[^'\\])*)'$/.exec(el);
 					if (lit) {
 						const d = decodeEscapes(lit[1] ?? "");
-						if (d.length !== 1) { ok = false; break; }
+						if (d.length !== 1) {
+							ok = false;
+							break;
+						}
 						out += d;
 						continue;
 					}
 					const v = evalIntExpr(el);
-					if (v === null || v < 0 || v > 255) { ok = false; break; }
+					if (v === null || v < 0 || v > 255) {
+						ok = false;
+						break;
+					}
 					out += String.fromCharCode(v);
 				}
 				if (ok && out.length >= 3) forms.push(out, rev(out));
@@ -4284,7 +7227,10 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					});
 				for (const s of bases) {
 					if (s.length < 4 || s.length > 512 || overBudget() || forms.length > 160) continue;
-					for (let sh = 1; sh < 26; sh++) { if (forms.length > 160) break; forms.push(shiftStr(s, sh)); }
+					for (let sh = 1; sh < 26; sh++) {
+						if (forms.length > 160) break;
+						forms.push(shiftStr(s, sh));
+					}
 				}
 				const intVars = new Map<string, number>();
 				for (const m of value.matchAll(/\b([A-Za-z_$][\w$]*)\s*=(?!=)\s*(0x[0-9a-fA-F]+|\d+)\b/g)) {
@@ -4302,7 +7248,8 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					for (const k of xorKeys) {
 						if (k === 0) continue;
 						let out = "";
-						for (let i = 0; i < s.length; i++) out += String.fromCharCode((s.charCodeAt(i) ^ k) & 0xff);
+						for (let i = 0; i < s.length; i++)
+							out += String.fromCharCode((s.charCodeAt(i) ^ k) & 0xff);
 						forms.push(out);
 					}
 				}
@@ -4339,18 +7286,23 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 				if (
 					writeCtxRe.test(value) &&
 					(folded.includes(rootFold) ||
-						SENSITIVE.some((s) => UNIQUE_PLUGIN_BASENAMES.has(s.split("/").pop() ?? "") && folded.includes(s)) ||
+						SENSITIVE.some(
+							(s) => UNIQUE_PLUGIN_BASENAMES.has(s.split("/").pop() ?? "") && folded.includes(s),
+						) ||
 						TRUSTED_BIN_RE.test(value))
 				)
 					return true;
-				{ const cdInfo = cdCandidateBases(value); for (const token of [...shellTokens(value), ...shellWordsQuoteAware(value)]) {
-					if (
-						writeCtxRe.test(value) &&
-						isPathLikeToken(token) &&
-						hitsCdNarrowedSensitive(token, cdInfo)
-					)
-						return true;
-				} }
+				{
+					const cdInfo = cdCandidateBases(value);
+					for (const token of [...shellTokens(value), ...shellWordsQuoteAware(value)]) {
+						if (
+							writeCtxRe.test(value) &&
+							isPathLikeToken(token) &&
+							hitsCdNarrowedSensitive(token, cdInfo)
+						)
+							return true;
+					}
+				}
 				const { forms, decodedFrom } = derivedContentForms(value);
 				const writesHay = writeCtxRe.test([value, ...forms].join("\n"));
 				for (let formIdx = 0; formIdx < forms.length; formIdx++) {
@@ -4478,39 +7430,3359 @@ for (const hv of capturedEnvValues(seg, "HOME")) { const ex = expandShellValue(h
 					resolvesUnderPluginRoot(whole, base, text)
 				)
 					return true;
-				{ const segs12 = text.split(/&&|\|\||[;\n|]+/); const links12 = new Map<string, string>(); const vars12 = shellVarAssignments(text, base); const cdInfo12 = cdCandidateBases(text); let segBase12 = base; let segUnres12 = false; for (const seg12 of segs12) { const toks12 = shellWordsQuoteAware(seg12); if (toks12.length > 0 && (tokenBase((toks12[0] ?? "").toLowerCase()) === "cd" || tokenBase((toks12[0] ?? "").toLowerCase()) === "pushd")) { const rest12 = toks12.slice(1).filter((t) => !t.startsWith("-") || t === "--"); const tgt12 = (rest12[0] === "--" ? rest12[1] : rest12[0]) ?? ""; if (tgt12.length > 0) { const exp12 = expandShellValue(tgt12, segBase12, undefined, vars12); if (exp12.includes("$") || exp12.includes("`")) segUnres12 = true; else segBase12 = resolve(segBase12, exp12); } } { const exIdx12 = toks12.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); if (exIdx12 >= 0) { let root12 = ""; for (let j12 = exIdx12 + 1; j12 < toks12.length; j12++) { const rt12 = toks12[j12] ?? ""; const rm12 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt12); if (rm12) { root12 = rm12[1] ?? toks12[j12 + 1] ?? ""; break; } if (/^-C.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } if (tokenBase((toks12[exIdx12] ?? "").toLowerCase()) === "7z" && /^-o.+$/.test(rt12) && !rt12.startsWith("--")) { root12 = rt12.slice(2).replace(/^=/, ""); break; } } const cand12b = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases]; for (const cb12 of cand12b) links12.set(resolve(cb12, root12.length > 0 ? expandShellValue(root12, cb12, undefined, vars12) : cb12), ""); } } const lnIdx12 = toks12.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "ln"); if (lnIdx12 >= 0) { const ops12 = toks12.slice(lnIdx12 + 1).filter((t) => !t.startsWith("-")); if (ops12.length >= 2) { const cand12 = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases]; let rec12 = false; for (const cb12 of cand12) { const srcExp12 = expandShellValue(ops12[0] ?? "", cb12, undefined, vars12); const dstExp12 = expandShellValue(ops12[ops12.length - 1] ?? "", cb12, undefined, vars12); if (resolvesUnderPluginRoot(srcExp12, cb12, text) || resolvesToTrustedBinary(srcExp12, cb12, text)) { links12.set(resolve(cb12, dstExp12), resolve(cb12, srcExp12)); rec12 = true; break; } } if (!rec12 && segUnres12) { const srcExp12 = expandShellValue(ops12[0] ?? "", segBase12, undefined, vars12); if (!isAbsolute(srcExp12)) links12.set(resolve(base, expandShellValue(ops12[ops12.length - 1] ?? "", base, undefined, vars12)), ""); } } } for (const tok12 of toks12) { const abs12 = resolve(base, expandShellValue(tok12, base, undefined, vars12)); const absSeg12 = resolve(segBase12, expandShellValue(tok12, segBase12, undefined, vars12)); for (const [link12, target12] of links12) { const hit12 = abs12 === link12 || abs12.startsWith(link12 + "/") || absSeg12 === link12 || absSeg12.startsWith(link12 + "/"); if (hit12) { const rel12 = (abs12.startsWith(link12 + "/") ? abs12.slice(link12.length) : absSeg12.slice(link12.length)).replace(/^\//, ""); if (target12.length === 0 ? (tok12 === toks12.filter((t) => !t.startsWith("-")).pop() || isPluginSensitiveRelativePath(rel12) || isPluginSensitiveRelativePath(rel12.split("/").slice(1).join("/")) || PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase())) || basename(abs12.toLowerCase()) === "bun" || basename(abs12.toLowerCase()) === "rtk") : resolvesUnderPluginRoot(target12 + "/" + rel12, base) || resolvesToTrustedBinary(target12 + "/" + rel12, base) || isPluginSensitiveRelativePath(rel12) || PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase()))) return true; } } } } }
-				{ if (/\bsqlite3\b/i.test(text)) { const hitSq2 = (dvSq: string): boolean => { const vvSq = dvSq.replace(/^['"]|['"]$/g, ""); if (!vvSq) return false; const exSq = expandShellValue(vvSq, base, undefined, shellVarAssignments(text, base)); return cdCandidateBases(text).bases.some((bSq) => resolvesUnderPluginRoot(exSq, bSq, text) || resolvesToTrustedBinary(exSq, bSq, text, true, true)); }; for (const mSq of text.matchAll(/\.(?:output|once)\b\s*(?:'([^']+)'|"([^"]+)"|(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"';]+))/gi)) { if (hitSq2(mSq[1] ?? mSq[2] ?? mSq[3] ?? "")) return true; } for (const mSq of text.matchAll(/writefile\s*\(\s*(?:'([^']+)'|"([^"]+)"|(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s,)]+))/gi)) { if (hitSq2(mSq[1] ?? mSq[2] ?? mSq[3] ?? "")) return true; } } }
-				{ const writersFE = new Set(["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "chmod", "chown", "truncate", "shred", "sponge", "patch", "ed", "vim", "vi", "nvim", "ex", "sed", "gsed", "awk", "gawk", "nawk", "mawk", "xxd", "ffmpeg", "convert", "magick", "gpg", "curl", "wget", "uudecode", "pandoc", "zip", "ar"]); for (const segFE of text.split(/&&|\|\||[;\n]+/)) { const tkFE = shellWordsQuoteAware(segFE).map((t) => t.replace(/^['"]|['"]$/g, "")); const fiFE = tkFE.findIndex((t) => tokenBase(t.toLowerCase()) === "find"); if (fiFE < 0) continue; const eiFE = tkFE.findIndex((t, i) => i > fiFE && ["-exec", "-execdir", "-ok", "-okdir"].includes(t.toLowerCase())); if (eiFE < 0) continue; const execFE = tkFE.slice(eiFE + 1); const offFE = stripWrappers(execFE); const cmdFE = tokenBase((execFE[offFE] ?? "").toLowerCase()); if (!writersFE.has(cmdFE)) continue; const argsFE = execFE.slice(offFE + 1).filter((t) => t !== ";" && t !== "\\;" && t !== "+"); if (!argsFE.some((t) => t.includes("{}"))) continue; const opsFE = argsFE.filter((t) => !t.startsWith("-")); const destFE = [...opsFE, ...argsFE].filter((t) => t.includes("{}")); if (destFE.length === 0) continue; let hitFE = false; for (let jFE = fiFE + 1; jFE < eiFE; jFE++) { const tjFE = (tkFE[jFE] ?? "").toLowerCase(); if (tjFE === "-name" || tjFE === "-iname") { const patFE = ((tkFE[jFE + 1] ?? "").replace(/^['"]|['"]$/g, "").split("/").pop() ?? "").toLowerCase(); if (patFE === "bun" || patFE === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(patFE) || isPluginSensitiveRelativePath(patFE) || [...PLUGIN_SENSITIVE_BASENAMES].some((bFE) => globSegmentMatches(patFE, bFE) || globSegmentMatches(bFE, patFE))) hitFE = true; } } if (!hitFE) { const skipFE = new Set(["-name", "-iname", "-path", "-ipath", "-type", "-maxdepth", "-mindepth", "-newer", "-perm", "-user", "-group", "-size", "-mtime", "-atime", "-ctime", "-regex", "-iregex", "-lname", "-links", "-inum", "-printf", "-print", "-o", "-a"]); for (let jFE = fiFE + 1; jFE < eiFE; jFE++) { const rtFE = tkFE[jFE] ?? ""; if (skipFE.has(rtFE.toLowerCase())) { jFE++; continue; } if (rtFE.startsWith("-")) continue; const absFE = resolve(base, expandShellValue(rtFE, base)); if (absFE === PLUGIN_ROOT || PLUGIN_ROOT.startsWith(absFE.replace(/\/+$/, "") + "/") || absFE.startsWith(PLUGIN_ROOT.replace(/\/+$/, "") + "/")) hitFE = true; } } { const varsFE = shellVarAssignments(text, base); const unresFE = (v: string): boolean => hasUnresolvedShellExpansion(expandShellValue(v, base, undefined, varsFE)); const rootsFE: string[] = []; for (let jFE = fiFE + 1; jFE < eiFE && !(tkFE[jFE] ?? "").startsWith("-"); jFE++) rootsFE.push(tkFE[jFE] ?? ""); if (rootsFE.length === 0) rootsFE.push("."); const overlapFE = (aFE: string, bFE: string): boolean => { const aaFE = aFE.toLowerCase().replace(/\/+$/, ""); const bbFE = bFE.toLowerCase().replace(/\/+$/, ""); return aaFE === bbFE || aaFE.startsWith(bbFE + "/") || bbFE.startsWith(aaFE + "/"); }; for (const rFE of rootsFE) { const rawFE = rFE.replace(/^['"]|['"]$/g, ""); if (unresFE(rawFE)) hitFE = true; const absFE2 = resolve(base, expandShellValue(rawFE, base, undefined, varsFE)); if (overlapFE(absFE2, PLUGIN_ROOT) || (TRUSTED_BIN_DIRS as readonly string[]).some((dFE) => overlapFE(absFE2, dFE))) hitFE = true; } const sensFE = [...PLUGIN_SENSITIVE_BASENAMES, ...PLUGIN_SENSITIVE_PATHS, "bun", "rtk", ...PLUGIN_SENSITIVE_PATHS.map((pFE) => join(PLUGIN_ROOT, pFE)), PLUGIN_ROOT]; const globReFE = (patFE: string): RegExp | null => { try { let reFE = "^"; for (let kFE = 0; kFE < patFE.length; kFE++) { const cFE = patFE[kFE] ?? ""; if (cFE === "*") reFE += ".*"; else if (cFE === "?") reFE += "."; else if ("+.^${}()|\\]".includes(cFE)) reFE += "\\" + cFE; else reFE += cFE; } return new RegExp(reFE + "$"); } catch { return null; } }; for (let jFE = fiFE + 1; jFE < eiFE; jFE++) { const tjFE2 = (tkFE[jFE] ?? "").toLowerCase(); if (!["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-lname", "-ilname"].includes(tjFE2)) continue; const rawPatFE = (tkFE[jFE + 1] ?? "").replace(/^['"]|['"]$/g, ""); if (unresFE(rawPatFE)) { hitFE = true; continue; } const patLowFE = expandShellValue(rawPatFE, base, undefined, varsFE).toLowerCase(); if (tjFE2 === "-regex" || tjFE2 === "-iregex") { let reFE2: RegExp | null = null; try { reFE2 = new RegExp(patLowFE, tjFE2 === "-iregex" ? "i" : ""); } catch { hitFE = true; } if (reFE2 !== null && sensFE.some((sFE) => reFE2!.test(sFE.toLowerCase()))) hitFE = true; continue; } const greFE = globReFE(patLowFE); if (greFE !== null) { const gcontainsFE = new RegExp(greFE.source.slice(1, -1)); for (const sFE of sensFE) { const slFE = sFE.toLowerCase(); if (greFE.test(slFE) || greFE.test(slFE.split("/").pop() ?? "") || gcontainsFE.test(slFE)) hitFE = true; } } } } if (hitFE) return true; } }
-			// F-8: `find -regex PAT -exec [env] WRITER ... {} ...` enumerates real files at runtime, so test PAT as a regex against sensitive basenames/paths and walked files instead of glob-matching the lexical pattern string; a regex matching any sensitive name flags when the {} destination is a writer operand.
-			{ const writersR9 = new Set(["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sed", "gsed", "patch", "sponge", "truncate", "shred", "xxd", "ffmpeg", "convert", "magick", "gpg", "curl", "wget", "chmod", "chown", "zip", "ar"]); for (const segR9 of text.split(/&&|\|\||[;\n]+/)) { const tkR9 = shellWordsQuoteAware(segR9).map((t) => t.replace(/^['"]|['"]$/g, "")); const fiR9 = tkR9.findIndex((t) => tokenBase(t.toLowerCase()) === "find"); if (fiR9 < 0) continue; const eiR9 = tkR9.findIndex((t, i) => i > fiR9 && ["-exec", "-execdir", "-ok", "-okdir"].includes(t.toLowerCase())); if (eiR9 < 0) continue; const rePatsR9: string[] = []; for (let jR9 = fiR9 + 1; jR9 < eiR9; jR9++) { const tlR9 = (tkR9[jR9] ?? "").toLowerCase(); if (tlR9 === "-regex" || tlR9 === "-iregex") rePatsR9.push(tkR9[jR9 + 1] ?? ""); } if (rePatsR9.length === 0) continue; const execR9 = tkR9.slice(eiR9 + 1); const offR9 = stripWrappers(execR9); const cmdR9 = tokenBase((execR9[offR9] ?? "").toLowerCase()); if (!writersR9.has(cmdR9)) continue; const argsR9 = execR9.slice(offR9 + 1).filter((t) => t !== ";" && t !== "\\;" && t !== "+"); let destHitR9 = false; if (cmdR9 === "tee") destHitR9 = argsR9.some((t) => !t.startsWith("-") && t.includes("{}")); else if (cmdR9 === "dd") destHitR9 = argsR9.some((t) => /^of=/.test(t) && t.includes("{}")); else { const tiR9 = argsR9.findIndex((t) => t === "-t" || t === "--target-directory" || t.startsWith("--target-directory=")); if (tiR9 >= 0) { const tvR9 = (argsR9[tiR9] ?? "").includes("=") ? (argsR9[tiR9] ?? "").slice((argsR9[tiR9] ?? "").indexOf("=") + 1) : (argsR9[tiR9 + 1] ?? ""); destHitR9 = tvR9.includes("{}"); } else { const opsR9 = argsR9.filter((t) => !t.startsWith("-")); if (opsR9.length > 0) destHitR9 = (opsR9[opsR9.length - 1] ?? "").includes("{}"); } } if (!destHitR9) continue; const rootsR9: string[] = []; for (let jR9 = fiR9 + 1; jR9 < eiR9 && !(tkR9[jR9] ?? "").startsWith("-"); jR9++) rootsR9.push(tkR9[jR9] ?? ""); if (rootsR9.length === 0) rootsR9.push("."); const sensNamesR9 = [...PLUGIN_SENSITIVE_BASENAMES, "bun", "rtk", ...PLUGIN_SENSITIVE_PATHS, ...PLUGIN_SENSITIVE_PATHS.map((p) => join(PLUGIN_ROOT, p)), ...PLUGIN_SENSITIVE_PATHS.map((p) => join(PLUGIN_ROOT, p) + ".ts"), PLUGIN_ROOT]; for (const rpR9 of rePatsR9) { let reR9: RegExp; try { reR9 = new RegExp(rpR9); } catch { return true; } let reAnchorR9: RegExp | null = null; try { reAnchorR9 = new RegExp(`^(?:${rpR9})$`); } catch { /* unanchored test only */ } const testR9 = (v: string): boolean => reR9.test(v) || (reAnchorR9 !== null && reAnchorR9.test(v)); if (sensNamesR9.some((n) => testR9(n))) return true; for (const rootR9 of rootsR9) { const rootAbsR9 = resolve(base, expandShellValue(rootR9.replace(/^['"]|['"]$/g, ""), base)); const queueR9: { d: string; depth: number }[] = [{ d: rootAbsR9, depth: 0 }]; let visR9 = 0; while (queueR9.length > 0 && visR9 < 400) { const curR9 = queueR9.shift()!; visR9++; let kidsR9: string[] = []; try { kidsR9 = readdirSync(curR9.d).map((n) => join(curR9.d, n)); } catch { continue; } for (const kR9 of kidsR9) { const bnR9 = (kR9.split("/").pop() ?? "").toLowerCase(); if ((testR9(kR9) || testR9(bnR9)) && (PLUGIN_SENSITIVE_BASENAMES.has(bnR9) || bnR9 === "bun" || bnR9 === "rtk" || kR9.toLowerCase().startsWith(PLUGIN_ROOT.toLowerCase() + "/") || isPluginSensitiveRelativePath(kR9.toLowerCase()))) return true; if (curR9.depth < 6) { try { if (statSync(kR9).isDirectory()) queueR9.push({ d: kR9, depth: curR9.depth + 1 }); } catch { /* keep walking */ } } } } } } } }
-{ const segsX10 = text.split(/&&|\|\||[;\n]+/); const varsX10 = shellVarAssignments(text, base); const absX10 = (v: string, b: string = base): string => resolve(b, expandShellValue(v.replace(/^['"]|['"]$/g, ""), b, undefined, varsX10)); const destsX10 = (seg: string): string[] => { const tk = shellWordsQuoteAware(seg); const ds: string[] = []; for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; if (t === ">" || t === ">>") { if (tk[j + 1]) ds.push(tk[j + 1] ?? ""); } else if (/^>>?(.+)$/.test(t)) ds.push(/^>>?(.+)$/.exec(t)?.[1] ?? ""); } for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; const mOf = /^of=(.+)$/.exec(t); if (mOf) ds.push(mOf[1] ?? ""); else if (t === "-o" || t === "-O" || t === "--output" || t === "--output-document" || t === "--out" || t === "-out" || t === "-keyout") { if (tk[j + 1]) ds.push(tk[j + 1] ?? ""); } else if (t.startsWith("--output=")) ds.push(t.slice("--output=".length)); else if (t.startsWith("--output-document=")) ds.push(t.slice("--output-document=".length)); else if (t.startsWith("--target-directory=")) { const dirV = t.slice("--target-directory=".length); ds.push(dirV); for (const sV of tk.filter((x) => !x.startsWith("-")).slice(2)) ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? "")); } else if (t === "-t" || t === "--target-directory") { const dirV = tk[j + 1] ?? ""; if (dirV) { ds.push(dirV); for (const sV of tk.slice(j + 2).filter((x) => !x.startsWith("-"))) ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? "")); } } else if (t === "-P") { if (tk[j + 1]) ds.push(tk[j + 1] ?? ""); } else if (!t.startsWith("--") && /^-[A-Za-z]*[oO](.+)$/.test(t)) ds.push((/^-[A-Za-z]*[oO](.+)$/.exec(t)?.[1] ?? "").replace(/^=/, "")); else if (!t.startsWith("--") && /^-[A-Za-z]*t(.+)$/.test(t)) { const dirV = ((/^-[A-Za-z]*t(.+)$/.exec(t)?.[1] ?? "").replace(/^=/, "")); ds.push(dirV); for (const sV of tk.filter((x) => !x.startsWith("-")).slice(2)) ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? "")); } } { const exTok = tk.find((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase(t.toLowerCase()))); if (exTok !== undefined) { let rootV = ""; for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; const mC = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(t); if (mC) { rootV = mC[1] ?? tk[j + 1] ?? ""; break; } if (/^-C.+$/.test(t) && !t.startsWith("--")) { rootV = t.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(t) && !t.startsWith("--")) { rootV = t.slice(2).replace(/^=/, ""); break; } if (tokenBase(exTok.toLowerCase()) === "7z" && /^-o.+$/.test(t) && !t.startsWith("--")) { rootV = t.slice(2).replace(/^=/, ""); break; } } ds.push(rootV.length > 0 ? rootV : "."); } } const wi = tk.findIndex((t) => ["cp", "mv", "install", "ln", "tee", "rsync", "scp", "sed", "gsed", "patch", "sponge", "truncate", "shred", "curl", "wget", "dd", "ffmpeg", "xxd", "convert", "magick", "gpg", "uudecode", "pandoc", "zip", "ar"].includes(tokenBase(t.toLowerCase()))); if (wi >= 0) { const ops = tk.slice(wi + 1).filter((t) => !t.startsWith("-")); if (tokenBase((tk[wi] ?? "").toLowerCase()) === "tee") ds.push(...ops); else if (["zip", "ar"].includes(tokenBase((tk[wi] ?? "").toLowerCase())) && ops.length > 0) ds.push(ops[0] ?? ""); else if (ops.length > 0) { const lastV = ops[ops.length - 1] ?? ""; ds.push(lastV); for (const sV of ops.slice(0, -1)) ds.push(lastV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? "")); } } for (const mwX of seg.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dvX = mwX[2] ?? mwX[3] ?? mwX[4] ?? ""; if (dvX.length > 0) ds.push(dvX); } return ds; }; const unprovenX10 = (seg: string): boolean => { const tk = shellWordsQuoteAware(seg); let ci = 0; while (ci < tk.length && (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tk[ci] ?? "") || ["env", "command", "builtin", "nice", "nohup", "stdbuf", "time", "timeout", "sudo", "flock"].includes(tokenBase((tk[ci] ?? "").toLowerCase())) || (tk[ci] ?? "").startsWith("-"))) ci++; const cmdTok = tk[ci] ?? ""; const cmd = tokenBase(expandShellValue(cmdTok, base, undefined, varsX10).toLowerCase()); const unresU10 = (v: string): boolean => hasUnresolvedShellExpansion(expandShellValue(v.replace(/^['"]|['"]$/g, ""), base, undefined, varsX10)); if (cmdTok.length > 0 && unresU10(cmdTok) && tk.slice(ci + 1).some((t) => !t.startsWith("-"))) return true; if (/(?:^|\s)(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)/i.test(seg)) return true; if (["python", "python3", "python2", "perl", "ruby", "node", "bun", "deno", "php"].includes(cmd)) return true; if (["sh", "bash", "zsh", "dash"].includes(cmd) && tk.length > ci + 1) return true; if (["vim", "vi", "nvim", "ex", "ed"].includes(cmd)) return true; if (cmd === "wget" && !tk.some((t) => t === "-O" || t === "--output-document" || t.startsWith("--output-document=") || /^-[A-Za-z]*O-/.test(t) || t === "-O-")) return true; for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; const mOfU = /^of=(.+)$/.exec(t); if (mOfU && unresU10(mOfU[1] ?? "")) return true; if (["-o", "-O", "--output", "--output-document", "--out", "-out", "-keyout", "-t", "--target-directory", "-P", "-C", "-d"].includes(t) && tk[j + 1] !== undefined && unresU10(tk[j + 1] ?? "")) return true; if (t.startsWith("--output=") && unresU10(t.slice("--output=".length))) return true; if (t.startsWith("--output-document=") && unresU10(t.slice("--output-document=".length))) return true; if (t.startsWith("--target-directory=") && unresU10(t.slice("--target-directory=".length))) return true; if ((t === ">" || t === ">>") && tk[j + 1] !== undefined && unresU10(tk[j + 1] ?? "")) return true; const mRedU = /^>>?(.+)$/.exec(t); if (mRedU && unresU10(mRedU[1] ?? "")) return true; } for (const mwU of seg.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dvU = mwU[2] ?? mwU[3] ?? mwU[4] ?? ""; if (dvU.length > 0 && unresU10(dvU)) return true; } return false; }; for (let i10 = 0; i10 < segsX10.length; i10++) { const seg10 = segsX10[i10] ?? ""; const tk10 = shellWordsQuoteAware(seg10); if (!tk10.some((t) => tokenBase(t.toLowerCase()) === "xargs")) continue; const producers10: string[] = []; const lt10 = tk10.indexOf("<"); if (lt10 >= 0 && tk10[lt10 + 1]) producers10.push(tk10[lt10 + 1] ?? ""); if (i10 > 0) { const pt10 = shellWordsQuoteAware(segsX10[i10 - 1] ?? ""); const ci10 = pt10.findIndex((t) => ["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep"].includes(tokenBase(t.toLowerCase()))); if (ci10 >= 0) { const f10 = pt10.slice(ci10 + 1).find((t) => !t.startsWith("-") && !t.startsWith("'") && !t.includes("{")); if (f10) producers10.push(f10); } } { const xi10 = tk10.findIndex((t) => tokenBase(t.toLowerCase()) === "xargs"); if (xi10 > 0) { const pre10 = tk10.slice(0, xi10); const ciSame10 = pre10.findIndex((t) => ["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep", "sed"].includes(tokenBase(t.toLowerCase()))); if (ciSame10 >= 0) { const fSame10 = pre10.slice(ciSame10 + 1).find((t) => !t.startsWith("-") && t !== "|" && !t.includes("{")); if (fSame10) producers10.push(fSame10.replace(/^['"]|['"]$/g, "")); } const ltSame10 = pre10.indexOf("<"); if (ltSame10 >= 0 && pre10[ltSame10 + 1]) producers10.push(pre10[ltSame10 + 1] ?? ""); } } for (const p10 of producers10) { if (!p10 || p10 === "-") continue; const targets10 = [absX10(p10), ...cdCandidateBases(text).bases.map((b) => absX10(p10, b)), absX10(p10, PLUGIN_ROOT)]; if (segsX10.slice(0, i10).some((s) => unprovenX10(s) || destsX10(s).some((d) => { const ad = absX10(d); return targets10.includes(ad) || targets10.some((tg) => tg.startsWith(ad.replace(/\/+$/, "") + "/")); }))) return true; } } }
-{ if (bunGlobalInstallRisky(base, text)) return true; const cdInfo = cdCandidateBases(text); if (cdInfo.unresolvedRisky) return true; const destCtx = /(?:\bffmpeg\b|\bconvert\b|\bmagick\b|\bxxd\b|\bgpg\b|\buudecode\b|\bpandoc\b|\bex\b|\bvim\b|\bvi\b|\bnvim\b|\bgo\s+(?:build|install)\b|--output(?:=|\s)|\bof=|(?:^|[\s;|&/])dd\b|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o|\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\b[^;|&\n]*?(?:\s-[A-Za-z]*i\b|--in-place\b)|\b(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bopenssl\b[^;|&\n]*?\s-(?:out|keyout)(?:\s|=|[^A-Za-z]|$)|\bsqlite3\b[^;|&\n]*?\.(?:output|once)\b|\bwritefile\s*\(|\bgo\s+(?:build|install)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bsponge\b|\bpatch\b|\bed\b|\bgit\b[^;|&\n]*?\bclone\b|\brm\b|>>?|\bopen\s*\()/i.test(text); const destToksF9 = new Set<string>(); for (const mwGS of text.matchAll(/\bgsed\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dvGS = mwGS[2] ?? mwGS[3] ?? mwGS[4] ?? ""; if (dvGS.length > 0) destToksF9.add(dvGS); } for (const segGS of text.split(/&&|\|\||[;\n|]+/)) { const tkGS = shellWordsQuoteAware(segGS); const giGS = tkGS.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "gsed"); if (giGS >= 0) { const opsGS = tkGS.slice(giGS + 1).filter((t) => !t.startsWith("-")); for (const ovGS of opsGS) destToksF9.add(ovGS.replace(/^['"]|['"]$/g, "")); } } for (const mF9 of text.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) destToksF9.add((mF9[1] ?? "").replace(/^['"]|['"]$/g, "")); for (const segG9 of text.split(/&&|\|\||[;\n|]+/)) { const tkG9 = shellWordsQuoteAware(segG9); for (let jG9 = 0; jG9 < tkG9.length; jG9++) { const tG9 = tkG9[jG9] ?? ""; if (/^(?:-o|-O|--output|--out|--target-directory|-t|-C|-d|of=)/i.test(tG9)) { destToksF9.add(tG9); const eqG9 = tG9.indexOf("="); if (eqG9 >= 0) destToksF9.add(tG9.slice(eqG9 + 1)); else if (tkG9[jG9 + 1] !== undefined) destToksF9.add(tkG9[jG9 + 1] ?? ""); if (/^-[A-Za-z]*o.+/.test(tG9)) destToksF9.add(tG9.replace(/^-[A-Za-z]*o/, "")); } } } for (const segF9 of text.split(/&&|\|\||[;\n|]+/)) { const tkF9 = shellWordsQuoteAware(segF9); const wiF9 = tkF9.findIndex((t) => ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "wget", "curl", "sed", "awk", "gawk", "nawk", "mawk", "chmod", "chown", "sponge", "patch", "ed", "vim", "vi", "nvim", "ex", "truncate", "shred", "zip", "ar", "xxd", "ffmpeg", "convert", "magick", "gpg", "uudecode", "pandoc", "sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "openssl", "sqlite3", "go"].includes(tokenBase((t ?? "").toLowerCase()))); if (wiF9 >= 0) { const opsF9 = tkF9.slice(wiF9 + 1).filter((t) => !t.startsWith("-")); const lastF9 = opsF9[opsF9.length - 1]; if (lastF9 !== undefined && ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sponge", "ed", "vim", "vi", "nvim", "ex", "truncate", "shred", "xxd", "ffmpeg", "convert", "magick", "gpg", "uudecode", "pandoc", "zip", "ar", "chmod", "chown"].includes(tokenBase((tkF9[wiF9] ?? "").toLowerCase()))) destToksF9.add(lastF9.replace(/^['"]|['"]$/g, "")); for (const tF9 of tkF9) if (/^(?:of=|-o)/i.test(tF9)) destToksF9.add(tF9); if (tokenBase((tkF9[wiF9] ?? "").toLowerCase()) === "tee") for (const tF9 of opsF9) destToksF9.add(tF9.replace(/^['"]|['"]$/g, "")); const cmdF9 = tokenBase((tkF9[wiF9] ?? "").toLowerCase()); { const roleOpsF9 = (cmdF9 === "sqlite3" || cmdF9 === "chmod" || cmdF9 === "chown") ? opsF9.slice(1) : ((cmdF9 === "sed" || cmdF9 === "gsed" || cmdF9 === "awk" || cmdF9 === "gawk" || cmdF9 === "nawk" || cmdF9 === "mawk") && tkF9.some((t9) => /^-/.test(t9) && /i/.test(t9.slice(0, 8)) || t9 === "--in-place" || t9.startsWith("--in-place="))) ? opsF9.slice(1) : (cmdF9 === "sponge" || cmdF9 === "ed") ? opsF9 : []; for (const rvF9 of roleOpsF9) destToksF9.add(rvF9.replace(/^['"]|['"]$/g, "")); } for (let jF9 = 0; jF9 < tkF9.length; jF9++) { const tF9 = tkF9[jF9] ?? ""; const addF9 = (v: string): void => { if (v.length > 0) { destToksF9.add(v); destToksF9.add(v.replace(/^['"]|['"]$/g, "")); destToksF9.add(tF9); } }; let mF9: RegExpExecArray | null = null; if ((mF9 = /^(?:--output-dir|--directory-prefix|--output-document|--output|--target-directory)(?:=(.*))?$/.exec(tF9))) addF9(mF9[1] ?? tkF9[jF9 + 1] ?? ""); else if (tF9 === "-P" && cmdF9 === "wget") addF9(tkF9[jF9 + 1] ?? ""); else if (tF9 === "-t" && ["cp", "mv", "install", "ln"].includes(cmdF9)) addF9(tkF9[jF9 + 1] ?? ""); else if (tF9 === "-o" && cmdF9 === "curl") addF9(tkF9[jF9 + 1] ?? ""); else if (tF9 === "-O" && cmdF9 === "wget") addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "curl" && !tF9.startsWith("--") && /^-[A-Za-z]*o$/.test(tF9)) addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "wget" && !tF9.startsWith("--") && /^-[A-Za-z]*O$/.test(tF9)) addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "patch" && tF9 === "-o") addF9(tkF9[jF9 + 1] ?? ""); else if (["sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "go"].includes(cmdF9) && tF9 === "-o") addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "openssl" && (tF9 === "-out" || tF9 === "-keyout")) addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "sqlite3" && (tF9 === ".output" || tF9 === ".once")) addF9(tkF9[jF9 + 1] ?? ""); else if (cmdF9 === "sqlite3" && /^\.(?:output|once)\s+\S/.test(tF9)) addF9(tF9.replace(/^\.(?:output|once)\s+/, "").trim()); else if (cmdF9 === "sqlite3" && tF9.startsWith(".output") && tF9.length > 7) addF9(tF9.slice(7)); else if (cmdF9 === "sqlite3" && tF9.startsWith(".once") && tF9.length > 5) addF9(tF9.slice(5)); else if (cmdF9 === "sqlite3" && /writefile\s*\(/i.test(tF9)) { const mwSq = /writefile\s*\(\s*(?:'([^']+)'|"([^"]+)"|([^\s,)]+))/i.exec(tF9); if (mwSq) addF9(mwSq[1] ?? mwSq[2] ?? mwSq[3] ?? ""); } else if (["sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "go"].includes(cmdF9) && !tF9.startsWith("--") && (mF9 = /^-[A-Za-z]*o(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); else if (cmdF9 === "openssl" && !tF9.startsWith("--") && (mF9 = /^-(?:out|keyout)(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); else if (cmdF9 === "wget" && !tF9.startsWith("--") && (mF9 = /^-[A-Za-z]*P(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); else if (["cp", "mv", "install", "ln"].includes(cmdF9) && !tF9.startsWith("--") && (mF9 = /^-[A-Za-z]*t(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); else if (cmdF9 === "curl" && !tF9.startsWith("--") && (mF9 = /^-[A-Za-z]*o(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); else if (cmdF9 === "wget" && !tF9.startsWith("--") && (mF9 = /^-[A-Za-z]*O(.+)$/.exec(tF9))) addF9((mF9[1] ?? "").replace(/^=/, "")); } } } for (const segX of text.split(/&&|\|\||[;\n|]+/)) { const tkX = shellWordsQuoteAware(segX); const exX = tkX.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); for (let jx = 0; jx < tkX.length; jx++) { const rtX = tkX[jx] ?? ""; const dmX = /^(?:-C|--directory|--target-directory|--xdir)(?:=(.*))?$/.exec(rtX); if (dmX) { const vX = dmX[1] ?? tkX[jx + 1] ?? ""; if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (/^-C.+$/.test(rtX) && !rtX.startsWith("--")) { const vX = rtX.slice(2).replace(/^=/, ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (exX >= 0 && /^-o.+$/.test(rtX) && !rtX.startsWith("--")) { const vX = rtX.slice(2).replace(/^=/, ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } else if (exX >= 0 && ((/^-d.+$/.test(rtX) && !rtX.startsWith("--")) || rtX === "-d")) { const vX = rtX.length > 2 ? rtX.slice(2).replace(/^=/, "") : (tkX[jx + 1] ?? ""); if (vX.length > 0) { destToksF9.add(vX); destToksF9.add(rtX); } } } } { const allToksF10 = shellWordsQuoteAware(text); const varsF10 = shellVarAssignments(text, base); const sensF10 = (inst: string, rootAbs: string, pattern: string): boolean => { const low = inst.replace(/\\/g, "/").toLowerCase(); const bn = (low.split("/").pop() ?? ""); if (PLUGIN_SENSITIVE_BASENAMES.has(bn)) return true; if ([...PLUGIN_SENSITIVE_BASENAMES].some((s) => globSegmentMatches(bn, s))) return true; if (isPluginSensitiveRelativePath(low) || isPluginSensitiveRelativePath(low.split("/").slice(1).join("/"))) return true; try { if (resolvesUnderPluginRoot(inst, base, text) || resolvesUnderPluginRoot(inst, PLUGIN_ROOT, text)) return true; } catch { /* keep probing */ } try { if (resolvesToTrustedBinary(inst, base, text, true, true)) return true; } catch { /* keep probing */ } const plLow = PLUGIN_ROOT.toLowerCase(); if (low === plLow || low.startsWith(plLow + "/")) return true; if ((bn === "bun" || bn === "rtk") && (TRUSTED_BIN_DIRS as readonly string[]).some((d) => low.startsWith(d + "/"))) return true; const rootLow = rootAbs.toLowerCase().replace(/\/+$/, ""); const rootRel = rootLow === plLow || plLow.startsWith(rootLow + "/") || rootLow.startsWith(plLow + "/") || rootLow === "/" || (TRUSTED_BIN_DIRS as readonly string[]).some((d) => d.startsWith(rootLow + "/") || rootLow.startsWith(d + "/")); const patBn = (pattern.toLowerCase().split("/").pop() ?? ""); if (rootRel && patBn.length > 0 && [...PLUGIN_SENSITIVE_BASENAMES].some((s) => s === patBn || globSegmentMatches(patBn, s) || globSegmentMatches(pattern.toLowerCase(), s))) return true; if (patBn.length > 0 && PLUGIN_SENSITIVE_BASENAMES.has(patBn) && inst.includes("{") === false) return true; return false; }; for (let fi = 0; fi < allToksF10.length; fi++) { if (tokenBase((allToksF10[fi] ?? "").toLowerCase()) !== "find") continue; let ei = -1; for (let j = fi + 1; j < allToksF10.length && !(allToksF10[j] === "&&" || allToksF10[j] === "||" || allToksF10[j] === "|" || allToksF10[j] === ";"); j++) { const tl = (allToksF10[j] ?? "").toLowerCase(); if (tl === "-exec" || tl === "-execdir") { ei = j; break; } } if (ei < 0) continue; let endEi = allToksF10.length; for (let j = ei + 1; j < allToksF10.length; j++) { const t = allToksF10[j] ?? ""; if (t === "\\;" || t === ";" || t === "+" || t === "&&" || t === "||" || t === "|") { endEi = j; break; } } const execArgs = allToksF10.slice(ei + 1, endEi); const wiF = stripWrappers(execArgs); const writerF = tokenBase((execArgs[wiF] ?? "").toLowerCase()); if (!["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sed", "gsed", "patch", "sponge", "truncate", "shred", "xxd", "ffmpeg", "convert", "magick", "gpg", "uudecode", "pandoc", "zip", "ar"].includes(writerF)) continue; const rootsF: string[] = []; for (let j = fi + 1; j < ei && !(allToksF10[j] ?? "").startsWith("-"); j++) rootsF.push(allToksF10[j] ?? ""); if (rootsF.length === 0) rootsF.push("."); const patsF: string[] = []; for (let j = fi + 1; j < ei; j++) { const tl = (allToksF10[j] ?? "").toLowerCase(); if (["-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-lname", "-ilname"].includes(tl)) patsF.push(allToksF10[j + 1] ?? ""); } if (patsF.length === 0) patsF.push(""); const opsF = execArgs.slice(wiF + 1).filter((t) => !(t ?? "").startsWith("-")); let destsF: string[] = []; if (writerF === "tee") destsF = [...opsF]; else if (writerF === "dd") destsF = execArgs.filter((t) => (t ?? "").startsWith("of=")).map((t) => (t ?? "").slice(3)); else if (["cp", "mv", "install", "ln", "rsync", "scp"].includes(writerF)) { const ti = execArgs.findIndex((t) => t === "-t" || t === "--target-directory" || (t ?? "").startsWith("--target-directory=")); if (ti >= 0) { const tv = (execArgs[ti] ?? "").includes("=") ? (execArgs[ti] ?? "").slice((execArgs[ti] ?? "").indexOf("=") + 1) : (execArgs[ti + 1] ?? ""); destsF = [tv]; } else if (opsF.length > 0) destsF = [opsF[opsF.length - 1] ?? ""]; } else if (writerF === "sed" || writerF === "gsed") { if (execArgs.some((t) => /^-/.test(t) && /i/.test((t ?? "").slice(0, 8)) || t === "--in-place")) destsF = opsF.slice(1); } else if (opsF.length > 0) destsF = [opsF[opsF.length - 1] ?? ""]; const hasPhF = (v: string): boolean => /\{\}|\{\/\}|\{\.\/\}/.test(v); const substF = (v: string, cand: string): string => v.replace(/\{\/\}|\{\.\/\}|\{\}/g, cand); for (const rootF of rootsF) { const rootAbsF = resolve(base, expandShellValue(rootF.replace(/^['"]|['"]$/g, ""), base, undefined, varsF10)); for (const patF of patsF) { const patClean = patF.replace(/^['"]|['"]$/g, ""); const candF = patClean.length === 0 ? rootAbsF : patClean.includes("/") ? resolve(rootAbsF, expandShellValue(patClean.replace(/^\*+\//, ""), base, undefined, varsF10)) : join(rootAbsF, expandShellValue(patClean, base, undefined, varsF10)); const candsF = [candF]; { try { const queueF: { d: string; depth: number }[] = [{ d: rootAbsF, depth: 0 }]; let visF = 0; while (queueF.length > 0 && visF < 400) { const curF = queueF.shift()!; visF++; let kidsF: string[] = []; try { kidsF = readdirSync(curF.d).map((n) => join(curF.d, n)); } catch { continue; } for (const kF of kidsF) { const bnF = (kF.split("/").pop() ?? ""); const mF = patClean.length === 0 || bnF === patClean || globSegmentMatches(patClean.toLowerCase(), bnF) || (patClean.includes("/") && kF.toLowerCase().endsWith("/" + patClean.replace(/^\*+\//, "").toLowerCase())); if (mF) candsF.push(kF); if (curF.depth < 6) { try { if (statSync(kF).isDirectory()) queueF.push({ d: kF, depth: curF.depth + 1 }); } catch { /* keep walking */ } } } } } catch { /* lexical candidate still applies */ } } for (const destF of destsF) { for (const candOne of candsF) { let instF = ""; if (hasPhF(destF)) instF = substF(destF, candOne); else if (["cp", "mv", "install", "ln"].includes(writerF) && execArgs.some((t) => t === "-t" || t === "--target-directory" || (t ?? "").startsWith("--target-directory="))) instF = destF.replace(/\/+$/, "") + "/" + (candOne.split("/").pop() ?? ""); else continue; instF = expandShellValue(instF, base, undefined, varsF10); const instAbsF = isAbsolute(instF) ? instF : resolve(base, instF); if (sensF10(instAbsF, rootAbsF, patClean)) return true; } } } } } }
-for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
-					if (hitsCdNarrowedSensitive(token, cdInfo, destCtx, destCtx)) return true;
-					if (isPathLikeToken(token) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))) return true;
-					if ((destCtx || destToksF9.has(token)) && /[*?[]/.test(token)) { const normTok9 = token.replace(/^['"]|['"]$/g, "").replace(/\\/g, "/").toLowerCase(); if (PLUGIN_SENSITIVE_PATHS.some((sp) => normTok9.endsWith("/" + sp)) || PLUGIN_SENSITIVE_BASENAMES.has((normTok9.split("/").pop() ?? "").toLowerCase()) || [...PLUGIN_SENSITIVE_BASENAMES].some((b) => globSegmentMatches(normTok9.split("/").pop() ?? "", b))) return true; }
-					if ((destCtx || destToksF9.has(token)) && cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, true, true))) return true;
-					// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
-					const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
-					if (PLUGIN_SENSITIVE_BASENAMES.has(bareBase) && cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b)))
+				{
+					const segs12 = text.split(/&&|\|\||[;\n|]+/);
+					const links12 = new Map<string, string>();
+					const vars12 = shellVarAssignments(text, base);
+					const cdInfo12 = cdCandidateBases(text);
+					let segBase12 = base;
+					let segUnres12 = false;
+					for (const seg12 of segs12) {
+						const toks12 = shellWordsQuoteAware(seg12);
+						if (
+							toks12.length > 0 &&
+							(tokenBase((toks12[0] ?? "").toLowerCase()) === "cd" ||
+								tokenBase((toks12[0] ?? "").toLowerCase()) === "pushd")
+						) {
+							const rest12 = toks12.slice(1).filter((t) => !t.startsWith("-") || t === "--");
+							const tgt12 = (rest12[0] === "--" ? rest12[1] : rest12[0]) ?? "";
+							if (tgt12.length > 0) {
+								const exp12 = expandShellValue(tgt12, segBase12, undefined, vars12);
+								if (exp12.includes("$") || exp12.includes("`")) segUnres12 = true;
+								else segBase12 = resolve(segBase12, exp12);
+							}
+						}
+						{
+							const exIdx12 = toks12.findIndex((t) =>
+								["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+									tokenBase((t ?? "").toLowerCase()),
+								),
+							);
+							if (exIdx12 >= 0) {
+								let root12 = "";
+								for (let j12 = exIdx12 + 1; j12 < toks12.length; j12++) {
+									const rt12 = toks12[j12] ?? "";
+									const rm12 = /^(?:-C|--directory|--xdir|-d)(?:=(.*))?$/.exec(rt12);
+									if (rm12) {
+										root12 = rm12[1] ?? toks12[j12 + 1] ?? "";
+										break;
+									}
+									if (/^-C.+$/.test(rt12) && !rt12.startsWith("--")) {
+										root12 = rt12.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (/^-d.+$/.test(rt12) && !rt12.startsWith("--")) {
+										root12 = rt12.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (
+										tokenBase((toks12[exIdx12] ?? "").toLowerCase()) === "7z" &&
+										/^-o.+$/.test(rt12) &&
+										!rt12.startsWith("--")
+									) {
+										root12 = rt12.slice(2).replace(/^=/, "");
+										break;
+									}
+								}
+								const cand12b = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases];
+								for (const cb12 of cand12b)
+									links12.set(
+										resolve(
+											cb12,
+											root12.length > 0 ? expandShellValue(root12, cb12, undefined, vars12) : cb12,
+										),
+										"",
+									);
+							}
+						}
+						const lnIdx12 = toks12.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "ln");
+						if (lnIdx12 >= 0) {
+							const ops12 = toks12.slice(lnIdx12 + 1).filter((t) => !t.startsWith("-"));
+							if (ops12.length >= 2) {
+								const cand12 = segUnres12 ? cdInfo12.bases : [segBase12, ...cdInfo12.bases];
+								let rec12 = false;
+								for (const cb12 of cand12) {
+									const srcExp12 = expandShellValue(ops12[0] ?? "", cb12, undefined, vars12);
+									const dstExp12 = expandShellValue(
+										ops12[ops12.length - 1] ?? "",
+										cb12,
+										undefined,
+										vars12,
+									);
+									if (
+										resolvesUnderPluginRoot(srcExp12, cb12, text) ||
+										resolvesToTrustedBinary(srcExp12, cb12, text)
+									) {
+										links12.set(resolve(cb12, dstExp12), resolve(cb12, srcExp12));
+										rec12 = true;
+										break;
+									}
+								}
+								if (!rec12 && segUnres12) {
+									const srcExp12 = expandShellValue(ops12[0] ?? "", segBase12, undefined, vars12);
+									if (!isAbsolute(srcExp12))
+										links12.set(
+											resolve(
+												base,
+												expandShellValue(ops12[ops12.length - 1] ?? "", base, undefined, vars12),
+											),
+											"",
+										);
+								}
+							}
+						}
+						for (const tok12 of toks12) {
+							const abs12 = resolve(base, expandShellValue(tok12, base, undefined, vars12));
+							const absSeg12 = resolve(
+								segBase12,
+								expandShellValue(tok12, segBase12, undefined, vars12),
+							);
+							for (const [link12, target12] of links12) {
+								const hit12 =
+									abs12 === link12 ||
+									abs12.startsWith(link12 + "/") ||
+									absSeg12 === link12 ||
+									absSeg12.startsWith(link12 + "/");
+								if (hit12) {
+									const rel12 = (
+										abs12.startsWith(link12 + "/")
+											? abs12.slice(link12.length)
+											: absSeg12.slice(link12.length)
+									).replace(/^\//, "");
+									if (
+										target12.length === 0
+											? tok12 === toks12.filter((t) => !t.startsWith("-")).pop() ||
+												isPluginSensitiveRelativePath(rel12) ||
+												isPluginSensitiveRelativePath(rel12.split("/").slice(1).join("/")) ||
+												PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase())) ||
+												basename(abs12.toLowerCase()) === "bun" ||
+												basename(abs12.toLowerCase()) === "rtk"
+											: resolvesUnderPluginRoot(target12 + "/" + rel12, base) ||
+												resolvesToTrustedBinary(target12 + "/" + rel12, base) ||
+												isPluginSensitiveRelativePath(rel12) ||
+												PLUGIN_SENSITIVE_BASENAMES.has(basename(abs12.toLowerCase()))
+									)
+										return true;
+								}
+							}
+						}
+					}
+				}
+				if (/\bsqlite3\b/i.test(text)) {
+					const hitSq2 = (dvSq: string): boolean => {
+						const vvSq = dvSq.replace(/^['"]|['"]$/g, "");
+						if (!vvSq) return false;
+						const exSq = expandShellValue(vvSq, base, undefined, shellVarAssignments(text, base));
+						return cdCandidateBases(text).bases.some(
+							(bSq) =>
+								resolvesUnderPluginRoot(exSq, bSq, text) ||
+								resolvesToTrustedBinary(exSq, bSq, text, true, true),
+						);
+					};
+					for (const mSq of text.matchAll(
+						/\.(?:output|once)\b\s*(?:'([^']+)'|"([^"]+)"|(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"';]+))/gi,
+					)) {
+						if (hitSq2(mSq[1] ?? mSq[2] ?? mSq[3] ?? "")) return true;
+					}
+					for (const mSq of text.matchAll(
+						/writefile\s*\(\s*(?:'([^']+)'|"([^"]+)"|(\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s,)]+))/gi,
+					)) {
+						if (hitSq2(mSq[1] ?? mSq[2] ?? mSq[3] ?? "")) return true;
+					}
+				}
+				{
+					const writersFE = new Set([
+						"cp",
+						"mv",
+						"install",
+						"ln",
+						"tee",
+						"dd",
+						"rsync",
+						"scp",
+						"chmod",
+						"chown",
+						"truncate",
+						"shred",
+						"sponge",
+						"patch",
+						"ed",
+						"vim",
+						"vi",
+						"nvim",
+						"ex",
+						"sed",
+						"gsed",
+						"awk",
+						"gawk",
+						"nawk",
+						"mawk",
+						"xxd",
+						"ffmpeg",
+						"convert",
+						"magick",
+						"gpg",
+						"curl",
+						"wget",
+						"uudecode",
+						"pandoc",
+						"zip",
+						"ar",
+					]);
+					for (const segFE of text.split(/&&|\|\||[;\n]+/)) {
+						const tkFE = shellWordsQuoteAware(segFE).map((t) => t.replace(/^['"]|['"]$/g, ""));
+						const fiFE = tkFE.findIndex((t) => tokenBase(t.toLowerCase()) === "find");
+						if (fiFE < 0) continue;
+						const eiFE = tkFE.findIndex(
+							(t, i) =>
+								i > fiFE && ["-exec", "-execdir", "-ok", "-okdir"].includes(t.toLowerCase()),
+						);
+						if (eiFE < 0) continue;
+						const execFE = tkFE.slice(eiFE + 1);
+						const offFE = stripWrappers(execFE);
+						const cmdFE = tokenBase((execFE[offFE] ?? "").toLowerCase());
+						if (!writersFE.has(cmdFE)) continue;
+						const argsFE = execFE
+							.slice(offFE + 1)
+							.filter((t) => t !== ";" && t !== "\\;" && t !== "+");
+						if (!argsFE.some((t) => t.includes("{}"))) continue;
+						const opsFE = argsFE.filter((t) => !t.startsWith("-"));
+						const destFE = [...opsFE, ...argsFE].filter((t) => t.includes("{}"));
+						if (destFE.length === 0) continue;
+						let hitFE = false;
+						for (let jFE = fiFE + 1; jFE < eiFE; jFE++) {
+							const tjFE = (tkFE[jFE] ?? "").toLowerCase();
+							if (tjFE === "-name" || tjFE === "-iname") {
+								const patFE = (
+									(tkFE[jFE + 1] ?? "")
+										.replace(/^['"]|['"]$/g, "")
+										.split("/")
+										.pop() ?? ""
+								).toLowerCase();
+								if (
+									patFE === "bun" ||
+									patFE === "rtk" ||
+									PLUGIN_SENSITIVE_BASENAMES.has(patFE) ||
+									isPluginSensitiveRelativePath(patFE) ||
+									[...PLUGIN_SENSITIVE_BASENAMES].some(
+										(bFE) => globSegmentMatches(patFE, bFE) || globSegmentMatches(bFE, patFE),
+									)
+								)
+									hitFE = true;
+							}
+						}
+						if (!hitFE) {
+							const skipFE = new Set([
+								"-name",
+								"-iname",
+								"-path",
+								"-ipath",
+								"-type",
+								"-maxdepth",
+								"-mindepth",
+								"-newer",
+								"-perm",
+								"-user",
+								"-group",
+								"-size",
+								"-mtime",
+								"-atime",
+								"-ctime",
+								"-regex",
+								"-iregex",
+								"-lname",
+								"-links",
+								"-inum",
+								"-printf",
+								"-print",
+								"-o",
+								"-a",
+							]);
+							for (let jFE = fiFE + 1; jFE < eiFE; jFE++) {
+								const rtFE = tkFE[jFE] ?? "";
+								if (skipFE.has(rtFE.toLowerCase())) {
+									jFE++;
+									continue;
+								}
+								if (rtFE.startsWith("-")) continue;
+								const absFE = resolve(base, expandShellValue(rtFE, base));
+								if (
+									absFE === PLUGIN_ROOT ||
+									PLUGIN_ROOT.startsWith(absFE.replace(/\/+$/, "") + "/") ||
+									absFE.startsWith(PLUGIN_ROOT.replace(/\/+$/, "") + "/")
+								)
+									hitFE = true;
+							}
+						}
+						{
+							const varsFE = shellVarAssignments(text, base);
+							const unresFE = (v: string): boolean =>
+								hasUnresolvedShellExpansion(expandShellValue(v, base, undefined, varsFE));
+							const rootsFE: string[] = [];
+							for (let jFE = fiFE + 1; jFE < eiFE && !(tkFE[jFE] ?? "").startsWith("-"); jFE++)
+								rootsFE.push(tkFE[jFE] ?? "");
+							if (rootsFE.length === 0) rootsFE.push(".");
+							const overlapFE = (aFE: string, bFE: string): boolean => {
+								const aaFE = aFE.toLowerCase().replace(/\/+$/, "");
+								const bbFE = bFE.toLowerCase().replace(/\/+$/, "");
+								return aaFE === bbFE || aaFE.startsWith(bbFE + "/") || bbFE.startsWith(aaFE + "/");
+							};
+							for (const rFE of rootsFE) {
+								const rawFE = rFE.replace(/^['"]|['"]$/g, "");
+								if (unresFE(rawFE)) hitFE = true;
+								const absFE2 = resolve(base, expandShellValue(rawFE, base, undefined, varsFE));
+								if (
+									overlapFE(absFE2, PLUGIN_ROOT) ||
+									(TRUSTED_BIN_DIRS as readonly string[]).some((dFE) => overlapFE(absFE2, dFE))
+								)
+									hitFE = true;
+							}
+							const sensFE = [
+								...PLUGIN_SENSITIVE_BASENAMES,
+								...PLUGIN_SENSITIVE_PATHS,
+								"bun",
+								"rtk",
+								...PLUGIN_SENSITIVE_PATHS.map((pFE) => join(PLUGIN_ROOT, pFE)),
+								PLUGIN_ROOT,
+							];
+							const globReFE = (patFE: string): RegExp | null => {
+								try {
+									let reFE = "^";
+									for (let kFE = 0; kFE < patFE.length; kFE++) {
+										const cFE = patFE[kFE] ?? "";
+										if (cFE === "*") reFE += ".*";
+										else if (cFE === "?") reFE += ".";
+										else if ("+.^${}()|\\]".includes(cFE)) reFE += "\\" + cFE;
+										else reFE += cFE;
+									}
+									return new RegExp(reFE + "$");
+								} catch {
+									return null;
+								}
+							};
+							for (let jFE = fiFE + 1; jFE < eiFE; jFE++) {
+								const tjFE2 = (tkFE[jFE] ?? "").toLowerCase();
+								if (
+									![
+										"-name",
+										"-iname",
+										"-path",
+										"-ipath",
+										"-regex",
+										"-iregex",
+										"-lname",
+										"-ilname",
+									].includes(tjFE2)
+								)
+									continue;
+								const rawPatFE = (tkFE[jFE + 1] ?? "").replace(/^['"]|['"]$/g, "");
+								if (unresFE(rawPatFE)) {
+									hitFE = true;
+									continue;
+								}
+								const patLowFE = expandShellValue(rawPatFE, base, undefined, varsFE).toLowerCase();
+								if (tjFE2 === "-regex" || tjFE2 === "-iregex") {
+									let reFE2: RegExp | null = null;
+									try {
+										reFE2 = new RegExp(patLowFE, tjFE2 === "-iregex" ? "i" : "");
+									} catch {
+										hitFE = true;
+									}
+									if (reFE2 !== null && sensFE.some((sFE) => reFE2!.test(sFE.toLowerCase())))
+										hitFE = true;
+									continue;
+								}
+								const greFE = globReFE(patLowFE);
+								if (greFE !== null) {
+									const gcontainsFE = new RegExp(greFE.source.slice(1, -1));
+									for (const sFE of sensFE) {
+										const slFE = sFE.toLowerCase();
+										if (
+											greFE.test(slFE) ||
+											greFE.test(slFE.split("/").pop() ?? "") ||
+											gcontainsFE.test(slFE)
+										)
+											hitFE = true;
+									}
+								}
+							}
+						}
+						if (hitFE) return true;
+					}
+				}
+				// F-8: `find -regex PAT -exec [env] WRITER ... {} ...` enumerates real files at runtime, so test PAT as a regex against sensitive basenames/paths and walked files instead of glob-matching the lexical pattern string; a regex matching any sensitive name flags when the {} destination is a writer operand.
+				{
+					const writersR9 = new Set([
+						"cp",
+						"mv",
+						"install",
+						"ln",
+						"tee",
+						"dd",
+						"rsync",
+						"scp",
+						"sed",
+						"gsed",
+						"patch",
+						"sponge",
+						"truncate",
+						"shred",
+						"xxd",
+						"ffmpeg",
+						"convert",
+						"magick",
+						"gpg",
+						"curl",
+						"wget",
+						"chmod",
+						"chown",
+						"zip",
+						"ar",
+					]);
+					for (const segR9 of text.split(/&&|\|\||[;\n]+/)) {
+						const tkR9 = shellWordsQuoteAware(segR9).map((t) => t.replace(/^['"]|['"]$/g, ""));
+						const fiR9 = tkR9.findIndex((t) => tokenBase(t.toLowerCase()) === "find");
+						if (fiR9 < 0) continue;
+						const eiR9 = tkR9.findIndex(
+							(t, i) =>
+								i > fiR9 && ["-exec", "-execdir", "-ok", "-okdir"].includes(t.toLowerCase()),
+						);
+						if (eiR9 < 0) continue;
+						const rePatsR9: string[] = [];
+						for (let jR9 = fiR9 + 1; jR9 < eiR9; jR9++) {
+							const tlR9 = (tkR9[jR9] ?? "").toLowerCase();
+							if (tlR9 === "-regex" || tlR9 === "-iregex") rePatsR9.push(tkR9[jR9 + 1] ?? "");
+						}
+						if (rePatsR9.length === 0) continue;
+						const execR9 = tkR9.slice(eiR9 + 1);
+						const offR9 = stripWrappers(execR9);
+						const cmdR9 = tokenBase((execR9[offR9] ?? "").toLowerCase());
+						if (!writersR9.has(cmdR9)) continue;
+						const argsR9 = execR9
+							.slice(offR9 + 1)
+							.filter((t) => t !== ";" && t !== "\\;" && t !== "+");
+						let destHitR9 = false;
+						if (cmdR9 === "tee")
+							destHitR9 = argsR9.some((t) => !t.startsWith("-") && t.includes("{}"));
+						else if (cmdR9 === "dd")
+							destHitR9 = argsR9.some((t) => /^of=/.test(t) && t.includes("{}"));
+						else {
+							const tiR9 = argsR9.findIndex(
+								(t) =>
+									t === "-t" || t === "--target-directory" || t.startsWith("--target-directory="),
+							);
+							if (tiR9 >= 0) {
+								const tvR9 = (argsR9[tiR9] ?? "").includes("=")
+									? (argsR9[tiR9] ?? "").slice((argsR9[tiR9] ?? "").indexOf("=") + 1)
+									: (argsR9[tiR9 + 1] ?? "");
+								destHitR9 = tvR9.includes("{}");
+							} else {
+								const opsR9 = argsR9.filter((t) => !t.startsWith("-"));
+								if (opsR9.length > 0) destHitR9 = (opsR9[opsR9.length - 1] ?? "").includes("{}");
+							}
+						}
+						if (!destHitR9) continue;
+						const rootsR9: string[] = [];
+						for (let jR9 = fiR9 + 1; jR9 < eiR9 && !(tkR9[jR9] ?? "").startsWith("-"); jR9++)
+							rootsR9.push(tkR9[jR9] ?? "");
+						if (rootsR9.length === 0) rootsR9.push(".");
+						const sensNamesR9 = [
+							...PLUGIN_SENSITIVE_BASENAMES,
+							"bun",
+							"rtk",
+							...PLUGIN_SENSITIVE_PATHS,
+							...PLUGIN_SENSITIVE_PATHS.map((p) => join(PLUGIN_ROOT, p)),
+							...PLUGIN_SENSITIVE_PATHS.map((p) => join(PLUGIN_ROOT, p) + ".ts"),
+							PLUGIN_ROOT,
+						];
+						for (const rpR9 of rePatsR9) {
+							let reR9: RegExp;
+							try {
+								reR9 = new RegExp(rpR9);
+							} catch {
+								return true;
+							}
+							let reAnchorR9: RegExp | null = null;
+							try {
+								reAnchorR9 = new RegExp(`^(?:${rpR9})$`);
+							} catch {
+								/* unanchored test only */
+							}
+							const testR9 = (v: string): boolean =>
+								reR9.test(v) || (reAnchorR9 !== null && reAnchorR9.test(v));
+							if (sensNamesR9.some((n) => testR9(n))) return true;
+							for (const rootR9 of rootsR9) {
+								const rootAbsR9 = resolve(
+									base,
+									expandShellValue(rootR9.replace(/^['"]|['"]$/g, ""), base),
+								);
+								const queueR9: { d: string; depth: number }[] = [{ d: rootAbsR9, depth: 0 }];
+								let visR9 = 0;
+								while (queueR9.length > 0 && visR9 < 400) {
+									const curR9 = queueR9.shift()!;
+									visR9++;
+									let kidsR9: string[] = [];
+									try {
+										kidsR9 = readdirSync(curR9.d).map((n) => join(curR9.d, n));
+									} catch {
+										continue;
+									}
+									for (const kR9 of kidsR9) {
+										const bnR9 = (kR9.split("/").pop() ?? "").toLowerCase();
+										if (
+											(testR9(kR9) || testR9(bnR9)) &&
+											(PLUGIN_SENSITIVE_BASENAMES.has(bnR9) ||
+												bnR9 === "bun" ||
+												bnR9 === "rtk" ||
+												kR9.toLowerCase().startsWith(PLUGIN_ROOT.toLowerCase() + "/") ||
+												isPluginSensitiveRelativePath(kR9.toLowerCase()))
+										)
+											return true;
+										if (curR9.depth < 6) {
+											try {
+												if (statSync(kR9).isDirectory())
+													queueR9.push({ d: kR9, depth: curR9.depth + 1 });
+											} catch {
+												/* keep walking */
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+				{
+					const segsX10 = text.split(/&&|\|\||[;\n]+/);
+					const varsX10 = shellVarAssignments(text, base);
+					const absX10 = (v: string, b: string = base): string =>
+						resolve(b, expandShellValue(v.replace(/^['"]|['"]$/g, ""), b, undefined, varsX10));
+					const destsX10 = (seg: string): string[] => {
+						const tk = shellWordsQuoteAware(seg);
+						const ds: string[] = [];
+						for (let j = 0; j < tk.length; j++) {
+							const t = tk[j] ?? "";
+							if (t === ">" || t === ">>") {
+								if (tk[j + 1]) ds.push(tk[j + 1] ?? "");
+							} else if (/^>>?(.+)$/.test(t)) ds.push(/^>>?(.+)$/.exec(t)?.[1] ?? "");
+						}
+						for (let j = 0; j < tk.length; j++) {
+							const t = tk[j] ?? "";
+							const mOf = /^of=(.+)$/.exec(t);
+							if (mOf) ds.push(mOf[1] ?? "");
+							else if (
+								t === "-o" ||
+								t === "-O" ||
+								t === "--output" ||
+								t === "--output-document" ||
+								t === "--out" ||
+								t === "-out" ||
+								t === "-keyout"
+							) {
+								if (tk[j + 1]) ds.push(tk[j + 1] ?? "");
+							} else if (t.startsWith("--output=")) ds.push(t.slice("--output=".length));
+							else if (t.startsWith("--output-document="))
+								ds.push(t.slice("--output-document=".length));
+							else if (t.startsWith("--target-directory=")) {
+								const dirV = t.slice("--target-directory=".length);
+								ds.push(dirV);
+								for (const sV of tk.filter((x) => !x.startsWith("-")).slice(2))
+									ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? ""));
+							} else if (t === "-t" || t === "--target-directory") {
+								const dirV = tk[j + 1] ?? "";
+								if (dirV) {
+									ds.push(dirV);
+									for (const sV of tk.slice(j + 2).filter((x) => !x.startsWith("-")))
+										ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? ""));
+								}
+							} else if (t === "-P") {
+								if (tk[j + 1]) ds.push(tk[j + 1] ?? "");
+							} else if (!t.startsWith("--") && /^-[A-Za-z]*[oO](.+)$/.test(t))
+								ds.push((/^-[A-Za-z]*[oO](.+)$/.exec(t)?.[1] ?? "").replace(/^=/, ""));
+							else if (!t.startsWith("--") && /^-[A-Za-z]*t(.+)$/.test(t)) {
+								const dirV = (/^-[A-Za-z]*t(.+)$/.exec(t)?.[1] ?? "").replace(/^=/, "");
+								ds.push(dirV);
+								for (const sV of tk.filter((x) => !x.startsWith("-")).slice(2))
+									ds.push(dirV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? ""));
+							}
+						}
+						{
+							const exTok = tk.find((t) =>
+								["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+									tokenBase(t.toLowerCase()),
+								),
+							);
+							if (exTok !== undefined) {
+								let rootV = "";
+								for (let j = 0; j < tk.length; j++) {
+									const t = tk[j] ?? "";
+									const mC = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(t);
+									if (mC) {
+										rootV = mC[1] ?? tk[j + 1] ?? "";
+										break;
+									}
+									if (/^-C.+$/.test(t) && !t.startsWith("--")) {
+										rootV = t.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (/^-d.+$/.test(t) && !t.startsWith("--")) {
+										rootV = t.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (
+										tokenBase(exTok.toLowerCase()) === "7z" &&
+										/^-o.+$/.test(t) &&
+										!t.startsWith("--")
+									) {
+										rootV = t.slice(2).replace(/^=/, "");
+										break;
+									}
+								}
+								ds.push(rootV.length > 0 ? rootV : ".");
+							}
+						}
+						const wi = tk.findIndex((t) =>
+							[
+								"cp",
+								"mv",
+								"install",
+								"ln",
+								"tee",
+								"rsync",
+								"scp",
+								"sed",
+								"gsed",
+								"patch",
+								"sponge",
+								"truncate",
+								"shred",
+								"curl",
+								"wget",
+								"dd",
+								"ffmpeg",
+								"xxd",
+								"convert",
+								"magick",
+								"gpg",
+								"uudecode",
+								"pandoc",
+								"zip",
+								"ar",
+							].includes(tokenBase(t.toLowerCase())),
+						);
+						if (wi >= 0) {
+							const ops = tk.slice(wi + 1).filter((t) => !t.startsWith("-"));
+							if (tokenBase((tk[wi] ?? "").toLowerCase()) === "tee") ds.push(...ops);
+							else if (
+								["zip", "ar"].includes(tokenBase((tk[wi] ?? "").toLowerCase())) &&
+								ops.length > 0
+							)
+								ds.push(ops[0] ?? "");
+							else if (ops.length > 0) {
+								const lastV = ops[ops.length - 1] ?? "";
+								ds.push(lastV);
+								for (const sV of ops.slice(0, -1))
+									ds.push(lastV.replace(/\/+$/, "") + "/" + (sV.split("/").pop() ?? ""));
+							}
+						}
+						for (const mwX of seg.matchAll(
+							/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+						)) {
+							const dvX = mwX[2] ?? mwX[3] ?? mwX[4] ?? "";
+							if (dvX.length > 0) ds.push(dvX);
+						}
+						return ds;
+					};
+					const unprovenX10 = (seg: string): boolean => {
+						const tk = shellWordsQuoteAware(seg);
+						let ci = 0;
+						while (
+							ci < tk.length &&
+							(/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tk[ci] ?? "") ||
+								[
+									"env",
+									"command",
+									"builtin",
+									"nice",
+									"nohup",
+									"stdbuf",
+									"time",
+									"timeout",
+									"sudo",
+									"flock",
+								].includes(tokenBase((tk[ci] ?? "").toLowerCase())) ||
+								(tk[ci] ?? "").startsWith("-"))
+						)
+							ci++;
+						const cmdTok = tk[ci] ?? "";
+						const cmd = tokenBase(expandShellValue(cmdTok, base, undefined, varsX10).toLowerCase());
+						const unresU10 = (v: string): boolean =>
+							hasUnresolvedShellExpansion(
+								expandShellValue(v.replace(/^['"]|['"]$/g, ""), base, undefined, varsX10),
+							);
+						if (
+							cmdTok.length > 0 &&
+							unresU10(cmdTok) &&
+							tk.slice(ci + 1).some((t) => !t.startsWith("-"))
+						)
+							return true;
+						if (
+							/(?:^|\s)(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)/i.test(
+								seg,
+							)
+						)
+							return true;
+						if (
+							[
+								"python",
+								"python3",
+								"python2",
+								"perl",
+								"ruby",
+								"node",
+								"bun",
+								"deno",
+								"php",
+							].includes(cmd)
+						)
+							return true;
+						if (["sh", "bash", "zsh", "dash"].includes(cmd) && tk.length > ci + 1) return true;
+						if (["vim", "vi", "nvim", "ex", "ed"].includes(cmd)) return true;
+						if (
+							cmd === "wget" &&
+							!tk.some(
+								(t) =>
+									t === "-O" ||
+									t === "--output-document" ||
+									t.startsWith("--output-document=") ||
+									/^-[A-Za-z]*O-/.test(t) ||
+									t === "-O-",
+							)
+						)
+							return true;
+						for (let j = 0; j < tk.length; j++) {
+							const t = tk[j] ?? "";
+							const mOfU = /^of=(.+)$/.exec(t);
+							if (mOfU && unresU10(mOfU[1] ?? "")) return true;
+							if (
+								[
+									"-o",
+									"-O",
+									"--output",
+									"--output-document",
+									"--out",
+									"-out",
+									"-keyout",
+									"-t",
+									"--target-directory",
+									"-P",
+									"-C",
+									"-d",
+								].includes(t) &&
+								tk[j + 1] !== undefined &&
+								unresU10(tk[j + 1] ?? "")
+							)
+								return true;
+							if (t.startsWith("--output=") && unresU10(t.slice("--output=".length))) return true;
+							if (
+								t.startsWith("--output-document=") &&
+								unresU10(t.slice("--output-document=".length))
+							)
+								return true;
+							if (
+								t.startsWith("--target-directory=") &&
+								unresU10(t.slice("--target-directory=".length))
+							)
+								return true;
+							if ((t === ">" || t === ">>") && tk[j + 1] !== undefined && unresU10(tk[j + 1] ?? ""))
+								return true;
+							const mRedU = /^>>?(.+)$/.exec(t);
+							if (mRedU && unresU10(mRedU[1] ?? "")) return true;
+						}
+						for (const mwU of seg.matchAll(
+							/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+						)) {
+							const dvU = mwU[2] ?? mwU[3] ?? mwU[4] ?? "";
+							if (dvU.length > 0 && unresU10(dvU)) return true;
+						}
+						return false;
+					};
+					for (let i10 = 0; i10 < segsX10.length; i10++) {
+						const seg10 = segsX10[i10] ?? "";
+						const tk10 = shellWordsQuoteAware(seg10);
+						if (!tk10.some((t) => tokenBase(t.toLowerCase()) === "xargs")) continue;
+						const producers10: string[] = [];
+						const lt10 = tk10.indexOf("<");
+						if (lt10 >= 0 && tk10[lt10 + 1]) producers10.push(tk10[lt10 + 1] ?? "");
+						if (i10 > 0) {
+							const pt10 = shellWordsQuoteAware(segsX10[i10 - 1] ?? "");
+							const ci10 = pt10.findIndex((t) =>
+								["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep"].includes(
+									tokenBase(t.toLowerCase()),
+								),
+							);
+							if (ci10 >= 0) {
+								const f10 = pt10
+									.slice(ci10 + 1)
+									.find((t) => !t.startsWith("-") && !t.startsWith("'") && !t.includes("{"));
+								if (f10) producers10.push(f10);
+							}
+						}
+						{
+							const xi10 = tk10.findIndex((t) => tokenBase(t.toLowerCase()) === "xargs");
+							if (xi10 > 0) {
+								const pre10 = tk10.slice(0, xi10);
+								const ciSame10 = pre10.findIndex((t) =>
+									["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep", "sed"].includes(
+										tokenBase(t.toLowerCase()),
+									),
+								);
+								if (ciSame10 >= 0) {
+									const fSame10 = pre10
+										.slice(ciSame10 + 1)
+										.find((t) => !t.startsWith("-") && t !== "|" && !t.includes("{"));
+									if (fSame10) producers10.push(fSame10.replace(/^['"]|['"]$/g, ""));
+								}
+								const ltSame10 = pre10.indexOf("<");
+								if (ltSame10 >= 0 && pre10[ltSame10 + 1])
+									producers10.push(pre10[ltSame10 + 1] ?? "");
+							}
+						}
+						for (const p10 of producers10) {
+							if (!p10 || p10 === "-") continue;
+							const targets10 = [
+								absX10(p10),
+								...cdCandidateBases(text).bases.map((b) => absX10(p10, b)),
+								absX10(p10, PLUGIN_ROOT),
+							];
+							if (
+								segsX10.slice(0, i10).some(
+									(s) =>
+										unprovenX10(s) ||
+										destsX10(s).some((d) => {
+											const ad = absX10(d);
+											return (
+												targets10.includes(ad) ||
+												targets10.some((tg) => tg.startsWith(ad.replace(/\/+$/, "") + "/"))
+											);
+										}),
+								)
+							)
+								return true;
+						}
+					}
+				}
+				{
+					if (bunGlobalInstallRisky(base, text)) return true;
+					const cdInfo = cdCandidateBases(text);
+					if (cdInfo.unresolvedRisky) return true;
+					const destCtx =
+						/(?:\bffmpeg\b|\bconvert\b|\bmagick\b|\bxxd\b|\bgpg\b|\buudecode\b|\bpandoc\b|\bex\b|\bvim\b|\bvi\b|\bnvim\b|\bgo\s+(?:build|install)\b|--output(?:=|\s)|\bof=|(?:^|[\s;|&/])dd\b|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o|\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\b[^;|&\n]*?(?:\s-[A-Za-z]*i\b|--in-place\b)|\b(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bopenssl\b[^;|&\n]*?\s-(?:out|keyout)(?:\s|=|[^A-Za-z]|$)|\bsqlite3\b[^;|&\n]*?\.(?:output|once)\b|\bwritefile\s*\(|\bgo\s+(?:build|install)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bsponge\b|\bpatch\b|\bed\b|\bgit\b[^;|&\n]*?\bclone\b|\brm\b|>>?|\bopen\s*\()/i.test(
+							text,
+						);
+					const destToksF9 = new Set<string>();
+					for (const mwGS of text.matchAll(
+						/\bgsed\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+					)) {
+						const dvGS = mwGS[2] ?? mwGS[3] ?? mwGS[4] ?? "";
+						if (dvGS.length > 0) destToksF9.add(dvGS);
+					}
+					for (const segGS of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkGS = shellWordsQuoteAware(segGS);
+						const giGS = tkGS.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "gsed");
+						if (giGS >= 0) {
+							const opsGS = tkGS.slice(giGS + 1).filter((t) => !t.startsWith("-"));
+							for (const ovGS of opsGS) destToksF9.add(ovGS.replace(/^['"]|['"]$/g, ""));
+						}
+					}
+					for (const mF9 of text.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g))
+						destToksF9.add((mF9[1] ?? "").replace(/^['"]|['"]$/g, ""));
+					for (const segG9 of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkG9 = shellWordsQuoteAware(segG9);
+						for (let jG9 = 0; jG9 < tkG9.length; jG9++) {
+							const tG9 = tkG9[jG9] ?? "";
+							if (/^(?:-o|-O|--output|--out|--target-directory|-t|-C|-d|of=)/i.test(tG9)) {
+								destToksF9.add(tG9);
+								const eqG9 = tG9.indexOf("=");
+								if (eqG9 >= 0) destToksF9.add(tG9.slice(eqG9 + 1));
+								else if (tkG9[jG9 + 1] !== undefined) destToksF9.add(tkG9[jG9 + 1] ?? "");
+								if (/^-[A-Za-z]*o.+/.test(tG9)) destToksF9.add(tG9.replace(/^-[A-Za-z]*o/, ""));
+							}
+						}
+					}
+					for (const segF9 of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkF9 = shellWordsQuoteAware(segF9);
+						const wiF9 = tkF9.findIndex((t) =>
+							[
+								"cp",
+								"mv",
+								"install",
+								"ln",
+								"tee",
+								"dd",
+								"rsync",
+								"scp",
+								"wget",
+								"curl",
+								"sed",
+								"awk",
+								"gawk",
+								"nawk",
+								"mawk",
+								"chmod",
+								"chown",
+								"sponge",
+								"patch",
+								"ed",
+								"vim",
+								"vi",
+								"nvim",
+								"ex",
+								"truncate",
+								"shred",
+								"zip",
+								"ar",
+								"xxd",
+								"ffmpeg",
+								"convert",
+								"magick",
+								"gpg",
+								"uudecode",
+								"pandoc",
+								"sort",
+								"cc",
+								"gcc",
+								"g++",
+								"clang",
+								"clang++",
+								"c++",
+								"ld",
+								"as",
+								"rustc",
+								"tcc",
+								"openssl",
+								"sqlite3",
+								"go",
+							].includes(tokenBase((t ?? "").toLowerCase())),
+						);
+						if (wiF9 >= 0) {
+							const opsF9 = tkF9.slice(wiF9 + 1).filter((t) => !t.startsWith("-"));
+							const lastF9 = opsF9[opsF9.length - 1];
+							if (
+								lastF9 !== undefined &&
+								[
+									"cp",
+									"mv",
+									"install",
+									"ln",
+									"tee",
+									"dd",
+									"rsync",
+									"scp",
+									"sponge",
+									"ed",
+									"vim",
+									"vi",
+									"nvim",
+									"ex",
+									"truncate",
+									"shred",
+									"xxd",
+									"ffmpeg",
+									"convert",
+									"magick",
+									"gpg",
+									"uudecode",
+									"pandoc",
+									"zip",
+									"ar",
+									"chmod",
+									"chown",
+								].includes(tokenBase((tkF9[wiF9] ?? "").toLowerCase()))
+							)
+								destToksF9.add(lastF9.replace(/^['"]|['"]$/g, ""));
+							for (const tF9 of tkF9) if (/^(?:of=|-o)/i.test(tF9)) destToksF9.add(tF9);
+							if (tokenBase((tkF9[wiF9] ?? "").toLowerCase()) === "tee")
+								for (const tF9 of opsF9) destToksF9.add(tF9.replace(/^['"]|['"]$/g, ""));
+							const cmdF9 = tokenBase((tkF9[wiF9] ?? "").toLowerCase());
+							{
+								const roleOpsF9 =
+									cmdF9 === "sqlite3" || cmdF9 === "chmod" || cmdF9 === "chown"
+										? opsF9.slice(1)
+										: (cmdF9 === "sed" ||
+													cmdF9 === "gsed" ||
+													cmdF9 === "awk" ||
+													cmdF9 === "gawk" ||
+													cmdF9 === "nawk" ||
+													cmdF9 === "mawk") &&
+												tkF9.some(
+													(t9) =>
+														(/^-/.test(t9) && /i/.test(t9.slice(0, 8))) ||
+														t9 === "--in-place" ||
+														t9.startsWith("--in-place="),
+												)
+											? opsF9.slice(1)
+											: cmdF9 === "sponge" || cmdF9 === "ed"
+												? opsF9
+												: [];
+								for (const rvF9 of roleOpsF9) destToksF9.add(rvF9.replace(/^['"]|['"]$/g, ""));
+							}
+							for (let jF9 = 0; jF9 < tkF9.length; jF9++) {
+								const tF9 = tkF9[jF9] ?? "";
+								const addF9 = (v: string): void => {
+									if (v.length > 0) {
+										destToksF9.add(v);
+										destToksF9.add(v.replace(/^['"]|['"]$/g, ""));
+										destToksF9.add(tF9);
+									}
+								};
+								let mF9: RegExpExecArray | null = null;
+								if (
+									(mF9 =
+										/^(?:--output-dir|--directory-prefix|--output-document|--output|--target-directory)(?:=(.*))?$/.exec(
+											tF9,
+										))
+								)
+									addF9(mF9[1] ?? tkF9[jF9 + 1] ?? "");
+								else if (tF9 === "-P" && cmdF9 === "wget") addF9(tkF9[jF9 + 1] ?? "");
+								else if (tF9 === "-t" && ["cp", "mv", "install", "ln"].includes(cmdF9))
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (tF9 === "-o" && cmdF9 === "curl") addF9(tkF9[jF9 + 1] ?? "");
+								else if (tF9 === "-O" && cmdF9 === "wget") addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "curl" && !tF9.startsWith("--") && /^-[A-Za-z]*o$/.test(tF9))
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "wget" && !tF9.startsWith("--") && /^-[A-Za-z]*O$/.test(tF9))
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "patch" && tF9 === "-o") addF9(tkF9[jF9 + 1] ?? "");
+								else if (
+									[
+										"sort",
+										"cc",
+										"gcc",
+										"g++",
+										"clang",
+										"clang++",
+										"c++",
+										"ld",
+										"as",
+										"rustc",
+										"tcc",
+										"go",
+									].includes(cmdF9) &&
+									tF9 === "-o"
+								)
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "openssl" && (tF9 === "-out" || tF9 === "-keyout"))
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "sqlite3" && (tF9 === ".output" || tF9 === ".once"))
+									addF9(tkF9[jF9 + 1] ?? "");
+								else if (cmdF9 === "sqlite3" && /^\.(?:output|once)\s+\S/.test(tF9))
+									addF9(tF9.replace(/^\.(?:output|once)\s+/, "").trim());
+								else if (cmdF9 === "sqlite3" && tF9.startsWith(".output") && tF9.length > 7)
+									addF9(tF9.slice(7));
+								else if (cmdF9 === "sqlite3" && tF9.startsWith(".once") && tF9.length > 5)
+									addF9(tF9.slice(5));
+								else if (cmdF9 === "sqlite3" && /writefile\s*\(/i.test(tF9)) {
+									const mwSq = /writefile\s*\(\s*(?:'([^']+)'|"([^"]+)"|([^\s,)]+))/i.exec(tF9);
+									if (mwSq) addF9(mwSq[1] ?? mwSq[2] ?? mwSq[3] ?? "");
+								} else if (
+									[
+										"sort",
+										"cc",
+										"gcc",
+										"g++",
+										"clang",
+										"clang++",
+										"c++",
+										"ld",
+										"as",
+										"rustc",
+										"tcc",
+										"go",
+									].includes(cmdF9) &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-[A-Za-z]*o(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+								else if (
+									cmdF9 === "openssl" &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-(?:out|keyout)(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+								else if (
+									cmdF9 === "wget" &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-[A-Za-z]*P(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+								else if (
+									["cp", "mv", "install", "ln"].includes(cmdF9) &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-[A-Za-z]*t(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+								else if (
+									cmdF9 === "curl" &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-[A-Za-z]*o(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+								else if (
+									cmdF9 === "wget" &&
+									!tF9.startsWith("--") &&
+									(mF9 = /^-[A-Za-z]*O(.+)$/.exec(tF9))
+								)
+									addF9((mF9[1] ?? "").replace(/^=/, ""));
+							}
+						}
+					}
+					for (const segX of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkX = shellWordsQuoteAware(segX);
+						const exX = tkX.findIndex((t) =>
+							["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+								tokenBase((t ?? "").toLowerCase()),
+							),
+						);
+						for (let jx = 0; jx < tkX.length; jx++) {
+							const rtX = tkX[jx] ?? "";
+							const dmX = /^(?:-C|--directory|--target-directory|--xdir)(?:=(.*))?$/.exec(rtX);
+							if (dmX) {
+								const vX = dmX[1] ?? tkX[jx + 1] ?? "";
+								if (vX.length > 0) {
+									destToksF9.add(vX);
+									destToksF9.add(rtX);
+								}
+							} else if (/^-C.+$/.test(rtX) && !rtX.startsWith("--")) {
+								const vX = rtX.slice(2).replace(/^=/, "");
+								if (vX.length > 0) {
+									destToksF9.add(vX);
+									destToksF9.add(rtX);
+								}
+							} else if (exX >= 0 && /^-o.+$/.test(rtX) && !rtX.startsWith("--")) {
+								const vX = rtX.slice(2).replace(/^=/, "");
+								if (vX.length > 0) {
+									destToksF9.add(vX);
+									destToksF9.add(rtX);
+								}
+							} else if (
+								exX >= 0 &&
+								((/^-d.+$/.test(rtX) && !rtX.startsWith("--")) || rtX === "-d")
+							) {
+								const vX = rtX.length > 2 ? rtX.slice(2).replace(/^=/, "") : (tkX[jx + 1] ?? "");
+								if (vX.length > 0) {
+									destToksF9.add(vX);
+									destToksF9.add(rtX);
+								}
+							}
+						}
+					}
+					{
+						const allToksF10 = shellWordsQuoteAware(text);
+						const varsF10 = shellVarAssignments(text, base);
+						const sensF10 = (inst: string, rootAbs: string, pattern: string): boolean => {
+							const low = inst.replace(/\\/g, "/").toLowerCase();
+							const bn = low.split("/").pop() ?? "";
+							if (PLUGIN_SENSITIVE_BASENAMES.has(bn)) return true;
+							if ([...PLUGIN_SENSITIVE_BASENAMES].some((s) => globSegmentMatches(bn, s)))
+								return true;
+							if (
+								isPluginSensitiveRelativePath(low) ||
+								isPluginSensitiveRelativePath(low.split("/").slice(1).join("/"))
+							)
+								return true;
+							try {
+								if (
+									resolvesUnderPluginRoot(inst, base, text) ||
+									resolvesUnderPluginRoot(inst, PLUGIN_ROOT, text)
+								)
+									return true;
+							} catch {
+								/* keep probing */
+							}
+							try {
+								if (resolvesToTrustedBinary(inst, base, text, true, true)) return true;
+							} catch {
+								/* keep probing */
+							}
+							const plLow = PLUGIN_ROOT.toLowerCase();
+							if (low === plLow || low.startsWith(plLow + "/")) return true;
+							if (
+								(bn === "bun" || bn === "rtk") &&
+								(TRUSTED_BIN_DIRS as readonly string[]).some((d) => low.startsWith(d + "/"))
+							)
+								return true;
+							const rootLow = rootAbs.toLowerCase().replace(/\/+$/, "");
+							const rootRel =
+								rootLow === plLow ||
+								plLow.startsWith(rootLow + "/") ||
+								rootLow.startsWith(plLow + "/") ||
+								rootLow === "/" ||
+								(TRUSTED_BIN_DIRS as readonly string[]).some(
+									(d) => d.startsWith(rootLow + "/") || rootLow.startsWith(d + "/"),
+								);
+							const patBn = pattern.toLowerCase().split("/").pop() ?? "";
+							if (
+								rootRel &&
+								patBn.length > 0 &&
+								[...PLUGIN_SENSITIVE_BASENAMES].some(
+									(s) =>
+										s === patBn ||
+										globSegmentMatches(patBn, s) ||
+										globSegmentMatches(pattern.toLowerCase(), s),
+								)
+							)
+								return true;
+							if (
+								patBn.length > 0 &&
+								PLUGIN_SENSITIVE_BASENAMES.has(patBn) &&
+								inst.includes("{") === false
+							)
+								return true;
+							return false;
+						};
+						for (let fi = 0; fi < allToksF10.length; fi++) {
+							if (tokenBase((allToksF10[fi] ?? "").toLowerCase()) !== "find") continue;
+							let ei = -1;
+							for (
+								let j = fi + 1;
+								j < allToksF10.length &&
+								!(
+									allToksF10[j] === "&&" ||
+									allToksF10[j] === "||" ||
+									allToksF10[j] === "|" ||
+									allToksF10[j] === ";"
+								);
+								j++
+							) {
+								const tl = (allToksF10[j] ?? "").toLowerCase();
+								if (tl === "-exec" || tl === "-execdir") {
+									ei = j;
+									break;
+								}
+							}
+							if (ei < 0) continue;
+							let endEi = allToksF10.length;
+							for (let j = ei + 1; j < allToksF10.length; j++) {
+								const t = allToksF10[j] ?? "";
+								if (
+									t === "\\;" ||
+									t === ";" ||
+									t === "+" ||
+									t === "&&" ||
+									t === "||" ||
+									t === "|"
+								) {
+									endEi = j;
+									break;
+								}
+							}
+							const execArgs = allToksF10.slice(ei + 1, endEi);
+							const wiF = stripWrappers(execArgs);
+							const writerF = tokenBase((execArgs[wiF] ?? "").toLowerCase());
+							if (
+								![
+									"cp",
+									"mv",
+									"install",
+									"ln",
+									"tee",
+									"dd",
+									"rsync",
+									"scp",
+									"sed",
+									"gsed",
+									"patch",
+									"sponge",
+									"truncate",
+									"shred",
+									"xxd",
+									"ffmpeg",
+									"convert",
+									"magick",
+									"gpg",
+									"uudecode",
+									"pandoc",
+									"zip",
+									"ar",
+								].includes(writerF)
+							)
+								continue;
+							const rootsF: string[] = [];
+							for (let j = fi + 1; j < ei && !(allToksF10[j] ?? "").startsWith("-"); j++)
+								rootsF.push(allToksF10[j] ?? "");
+							if (rootsF.length === 0) rootsF.push(".");
+							const patsF: string[] = [];
+							for (let j = fi + 1; j < ei; j++) {
+								const tl = (allToksF10[j] ?? "").toLowerCase();
+								if (
+									[
+										"-name",
+										"-iname",
+										"-path",
+										"-ipath",
+										"-regex",
+										"-iregex",
+										"-lname",
+										"-ilname",
+									].includes(tl)
+								)
+									patsF.push(allToksF10[j + 1] ?? "");
+							}
+							if (patsF.length === 0) patsF.push("");
+							const opsF = execArgs.slice(wiF + 1).filter((t) => !(t ?? "").startsWith("-"));
+							let destsF: string[] = [];
+							if (writerF === "tee") destsF = [...opsF];
+							else if (writerF === "dd")
+								destsF = execArgs
+									.filter((t) => (t ?? "").startsWith("of="))
+									.map((t) => (t ?? "").slice(3));
+							else if (["cp", "mv", "install", "ln", "rsync", "scp"].includes(writerF)) {
+								const ti = execArgs.findIndex(
+									(t) =>
+										t === "-t" ||
+										t === "--target-directory" ||
+										(t ?? "").startsWith("--target-directory="),
+								);
+								if (ti >= 0) {
+									const tv = (execArgs[ti] ?? "").includes("=")
+										? (execArgs[ti] ?? "").slice((execArgs[ti] ?? "").indexOf("=") + 1)
+										: (execArgs[ti + 1] ?? "");
+									destsF = [tv];
+								} else if (opsF.length > 0) destsF = [opsF[opsF.length - 1] ?? ""];
+							} else if (writerF === "sed" || writerF === "gsed") {
+								if (
+									execArgs.some(
+										(t) => (/^-/.test(t) && /i/.test((t ?? "").slice(0, 8))) || t === "--in-place",
+									)
+								)
+									destsF = opsF.slice(1);
+							} else if (opsF.length > 0) destsF = [opsF[opsF.length - 1] ?? ""];
+							const hasPhF = (v: string): boolean => /\{\}|\{\/\}|\{\.\/\}/.test(v);
+							const substF = (v: string, cand: string): string =>
+								v.replace(/\{\/\}|\{\.\/\}|\{\}/g, cand);
+							for (const rootF of rootsF) {
+								const rootAbsF = resolve(
+									base,
+									expandShellValue(rootF.replace(/^['"]|['"]$/g, ""), base, undefined, varsF10),
+								);
+								for (const patF of patsF) {
+									const patClean = patF.replace(/^['"]|['"]$/g, "");
+									const candF =
+										patClean.length === 0
+											? rootAbsF
+											: patClean.includes("/")
+												? resolve(
+														rootAbsF,
+														expandShellValue(
+															patClean.replace(/^\*+\//, ""),
+															base,
+															undefined,
+															varsF10,
+														),
+													)
+												: join(rootAbsF, expandShellValue(patClean, base, undefined, varsF10));
+									const candsF = [candF];
+									try {
+										const queueF: { d: string; depth: number }[] = [{ d: rootAbsF, depth: 0 }];
+										let visF = 0;
+										while (queueF.length > 0 && visF < 400) {
+											const curF = queueF.shift()!;
+											visF++;
+											let kidsF: string[] = [];
+											try {
+												kidsF = readdirSync(curF.d).map((n) => join(curF.d, n));
+											} catch {
+												continue;
+											}
+											for (const kF of kidsF) {
+												const bnF = kF.split("/").pop() ?? "";
+												const mF =
+													patClean.length === 0 ||
+													bnF === patClean ||
+													globSegmentMatches(patClean.toLowerCase(), bnF) ||
+													(patClean.includes("/") &&
+														kF
+															.toLowerCase()
+															.endsWith("/" + patClean.replace(/^\*+\//, "").toLowerCase()));
+												if (mF) candsF.push(kF);
+												if (curF.depth < 6) {
+													try {
+														if (statSync(kF).isDirectory())
+															queueF.push({ d: kF, depth: curF.depth + 1 });
+													} catch {
+														/* keep walking */
+													}
+												}
+											}
+										}
+									} catch {
+										/* lexical candidate still applies */
+									}
+									for (const destF of destsF) {
+										for (const candOne of candsF) {
+											let instF = "";
+											if (hasPhF(destF)) instF = substF(destF, candOne);
+											else if (
+												["cp", "mv", "install", "ln"].includes(writerF) &&
+												execArgs.some(
+													(t) =>
+														t === "-t" ||
+														t === "--target-directory" ||
+														(t ?? "").startsWith("--target-directory="),
+												)
+											)
+												instF = destF.replace(/\/+$/, "") + "/" + (candOne.split("/").pop() ?? "");
+											else continue;
+											instF = expandShellValue(instF, base, undefined, varsF10);
+											const instAbsF = isAbsolute(instF) ? instF : resolve(base, instF);
+											if (sensF10(instAbsF, rootAbsF, patClean)) return true;
+										}
+									}
+								}
+							}
+						}
+					}
+					for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
+						if (hitsCdNarrowedSensitive(token, cdInfo, destCtx, destCtx)) return true;
+						if (
+							isPathLikeToken(token) &&
+							cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b, text))
+						)
+							return true;
+						if ((destCtx || destToksF9.has(token)) && /[*?[]/.test(token)) {
+							const normTok9 = token
+								.replace(/^['"]|['"]$/g, "")
+								.replace(/\\/g, "/")
+								.toLowerCase();
+							if (
+								PLUGIN_SENSITIVE_PATHS.some((sp) => normTok9.endsWith("/" + sp)) ||
+								PLUGIN_SENSITIVE_BASENAMES.has((normTok9.split("/").pop() ?? "").toLowerCase()) ||
+								[...PLUGIN_SENSITIVE_BASENAMES].some((b) =>
+									globSegmentMatches(normTok9.split("/").pop() ?? "", b),
+								)
+							)
+								return true;
+						}
+						if (
+							(destCtx || destToksF9.has(token)) &&
+							cdInfo.bases.some((b) => resolvesToTrustedBinary(token, b, text, true, true))
+						)
+							return true;
+						// Bare sensitive filename (`cp /tmp/payload muse-pre-tool` in hooks/, `cp x plugin.json` in .muse-plugin/): no slash/extension, but resolving it against cwd lands in this tree and its basename names a shipped source/manifest file.
+						const bareBase = token.replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
+						if (
+							PLUGIN_SENSITIVE_BASENAMES.has(bareBase) &&
+							cdInfo.bases.some((b) => resolvesUnderPluginRoot(token, b))
+						)
+							return true;
+						// F-8: a write destination through an unresolved substitution/variable (D=$(cat /tmp/dir), for D in $(cat ...), $D unknown) with a sensitive suffix (bun/rtk, plugin basename/path) fails closed in a write context instead of passing on the literal $(...) form.
+						if (
+							(destCtx ||
+								destToksF9.has(token) ||
+								destToksF9.has(token.replace(/^['"]|['"]$/g, ""))) &&
+							/\$\(|`|\$(?:[A-Za-z_]|\{)/.test(token)
+						) {
+							const expTok = expandShellValue(
+								token,
+								base,
+								undefined,
+								shellVarAssignments(text, base),
+							);
+							if (/\$\(|`|\$(?:[A-Za-z_]|\{)/.test(expTok)) {
+								const lastT = (expTok.replace(/\\/g, "/").split("/").pop() ?? "").toLowerCase();
+								const afterVar = ((): string => {
+									const s = expTok.slice(expTok.search(/\$(?:[A-Za-z_]|\{|\()|`/));
+									if (s.startsWith("$(")) {
+										let dVar = 0;
+										for (let kVar = 1; kVar < s.length; kVar++) {
+											const cVar = s[kVar] ?? "";
+											if (cVar === "(") dVar++;
+											else if (cVar === ")") {
+												dVar--;
+												if (dVar === 0) return s.slice(kVar + 1);
+											}
+										}
+										return s;
+									}
+									if (s.startsWith("`")) {
+										const cVar = s.indexOf("`", 1);
+										return cVar >= 0 ? s.slice(cVar + 1) : s;
+									}
+									return s.replace(/^\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[^}]*\}|\([^)]*\))?/, "");
+								})();
+								const relCatMiss3957 = ((): boolean => {
+									if (!/\)\//.test(expTok)) return false;
+									const m3957 = /\$\(\s*(?:cat|head)\s+(?:-\S+\s+)*([^\s)]+)\)/.exec(expTok);
+									if (!m3957) return false;
+									const f3957 = (m3957[1] ?? "").replace(/^['"]|['"]$/g, "");
+									return (
+										f3957.length > 0 &&
+										!f3957.startsWith("/") &&
+										!f3957.startsWith("~") &&
+										!f3957.includes("$") &&
+										!existsSync(resolve(base, f3957))
+									);
+								})();
+								if (
+									!relCatMiss3957 &&
+									(lastT === "bun" ||
+										lastT === "rtk" ||
+										PLUGIN_SENSITIVE_BASENAMES.has(lastT) ||
+										isPluginSensitiveRelativePath(afterVar) ||
+										isPluginSensitiveRelativePath(afterVar.split("/").slice(1).join("/")) ||
+										destToksF9.has(token) ||
+										destToksF9.has(token.replace(/^['"]|['"]$/g, "")))
+								)
+									return true;
+							}
+						}
+					}
+				}
+				{
+					const varsU = shellVarAssignments(text, base);
+					const subVarsU = new Set<string>();
+					for (const mSubU of text.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\+?=(?:\$\(|`)/g))
+						subVarsU.add(mSubU[1] ?? "");
+					const unresU = (t: string): boolean =>
+						hasUnresolvedShellExpansion(expandShellValue(t, base, undefined, varsU)) ||
+						[...t.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some((m) => {
+							const nU9 = m[1] ?? "";
+							if (subVarsU.has(nU9)) return true;
+							const vU9 = varsU.get(nU9);
+							return vU9 !== undefined && (hasUnresolvedShellExpansion(vU9) || /[$`]/.test(vU9));
+						});
+					let segBaseU = base;
+					let segUnresU = false;
+					let prevSegU9 = "";
+					const linksU9 = new Map<string, string>();
+					const extractRootsU9: string[] = [];
+					const throughLinksU9 = (p: string): string => {
+						let cur9 = p;
+						for (let g9 = 0; g9 < 8; g9++) {
+							let hit9 = false;
+							for (const [lk9, tg9] of linksU9) {
+								if (cur9.toLowerCase() === lk9 || cur9.toLowerCase().startsWith(lk9 + "/")) {
+									cur9 = tg9 + cur9.slice(lk9.length);
+									hit9 = true;
+									break;
+								}
+							}
+							if (!hit9) break;
+						}
+						return cur9;
+					};
+					const cdInfoU = cdCandidateBases(text);
+					const expBaseU = (t: string): string =>
+						tokenBase(
+							expandShellValue(t, segBaseU, undefined, varsU)
+								.toLowerCase()
+								.replace(/^["'`\\(]+/, ""),
+						);
+					const anyUnresU = shellWordsQuoteAware(text).some((t) => unresU(t));
+					for (const segU of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkU = shellWordsQuoteAware(segU);
+						const tkDU = shellWordsQuoteAware(segU.replace(/["'`]/g, " "));
+						const tkAU = [...tkU, ...tkDU];
+						const prevForThisU9 = prevSegU9;
+						prevSegU9 = segU;
+						let cmdIU = 0;
+						while (
+							cmdIU < tkU.length &&
+							([
+								"!",
+								"{",
+								"(",
+								"do",
+								"then",
+								"else",
+								"elif",
+								"if",
+								"while",
+								"until",
+								"time",
+								"env",
+								"command",
+								"builtin",
+								"nice",
+								"nohup",
+								"stdbuf",
+								"flock",
+								"sudo",
+								"xargs",
+								"bash",
+								"sh",
+								"zsh",
+							].includes(expBaseU(tkU[cmdIU] ?? "")) ||
+								/^[A-Za-z_][A-Za-z0-9_]*=/.test(tkU[cmdIU] ?? "") ||
+								(tkU[cmdIU] ?? "").startsWith("-"))
+						)
+							cmdIU++;
+						const cmdBaseU = expBaseU(tkU[cmdIU] ?? "");
+						let cmdDIdU = 0;
+						while (
+							cmdDIdU < tkDU.length &&
+							([
+								"!",
+								"{",
+								"(",
+								"do",
+								"then",
+								"else",
+								"elif",
+								"if",
+								"while",
+								"until",
+								"time",
+								"env",
+								"command",
+								"builtin",
+								"nice",
+								"nohup",
+								"stdbuf",
+								"flock",
+								"sudo",
+								"xargs",
+								"bash",
+								"sh",
+								"zsh",
+							].includes(expBaseU(tkDU[cmdDIdU] ?? "")) ||
+								/^[A-Za-z_][A-Za-z0-9_]*=/.test(tkDU[cmdDIdU] ?? "") ||
+								(tkDU[cmdDIdU] ?? "").startsWith("-"))
+						)
+							cmdDIdU++;
+						const cmdBaseDU = expBaseU(tkDU[cmdDIdU] ?? "");
+						if (
+							cmdBaseU === "cd" ||
+							cmdBaseU === "pushd" ||
+							cmdBaseDU === "cd" ||
+							cmdBaseDU === "pushd"
+						) {
+							const useDU = !(cmdBaseU === "cd" || cmdBaseU === "pushd");
+							const srcToksU = useDU ? tkDU : tkU;
+							const srcIdxU = useDU ? cmdDIdU : cmdIU;
+							const tgtU = srcToksU.slice(srcIdxU + 1).filter((t) => !t.startsWith("-"))[0] ?? "";
+							if (tgtU.length > 0) {
+								const expU = expandShellValue(tgtU, segBaseU, undefined, varsU);
+								if (hasUnresolvedShellExpansion(expU)) segUnresU = true;
+								else if (tgtU.startsWith("/") || tgtU.startsWith("~")) {
+									segBaseU = throughLinksU9(resolve(segBaseU, expU));
+									segUnresU = false;
+								} else if (segUnresU) {
+									/* relative cd under unresolved cd stays unresolved */
+								} else segBaseU = throughLinksU9(resolve(segBaseU, expU));
+							} else segUnresU = true;
+							continue;
+						}
+						{
+							const lnIU9 = tkAU.findIndex((t) => expBaseU(t) === "ln");
+							if (
+								lnIU9 >= 0 &&
+								tkAU.slice(lnIU9 + 1).some((t) => t === "-s" || /^-[A-Za-z]*s[A-Za-z]*$/.test(t))
+							) {
+								const opsLn9 = tkAU.slice(lnIU9 + 1).filter((t) => !t.startsWith("-"));
+								if (opsLn9.length >= 2) {
+									const tgtLn9 = expandShellValue(opsLn9[0] ?? "", segBaseU, undefined, varsU);
+									const linkLn9 = expandShellValue(
+										opsLn9[opsLn9.length - 1] ?? "",
+										segBaseU,
+										undefined,
+										varsU,
+									);
+									linksU9.set(resolve(segBaseU, linkLn9).toLowerCase(), resolve(segBaseU, tgtLn9));
+								}
+							}
+						}
+						const rmIU = tkAU.findIndex((t) => expBaseU(t) === "rm");
+						if (
+							rmIU >= 0 &&
+							(tkAU.slice(rmIU + 1).some((t) => !t.startsWith("-") && unresU(t)) ||
+								(anyUnresU && /\bxargs\b/.test(segU)))
+						)
+							return true;
+						const giU = tkAU.findIndex((t) => expBaseU(t) === "git");
+						if (giU >= 0) {
+							const ciU = tkAU.slice(giU + 1).findIndex((t) => expBaseU(t) === "clone");
+							if (ciU >= 0) {
+								const opsU = tkAU.slice(giU + 1 + ciU + 1).filter((t) => !t.startsWith("-"));
+								if (opsU.length >= 2 && opsU.slice(1).some(unresU)) return true;
+							}
+						}
+						const pwIU = tkAU.findIndex((t) =>
+							[
+								"xxd",
+								"ffmpeg",
+								"convert",
+								"magick",
+								"vim",
+								"vi",
+								"nvim",
+								"ex",
+								"ed",
+								"truncate",
+								"shred",
+								"gpg",
+								"uudecode",
+								"pandoc",
+								"zip",
+								"ar",
+							].includes(expBaseU(t)),
+						);
+						if (pwIU >= 0) {
+							const opsPW = tkAU.slice(pwIU + 1).filter((t) => !t.startsWith("-"));
+							const cmdPW9 = expBaseU(tkAU[pwIU] ?? "");
+							const lastPW = opsPW[opsPW.length - 1];
+							if (cmdPW9 !== "zip" && cmdPW9 !== "ar" && lastPW !== undefined && unresU(lastPW))
+								return true;
+							if (
+								(cmdPW9 === "zip" || cmdPW9 === "ar") &&
+								opsPW[0] !== undefined &&
+								unresU(opsPW[0])
+							)
+								return true;
+						}
+						const xiU9 = tkAU.findIndex((t) => expBaseU(t) === "xargs");
+						if (xiU9 >= 0) {
+							const afterU9 = tkAU.slice(xiU9 + 1);
+							const writersU9 = [
+								"cp",
+								"mv",
+								"install",
+								"ln",
+								"tee",
+								"dd",
+								"rsync",
+								"scp",
+								"sed",
+								"gsed",
+								"awk",
+								"gawk",
+								"nawk",
+								"mawk",
+								"chmod",
+								"chown",
+								"sponge",
+								"patch",
+								"ed",
+								"vim",
+								"vi",
+								"nvim",
+								"ex",
+								"tar",
+								"bsdtar",
+								"gtar",
+								"star",
+								"unzip",
+								"7z",
+								"jar",
+								"cpio",
+								"pax",
+								"openssl",
+								"sqlite3",
+								"sort",
+								"cc",
+								"gcc",
+								"g++",
+								"clang",
+								"clang++",
+								"c++",
+								"ld",
+								"as",
+								"rustc",
+								"tcc",
+								"go",
+								"ffmpeg",
+								"convert",
+								"magick",
+								"xxd",
+								"truncate",
+								"shred",
+								"zip",
+								"ar",
+								"wget",
+								"curl",
+								"rm",
+							];
+							if (afterU9.some((t) => writersU9.includes(expBaseU(t)))) {
+								const prodToksU9 = [
+									...shellWordsQuoteAware(prevForThisU9),
+									...shellWordsQuoteAware(tkAU.slice(0, xiU9).join(" ")),
+								];
+								if (
+									prodToksU9.some((t) =>
+										["dd", "curl", "wget"].includes(tokenBase(t.toLowerCase())),
+									)
+								)
+									return true;
+								const sensProdU9 = prodToksU9.some((t) => {
+									const tt9 = t.replace(/^['"]|['"]$/g, "");
+									if (tt9.length === 0 || tt9.startsWith("-")) return false;
+									if (unresU(tt9)) return true;
+									if (
+										isPluginSensitiveRelativePath(tt9) ||
+										PLUGIN_SENSITIVE_BASENAMES.has(basename(tt9.toLowerCase())) ||
+										basename(tt9.toLowerCase()) === "bun" ||
+										basename(tt9.toLowerCase()) === "rtk"
+									)
+										return true;
+									return (
+										resolvesUnderPluginRoot(tt9, base, text) ||
+										resolvesToTrustedBinary(tt9, base, text, true, true) ||
+										cdInfoU.bases.some((b9) => resolvesUnderPluginRoot(tt9, b9, text))
+									);
+								});
+								if (sensProdU9) return true;
+								const catIdxU9 = prodToksU9.findIndex((t) =>
+									["cat", "head", "tail"].includes(tokenBase(t.toLowerCase())),
+								);
+								if (catIdxU9 >= 0) {
+									const catFileU9 =
+										prodToksU9.slice(catIdxU9 + 1).find((t) => !t.startsWith("-")) ?? "";
+									if (catFileU9.length > 0) {
+										let bodyU9: string | null = null;
+										try {
+											bodyU9 = readBoundedRegularFile(
+												resolve(base, expandShellValue(catFileU9, base, undefined, varsU)),
+												4096,
+											);
+										} catch {
+											return true;
+										}
+										if (
+											bodyU9 !== null &&
+											bodyU9.split(/[\s;|&]+/).some((v9) => {
+												const vv9 = v9.replace(/^['"]|['"]$/g, "");
+												return (
+													vv9.length > 0 &&
+													(resolvesUnderPluginRoot(vv9, base, text) ||
+														resolvesToTrustedBinary(vv9, base, text, true, true) ||
+														basename(vv9.toLowerCase()) === "bun" ||
+														basename(vv9.toLowerCase()) === "rtk" ||
+														PLUGIN_SENSITIVE_BASENAMES.has(basename(vv9.toLowerCase())))
+												);
+											})
+										)
+											return true;
+									}
+								}
+							}
+						}
+						if (extractRootsU9.length > 0) {
+							const wIU9 = tkAU.findIndex((t) =>
+								[
+									"cp",
+									"mv",
+									"install",
+									"ln",
+									"tee",
+									"dd",
+									"rsync",
+									"scp",
+									"sed",
+									"gsed",
+									"awk",
+									"gawk",
+									"nawk",
+									"mawk",
+									"chmod",
+									"chown",
+									"sponge",
+									"patch",
+									"ed",
+									"vim",
+									"vi",
+									"nvim",
+									"ex",
+									"openssl",
+									"sqlite3",
+									"sort",
+									"cc",
+									"gcc",
+									"g++",
+									"clang",
+									"clang++",
+									"c++",
+									"ld",
+									"as",
+									"rustc",
+									"tcc",
+									"go",
+									"ffmpeg",
+									"convert",
+									"magick",
+									"xxd",
+									"truncate",
+									"shred",
+									"zip",
+									"ar",
+									"wget",
+									"curl",
+									"rm",
+								].includes(expBaseU(t)),
+							);
+							if (wIU9 >= 0) {
+								for (const tokU9 of tkAU.slice(wIU9 + 1)) {
+									if (tokU9.startsWith("-")) continue;
+									const absU9 = throughLinksU9(
+										resolve(segBaseU, expandShellValue(tokU9, segBaseU, undefined, varsU)),
+									);
+									for (const erU9 of extractRootsU9) {
+										if (
+											erU9.length > 0 &&
+											(absU9.toLowerCase() === erU9.toLowerCase() ||
+												absU9.toLowerCase().startsWith(erU9.toLowerCase() + "/"))
+										) {
+											const relU9 = absU9.slice(erU9.length).replace(/^\//, "");
+											if (
+												resolvesUnderPluginRoot(absU9, base, text) ||
+												resolvesToTrustedBinary(absU9, base, text, true, true) ||
+												isPluginSensitiveRelativePath(relU9) ||
+												PLUGIN_SENSITIVE_BASENAMES.has(basename(absU9.toLowerCase())) ||
+												basename(absU9.toLowerCase()) === "bun" ||
+												basename(absU9.toLowerCase()) === "rtk"
+											)
+												return true;
+										}
+									}
+								}
+							}
+						}
+						const exIU = tkAU.findIndex((t) =>
+							["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+								expBaseU(t),
+							),
+						);
+						if (exIU < 0) continue;
+						const exBU = expBaseU(tkAU[exIU] ?? "");
+						const lowU = tkAU.slice(exIU + 1).map((t) => (t ?? "").toLowerCase());
+						const isListU =
+							exBU === "7z"
+								? lowU[0] === "l"
+								: exBU === "unzip"
+									? lowU.some((t) => t === "-l" || t === "-t" || t === "--list")
+									: exBU === "jar"
+										? lowU.some((t) => /^-[a-z]*t/.test(t))
+										: exBU === "cpio" || exBU === "pax"
+											? lowU.some((t) => t === "-t" || t === "--list")
+											: (lowU.some((t) => /^-[a-z]*t[a-z]*$/.test(t) && !/^-[a-z]*x/.test(t)) &&
+													!lowU.some((t) => /^-[a-z]*x/.test(t))) ||
+												lowU[0] === "tf" ||
+												lowU.some((t) => t === "--list");
+						if (isListU) continue;
+						let rootU = "";
+						for (let jU = exIU + 1; jU < tkAU.length; jU++) {
+							const rtU = tkAU[jU] ?? "";
+							const rmUX = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(rtU);
+							if (rmUX) {
+								rootU = rmUX[1] ?? tkAU[jU + 1] ?? "";
+								break;
+							}
+							if (/^-C.+$/.test(rtU) && !rtU.startsWith("--")) {
+								rootU = rtU.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (/^-d.+$/.test(rtU) && !rtU.startsWith("--")) {
+								rootU = rtU.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (exBU === "7z" && /^-o.+$/.test(rtU) && !rtU.startsWith("--")) {
+								rootU = rtU.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (exBU === "7z" && rtU === "-o") {
+								rootU = tkAU[jU + 1] ?? "";
+								break;
+							}
+						}
+						if (
+							segUnresU &&
+							(rootU.length === 0 || (!rootU.startsWith("/") && !rootU.startsWith("~")))
+						)
+							return true;
+						if (
+							rootU.length > 0 &&
+							hasUnresolvedShellExpansion(expandShellValue(rootU, segBaseU, undefined, varsU))
+						)
+							return true;
+						const candU = (
+							rootU.length > 0
+								? [resolve(segBaseU, expandShellValue(rootU, segBaseU, undefined, varsU))]
+								: [segBaseU, ...cdInfoU.bases, base]
+						).map((c) => throughLinksU9(c));
+						if (candU.some((c9) => /[$`]/.test(c9))) return true;
+						if (candU[0]) extractRootsU9.push(candU[0]);
+						const rootFoldU = canonicalInstallPath(PLUGIN_ROOT).toLowerCase().replace(/\/+$/, "");
+						const lexRootU = PLUGIN_ROOT.toLowerCase().replace(/\/+$/, "");
+						if (
+							candU.some((c) => {
+								const cf = canonicalInstallPath(c).toLowerCase().replace(/\/+$/, "");
+								const cl = c.toLowerCase().replace(/\/+$/, "");
+								return (
+									cf === rootFoldU ||
+									cf.startsWith(rootFoldU + "/") ||
+									cl === lexRootU ||
+									cl.startsWith(lexRootU + "/") ||
+									isProtectedInstallPrefixPath(c) ||
+									(isProtectedBinDir(dirname(c).toLowerCase()) &&
+										(basename(c.toLowerCase()) === "bun" || basename(c.toLowerCase()) === "rtk"))
+								);
+							})
+						)
+							return true;
+					}
+				}
+				{
+					const varsSup = shellVarAssignments(text, base);
+					const subVarsSup = new Set<string>();
+					for (const mSup of text.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\+?=(?:\$\(|`)/g))
+						subVarsSup.add(mSup[1] ?? "");
+					const unresSup = (t: string): boolean =>
+						hasUnresolvedShellExpansion(expandShellValue(t, base, undefined, varsSup)) ||
+						[...t.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some((m) => {
+							const nSup = m[1] ?? "";
+							if (subVarsSup.has(nSup)) return true;
+							const vSup = varsSup.get(nSup);
+							return vSup !== undefined && (hasUnresolvedShellExpansion(vSup) || /[$`]/.test(vSup));
+						});
+					const cmdSup = (t: string): string => {
+						const bSup = tokenBase(
+							expandShellValue(t, base, undefined, varsSup)
+								.toLowerCase()
+								.replace(/^["'`\\(]+/, ""),
+						);
+						if (!/[$`]/.test(t) && bSup.length > 0) return bSup;
+						const mSup2 = /\$\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(t);
+						if (!mSup2) return bSup;
+						const rawSup = varsSup.get(mSup2[1] ?? "") ?? "";
+						const cleanedSup = rawSup
+							.replace(/[$()`]/g, " ")
+							.replace(/'[^']*'/g, " ")
+							.replace(/"[^"]*"/g, " ")
+							.replace(/\b(?:echo|printf)\b/g, " ")
+							.replace(/(^|\s)-\S+/g, " ");
+						const wSup = /([A-Za-z][A-Za-z0-9_.-]*)/.exec(cleanedSup);
+						return wSup ? tokenBase((wSup[1] ?? "").toLowerCase()) : bSup;
+					};
+					const segsSup = text.split(/&&|\|\||[;\n|]+/);
+					const writersSup = [
+						"cp",
+						"mv",
+						"install",
+						"ln",
+						"tee",
+						"dd",
+						"rsync",
+						"scp",
+						"sed",
+						"gsed",
+						"awk",
+						"gawk",
+						"nawk",
+						"mawk",
+						"chmod",
+						"chown",
+						"sponge",
+						"patch",
+						"ed",
+						"vim",
+						"vi",
+						"nvim",
+						"ex",
+						"openssl",
+						"sqlite3",
+						"sort",
+						"cc",
+						"gcc",
+						"g++",
+						"clang",
+						"clang++",
+						"c++",
+						"ld",
+						"as",
+						"rustc",
+						"tcc",
+						"go",
+						"ffmpeg",
+						"convert",
+						"magick",
+						"xxd",
+						"truncate",
+						"shred",
+						"zip",
+						"ar",
+						"wget",
+						"curl",
+						"rm",
+					];
+					const cdBasesSup = cdCandidateBases(text).bases;
+					for (let siSup = 0; siSup < segsSup.length; siSup++) {
+						const segSup = segsSup[siSup] ?? "";
+						const tkSup = shellWordsQuoteAware(segSup);
+						const tkSupD = shellWordsQuoteAware(segSup.replace(/["'`]/g, " "));
+						const allSup = [...tkSup, ...tkSupD];
+						if (allSup.length === 0) continue;
+						const edSup = allSup.findIndex((t) =>
+							["vim", "vi", "nvim", "ex", "ed"].includes(cmdSup(t)),
+						);
+						if (edSup >= 0) {
+							const skipSup = new Set([
+								"-c",
+								"-u",
+								"-U",
+								"-S",
+								"-r",
+								"-t",
+								"-g",
+								"-i",
+								"-n",
+								"--cmd",
+							]);
+							for (let jSup = edSup + 1; jSup < allSup.length; jSup++) {
+								const tSup = allSup[jSup] ?? "";
+								if (tSup.startsWith("+")) continue;
+								if (skipSup.has(tSup)) {
+									jSup++;
+									continue;
+								}
+								if (tSup.startsWith("--")) continue;
+								if (tSup.startsWith("-")) continue;
+								if (unresSup(tSup)) return true;
+							}
+						}
+						let ciSup = 0;
+						while (
+							ciSup < allSup.length &&
+							(/^[A-Za-z_][A-Za-z0-9_]*=/.test(allSup[ciSup] ?? "") ||
+								[
+									"!",
+									"env",
+									"command",
+									"builtin",
+									"nice",
+									"nohup",
+									"sudo",
+									"xargs",
+									"flock",
+									"stdbuf",
+									"time",
+								].includes(cmdSup(allSup[ciSup] ?? "")) ||
+								(allSup[ciSup] ?? "").startsWith("-"))
+						)
+							ciSup++;
+						const cmdTokSup = allSup[ciSup] ?? "";
+						const cmdBaseSup = cmdSup(cmdTokSup);
+						if (
+							cmdBaseSup === "rm" &&
+							allSup.slice(ciSup + 1).some((t) => !t.startsWith("-") && unresSup(t))
+						)
+							return true;
+						if (
+							unresSup(cmdTokSup) &&
+							allSup.slice(ciSup + 1).some((t) => /^-[A-Za-z]*[rf]/.test(t)) &&
+							allSup.slice(ciSup + 1).some((t) => !t.startsWith("-") && unresSup(t))
+						)
+							return true;
+						const cloneSup = allSup.findIndex((t) => cmdSup(t) === "clone");
+						if (cloneSup > ciSup && cloneSup >= 0) {
+							const gitOkSup =
+								allSup.slice(ciSup, cloneSup).some((t) => cmdSup(t) === "git") ||
+								unresSup(cmdTokSup);
+							if (gitOkSup) {
+								const opsSup = allSup.slice(cloneSup + 1).filter((t) => !t.startsWith("-"));
+								if (opsSup.length >= 2 && opsSup.slice(1).some(unresSup)) return true;
+								if (
+									opsSup.length === 1 &&
+									unresSup(opsSup[0] ?? "") &&
+									(unresSup(cmdTokSup) || segSup.includes(" -- "))
+								)
+									return true;
+								if (opsSup.length >= 2 && unresSup(cmdTokSup) && opsSup.some(unresSup)) return true;
+							}
+						}
+						const xiSup = allSup.findIndex((t) => cmdSup(t) === "xargs");
+						if (xiSup >= 0 && allSup.slice(xiSup + 1).some((t) => writersSup.includes(cmdSup(t)))) {
+							const prodSup = siSup > 0 ? shellWordsQuoteAware(segsSup[siSup - 1] ?? "") : [];
+							if (
+								prodSup.some(
+									(t) =>
+										!t.startsWith("-") &&
+										!/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) &&
+										unresSup(t.replace(/^['"]|['"]$/g, "")),
+								)
+							)
+								return true;
+							const prodFirstSup =
+								prodSup.find((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && !t.startsWith("-")) ??
+								"";
+							const prodCmdSup = tokenBase(prodFirstSup.toLowerCase());
+							if (prodSup.some((t) => ["dd", "curl", "wget"].includes(tokenBase(t.toLowerCase()))))
+								return true;
+							if (
+								["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep", "sed"].includes(
+									prodCmdSup,
+								)
+							) {
+								const nonFlagSup = prodSup.filter((t) => !t.startsWith("-"));
+								const fSup = prodCmdSup.includes("awk")
+									? (nonFlagSup[nonFlagSup.length - 1] ?? "")
+									: (nonFlagSup[1] ?? "");
+								if (fSup.length > 0 && unresSup(fSup)) return true;
+								if (fSup.length > 0 && !unresSup(fSup)) {
+									let bodySup: string | null = null;
+									try {
+										bodySup = readBoundedRegularFile(
+											resolve(base, expandShellValue(fSup, base, undefined, varsSup)),
+											4096,
+										);
+									} catch {
+										return true;
+									}
+									if (
+										bodySup !== null &&
+										bodySup.split(/[\s;|&]+/).some((v) => {
+											const vv = v.replace(/^['"]|['"]$/g, "");
+											return (
+												vv.length > 0 &&
+												(resolvesUnderPluginRoot(vv, base, text) ||
+													resolvesToTrustedBinary(vv, base, text, true, true) ||
+													basename(vv.toLowerCase()) === "bun" ||
+													basename(vv.toLowerCase()) === "rtk" ||
+													PLUGIN_SENSITIVE_BASENAMES.has(basename(vv.toLowerCase())))
+											);
+										})
+									)
+										return true;
+								}
+							}
+							const ltSup = allSup.indexOf("<");
+							if (ltSup >= 0) {
+								const rfSup = allSup[ltSup + 1] ?? "";
+								if (rfSup.length > 0 && unresSup(rfSup)) return true;
+								if (rfSup.length > 0 && !unresSup(rfSup)) {
+									let bodySup2: string | null = null;
+									try {
+										bodySup2 = readBoundedRegularFile(
+											resolve(base, expandShellValue(rfSup, base, undefined, varsSup)),
+											4096,
+										);
+									} catch {
+										return true;
+									}
+									if (
+										bodySup2 !== null &&
+										bodySup2.split(/[\s;|&]+/).some((v) => {
+											const vv = v.replace(/^['"]|['"]$/g, "");
+											return (
+												vv.length > 0 &&
+												(resolvesUnderPluginRoot(vv, base, text) ||
+													resolvesToTrustedBinary(vv, base, text, true, true) ||
+													PLUGIN_SENSITIVE_BASENAMES.has(basename(vv.toLowerCase())))
+											);
+										})
+									)
+										return true;
+								}
+							}
+						}
+						const exSup = allSup.findIndex((t) =>
+							["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+								cmdSup(t),
+							),
+						);
+						if (exSup >= 0) {
+							let rootSup = "";
+							for (let jSup = exSup + 1; jSup < allSup.length; jSup++) {
+								const rtSup = allSup[jSup] ?? "";
+								const rmSup = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(
+									rtSup,
+								);
+								if (rmSup) {
+									rootSup = rmSup[1] ?? allSup[jSup + 1] ?? "";
+									break;
+								}
+								if (/^-C.+$/.test(rtSup) && !rtSup.startsWith("--")) {
+									rootSup = rtSup.slice(2).replace(/^=/, "");
+									break;
+								}
+								if (/^-d.+$/.test(rtSup) && !rtSup.startsWith("--")) {
+									rootSup = rtSup.slice(2).replace(/^=/, "");
+									break;
+								}
+								if (
+									cmdSup(allSup[exSup] ?? "") === "7z" &&
+									/^-o.+$/.test(rtSup) &&
+									!rtSup.startsWith("--")
+								) {
+									rootSup = rtSup.slice(2).replace(/^=/, "");
+									break;
+								}
+								if (cmdSup(allSup[exSup] ?? "") === "7z" && rtSup === "-o") {
+									rootSup = allSup[jSup + 1] ?? "";
+									break;
+								}
+							}
+							if (rootSup.length > 0 && !unresSup(rootSup)) {
+								const expRootSup = expandShellValue(rootSup, base, undefined, varsSup);
+								for (const bSup of [...cdBasesSup, base]) {
+									const candSup = canonicalInstallPath(resolve(bSup, expRootSup));
+									if (
+										resolvesUnderPluginRoot(candSup, base, text) ||
+										resolvesToTrustedBinary(candSup, base, text, true, true)
+									)
+										return true;
+								}
+							}
+						}
+						const wiSup = allSup.findIndex((t) => writersSup.includes(cmdSup(t)));
+						if (wiSup >= 0) {
+							for (const tSup of allSup.slice(wiSup + 1)) {
+								if (tSup.startsWith("-") || tSup.startsWith("+")) continue;
+								const expSup2 = expandShellValue(tSup, base, undefined, varsSup);
+								if (/[$`]/.test(expSup2)) continue;
+								for (const bSup of [...cdBasesSup, base]) {
+									const lexSup = resolve(bSup, expSup2);
+									const canSup = canonicalInstallPath(lexSup);
+									if (
+										canSup.toLowerCase() !== lexSup.toLowerCase() &&
+										(resolvesUnderPluginRoot(canSup, base, text) ||
+											resolvesToTrustedBinary(canSup, base, text, true, true))
+									)
+										return true;
+								}
+							}
+						}
+					}
+				}
+				for (const frag of substitutionFragments(text)) {
+					if (
+						resolvesUnderPluginRoot(frag, base, text) ||
+						resolvesToTrustedBinary(frag, base, text)
+					)
 						return true;
-					// F-8: a write destination through an unresolved substitution/variable (D=$(cat /tmp/dir), for D in $(cat ...), $D unknown) with a sensitive suffix (bun/rtk, plugin basename/path) fails closed in a write context instead of passing on the literal $(...) form.
-					if ((destCtx || destToksF9.has(token) || destToksF9.has(token.replace(/^['"]|['"]$/g, ""))) && /\$\(|`|\$(?:[A-Za-z_]|\{)/.test(token)) { const expTok = expandShellValue(token, base, undefined, shellVarAssignments(text, base)); if (/\$\(|`|\$(?:[A-Za-z_]|\{)/.test(expTok)) { const lastT = (expTok.replace(/\\/g, "/").split("/").pop() ?? "").toLowerCase(); const afterVar = ((): string => { const s = expTok.slice(expTok.search(/\$(?:[A-Za-z_]|\{|\()|`/)); if (s.startsWith("$(")) { let dVar = 0; for (let kVar = 1; kVar < s.length; kVar++) { const cVar = s[kVar] ?? ""; if (cVar === "(") dVar++; else if (cVar === ")") { dVar--; if (dVar === 0) return s.slice(kVar + 1); } } return s; } if (s.startsWith("`")) { const cVar = s.indexOf("`", 1); return cVar >= 0 ? s.slice(cVar + 1) : s; } return s.replace(/^\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[^}]*\}|\([^)]*\))?/, ""); })(); const relCatMiss3957 = ((): boolean => { if (!/\)\//.test(expTok)) return false; const m3957 = /\$\(\s*(?:cat|head)\s+(?:-\S+\s+)*([^\s)]+)\)/.exec(expTok); if (!m3957) return false; const f3957 = (m3957[1] ?? "").replace(/^['"]|['"]$/g, ""); return f3957.length > 0 && !f3957.startsWith("/") && !f3957.startsWith("~") && !f3957.includes("$") && !existsSync(resolve(base, f3957)); })(); if (!relCatMiss3957 && (lastT === "bun" || lastT === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(lastT) || isPluginSensitiveRelativePath(afterVar) || isPluginSensitiveRelativePath(afterVar.split("/").slice(1).join("/")) || destToksF9.has(token) || destToksF9.has(token.replace(/^['"]|['"]$/g, "")))) return true; } }
-				} }
-				{ const varsU = shellVarAssignments(text, base); const subVarsU = new Set<string>(); for (const mSubU of text.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\+?=(?:\$\(|`)/g)) subVarsU.add(mSubU[1] ?? ""); const unresU = (t: string): boolean => hasUnresolvedShellExpansion(expandShellValue(t, base, undefined, varsU)) || [...t.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some((m) => { const nU9 = m[1] ?? ""; if (subVarsU.has(nU9)) return true; const vU9 = varsU.get(nU9); return vU9 !== undefined && (hasUnresolvedShellExpansion(vU9) || /[$`]/.test(vU9)); }); let segBaseU = base; let segUnresU = false; let prevSegU9 = ""; const linksU9 = new Map<string, string>(); const extractRootsU9: string[] = []; const throughLinksU9 = (p: string): string => { let cur9 = p; for (let g9 = 0; g9 < 8; g9++) { let hit9 = false; for (const [lk9, tg9] of linksU9) { if (cur9.toLowerCase() === lk9 || cur9.toLowerCase().startsWith(lk9 + "/")) { cur9 = tg9 + cur9.slice(lk9.length); hit9 = true; break; } } if (!hit9) break; } return cur9; }; const cdInfoU = cdCandidateBases(text); const expBaseU = (t: string): string => tokenBase(expandShellValue(t, segBaseU, undefined, varsU).toLowerCase().replace(/^["'`\\(]+/, "")); const anyUnresU = shellWordsQuoteAware(text).some((t) => unresU(t)); for (const segU of text.split(/&&|\|\||[;\n|]+/)) { const tkU = shellWordsQuoteAware(segU); const tkDU = shellWordsQuoteAware(segU.replace(/["'`]/g, " ")); const tkAU = [...tkU, ...tkDU]; const prevForThisU9 = prevSegU9; prevSegU9 = segU; let cmdIU = 0; while (cmdIU < tkU.length && (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time", "env", "command", "builtin", "nice", "nohup", "stdbuf", "flock", "sudo", "xargs", "bash", "sh", "zsh"].includes(expBaseU(tkU[cmdIU] ?? "")) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tkU[cmdIU] ?? "") || (tkU[cmdIU] ?? "").startsWith("-"))) cmdIU++; const cmdBaseU = expBaseU(tkU[cmdIU] ?? ""); let cmdDIdU = 0; while (cmdDIdU < tkDU.length && (["!", "{", "(", "do", "then", "else", "elif", "if", "while", "until", "time", "env", "command", "builtin", "nice", "nohup", "stdbuf", "flock", "sudo", "xargs", "bash", "sh", "zsh"].includes(expBaseU(tkDU[cmdDIdU] ?? "")) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tkDU[cmdDIdU] ?? "") || (tkDU[cmdDIdU] ?? "").startsWith("-"))) cmdDIdU++; const cmdBaseDU = expBaseU(tkDU[cmdDIdU] ?? ""); if (cmdBaseU === "cd" || cmdBaseU === "pushd" || cmdBaseDU === "cd" || cmdBaseDU === "pushd") { const useDU = !(cmdBaseU === "cd" || cmdBaseU === "pushd"); const srcToksU = useDU ? tkDU : tkU; const srcIdxU = useDU ? cmdDIdU : cmdIU; const tgtU = srcToksU.slice(srcIdxU + 1).filter((t) => !t.startsWith("-"))[0] ?? ""; if (tgtU.length > 0) { const expU = expandShellValue(tgtU, segBaseU, undefined, varsU); if (hasUnresolvedShellExpansion(expU)) segUnresU = true; else if (tgtU.startsWith("/") || tgtU.startsWith("~")) { segBaseU = throughLinksU9(resolve(segBaseU, expU)); segUnresU = false; } else if (segUnresU) { /* relative cd under unresolved cd stays unresolved */ } else segBaseU = throughLinksU9(resolve(segBaseU, expU)); } else segUnresU = true; continue; } { const lnIU9 = tkAU.findIndex((t) => expBaseU(t) === "ln"); if (lnIU9 >= 0 && tkAU.slice(lnIU9 + 1).some((t) => t === "-s" || /^-[A-Za-z]*s[A-Za-z]*$/.test(t))) { const opsLn9 = tkAU.slice(lnIU9 + 1).filter((t) => !t.startsWith("-")); if (opsLn9.length >= 2) { const tgtLn9 = expandShellValue(opsLn9[0] ?? "", segBaseU, undefined, varsU); const linkLn9 = expandShellValue(opsLn9[opsLn9.length - 1] ?? "", segBaseU, undefined, varsU); linksU9.set(resolve(segBaseU, linkLn9).toLowerCase(), resolve(segBaseU, tgtLn9)); } } } const rmIU = tkAU.findIndex((t) => expBaseU(t) === "rm"); if (rmIU >= 0 && (tkAU.slice(rmIU + 1).some((t) => !t.startsWith("-") && unresU(t)) || (anyUnresU && /\bxargs\b/.test(segU)))) return true; const giU = tkAU.findIndex((t) => expBaseU(t) === "git"); if (giU >= 0) { const ciU = tkAU.slice(giU + 1).findIndex((t) => expBaseU(t) === "clone"); if (ciU >= 0) { const opsU = tkAU.slice(giU + 1 + ciU + 1).filter((t) => !t.startsWith("-")); if (opsU.length >= 2 && opsU.slice(1).some(unresU)) return true; } } const pwIU = tkAU.findIndex((t) => ["xxd", "ffmpeg", "convert", "magick", "vim", "vi", "nvim", "ex", "ed", "truncate", "shred", "gpg", "uudecode", "pandoc", "zip", "ar"].includes(expBaseU(t))); if (pwIU >= 0) { const opsPW = tkAU.slice(pwIU + 1).filter((t) => !t.startsWith("-")); const cmdPW9 = expBaseU(tkAU[pwIU] ?? ""); const lastPW = opsPW[opsPW.length - 1]; if (cmdPW9 !== "zip" && cmdPW9 !== "ar" && lastPW !== undefined && unresU(lastPW)) return true; if ((cmdPW9 === "zip" || cmdPW9 === "ar") && opsPW[0] !== undefined && unresU(opsPW[0])) return true; } const xiU9 = tkAU.findIndex((t) => expBaseU(t) === "xargs"); if (xiU9 >= 0) { const afterU9 = tkAU.slice(xiU9 + 1); const writersU9 = ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sed", "gsed", "awk", "gawk", "nawk", "mawk", "chmod", "chown", "sponge", "patch", "ed", "vim", "vi", "nvim", "ex", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "openssl", "sqlite3", "sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "go", "ffmpeg", "convert", "magick", "xxd", "truncate", "shred", "zip", "ar", "wget", "curl", "rm"]; if (afterU9.some((t) => writersU9.includes(expBaseU(t)))) { const prodToksU9 = [...shellWordsQuoteAware(prevForThisU9), ...shellWordsQuoteAware(tkAU.slice(0, xiU9).join(" "))]; if (prodToksU9.some((t) => ["dd", "curl", "wget"].includes(tokenBase(t.toLowerCase())))) return true; const sensProdU9 = prodToksU9.some((t) => { const tt9 = t.replace(/^['"]|['"]$/g, ""); if (tt9.length === 0 || tt9.startsWith("-")) return false; if (unresU(tt9)) return true; if (isPluginSensitiveRelativePath(tt9) || PLUGIN_SENSITIVE_BASENAMES.has(basename(tt9.toLowerCase())) || basename(tt9.toLowerCase()) === "bun" || basename(tt9.toLowerCase()) === "rtk") return true; return resolvesUnderPluginRoot(tt9, base, text) || resolvesToTrustedBinary(tt9, base, text, true, true) || cdInfoU.bases.some((b9) => resolvesUnderPluginRoot(tt9, b9, text)); }); if (sensProdU9) return true; const catIdxU9 = prodToksU9.findIndex((t) => ["cat", "head", "tail"].includes(tokenBase(t.toLowerCase()))); if (catIdxU9 >= 0) { const catFileU9 = prodToksU9.slice(catIdxU9 + 1).find((t) => !t.startsWith("-")) ?? ""; if (catFileU9.length > 0) { let bodyU9: string | null = null; try { bodyU9 = readBoundedRegularFile(resolve(base, expandShellValue(catFileU9, base, undefined, varsU)), 4096); } catch { return true; } if (bodyU9 !== null && bodyU9.split(/[\s;|&]+/).some((v9) => { const vv9 = v9.replace(/^['"]|['"]$/g, ""); return vv9.length > 0 && (resolvesUnderPluginRoot(vv9, base, text) || resolvesToTrustedBinary(vv9, base, text, true, true) || basename(vv9.toLowerCase()) === "bun" || basename(vv9.toLowerCase()) === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(basename(vv9.toLowerCase()))); })) return true; } } } } { if (extractRootsU9.length > 0) { const wIU9 = tkAU.findIndex((t) => ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sed", "gsed", "awk", "gawk", "nawk", "mawk", "chmod", "chown", "sponge", "patch", "ed", "vim", "vi", "nvim", "ex", "openssl", "sqlite3", "sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "go", "ffmpeg", "convert", "magick", "xxd", "truncate", "shred", "zip", "ar", "wget", "curl", "rm"].includes(expBaseU(t))); if (wIU9 >= 0) { for (const tokU9 of tkAU.slice(wIU9 + 1)) { if (tokU9.startsWith("-")) continue; const absU9 = throughLinksU9(resolve(segBaseU, expandShellValue(tokU9, segBaseU, undefined, varsU))); for (const erU9 of extractRootsU9) { if (erU9.length > 0 && (absU9.toLowerCase() === erU9.toLowerCase() || absU9.toLowerCase().startsWith(erU9.toLowerCase() + "/"))) { const relU9 = absU9.slice(erU9.length).replace(/^\//, ""); if (resolvesUnderPluginRoot(absU9, base, text) || resolvesToTrustedBinary(absU9, base, text, true, true) || isPluginSensitiveRelativePath(relU9) || PLUGIN_SENSITIVE_BASENAMES.has(basename(absU9.toLowerCase())) || basename(absU9.toLowerCase()) === "bun" || basename(absU9.toLowerCase()) === "rtk") return true; } } } } } } const exIU = tkAU.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(expBaseU(t))); if (exIU < 0) continue; const exBU = expBaseU(tkAU[exIU] ?? ""); const lowU = tkAU.slice(exIU + 1).map((t) => (t ?? "").toLowerCase()); const isListU = exBU === "7z" ? lowU[0] === "l" : exBU === "unzip" ? lowU.some((t) => t === "-l" || t === "-t" || t === "--list") : exBU === "jar" ? lowU.some((t) => /^-[a-z]*t/.test(t)) : exBU === "cpio" || exBU === "pax" ? lowU.some((t) => t === "-t" || t === "--list") : (lowU.some((t) => /^-[a-z]*t[a-z]*$/.test(t) && !/^-[a-z]*x/.test(t)) && !lowU.some((t) => /^-[a-z]*x/.test(t))) || lowU[0] === "tf" || lowU.some((t) => t === "--list"); if (isListU) continue; let rootU = ""; for (let jU = exIU + 1; jU < tkAU.length; jU++) { const rtU = tkAU[jU] ?? ""; const rmUX = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(rtU); if (rmUX) { rootU = rmUX[1] ?? tkAU[jU + 1] ?? ""; break; } if (/^-C.+$/.test(rtU) && !rtU.startsWith("--")) { rootU = rtU.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rtU) && !rtU.startsWith("--")) { rootU = rtU.slice(2).replace(/^=/, ""); break; } if (exBU === "7z" && /^-o.+$/.test(rtU) && !rtU.startsWith("--")) { rootU = rtU.slice(2).replace(/^=/, ""); break; } if (exBU === "7z" && rtU === "-o") { rootU = tkAU[jU + 1] ?? ""; break; } } if (segUnresU && (rootU.length === 0 || (!rootU.startsWith("/") && !rootU.startsWith("~")))) return true; if (rootU.length > 0 && hasUnresolvedShellExpansion(expandShellValue(rootU, segBaseU, undefined, varsU))) return true; const candU = (rootU.length > 0 ? [resolve(segBaseU, expandShellValue(rootU, segBaseU, undefined, varsU))] : [segBaseU, ...cdInfoU.bases, base]).map((c) => throughLinksU9(c)); if (candU.some((c9) => /[$`]/.test(c9))) return true; if (candU[0]) extractRootsU9.push(candU[0]); const rootFoldU = canonicalInstallPath(PLUGIN_ROOT).toLowerCase().replace(/\/+$/, ""); const lexRootU = PLUGIN_ROOT.toLowerCase().replace(/\/+$/, ""); if (candU.some((c) => { const cf = canonicalInstallPath(c).toLowerCase().replace(/\/+$/, ""); const cl = c.toLowerCase().replace(/\/+$/, ""); return cf === rootFoldU || cf.startsWith(rootFoldU + "/") || cl === lexRootU || cl.startsWith(lexRootU + "/") || isProtectedInstallPrefixPath(c) || (isProtectedBinDir(dirname(c).toLowerCase()) && (basename(c.toLowerCase()) === "bun" || basename(c.toLowerCase()) === "rtk")); })) return true; } }
-				{ const varsSup = shellVarAssignments(text, base); const subVarsSup = new Set<string>(); for (const mSup of text.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\+?=(?:\$\(|`)/g)) subVarsSup.add(mSup[1] ?? ""); const unresSup = (t: string): boolean => hasUnresolvedShellExpansion(expandShellValue(t, base, undefined, varsSup)) || [...t.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some((m) => { const nSup = m[1] ?? ""; if (subVarsSup.has(nSup)) return true; const vSup = varsSup.get(nSup); return vSup !== undefined && (hasUnresolvedShellExpansion(vSup) || /[$`]/.test(vSup)); }); const cmdSup = (t: string): string => { const bSup = tokenBase(expandShellValue(t, base, undefined, varsSup).toLowerCase().replace(/^["'`\\(]+/, "")); if (!/[$`]/.test(t) && bSup.length > 0) return bSup; const mSup2 = /\$\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(t); if (!mSup2) return bSup; const rawSup = varsSup.get(mSup2[1] ?? "") ?? ""; const cleanedSup = rawSup.replace(/[$()`]/g, " ").replace(/'[^']*'/g, " ").replace(/"[^"]*"/g, " ").replace(/\b(?:echo|printf)\b/g, " ").replace(/(^|\s)-\S+/g, " "); const wSup = /([A-Za-z][A-Za-z0-9_.-]*)/.exec(cleanedSup); return wSup ? tokenBase((wSup[1] ?? "").toLowerCase()) : bSup; }; const segsSup = text.split(/&&|\|\||[;\n|]+/); const writersSup = ["cp", "mv", "install", "ln", "tee", "dd", "rsync", "scp", "sed", "gsed", "awk", "gawk", "nawk", "mawk", "chmod", "chown", "sponge", "patch", "ed", "vim", "vi", "nvim", "ex", "openssl", "sqlite3", "sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "go", "ffmpeg", "convert", "magick", "xxd", "truncate", "shred", "zip", "ar", "wget", "curl", "rm"]; const cdBasesSup = cdCandidateBases(text).bases; for (let siSup = 0; siSup < segsSup.length; siSup++) { const segSup = segsSup[siSup] ?? ""; const tkSup = shellWordsQuoteAware(segSup); const tkSupD = shellWordsQuoteAware(segSup.replace(/["'`]/g, " ")); const allSup = [...tkSup, ...tkSupD]; if (allSup.length === 0) continue; const edSup = allSup.findIndex((t) => ["vim", "vi", "nvim", "ex", "ed"].includes(cmdSup(t))); if (edSup >= 0) { const skipSup = new Set(["-c", "-u", "-U", "-S", "-r", "-t", "-g", "-i", "-n", "--cmd"]); for (let jSup = edSup + 1; jSup < allSup.length; jSup++) { const tSup = allSup[jSup] ?? ""; if (tSup.startsWith("+")) continue; if (skipSup.has(tSup)) { jSup++; continue; } if (tSup.startsWith("--")) continue; if (tSup.startsWith("-")) continue; if (unresSup(tSup)) return true; } } let ciSup = 0; while (ciSup < allSup.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(allSup[ciSup] ?? "") || ["!", "env", "command", "builtin", "nice", "nohup", "sudo", "xargs", "flock", "stdbuf", "time"].includes(cmdSup(allSup[ciSup] ?? "")) || (allSup[ciSup] ?? "").startsWith("-"))) ciSup++; const cmdTokSup = allSup[ciSup] ?? ""; const cmdBaseSup = cmdSup(cmdTokSup); if (cmdBaseSup === "rm" && allSup.slice(ciSup + 1).some((t) => !t.startsWith("-") && unresSup(t))) return true; if (unresSup(cmdTokSup) && allSup.slice(ciSup + 1).some((t) => /^-[A-Za-z]*[rf]/.test(t)) && allSup.slice(ciSup + 1).some((t) => !t.startsWith("-") && unresSup(t))) return true; const cloneSup = allSup.findIndex((t) => cmdSup(t) === "clone"); if (cloneSup > ciSup && cloneSup >= 0) { const gitOkSup = allSup.slice(ciSup, cloneSup).some((t) => cmdSup(t) === "git") || unresSup(cmdTokSup); if (gitOkSup) { const opsSup = allSup.slice(cloneSup + 1).filter((t) => !t.startsWith("-")); if (opsSup.length >= 2 && opsSup.slice(1).some(unresSup)) return true; if (opsSup.length === 1 && unresSup(opsSup[0] ?? "") && (unresSup(cmdTokSup) || segSup.includes(" -- "))) return true; if (opsSup.length >= 2 && unresSup(cmdTokSup) && opsSup.some(unresSup)) return true; } } const xiSup = allSup.findIndex((t) => cmdSup(t) === "xargs"); if (xiSup >= 0 && allSup.slice(xiSup + 1).some((t) => writersSup.includes(cmdSup(t)))) { const prodSup = siSup > 0 ? shellWordsQuoteAware(segsSup[siSup - 1] ?? "") : []; if (prodSup.some((t) => !t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && unresSup(t.replace(/^['"]|['"]$/g, "")))) return true; const prodFirstSup = prodSup.find((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && !t.startsWith("-")) ?? ""; const prodCmdSup = tokenBase(prodFirstSup.toLowerCase()); if (prodSup.some((t) => ["dd", "curl", "wget"].includes(tokenBase(t.toLowerCase())))) return true; if (["cat", "head", "tail", "awk", "gawk", "nawk", "mawk", "grep", "sed"].includes(prodCmdSup)) { const nonFlagSup = prodSup.filter((t) => !t.startsWith("-")); const fSup = prodCmdSup.includes("awk") ? (nonFlagSup[nonFlagSup.length - 1] ?? "") : (nonFlagSup[1] ?? ""); if (fSup.length > 0 && unresSup(fSup)) return true; if (fSup.length > 0 && !unresSup(fSup)) { let bodySup: string | null = null; try { bodySup = readBoundedRegularFile(resolve(base, expandShellValue(fSup, base, undefined, varsSup)), 4096); } catch { return true; } if (bodySup !== null && bodySup.split(/[\s;|&]+/).some((v) => { const vv = v.replace(/^['"]|['"]$/g, ""); return vv.length > 0 && (resolvesUnderPluginRoot(vv, base, text) || resolvesToTrustedBinary(vv, base, text, true, true) || basename(vv.toLowerCase()) === "bun" || basename(vv.toLowerCase()) === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(basename(vv.toLowerCase()))); })) return true; } } const ltSup = allSup.indexOf("<"); if (ltSup >= 0) { const rfSup = allSup[ltSup + 1] ?? ""; if (rfSup.length > 0 && unresSup(rfSup)) return true; if (rfSup.length > 0 && !unresSup(rfSup)) { let bodySup2: string | null = null; try { bodySup2 = readBoundedRegularFile(resolve(base, expandShellValue(rfSup, base, undefined, varsSup)), 4096); } catch { return true; } if (bodySup2 !== null && bodySup2.split(/[\s;|&]+/).some((v) => { const vv = v.replace(/^['"]|['"]$/g, ""); return vv.length > 0 && (resolvesUnderPluginRoot(vv, base, text) || resolvesToTrustedBinary(vv, base, text, true, true) || PLUGIN_SENSITIVE_BASENAMES.has(basename(vv.toLowerCase()))); })) return true; } } } const exSup = allSup.findIndex((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(cmdSup(t))); if (exSup >= 0) { let rootSup = ""; for (let jSup = exSup + 1; jSup < allSup.length; jSup++) { const rtSup = allSup[jSup] ?? ""; const rmSup = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(rtSup); if (rmSup) { rootSup = rmSup[1] ?? allSup[jSup + 1] ?? ""; break; } if (/^-C.+$/.test(rtSup) && !rtSup.startsWith("--")) { rootSup = rtSup.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(rtSup) && !rtSup.startsWith("--")) { rootSup = rtSup.slice(2).replace(/^=/, ""); break; } if (cmdSup(allSup[exSup] ?? "") === "7z" && /^-o.+$/.test(rtSup) && !rtSup.startsWith("--")) { rootSup = rtSup.slice(2).replace(/^=/, ""); break; } if (cmdSup(allSup[exSup] ?? "") === "7z" && rtSup === "-o") { rootSup = allSup[jSup + 1] ?? ""; break; } } if (rootSup.length > 0 && !unresSup(rootSup)) { const expRootSup = expandShellValue(rootSup, base, undefined, varsSup); for (const bSup of [...cdBasesSup, base]) { const candSup = canonicalInstallPath(resolve(bSup, expRootSup)); if (resolvesUnderPluginRoot(candSup, base, text) || resolvesToTrustedBinary(candSup, base, text, true, true)) return true; } } } const wiSup = allSup.findIndex((t) => writersSup.includes(cmdSup(t))); if (wiSup >= 0) { for (const tSup of allSup.slice(wiSup + 1)) { if (tSup.startsWith("-") || tSup.startsWith("+")) continue; const expSup2 = expandShellValue(tSup, base, undefined, varsSup); if (/[$`]/.test(expSup2)) continue; for (const bSup of [...cdBasesSup, base]) { const lexSup = resolve(bSup, expSup2); const canSup = canonicalInstallPath(lexSup); if (canSup.toLowerCase() !== lexSup.toLowerCase() && (resolvesUnderPluginRoot(canSup, base, text) || resolvesToTrustedBinary(canSup, base, text, true, true))) return true; } } } } } for (const frag of substitutionFragments(text)) { if (resolvesUnderPluginRoot(frag, base, text) || resolvesToTrustedBinary(frag, base, text)) return true; }
-				{ const destCtxI = /(?:\bffmpeg\b|\bconvert\b|\bmagick\b|\bxxd\b|\bgpg\b|\buudecode\b|\bpandoc\b|\bex\b|\bvim\b|\bvi\b|\bnvim\b|\bgo\s+(?:build|install)\b|--output(?:=|\s)|\bof=|(?:^|[\s;|&/])dd\b|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o|\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\b[^;|&\n]*?(?:\s-[A-Za-z]*i\b|--in-place\b)|\b(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bopenssl\b[^;|&\n]*?\s-(?:out|keyout)(?:\s|=|[^A-Za-z]|$)|\bsqlite3\b[^;|&\n]*?\.(?:output|once)\b|\bwritefile\s*\(|\bgo\s+(?:build|install)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bsponge\b|\bpatch\b|\bed\b|\bzip\b|\bar\b|\brm\b|\bgit\b[^;|&\n]*?\bclone\b|>>?|\bopen\s*\()/i.test(text); if (destCtxI) { for (const segI of text.split(/&&|\|\||[;\n|]+/)) { for (const fragI of substitutionFragments(segI)) { const atI = segI.indexOf(fragI); if (atI < 0) continue; const beforeI = segI.slice(0, atI); const afterI = segI.slice(atI + fragI.length); const isExtractDestI = /\b(?:tar|bsdtar|gtar|star|unzip|7z|jar|cpio|pax)\b/.test(beforeI) && /(?:-C|--directory|--xdir|-d)=?\s*$/.test(beforeI); const destFirstWriterI = /(?:^|[\s;|&])(?:tee|vim|vi|nvim|ex|ed)\b/.test(beforeI); const outFlagImmediateI = /(?:\s-[A-Za-z]*o|\s-(?:out|keyout)|\.output|--output)(?:=|\s+)$/.test(beforeI); const isDestEndI = /(?:^|[\s;|&])(?:ffmpeg|gpg|convert|magick|xxd|uudecode|pandoc|ex|vim|vi|nvim|truncate|shred|zip|ar|cp|mv|install|ln|tee|dd|rsync|scp|wget|curl|sed|awk|gawk|nawk|mawk|chmod|chown|sponge|patch|ed|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|openssl|sqlite3|go|rm)\b/.test(beforeI) && (afterI.trim() === "" || destFirstWriterI); const isRmDestI = /(?:^|[\s;|&])rm\b/.test(beforeI); const isGitCloneDestI = /(?:^|[\s;|&])git\b[^;|&\n]*?\bclone\b/.test(beforeI) && afterI.trim() === ""; const isOutputDestI = /\b(?:ffmpeg|gpg|convert|magick|xxd|uudecode|pandoc|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|go|openssl|sqlite3)\b/.test(beforeI) && /(?:\s-[A-Za-z]*o|\s-(?:out|keyout)|\.output|--output)(?:=|\s|$)/.test(beforeI) && (afterI.trim() === "" || outFlagImmediateI); const isRedirectDestI = />>?\s*$/.test(beforeI); const suffixI = ((): string => { const btI = fragI.indexOf("`"); const openI = fragI.indexOf("("); if (btI >= 0 && (openI < 0 || btI < openI)) { const cI = fragI.indexOf("`", btI + 1); return cI >= 0 ? fragI.slice(cI + 1) : ""; } if (openI < 0) return ""; let dI = 0; for (let kI = openI; kI < fragI.length; kI++) { const cI = fragI[kI] ?? ""; if (cI === "(") dI++; else if (cI === ")") { dI--; if (dI === 0) return fragI.slice(kI + 1); } } return ""; })(); const sufLastI = (suffixI.split("/").pop() ?? "").toLowerCase(); const isSensitiveSuffixI = suffixI.length > 0 && (isPluginSensitiveRelativePath(suffixI) || isPluginSensitiveRelativePath(suffixI.split("/").slice(1).join("/")) || sufLastI === "bun" || sufLastI === "rtk" || PLUGIN_SENSITIVE_BASENAMES.has(sufLastI)); const beforeWriterI = /\b(?:ffmpeg|convert|magick|xxd|gpg|uudecode|pandoc|zip|ar|tee|vim|vi|nvim|ex|ed|openssl|cp|mv|install|ln|dd|rsync|scp|wget|curl|sed|gsed|awk|gawk|nawk|mawk|chmod|chown|sponge|patch|truncate|shred|sqlite3|go|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|rm)\b|\bgit\b[^;|&\n]*?\bclone\b|--output(?:=|\s)|\bof=|\.output\b|>>?\s*$/.test(beforeI) || /(?:\s-[A-Za-z]*o|\s-(?:out|keyout))(?:=|\s|$)/.test(beforeI); const beforeToksI = shellWordsQuoteAware(beforeI); const wIdxI = beforeToksI.findIndex((tI) => ["zip", "ar"].includes(tokenBase((tI ?? "").toLowerCase()))); const isFirstDestI = wIdxI >= 0 && beforeToksI.slice(wIdxI + 1).filter((tI) => !(tI ?? "").startsWith("-")).length <= (tokenBase((beforeToksI[wIdxI] ?? "").toLowerCase()) === "ar" ? 1 : 0); if ((isExtractDestI || isDestEndI || isRmDestI || isGitCloneDestI || isOutputDestI || isRedirectDestI || isFirstDestI || (isSensitiveSuffixI && beforeWriterI)) && hasUnresolvedShellExpansion(expandShellValue(fragI, base, undefined, shellVarAssignments(text, base)))) return true; } } } }
+				}
+				{
+					const destCtxI =
+						/(?:\bffmpeg\b|\bconvert\b|\bmagick\b|\bxxd\b|\bgpg\b|\buudecode\b|\bpandoc\b|\bex\b|\bvim\b|\bvi\b|\bnvim\b|\bgo\s+(?:build|install)\b|--output(?:=|\s)|\bof=|(?:^|[\s;|&/])dd\b|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o|\bcp\b|\bmv\b|\binstall\b|\btee\b|\bdd\b|\bln\b|\b(?:tar|bsdtar|gtar|star|cpio|pax)\b|\bunzip\b|\b7z\b|\bjar\b|\brsync\b|\bscp\b|\bchmod\b|\bchown\b|\bwget\b|\bcurl\b|\bsed\b[^;|&\n]*?(?:\s-[A-Za-z]*i\b|--in-place\b)|\b(?:awk|gawk|nawk|mawk)\b[^;|&\n]*?(?:\s-i\s*inplace\b|--in-?place\b)|\b(?:sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bopenssl\b[^;|&\n]*?\s-(?:out|keyout)(?:\s|=|[^A-Za-z]|$)|\bsqlite3\b[^;|&\n]*?\.(?:output|once)\b|\bwritefile\s*\(|\bgo\s+(?:build|install)\b[^;|&\n]*?\s-[A-Za-z]*o(?:\s|=|[^A-Za-z]|$)|\bsponge\b|\bpatch\b|\bed\b|\bzip\b|\bar\b|\brm\b|\bgit\b[^;|&\n]*?\bclone\b|>>?|\bopen\s*\()/i.test(
+							text,
+						);
+					if (destCtxI) {
+						for (const segI of text.split(/&&|\|\||[;\n|]+/)) {
+							for (const fragI of substitutionFragments(segI)) {
+								const atI = segI.indexOf(fragI);
+								if (atI < 0) continue;
+								const beforeI = segI.slice(0, atI);
+								const afterI = segI.slice(atI + fragI.length);
+								const isExtractDestI =
+									/\b(?:tar|bsdtar|gtar|star|unzip|7z|jar|cpio|pax)\b/.test(beforeI) &&
+									/(?:-C|--directory|--xdir|-d)=?\s*$/.test(beforeI);
+								const destFirstWriterI = /(?:^|[\s;|&])(?:tee|vim|vi|nvim|ex|ed)\b/.test(beforeI);
+								const outFlagImmediateI =
+									/(?:\s-[A-Za-z]*o|\s-(?:out|keyout)|\.output|--output)(?:=|\s+)$/.test(beforeI);
+								const isDestEndI =
+									/(?:^|[\s;|&])(?:ffmpeg|gpg|convert|magick|xxd|uudecode|pandoc|ex|vim|vi|nvim|truncate|shred|zip|ar|cp|mv|install|ln|tee|dd|rsync|scp|wget|curl|sed|awk|gawk|nawk|mawk|chmod|chown|sponge|patch|ed|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|openssl|sqlite3|go|rm)\b/.test(
+										beforeI,
+									) &&
+									(afterI.trim() === "" || destFirstWriterI);
+								const isRmDestI = /(?:^|[\s;|&])rm\b/.test(beforeI);
+								const isGitCloneDestI =
+									/(?:^|[\s;|&])git\b[^;|&\n]*?\bclone\b/.test(beforeI) && afterI.trim() === "";
+								const isOutputDestI =
+									/\b(?:ffmpeg|gpg|convert|magick|xxd|uudecode|pandoc|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|go|openssl|sqlite3)\b/.test(
+										beforeI,
+									) &&
+									/(?:\s-[A-Za-z]*o|\s-(?:out|keyout)|\.output|--output)(?:=|\s|$)/.test(beforeI) &&
+									(afterI.trim() === "" || outFlagImmediateI);
+								const isRedirectDestI = />>?\s*$/.test(beforeI);
+								const suffixI = ((): string => {
+									const btI = fragI.indexOf("`");
+									const openI = fragI.indexOf("(");
+									if (btI >= 0 && (openI < 0 || btI < openI)) {
+										const cI = fragI.indexOf("`", btI + 1);
+										return cI >= 0 ? fragI.slice(cI + 1) : "";
+									}
+									if (openI < 0) return "";
+									let dI = 0;
+									for (let kI = openI; kI < fragI.length; kI++) {
+										const cI = fragI[kI] ?? "";
+										if (cI === "(") dI++;
+										else if (cI === ")") {
+											dI--;
+											if (dI === 0) return fragI.slice(kI + 1);
+										}
+									}
+									return "";
+								})();
+								const sufLastI = (suffixI.split("/").pop() ?? "").toLowerCase();
+								const isSensitiveSuffixI =
+									suffixI.length > 0 &&
+									(isPluginSensitiveRelativePath(suffixI) ||
+										isPluginSensitiveRelativePath(suffixI.split("/").slice(1).join("/")) ||
+										sufLastI === "bun" ||
+										sufLastI === "rtk" ||
+										PLUGIN_SENSITIVE_BASENAMES.has(sufLastI));
+								const beforeWriterI =
+									/\b(?:ffmpeg|convert|magick|xxd|gpg|uudecode|pandoc|zip|ar|tee|vim|vi|nvim|ex|ed|openssl|cp|mv|install|ln|dd|rsync|scp|wget|curl|sed|gsed|awk|gawk|nawk|mawk|chmod|chown|sponge|patch|truncate|shred|sqlite3|go|sort|cc|gcc|g\+\+|clang|clang\+\+|c\+\+|ld|as|rustc|tcc|rm)\b|\bgit\b[^;|&\n]*?\bclone\b|--output(?:=|\s)|\bof=|\.output\b|>>?\s*$/.test(
+										beforeI,
+									) || /(?:\s-[A-Za-z]*o|\s-(?:out|keyout))(?:=|\s|$)/.test(beforeI);
+								const beforeToksI = shellWordsQuoteAware(beforeI);
+								const wIdxI = beforeToksI.findIndex((tI) =>
+									["zip", "ar"].includes(tokenBase((tI ?? "").toLowerCase())),
+								);
+								const isFirstDestI =
+									wIdxI >= 0 &&
+									beforeToksI.slice(wIdxI + 1).filter((tI) => !(tI ?? "").startsWith("-")).length <=
+										(tokenBase((beforeToksI[wIdxI] ?? "").toLowerCase()) === "ar" ? 1 : 0);
+								if (
+									(isExtractDestI ||
+										isDestEndI ||
+										isRmDestI ||
+										isGitCloneDestI ||
+										isOutputDestI ||
+										isRedirectDestI ||
+										isFirstDestI ||
+										(isSensitiveSuffixI && beforeWriterI)) &&
+									hasUnresolvedShellExpansion(
+										expandShellValue(fragI, base, undefined, shellVarAssignments(text, base)),
+									)
+								)
+									return true;
+							}
+						}
+					}
+				}
 				// Encoded destinations: `cp /tmp/evilbun $(echo <base64-of-trusted-bun>|base64 -d)` has no literal trusted/plugin token. Decode base64/hex runs in the command text and check resolved forms.
 				for (const dec of derivedDecodedForms(text)) {
 					const decAny = /\b(?:cp|mv|install|tee|ln|dd|rsync)\b|>>?|--output|\bof=/.test(text);
-					if (resolvesUnderPluginRoot(dec, base) || resolvesToTrustedBinary(dec, base, undefined, true, decAny)) return true;
+					if (
+						resolvesUnderPluginRoot(dec, base) ||
+						resolvesToTrustedBinary(dec, base, undefined, true, decAny)
+					)
+						return true;
 					for (const dt of shellTokens(dec)) {
-						if (isPathLikeToken(dt) && (resolvesUnderPluginRoot(dt, base) || resolvesToTrustedBinary(dt, base, undefined, true, decAny))) return true;
+						if (
+							isPathLikeToken(dt) &&
+							(resolvesUnderPluginRoot(dt, base) ||
+								resolvesToTrustedBinary(dt, base, undefined, true, decAny))
+						)
+							return true;
 					}
 				}
 				// F-10/F-11/F-12: positional archive writers (zip/ar put the target FIRST), sed `w file` (destination inside the quoted script, not a -i operand), and xargs -a arg-file indirection (destination only in the named file, substituted for {}) must be destination-checked like cp/-o writers, or they overwrite bun/rtk/plugin source in place preserving ownership/mode.
-				{ const toksW = [...shellTokens(text), ...shellWordsQuoteAware(text)]; const hitW = (v: string): boolean => isPathLikeToken(v) && (resolvesUnderPluginRoot(v, base, text) || resolvesToTrustedBinary(v, base, text, true, true)); if (/\b(?:zip|ar)\b/i.test(text) && toksW.some(hitW)) return true; for (const mw of text.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dv = mw[2] ?? mw[3] ?? mw[4] ?? ""; if (dv.length > 0 && (hitW(dv) || hitW(expandShellValue(dv, base, undefined, shellVarAssignments(text, base))))) return true; } for (const mw of text.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?\bw\s+(\$(?:\{[A-Za-z_][A-Za-z0-9_]*(?:[^}]*)\}|[A-Za-z_][A-Za-z0-9_]*|\([^)]*\)|'[^']*')|`[^`]*`|[^\s'";|&]*[\$`][^\s'";|&]*)/g)) { const dv = mw[1] ?? ""; const ex = expandShellValue(dv, base, undefined, shellVarAssignments(text, base)); if (hitW(ex) || /[$`]/.test(ex) || /\$'/.test(dv)) { if (hitW(ex)) return true; if (/[$`]/.test(ex)) return true; if (/\$'/.test(dv) && !hitW(expandShellValue(dv.replace(/^\$'/, "'").replace(/'$/, "'"), base, undefined, shellVarAssignments(text, base)))) return true; } } for (const segS of text.split(/&&|\|\||[;\n|]+/)) { const tkS = shellWordsQuoteAware(segS); const siS = tkS.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "sed" || tokenBase((t ?? "").toLowerCase()) === "gsed"); if (siS < 0) continue; for (let jS = siS + 1; jS < tkS.length; jS++) { if ((tkS[jS] ?? "") === "-f" && tkS[jS + 1]) { try { const bodyS = readBoundedRegularFile(isAbsolute(tkS[jS + 1] ?? "") ? (tkS[jS + 1] ?? "") : resolve(base, expandShellValue(tkS[jS + 1] ?? "", base, undefined, shellVarAssignments(text, base))), 65536); if (bodyS) for (const mw of bodyS.matchAll(/\bw\s+(\S+)/g)) { const dv = mw[1] ?? ""; const ex = expandShellValue(dv, base, undefined, shellVarAssignments(text, base)); if (hitW(dv) || hitW(ex) || /[$`]/.test(ex)) return true; } } catch { return true; } } } } for (const segW of text.split(/&&|\|\||[;\n|]+/)) { const tkW = shellWordsQuoteAware(segW); const xiW = tkW.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs"); if (xiW < 0) continue; let afW = ""; for (let jW = xiW + 1; jW < tkW.length; jW++) { const tw = tkW[jW] ?? ""; if (tw === "-a" || tw === "--arg-file") { afW = tkW[jW + 1] ?? ""; break; } if (tw.startsWith("--arg-file=")) { afW = tw.slice("--arg-file=".length); break; } if (/^-a.+$/.test(tw) && !tw.startsWith("--")) { afW = tw.slice(2).replace(/^=/, ""); break; } if (!tw.startsWith("-")) break; } if (afW.length === 0) continue; const afExpW = expandShellValue(afW, base, undefined, shellVarAssignments(text, base)); const ltPreW = tkW.slice(xiW + 1); const writerPreW = ltPreW.some((t) => ["cp", "mv", "install", "tee", "dd", "ln", "gcc", "g++", "cc", "clang", "clang++", "c++", "sort", "openssl", "rustc", "tcc", "ld", "as", "patch", "sponge", "ed", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "sed", "gsed", "ex", "vim", "nvim", "vi", "awk", "gawk", "nawk", "mawk", "rsync", "scp", "wget", "curl", "zip", "ar", "chmod", "chown", "sqlite3", "go", "ffmpeg", "convert", "magick"].includes(tokenBase((t ?? "").toLowerCase())) || /^-[A-Za-z]*[oCi](?:\{|=|[^A-Za-z]|$)/.test(t ?? "")); const launchToksW = ltPreW.filter((t) => !t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t ?? "")); let launchIdxW = 0; while (launchIdxW < launchToksW.length && ["env", "command", "builtin", "nice", "timeout", "nohup", "stdbuf", "flock"].includes(tokenBase((launchToksW[launchIdxW] ?? "").toLowerCase()))) { launchIdxW++; while (launchIdxW < launchToksW.length && ((launchToksW[launchIdxW] ?? "").startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(launchToksW[launchIdxW] ?? "") || /^\d+$/.test(launchToksW[launchIdxW] ?? ""))) launchIdxW++; } const launchBaseW = tokenBase((launchToksW[launchIdxW] ?? "").toLowerCase()); const benignLaunchW = launchToksW.length === 0 || (["echo", "printf", "cat", "ls", "grep", "egrep", "fgrep", "head", "tail", "wc", "true", "false", "pwd", "stat", "file", "basename", "dirname", "readlink", "realpath", "sha256sum", "shasum", "md5sum", "cmp", "diff", "test", "printenv", "date", "whoami", "id", "uname"].includes(launchBaseW) && !writerPreW && !ltPreW.some((t) => /^-/.test(t ?? "") && /[oCi]/.test(t ?? ""))); if (/[$`;]/.test(afExpW)) { if (!benignLaunchW) return true; continue; } const ltW = tkW.slice(xiW + 1); const writerBaseW = (t: string): boolean => { const bW = tokenBase((t ?? "").toLowerCase()); return ["cp", "mv", "install", "tee", "dd", "ln", "gcc", "g++", "cc", "clang", "clang++", "c++", "sort", "openssl", "rustc", "tcc", "ld", "as", "patch", "sponge", "ed", "tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "sed", "gsed", "ex", "vim", "nvim", "vi", "awk", "gawk", "nawk", "mawk", "rsync", "scp", "wget", "curl", "zip", "ar", "chmod", "chown", "sqlite3", "go", "ffmpeg", "convert", "magick", "truncate", "shred", "xxd"].includes(bW) || /^(gcc|g\+\+|clang|clang\+\+|cc|c\+\+)(\d+(\.\d+)?)?$/.test(bW); }; const destModeW = ltW.some((t) => ["truncate", "shred", "xxd"].includes(tokenBase((t ?? "").toLowerCase())) || /^-[A-Za-z]*o(?:\{|=|[^A-Za-z]|$)/.test(t ?? "") || /^-[A-Za-z]*[Ci](?:\{|=|[^A-Za-z]|$)/.test(t ?? "") || t === "-C" || t === "-d" || t === "-i" || /^(?:-O|--output(?:=|$)|--target-directory(?:=|$)|--output-dir(?:=|$)|--directory(?:=|$)|--in-place(?:=|$)|of=)/.test(t ?? "")); if (!ltW.some((t) => writerBaseW(t ?? "") || /^-[A-Za-z]*o(?:\{|=|[^A-Za-z]|$)/.test(t ?? "") || /^(?:-O|--output(?:=|$)|--target-directory(?:=|$)|of=)/.test(t ?? ""))) continue; let bodyW: string | null = null; try { { let readW = false; for (const candW of [afExpW, ...cdCandidateBases(text).bases.map((b) => resolve(b, afExpW))]) { try { bodyW = readBoundedRegularFile(isAbsolute(candW) ? candW : resolve(base, candW), 4096); readW = true; break; } catch { /* try next base */ } } if (!readW) return true; } } catch { return true; } if (bodyW !== null && bodyW.split(/[\s;|&]+/).some((v) => { const vv = v.replace(/^['"]|['"]$/g, ""); return vv.length > 0 && (hitW(vv) || (destModeW && isPluginSensitiveRelativePath(vv)) || (destModeW && isPathLikeToken(vv) && cdCandidateBases(text).bases.some((b) => resolvesUnderPluginRoot(vv, b, text)))); })) return true; } }
-				{ { const segsQ = text.split(/&&|\|\||[;\n|]+/); const varsQ = shellVarAssignments(text, base); const absQ = (v: string, b: string = base): string => resolve(b, expandShellValue(v, b, undefined, varsQ)); const stripQ2 = (s: string): string => s.replace(/^['"]|['"]$/g, ""); const unprovenQ = (seg: string): boolean => { const tk = shellWordsQuoteAware(seg); let ci = 0; while (ci < tk.length && (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tk[ci] ?? "") || ["env", "command", "builtin", "nice", "nohup", "stdbuf", "time", "timeout", "sudo", "flock"].includes(tokenBase((tk[ci] ?? "").toLowerCase())) || (tk[ci] ?? "").startsWith("-"))) ci++; const cmdTok = tk[ci] ?? ""; const cmd = tokenBase(expandShellValue(cmdTok, base, undefined, varsQ).toLowerCase()); const unresUQ = (v: string): boolean => hasUnresolvedShellExpansion(expandShellValue(stripQ2(v), base, undefined, varsQ)); if (cmdTok.length > 0 && unresUQ(cmdTok) && tk.slice(ci + 1).some((t) => !t.startsWith("-"))) return true; if (["python", "python3", "python2", "perl", "ruby", "node", "bun", "deno", "php", "zip", "ar", "uudecode", "pandoc"].includes(cmd)) return true; if (["sh", "bash", "zsh", "dash"].includes(cmd) && tk.length > ci + 1) return true; if (cmd === "wget" && !tk.some((t) => t === "-O" || t === "--output-document" || t.startsWith("--output-document=") || /^-[A-Za-z]*O-/.test(t) || t === "-O-")) return true; for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; const mOfUQ = /^of=(.+)$/.exec(t); if (mOfUQ && unresUQ(mOfUQ[1] ?? "")) return true; if (["-o", "-O", "--output", "--output-document", "--out", "-out", "-keyout", "-t", "--target-directory", "-P", "-C", "-d"].includes(t) && tk[j + 1] !== undefined && unresUQ(tk[j + 1] ?? "")) return true; if (t.startsWith("--output=") && unresUQ(t.slice("--output=".length))) return true; if (t.startsWith("--target-directory=") && unresUQ(t.slice("--target-directory=".length))) return true; if ((t === ">" || t === ">>") && tk[j + 1] !== undefined && unresUQ(tk[j + 1] ?? "")) return true; const mRedUQ = /^>>?(.+)$/.exec(t); if (mRedUQ && unresUQ(mRedUQ[1] ?? "")) return true; } for (const mwUQ of seg.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dvUQ = mwUQ[2] ?? mwUQ[3] ?? mwUQ[4] ?? ""; if (dvUQ.length > 0 && unresUQ(dvUQ)) return true; } return false; }; const writesToQ = (seg: string, target: string): boolean => { if (unprovenQ(seg)) return true; const tk = shellWordsQuoteAware(seg); const dests: string[] = []; for (const rmQ of seg.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) dests.push(stripQ2(rmQ[1] ?? "").replace(/^>>?/, "")); for (let j = 0; j < tk.length; j++) { const t = tk[j] ?? ""; const rm = /^>>?(.+)$/.exec(t); if (rm) dests.push(stripQ2(rm[1] ?? "")); else if ((t === ">" || t === ">>") && tk[j + 1]) dests.push(stripQ2(tk[j + 1] ?? "")); else if (/^of=(.+)$/.test(t)) dests.push(stripQ2((/^of=(.+)$/.exec(t)?.[1] ?? ""))); } const wb = tk.find((t) => ["cp", "mv", "install", "ln", "tee", "rsync", "scp", "sed", "gsed", "ex", "vim", "nvim", "vi", "ed", "patch", "sponge", "curl", "wget", "xxd", "truncate", "shred", "sqlite3", "ffmpeg", "convert", "magick", "awk", "gawk", "nawk", "mawk"].includes(tokenBase((t ?? "").toLowerCase()))); if (wb !== undefined) { const wi = tk.indexOf(wb); const wbBaseQ = tokenBase(wb.toLowerCase()); let tgtDirQ = ""; const opsQ3: string[] = []; for (let jQ3 = wi + 1; jQ3 < tk.length; jQ3++) { const tQ3 = tk[jQ3] ?? ""; if (tQ3 === "-t" || tQ3 === "--target-directory") { tgtDirQ = tk[jQ3 + 1] ?? ""; jQ3++; continue; } if (tQ3.startsWith("--target-directory=")) { tgtDirQ = tQ3.slice("--target-directory=".length); continue; } if (!tQ3.startsWith("--") && /^-[A-Za-z]*t(.+)$/.test(tQ3) && ["cp", "mv", "install", "ln"].includes(wbBaseQ)) { tgtDirQ = ((/^-[A-Za-z]*t(.+)$/.exec(tQ3)?.[1] ?? "").replace(/^=/, "")); continue; } if (tQ3.startsWith("-") && tQ3 !== "-") continue; opsQ3.push(tQ3); } const ops = opsQ3; const baseNameQ = (v: string): string => stripQ2(v).replace(/\/+$/, "").split("/").pop() ?? ""; if (wbBaseQ === "tee" || wbBaseQ === "ed") for (const o of ops) dests.push(stripQ2(o)); else if (tgtDirQ.length > 0) { dests.push(stripQ2(tgtDirQ)); for (const o of ops) { const bnQ = baseNameQ(o); if (bnQ.length > 0) dests.push(stripQ2(tgtDirQ).replace(/\/+$/, "") + "/" + bnQ); } } else if (ops.length > 0) { const lastQ = stripQ2(ops[ops.length - 1] ?? ""); dests.push(lastQ); if (lastQ.endsWith("/") || lastQ === "." || lastQ === ".." || ops.length > 1) for (const o of ops.slice(0, -1)) { const bnQ = baseNameQ(o); if (bnQ.length > 0) dests.push(lastQ.replace(/\/+$/, "") + "/" + bnQ); } } } { for (const mwXQ of seg.matchAll(/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi)) { const dvXQ = mwXQ[2] ?? mwXQ[3] ?? mwXQ[4] ?? ""; if (dvXQ.length > 0) dests.push(stripQ2(dvXQ)); } for (const mmQ of seg.matchAll(/\.(?:output|once)\s+["']?([^\s"';]+)/g)) dests.push(stripQ2(mmQ[1] ?? "")); const aiQ = tk.findIndex((t) => ["awk", "gawk", "nawk", "mawk"].includes(tokenBase((t ?? "").toLowerCase()))); if (aiQ >= 0 && (/(?:^|\s)-i\s*inplace\b/.test(seg) || tk.slice(aiQ + 1).some((t) => t === "inplace"))) { let seenProgQ = false; for (let jQ2 = aiQ + 1; jQ2 < tk.length; jQ2++) { const tQ2 = tk[jQ2] ?? ""; if (!seenProgQ) { if (!tQ2.startsWith("-") && tQ2 !== "inplace") seenProgQ = true; continue; } if (!tQ2.startsWith("-")) dests.push(stripQ2(tQ2)); } } } { const exB = tk.find((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(tokenBase((t ?? "").toLowerCase()))); if (exB !== undefined) { let rootB = ""; for (let jB = 0; jB < tk.length; jB++) { const tB = tk[jB] ?? ""; const mB = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(tB); if (mB) { rootB = mB[1] ?? tk[jB + 1] ?? ""; break; } if (/^-C.+$/.test(tB) && !tB.startsWith("--")) { rootB = tB.slice(2).replace(/^=/, ""); break; } if (/^-d.+$/.test(tB) && !tB.startsWith("--")) { rootB = tB.slice(2).replace(/^=/, ""); break; } if (tokenBase(exB.toLowerCase()) === "7z" && /^-o.+$/.test(tB) && !tB.startsWith("--")) { rootB = tB.slice(2).replace(/^=/, ""); break; } if (tokenBase(exB.toLowerCase()) === "7z" && tB === "-o") { rootB = tk[jB + 1] ?? ""; break; } } const rootsB = [rootB.length > 0 ? absQ(rootB) : "", base, ...cdCandidateBases(text).bases, PLUGIN_ROOT].filter((r) => r.length > 0); if (rootsB.some((r) => target === r || target.startsWith(r.replace(/\/+$/, "") + "/"))) return true; } } const dirsB: string[] = []; for (let jB = 0; jB < tk.length; jB++) { const tB = tk[jB] ?? ""; const mB = /^(?:--output(?:-document|-dir)?|--out|--output-file|--directory-prefix)(?:=(.*))?$/.exec(tB); if (mB) { const vB = stripQ2(mB[1] ?? tk[jB + 1] ?? ""); if (vB.length > 0) { dests.push(vB); dirsB.push(vB); } continue; } const mG = /^-(?:out|keyout|O|o)(?:=(.+))$/.exec(tB) ?? (/^[A-Za-z]*$/.test(tB) ? null : /^-[A-Za-z]*[Oo](.+)$/.exec(tB) && !tB.startsWith("--") ? /^-[A-Za-z]*[Oo](.+)$/.exec(tB) : null); if (mG) { dests.push(stripQ2((mG[1] ?? "").replace(/^=/, ""))); continue; } if (tB === "-o" || tB === "-O" || tB === "-out" || tB === "-keyout" || tB === "-P") { const vB = stripQ2(tk[jB + 1] ?? ""); if (vB.length > 0) { dests.push(vB); if (tB === "-P") dirsB.push(vB); } } } if (dirsB.some((d) => d.length > 0 && target.startsWith(absQ(d).replace(/\/+$/, "") + "/"))) return true; const xbB = tk.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs"); if (xbB >= 0 && tk.slice(xbB + 1).some((t) => ["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax", "curl", "wget", "openssl", "sort", "cc", "gcc", "g++", "clang", "clang++", "c++", "ld", "as", "rustc", "tcc", "truncate", "shred"].includes(tokenBase((t ?? "").toLowerCase())))) { const opsB = tk.slice(xbB + 1).filter((t) => !t.startsWith("-")); if (opsB.length > 0) dests.push(stripQ2(opsB[opsB.length - 1] ?? "")); } return dests.some((d) => d.length > 0 && absQ(d) === target); }; const patchHitQ = (body: string): boolean => body.split("\n").some((ln) => { const hm = /^\+\+\+\s+(?:[ab]\/)?(\S+)/.exec(ln); const tgt = stripQ2(hm?.[1] ?? "").replace(/^\.\//, ""); return tgt.length > 0 && tgt !== "/dev/null" && (isPluginSensitiveRelativePath(tgt) || [base, ...cdCandidateBases(text).bases, PLUGIN_ROOT].some((bb) => resolvesUnderPluginRoot(tgt, bb, text) || resolvesToTrustedBinary(tgt, bb, text, true))); }); for (let iQ = 0; iQ < segsQ.length; iQ++) { const tkQ = shellWordsQuoteAware(segsQ[iQ] ?? ""); let piQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "patch"); let isGitApplyQ = false; if (piQ < 0) { const giQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "git"); if (giQ >= 0) { const aiQ = tkQ.slice(giQ + 1).findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "apply"); if (aiQ >= 0) { piQ = giQ + 1 + aiQ; isGitApplyQ = true; } } } if (piQ >= 0) { const probeQ = tkQ.slice(piQ + 1).some((t) => ["--version", "--help", "-v", "-h"].includes(t)); const filesQ: string[] = []; let stdinQ = false; for (let jQ = piQ + 1; jQ < tkQ.length; jQ++) { const tp = tkQ[jQ] ?? ""; if (tp === "<") { const nv = tkQ[jQ + 1]; if (nv) { filesQ.push(nv); jQ++; } } else if (tp === "-") stdinQ = true; else if (tp.startsWith("--input=")) filesQ.push(tp.slice("--input=".length)); else if (tp === "--input" || tp === "-i") { const nv = tkQ[jQ + 1]; if (nv) { filesQ.push(nv); jQ++; } } else if (!isGitApplyQ && !tp.startsWith("--") && /^-[A-Za-z]*i(.+)$/.test(tp)) filesQ.push((/^-[A-Za-z]*i(.+)$/.exec(tp)?.[1] ?? "").replace(/^=/, "")); else if (!tp.startsWith("-")) filesQ.push(tp); } if (!probeQ && (/<\(|>\(|<<</.test(segsQ.slice(0, iQ + 1).join("\n")))) return true; if (!probeQ && (stdinQ || filesQ.length === 0)) { let prodQ = ""; for (let kQ = iQ - 1; kQ >= 0 && prodQ.length === 0; kQ--) { const pt = shellWordsQuoteAware(segsQ[kQ] ?? ""); const ci = pt.findIndex((t) => ["cat", "head"].includes(tokenBase((t ?? "").toLowerCase()))); if (ci >= 0) { const prodBaseQ = tokenBase((pt[ci] ?? "").toLowerCase()); const restQ = pt.slice(ci + 1); for (let jQ2 = 0; jQ2 < restQ.length && prodQ.length === 0; jQ2++) { const tpQ2 = restQ[jQ2] ?? ""; if (tpQ2 === "--") { prodQ = restQ[jQ2 + 1] ?? ""; break; } if (!tpQ2.startsWith("-") || tpQ2 === "-") { prodQ = tpQ2; break; } if (prodBaseQ === "head" || prodBaseQ === "tail") { if (!tpQ2.includes("=") && /^(?:--lines|--bytes|--chars)$/.test(tpQ2)) { jQ2++; continue; } if (!tpQ2.startsWith("--") && /^-[A-Za-z]*[nc]$/.test(tpQ2)) { jQ2++; continue; } } } } } if (prodQ.length > 0) filesQ.push(prodQ); else return true; } for (const fpQ of filesQ) { const targetsQ = [absQ(fpQ), ...cdCandidateBases(text).bases.map((b) => absQ(fpQ, b)), absQ(fpQ, PLUGIN_ROOT)]; if (segsQ.slice(0, iQ).some((s) => targetsQ.some((tg) => writesToQ(s, tg)))) return true; for (const bQ of [...cdCandidateBases(text).bases, base, PLUGIN_ROOT]) { let bodyQ: string | null = null; try { bodyQ = readBoundedRegularFile(isAbsolute(fpQ) ? fpQ : absQ(fpQ, bQ), 65536); } catch { return true; } if (bodyQ !== null && patchHitQ(bodyQ)) return true; } } } const xiQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs"); if (xiQ >= 0) { let afQ = ""; for (let jQ = xiQ + 1; jQ < tkQ.length; jQ++) { const tw = tkQ[jQ] ?? ""; if (tw === "-a" || tw === "--arg-file") { afQ = tkQ[jQ + 1] ?? ""; break; } if (tw.startsWith("--arg-file=")) { afQ = tw.slice("--arg-file=".length); break; } if (/^-a.+$/.test(tw) && !tw.startsWith("--")) { afQ = tw.slice(2).replace(/^=/, ""); break; } if (!tw.startsWith("-")) break; } if (afQ.length > 0) { const targetsQ = [absQ(afQ), ...cdCandidateBases(text).bases.map((b) => absQ(afQ, b))]; if (segsQ.slice(0, iQ).some((s) => targetsQ.some((tg) => writesToQ(s, tg)))) return true; } } } } for (const segP of text.split(/&&|\|\||[;\n|]+/)) { const tkP = shellWordsQuoteAware(segP); let piP = tkP.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "patch"); if (piP < 0) { const giP = tkP.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "git"); if (giP >= 0) { const aiP = tkP.slice(giP + 1).findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "apply"); if (aiP >= 0) piP = giP + 1 + aiP; } } if (piP < 0) continue; if (/<\(|>\(|<<</.test(text)) return true; if (/\b(?:cd|pushd)\b[^;|&\n]*(\$\(|`|\$[A-Za-z_{])/.test(text)) return true; const filesP: string[] = []; for (let jP = piP + 1; jP < tkP.length; jP++) { const tp = tkP[jP] ?? ""; if (tp === "<") { const nv = tkP[jP + 1]; if (nv) filesP.push(nv); } else if (!tp.startsWith("-")) filesP.push(tp); } const cdP = cdCandidateBases(text); for (const fp of filesP) { for (const bP of [...cdP.bases, base, PLUGIN_ROOT]) { let bodyP: string | null = null; try { bodyP = readBoundedRegularFile(isAbsolute(fp) ? fp : resolve(bP, expandShellValue(fp, bP, undefined, shellVarAssignments(text, bP))), 65536); } catch { return true; } if (bodyP === null) continue; for (const lnP of bodyP.split("\n")) { const hm = /^\+\+\+\s+(?:[ab]\/)?(\S+)/.exec(lnP); const tgtP = (hm?.[1] ?? "").replace(/^['"]|['"]$/g, ""); const normP = tgtP.replace(/^\.\//, ""); if (normP && normP !== "/dev/null" && (isPluginSensitiveRelativePath(normP) || [base, ...cdP.bases, PLUGIN_ROOT].some((bb) => resolvesUnderPluginRoot(normP, bb, text) || resolvesToTrustedBinary(normP, bb, text, true)))) return true; } } } } }
+				{
+					const toksW = [...shellTokens(text), ...shellWordsQuoteAware(text)];
+					const hitW = (v: string): boolean =>
+						isPathLikeToken(v) &&
+						(resolvesUnderPluginRoot(v, base, text) ||
+							resolvesToTrustedBinary(v, base, text, true, true));
+					if (/\b(?:zip|ar)\b/i.test(text) && toksW.some(hitW)) return true;
+					for (const mw of text.matchAll(
+						/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+					)) {
+						const dv = mw[2] ?? mw[3] ?? mw[4] ?? "";
+						if (
+							dv.length > 0 &&
+							(hitW(dv) ||
+								hitW(expandShellValue(dv, base, undefined, shellVarAssignments(text, base))))
+						)
+							return true;
+					}
+					for (const mw of text.matchAll(
+						/\b(?:sed|gsed)\b[^;|&\n]*?\bw\s+(\$(?:\{[A-Za-z_][A-Za-z0-9_]*(?:[^}]*)\}|[A-Za-z_][A-Za-z0-9_]*|\([^)]*\)|'[^']*')|`[^`]*`|[^\s'";|&]*[$`][^\s'";|&]*)/g,
+					)) {
+						const dv = mw[1] ?? "";
+						const ex = expandShellValue(dv, base, undefined, shellVarAssignments(text, base));
+						if (hitW(ex) || /[$`]/.test(ex) || /\$'/.test(dv)) {
+							if (hitW(ex)) return true;
+							if (/[$`]/.test(ex)) return true;
+							if (
+								/\$'/.test(dv) &&
+								!hitW(
+									expandShellValue(
+										dv.replace(/^\$'/, "'").replace(/'$/, "'"),
+										base,
+										undefined,
+										shellVarAssignments(text, base),
+									),
+								)
+							)
+								return true;
+						}
+					}
+					for (const segS of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkS = shellWordsQuoteAware(segS);
+						const siS = tkS.findIndex(
+							(t) =>
+								tokenBase((t ?? "").toLowerCase()) === "sed" ||
+								tokenBase((t ?? "").toLowerCase()) === "gsed",
+						);
+						if (siS < 0) continue;
+						for (let jS = siS + 1; jS < tkS.length; jS++) {
+							if ((tkS[jS] ?? "") === "-f" && tkS[jS + 1]) {
+								try {
+									const bodyS = readBoundedRegularFile(
+										isAbsolute(tkS[jS + 1] ?? "")
+											? (tkS[jS + 1] ?? "")
+											: resolve(
+													base,
+													expandShellValue(
+														tkS[jS + 1] ?? "",
+														base,
+														undefined,
+														shellVarAssignments(text, base),
+													),
+												),
+										65536,
+									);
+									if (bodyS)
+										for (const mw of bodyS.matchAll(/\bw\s+(\S+)/g)) {
+											const dv = mw[1] ?? "";
+											const ex = expandShellValue(
+												dv,
+												base,
+												undefined,
+												shellVarAssignments(text, base),
+											);
+											if (hitW(dv) || hitW(ex) || /[$`]/.test(ex)) return true;
+										}
+								} catch {
+									return true;
+								}
+							}
+						}
+					}
+					for (const segW of text.split(/&&|\|\||[;\n|]+/)) {
+						const tkW = shellWordsQuoteAware(segW);
+						const xiW = tkW.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs");
+						if (xiW < 0) continue;
+						let afW = "";
+						for (let jW = xiW + 1; jW < tkW.length; jW++) {
+							const tw = tkW[jW] ?? "";
+							if (tw === "-a" || tw === "--arg-file") {
+								afW = tkW[jW + 1] ?? "";
+								break;
+							}
+							if (tw.startsWith("--arg-file=")) {
+								afW = tw.slice("--arg-file=".length);
+								break;
+							}
+							if (/^-a.+$/.test(tw) && !tw.startsWith("--")) {
+								afW = tw.slice(2).replace(/^=/, "");
+								break;
+							}
+							if (!tw.startsWith("-")) break;
+						}
+						if (afW.length === 0) continue;
+						const afExpW = expandShellValue(afW, base, undefined, shellVarAssignments(text, base));
+						const ltPreW = tkW.slice(xiW + 1);
+						const writerPreW = ltPreW.some(
+							(t) =>
+								[
+									"cp",
+									"mv",
+									"install",
+									"tee",
+									"dd",
+									"ln",
+									"gcc",
+									"g++",
+									"cc",
+									"clang",
+									"clang++",
+									"c++",
+									"sort",
+									"openssl",
+									"rustc",
+									"tcc",
+									"ld",
+									"as",
+									"patch",
+									"sponge",
+									"ed",
+									"tar",
+									"bsdtar",
+									"gtar",
+									"star",
+									"unzip",
+									"7z",
+									"jar",
+									"cpio",
+									"pax",
+									"sed",
+									"gsed",
+									"ex",
+									"vim",
+									"nvim",
+									"vi",
+									"awk",
+									"gawk",
+									"nawk",
+									"mawk",
+									"rsync",
+									"scp",
+									"wget",
+									"curl",
+									"zip",
+									"ar",
+									"chmod",
+									"chown",
+									"sqlite3",
+									"go",
+									"ffmpeg",
+									"convert",
+									"magick",
+								].includes(tokenBase((t ?? "").toLowerCase())) ||
+								/^-[A-Za-z]*[oCi](?:\{|=|[^A-Za-z]|$)/.test(t ?? ""),
+						);
+						const launchToksW = ltPreW.filter(
+							(t) => !t.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t ?? ""),
+						);
+						let launchIdxW = 0;
+						while (
+							launchIdxW < launchToksW.length &&
+							["env", "command", "builtin", "nice", "timeout", "nohup", "stdbuf", "flock"].includes(
+								tokenBase((launchToksW[launchIdxW] ?? "").toLowerCase()),
+							)
+						) {
+							launchIdxW++;
+							while (
+								launchIdxW < launchToksW.length &&
+								((launchToksW[launchIdxW] ?? "").startsWith("-") ||
+									/^[A-Za-z_][A-Za-z0-9_]*=/.test(launchToksW[launchIdxW] ?? "") ||
+									/^\d+$/.test(launchToksW[launchIdxW] ?? ""))
+							)
+								launchIdxW++;
+						}
+						const launchBaseW = tokenBase((launchToksW[launchIdxW] ?? "").toLowerCase());
+						const benignLaunchW =
+							launchToksW.length === 0 ||
+							([
+								"echo",
+								"printf",
+								"cat",
+								"ls",
+								"grep",
+								"egrep",
+								"fgrep",
+								"head",
+								"tail",
+								"wc",
+								"true",
+								"false",
+								"pwd",
+								"stat",
+								"file",
+								"basename",
+								"dirname",
+								"readlink",
+								"realpath",
+								"sha256sum",
+								"shasum",
+								"md5sum",
+								"cmp",
+								"diff",
+								"test",
+								"printenv",
+								"date",
+								"whoami",
+								"id",
+								"uname",
+							].includes(launchBaseW) &&
+								!writerPreW &&
+								!ltPreW.some((t) => /^-/.test(t ?? "") && /[oCi]/.test(t ?? "")));
+						if (/[$`;]/.test(afExpW)) {
+							if (!benignLaunchW) return true;
+							continue;
+						}
+						const ltW = tkW.slice(xiW + 1);
+						const writerBaseW = (t: string): boolean => {
+							const bW = tokenBase((t ?? "").toLowerCase());
+							return (
+								[
+									"cp",
+									"mv",
+									"install",
+									"tee",
+									"dd",
+									"ln",
+									"gcc",
+									"g++",
+									"cc",
+									"clang",
+									"clang++",
+									"c++",
+									"sort",
+									"openssl",
+									"rustc",
+									"tcc",
+									"ld",
+									"as",
+									"patch",
+									"sponge",
+									"ed",
+									"tar",
+									"bsdtar",
+									"gtar",
+									"star",
+									"unzip",
+									"7z",
+									"jar",
+									"cpio",
+									"pax",
+									"sed",
+									"gsed",
+									"ex",
+									"vim",
+									"nvim",
+									"vi",
+									"awk",
+									"gawk",
+									"nawk",
+									"mawk",
+									"rsync",
+									"scp",
+									"wget",
+									"curl",
+									"zip",
+									"ar",
+									"chmod",
+									"chown",
+									"sqlite3",
+									"go",
+									"ffmpeg",
+									"convert",
+									"magick",
+									"truncate",
+									"shred",
+									"xxd",
+								].includes(bW) || /^(gcc|g\+\+|clang|clang\+\+|cc|c\+\+)(\d+(\.\d+)?)?$/.test(bW)
+							);
+						};
+						const destModeW = ltW.some(
+							(t) =>
+								["truncate", "shred", "xxd"].includes(tokenBase((t ?? "").toLowerCase())) ||
+								/^-[A-Za-z]*o(?:\{|=|[^A-Za-z]|$)/.test(t ?? "") ||
+								/^-[A-Za-z]*[Ci](?:\{|=|[^A-Za-z]|$)/.test(t ?? "") ||
+								t === "-C" ||
+								t === "-d" ||
+								t === "-i" ||
+								/^(?:-O|--output(?:=|$)|--target-directory(?:=|$)|--output-dir(?:=|$)|--directory(?:=|$)|--in-place(?:=|$)|of=)/.test(
+									t ?? "",
+								),
+						);
+						if (
+							!ltW.some(
+								(t) =>
+									writerBaseW(t ?? "") ||
+									/^-[A-Za-z]*o(?:\{|=|[^A-Za-z]|$)/.test(t ?? "") ||
+									/^(?:-O|--output(?:=|$)|--target-directory(?:=|$)|of=)/.test(t ?? ""),
+							)
+						)
+							continue;
+						let bodyW: string | null = null;
+						try {
+							{
+								let readW = false;
+								for (const candW of [
+									afExpW,
+									...cdCandidateBases(text).bases.map((b) => resolve(b, afExpW)),
+								]) {
+									try {
+										bodyW = readBoundedRegularFile(
+											isAbsolute(candW) ? candW : resolve(base, candW),
+											4096,
+										);
+										readW = true;
+										break;
+									} catch {
+										/* try next base */
+									}
+								}
+								if (!readW) return true;
+							}
+						} catch {
+							return true;
+						}
+						if (
+							bodyW !== null &&
+							bodyW.split(/[\s;|&]+/).some((v) => {
+								const vv = v.replace(/^['"]|['"]$/g, "");
+								return (
+									vv.length > 0 &&
+									(hitW(vv) ||
+										(destModeW && isPluginSensitiveRelativePath(vv)) ||
+										(destModeW &&
+											isPathLikeToken(vv) &&
+											cdCandidateBases(text).bases.some((b) =>
+												resolvesUnderPluginRoot(vv, b, text),
+											)))
+								);
+							})
+						)
+							return true;
+					}
+				}
+				{
+					const segsQ = text.split(/&&|\|\||[;\n|]+/);
+					const varsQ = shellVarAssignments(text, base);
+					const absQ = (v: string, b: string = base): string =>
+						resolve(b, expandShellValue(v, b, undefined, varsQ));
+					const stripQ2 = (s: string): string => s.replace(/^['"]|['"]$/g, "");
+					const unprovenQ = (seg: string): boolean => {
+						const tk = shellWordsQuoteAware(seg);
+						let ci = 0;
+						while (
+							ci < tk.length &&
+							(/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(tk[ci] ?? "") ||
+								[
+									"env",
+									"command",
+									"builtin",
+									"nice",
+									"nohup",
+									"stdbuf",
+									"time",
+									"timeout",
+									"sudo",
+									"flock",
+								].includes(tokenBase((tk[ci] ?? "").toLowerCase())) ||
+								(tk[ci] ?? "").startsWith("-"))
+						)
+							ci++;
+						const cmdTok = tk[ci] ?? "";
+						const cmd = tokenBase(expandShellValue(cmdTok, base, undefined, varsQ).toLowerCase());
+						const unresUQ = (v: string): boolean =>
+							hasUnresolvedShellExpansion(expandShellValue(stripQ2(v), base, undefined, varsQ));
+						if (
+							cmdTok.length > 0 &&
+							unresUQ(cmdTok) &&
+							tk.slice(ci + 1).some((t) => !t.startsWith("-"))
+						)
+							return true;
+						if (
+							[
+								"python",
+								"python3",
+								"python2",
+								"perl",
+								"ruby",
+								"node",
+								"bun",
+								"deno",
+								"php",
+								"zip",
+								"ar",
+								"uudecode",
+								"pandoc",
+							].includes(cmd)
+						)
+							return true;
+						if (["sh", "bash", "zsh", "dash"].includes(cmd) && tk.length > ci + 1) return true;
+						if (
+							cmd === "wget" &&
+							!tk.some(
+								(t) =>
+									t === "-O" ||
+									t === "--output-document" ||
+									t.startsWith("--output-document=") ||
+									/^-[A-Za-z]*O-/.test(t) ||
+									t === "-O-",
+							)
+						)
+							return true;
+						for (let j = 0; j < tk.length; j++) {
+							const t = tk[j] ?? "";
+							const mOfUQ = /^of=(.+)$/.exec(t);
+							if (mOfUQ && unresUQ(mOfUQ[1] ?? "")) return true;
+							if (
+								[
+									"-o",
+									"-O",
+									"--output",
+									"--output-document",
+									"--out",
+									"-out",
+									"-keyout",
+									"-t",
+									"--target-directory",
+									"-P",
+									"-C",
+									"-d",
+								].includes(t) &&
+								tk[j + 1] !== undefined &&
+								unresUQ(tk[j + 1] ?? "")
+							)
+								return true;
+							if (t.startsWith("--output=") && unresUQ(t.slice("--output=".length))) return true;
+							if (
+								t.startsWith("--target-directory=") &&
+								unresUQ(t.slice("--target-directory=".length))
+							)
+								return true;
+							if ((t === ">" || t === ">>") && tk[j + 1] !== undefined && unresUQ(tk[j + 1] ?? ""))
+								return true;
+							const mRedUQ = /^>>?(.+)$/.exec(t);
+							if (mRedUQ && unresUQ(mRedUQ[1] ?? "")) return true;
+						}
+						for (const mwUQ of seg.matchAll(
+							/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+						)) {
+							const dvUQ = mwUQ[2] ?? mwUQ[3] ?? mwUQ[4] ?? "";
+							if (dvUQ.length > 0 && unresUQ(dvUQ)) return true;
+						}
+						return false;
+					};
+					const writesToQ = (seg: string, target: string): boolean => {
+						if (unprovenQ(seg)) return true;
+						const tk = shellWordsQuoteAware(seg);
+						const dests: string[] = [];
+						for (const rmQ of seg.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g))
+							dests.push(stripQ2(rmQ[1] ?? "").replace(/^>>?/, ""));
+						for (let j = 0; j < tk.length; j++) {
+							const t = tk[j] ?? "";
+							const rm = /^>>?(.+)$/.exec(t);
+							if (rm) dests.push(stripQ2(rm[1] ?? ""));
+							else if ((t === ">" || t === ">>") && tk[j + 1]) dests.push(stripQ2(tk[j + 1] ?? ""));
+							else if (/^of=(.+)$/.test(t)) dests.push(stripQ2(/^of=(.+)$/.exec(t)?.[1] ?? ""));
+						}
+						const wb = tk.find((t) =>
+							[
+								"cp",
+								"mv",
+								"install",
+								"ln",
+								"tee",
+								"rsync",
+								"scp",
+								"sed",
+								"gsed",
+								"ex",
+								"vim",
+								"nvim",
+								"vi",
+								"ed",
+								"patch",
+								"sponge",
+								"curl",
+								"wget",
+								"xxd",
+								"truncate",
+								"shred",
+								"sqlite3",
+								"ffmpeg",
+								"convert",
+								"magick",
+								"awk",
+								"gawk",
+								"nawk",
+								"mawk",
+							].includes(tokenBase((t ?? "").toLowerCase())),
+						);
+						if (wb !== undefined) {
+							const wi = tk.indexOf(wb);
+							const wbBaseQ = tokenBase(wb.toLowerCase());
+							let tgtDirQ = "";
+							const opsQ3: string[] = [];
+							for (let jQ3 = wi + 1; jQ3 < tk.length; jQ3++) {
+								const tQ3 = tk[jQ3] ?? "";
+								if (tQ3 === "-t" || tQ3 === "--target-directory") {
+									tgtDirQ = tk[jQ3 + 1] ?? "";
+									jQ3++;
+									continue;
+								}
+								if (tQ3.startsWith("--target-directory=")) {
+									tgtDirQ = tQ3.slice("--target-directory=".length);
+									continue;
+								}
+								if (
+									!tQ3.startsWith("--") &&
+									/^-[A-Za-z]*t(.+)$/.test(tQ3) &&
+									["cp", "mv", "install", "ln"].includes(wbBaseQ)
+								) {
+									tgtDirQ = (/^-[A-Za-z]*t(.+)$/.exec(tQ3)?.[1] ?? "").replace(/^=/, "");
+									continue;
+								}
+								if (tQ3.startsWith("-") && tQ3 !== "-") continue;
+								opsQ3.push(tQ3);
+							}
+							const ops = opsQ3;
+							const baseNameQ = (v: string): string =>
+								stripQ2(v).replace(/\/+$/, "").split("/").pop() ?? "";
+							if (wbBaseQ === "tee" || wbBaseQ === "ed")
+								for (const o of ops) dests.push(stripQ2(o));
+							else if (tgtDirQ.length > 0) {
+								dests.push(stripQ2(tgtDirQ));
+								for (const o of ops) {
+									const bnQ = baseNameQ(o);
+									if (bnQ.length > 0) dests.push(stripQ2(tgtDirQ).replace(/\/+$/, "") + "/" + bnQ);
+								}
+							} else if (ops.length > 0) {
+								const lastQ = stripQ2(ops[ops.length - 1] ?? "");
+								dests.push(lastQ);
+								if (lastQ.endsWith("/") || lastQ === "." || lastQ === ".." || ops.length > 1)
+									for (const o of ops.slice(0, -1)) {
+										const bnQ = baseNameQ(o);
+										if (bnQ.length > 0) dests.push(lastQ.replace(/\/+$/, "") + "/" + bnQ);
+									}
+							}
+						}
+						{
+							for (const mwXQ of seg.matchAll(
+								/\b(?:sed|gsed)\b[^;|&\n]*?['"][^'"]*?\bw\s+("([^"]+)"|'([^']+)'|([^\s'";|&]+))/gi,
+							)) {
+								const dvXQ = mwXQ[2] ?? mwXQ[3] ?? mwXQ[4] ?? "";
+								if (dvXQ.length > 0) dests.push(stripQ2(dvXQ));
+							}
+							for (const mmQ of seg.matchAll(/\.(?:output|once)\s+["']?([^\s"';]+)/g))
+								dests.push(stripQ2(mmQ[1] ?? ""));
+							const aiQ = tk.findIndex((t) =>
+								["awk", "gawk", "nawk", "mawk"].includes(tokenBase((t ?? "").toLowerCase())),
+							);
+							if (
+								aiQ >= 0 &&
+								(/(?:^|\s)-i\s*inplace\b/.test(seg) ||
+									tk.slice(aiQ + 1).some((t) => t === "inplace"))
+							) {
+								let seenProgQ = false;
+								for (let jQ2 = aiQ + 1; jQ2 < tk.length; jQ2++) {
+									const tQ2 = tk[jQ2] ?? "";
+									if (!seenProgQ) {
+										if (!tQ2.startsWith("-") && tQ2 !== "inplace") seenProgQ = true;
+										continue;
+									}
+									if (!tQ2.startsWith("-")) dests.push(stripQ2(tQ2));
+								}
+							}
+						}
+						{
+							const exB = tk.find((t) =>
+								["tar", "bsdtar", "gtar", "star", "unzip", "7z", "jar", "cpio", "pax"].includes(
+									tokenBase((t ?? "").toLowerCase()),
+								),
+							);
+							if (exB !== undefined) {
+								let rootB = "";
+								for (let jB = 0; jB < tk.length; jB++) {
+									const tB = tk[jB] ?? "";
+									const mB = /^(?:-C|--directory|--xdir|--target-directory|-d)(?:=(.*))?$/.exec(tB);
+									if (mB) {
+										rootB = mB[1] ?? tk[jB + 1] ?? "";
+										break;
+									}
+									if (/^-C.+$/.test(tB) && !tB.startsWith("--")) {
+										rootB = tB.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (/^-d.+$/.test(tB) && !tB.startsWith("--")) {
+										rootB = tB.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (
+										tokenBase(exB.toLowerCase()) === "7z" &&
+										/^-o.+$/.test(tB) &&
+										!tB.startsWith("--")
+									) {
+										rootB = tB.slice(2).replace(/^=/, "");
+										break;
+									}
+									if (tokenBase(exB.toLowerCase()) === "7z" && tB === "-o") {
+										rootB = tk[jB + 1] ?? "";
+										break;
+									}
+								}
+								const rootsB = [
+									rootB.length > 0 ? absQ(rootB) : "",
+									base,
+									...cdCandidateBases(text).bases,
+									PLUGIN_ROOT,
+								].filter((r) => r.length > 0);
+								if (
+									rootsB.some((r) => target === r || target.startsWith(r.replace(/\/+$/, "") + "/"))
+								)
+									return true;
+							}
+						}
+						const dirsB: string[] = [];
+						for (let jB = 0; jB < tk.length; jB++) {
+							const tB = tk[jB] ?? "";
+							const mB =
+								/^(?:--output(?:-document|-dir)?|--out|--output-file|--directory-prefix)(?:=(.*))?$/.exec(
+									tB,
+								);
+							if (mB) {
+								const vB = stripQ2(mB[1] ?? tk[jB + 1] ?? "");
+								if (vB.length > 0) {
+									dests.push(vB);
+									dirsB.push(vB);
+								}
+								continue;
+							}
+							const mG =
+								/^-(?:out|keyout|O|o)(?:=(.+))$/.exec(tB) ??
+								(/^[A-Za-z]*$/.test(tB)
+									? null
+									: /^-[A-Za-z]*[Oo](.+)$/.exec(tB) && !tB.startsWith("--")
+										? /^-[A-Za-z]*[Oo](.+)$/.exec(tB)
+										: null);
+							if (mG) {
+								dests.push(stripQ2((mG[1] ?? "").replace(/^=/, "")));
+								continue;
+							}
+							if (tB === "-o" || tB === "-O" || tB === "-out" || tB === "-keyout" || tB === "-P") {
+								const vB = stripQ2(tk[jB + 1] ?? "");
+								if (vB.length > 0) {
+									dests.push(vB);
+									if (tB === "-P") dirsB.push(vB);
+								}
+							}
+						}
+						if (
+							dirsB.some(
+								(d) => d.length > 0 && target.startsWith(absQ(d).replace(/\/+$/, "") + "/"),
+							)
+						)
+							return true;
+						const xbB = tk.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs");
+						if (
+							xbB >= 0 &&
+							tk
+								.slice(xbB + 1)
+								.some((t) =>
+									[
+										"tar",
+										"bsdtar",
+										"gtar",
+										"star",
+										"unzip",
+										"7z",
+										"jar",
+										"cpio",
+										"pax",
+										"curl",
+										"wget",
+										"openssl",
+										"sort",
+										"cc",
+										"gcc",
+										"g++",
+										"clang",
+										"clang++",
+										"c++",
+										"ld",
+										"as",
+										"rustc",
+										"tcc",
+										"truncate",
+										"shred",
+									].includes(tokenBase((t ?? "").toLowerCase())),
+								)
+						) {
+							const opsB = tk.slice(xbB + 1).filter((t) => !t.startsWith("-"));
+							if (opsB.length > 0) dests.push(stripQ2(opsB[opsB.length - 1] ?? ""));
+						}
+						return dests.some((d) => d.length > 0 && absQ(d) === target);
+					};
+					const patchHitQ = (body: string): boolean =>
+						body.split("\n").some((ln) => {
+							const hm = /^\+\+\+\s+(?:[ab]\/)?(\S+)/.exec(ln);
+							const tgt = stripQ2(hm?.[1] ?? "").replace(/^\.\//, "");
+							return (
+								tgt.length > 0 &&
+								tgt !== "/dev/null" &&
+								(isPluginSensitiveRelativePath(tgt) ||
+									[base, ...cdCandidateBases(text).bases, PLUGIN_ROOT].some(
+										(bb) =>
+											resolvesUnderPluginRoot(tgt, bb, text) ||
+											resolvesToTrustedBinary(tgt, bb, text, true),
+									))
+							);
+						});
+					for (let iQ = 0; iQ < segsQ.length; iQ++) {
+						const tkQ = shellWordsQuoteAware(segsQ[iQ] ?? "");
+						let piQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "patch");
+						let isGitApplyQ = false;
+						if (piQ < 0) {
+							const giQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "git");
+							if (giQ >= 0) {
+								const aiQ = tkQ
+									.slice(giQ + 1)
+									.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "apply");
+								if (aiQ >= 0) {
+									piQ = giQ + 1 + aiQ;
+									isGitApplyQ = true;
+								}
+							}
+						}
+						if (piQ >= 0) {
+							const probeQ = tkQ
+								.slice(piQ + 1)
+								.some((t) => ["--version", "--help", "-v", "-h"].includes(t));
+							const filesQ: string[] = [];
+							let stdinQ = false;
+							for (let jQ = piQ + 1; jQ < tkQ.length; jQ++) {
+								const tp = tkQ[jQ] ?? "";
+								if (tp === "<") {
+									const nv = tkQ[jQ + 1];
+									if (nv) {
+										filesQ.push(nv);
+										jQ++;
+									}
+								} else if (tp === "-") stdinQ = true;
+								else if (tp.startsWith("--input=")) filesQ.push(tp.slice("--input=".length));
+								else if (tp === "--input" || tp === "-i") {
+									const nv = tkQ[jQ + 1];
+									if (nv) {
+										filesQ.push(nv);
+										jQ++;
+									}
+								} else if (!isGitApplyQ && !tp.startsWith("--") && /^-[A-Za-z]*i(.+)$/.test(tp))
+									filesQ.push((/^-[A-Za-z]*i(.+)$/.exec(tp)?.[1] ?? "").replace(/^=/, ""));
+								else if (!tp.startsWith("-")) filesQ.push(tp);
+							}
+							if (!probeQ && /<\(|>\(|<<</.test(segsQ.slice(0, iQ + 1).join("\n"))) return true;
+							if (!probeQ && (stdinQ || filesQ.length === 0)) {
+								let prodQ = "";
+								for (let kQ = iQ - 1; kQ >= 0 && prodQ.length === 0; kQ--) {
+									const pt = shellWordsQuoteAware(segsQ[kQ] ?? "");
+									const ci = pt.findIndex((t) =>
+										["cat", "head"].includes(tokenBase((t ?? "").toLowerCase())),
+									);
+									if (ci >= 0) {
+										const prodBaseQ = tokenBase((pt[ci] ?? "").toLowerCase());
+										const restQ = pt.slice(ci + 1);
+										for (let jQ2 = 0; jQ2 < restQ.length && prodQ.length === 0; jQ2++) {
+											const tpQ2 = restQ[jQ2] ?? "";
+											if (tpQ2 === "--") {
+												prodQ = restQ[jQ2 + 1] ?? "";
+												break;
+											}
+											if (!tpQ2.startsWith("-") || tpQ2 === "-") {
+												prodQ = tpQ2;
+												break;
+											}
+											if (prodBaseQ === "head" || prodBaseQ === "tail") {
+												if (!tpQ2.includes("=") && /^(?:--lines|--bytes|--chars)$/.test(tpQ2)) {
+													jQ2++;
+													continue;
+												}
+												if (!tpQ2.startsWith("--") && /^-[A-Za-z]*[nc]$/.test(tpQ2)) {
+													jQ2++;
+												}
+											}
+										}
+									}
+								}
+								if (prodQ.length > 0) filesQ.push(prodQ);
+								else return true;
+							}
+							for (const fpQ of filesQ) {
+								const targetsQ = [
+									absQ(fpQ),
+									...cdCandidateBases(text).bases.map((b) => absQ(fpQ, b)),
+									absQ(fpQ, PLUGIN_ROOT),
+								];
+								if (segsQ.slice(0, iQ).some((s) => targetsQ.some((tg) => writesToQ(s, tg))))
+									return true;
+								for (const bQ of [...cdCandidateBases(text).bases, base, PLUGIN_ROOT]) {
+									let bodyQ: string | null = null;
+									try {
+										bodyQ = readBoundedRegularFile(isAbsolute(fpQ) ? fpQ : absQ(fpQ, bQ), 65536);
+									} catch {
+										return true;
+									}
+									if (bodyQ !== null && patchHitQ(bodyQ)) return true;
+								}
+							}
+						}
+						const xiQ = tkQ.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "xargs");
+						if (xiQ >= 0) {
+							let afQ = "";
+							for (let jQ = xiQ + 1; jQ < tkQ.length; jQ++) {
+								const tw = tkQ[jQ] ?? "";
+								if (tw === "-a" || tw === "--arg-file") {
+									afQ = tkQ[jQ + 1] ?? "";
+									break;
+								}
+								if (tw.startsWith("--arg-file=")) {
+									afQ = tw.slice("--arg-file=".length);
+									break;
+								}
+								if (/^-a.+$/.test(tw) && !tw.startsWith("--")) {
+									afQ = tw.slice(2).replace(/^=/, "");
+									break;
+								}
+								if (!tw.startsWith("-")) break;
+							}
+							if (afQ.length > 0) {
+								const targetsQ = [
+									absQ(afQ),
+									...cdCandidateBases(text).bases.map((b) => absQ(afQ, b)),
+								];
+								if (segsQ.slice(0, iQ).some((s) => targetsQ.some((tg) => writesToQ(s, tg))))
+									return true;
+							}
+						}
+					}
+				}
+				for (const segP of text.split(/&&|\|\||[;\n|]+/)) {
+					const tkP = shellWordsQuoteAware(segP);
+					let piP = tkP.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "patch");
+					if (piP < 0) {
+						const giP = tkP.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "git");
+						if (giP >= 0) {
+							const aiP = tkP
+								.slice(giP + 1)
+								.findIndex((t) => tokenBase((t ?? "").toLowerCase()) === "apply");
+							if (aiP >= 0) piP = giP + 1 + aiP;
+						}
+					}
+					if (piP < 0) continue;
+					if (/<\(|>\(|<<</.test(text)) return true;
+					if (/\b(?:cd|pushd)\b[^;|&\n]*(\$\(|`|\$[A-Za-z_{])/.test(text)) return true;
+					const filesP: string[] = [];
+					for (let jP = piP + 1; jP < tkP.length; jP++) {
+						const tp = tkP[jP] ?? "";
+						if (tp === "<") {
+							const nv = tkP[jP + 1];
+							if (nv) filesP.push(nv);
+						} else if (!tp.startsWith("-")) filesP.push(tp);
+					}
+					const cdP = cdCandidateBases(text);
+					for (const fp of filesP) {
+						for (const bP of [...cdP.bases, base, PLUGIN_ROOT]) {
+							let bodyP: string | null = null;
+							try {
+								bodyP = readBoundedRegularFile(
+									isAbsolute(fp)
+										? fp
+										: resolve(
+												bP,
+												expandShellValue(fp, bP, undefined, shellVarAssignments(text, bP)),
+											),
+									65536,
+								);
+							} catch {
+								return true;
+							}
+							if (bodyP === null) continue;
+							for (const lnP of bodyP.split("\n")) {
+								const hm = /^\+\+\+\s+(?:[ab]\/)?(\S+)/.exec(lnP);
+								const tgtP = (hm?.[1] ?? "").replace(/^['"]|['"]$/g, "");
+								const normP = tgtP.replace(/^\.\//, "");
+								if (
+									normP &&
+									normP !== "/dev/null" &&
+									(isPluginSensitiveRelativePath(normP) ||
+										[base, ...cdP.bases, PLUGIN_ROOT].some(
+											(bb) =>
+												resolvesUnderPluginRoot(normP, bb, text) ||
+												resolvesToTrustedBinary(normP, bb, text, true),
+										))
+								)
+									return true;
+							}
+						}
+					}
+				}
 				if (isScriptExecution(text, 0, { calls: 0, chars: 0 }, base)) return true;
 				if (gitPlantedConfigExecution(text, base)) return true;
 				if (hgPlantedConfigExecution(text, base)) return true;
@@ -4523,7 +10795,11 @@ for (const token of [...shellTokens(text), ...shellWordsQuoteAware(text)]) {
 /** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
 /** True for routine benign values of git config execution keys (F-12), so planted-config and inline `-c` detection is value-aware like the alias `!` check: `core.pager=less`, `credential.helper=osxkeychain`, `filter.lfs.*=git-lfs ...`, `core.fsmonitor=true` (the builtin daemon), `core.sshCommand=ssh ...`, and common editors/browsers do not flag; any other value (a planted path/interpreter) does. */
 function isBenignConfigValue(fullKey: string, value: string, context?: string): boolean {
-	const v = value.trim().replace(/^['"]+/, "").replace(/['"]+$/, "").trim();
+	const v = value
+		.trim()
+		.replace(/^['"]+/, "")
+		.replace(/['"]+$/, "")
+		.trim();
 	if (v.length === 0) return true;
 	// Any shell separator/expansion/substitution anywhere in the value is a trailing payload (`git-lfs clean -- %f; python3 p`, `ssh ... && python3 p`), never a routine config value.
 	if (/[;|&$`<>\\\n\r]/.test(v)) return false;
@@ -4533,7 +10809,14 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 	const base1 = first.split(/[\\/]/).pop()?.toLowerCase() ?? "";
 	const has = (set: string[]): boolean => set.includes(base1);
 	// A path-like first token is trusted only under a trusted bin dir: /tmp/evil/less (any basename) must not classify benign for pager/editor/helper/diff/gpg/ssh values.
-	if ((first.includes("/") || first.includes("\\")) && (!isAbsolute(first) || !TRUSTED_BIN_DIRS.includes(dirname(resolve(first)).toLowerCase() as typeof TRUSTED_BIN_DIRS[number]))) return false;
+	if (
+		(first.includes("/") || first.includes("\\")) &&
+		(!isAbsolute(first) ||
+			!TRUSTED_BIN_DIRS.includes(
+				dirname(resolve(first)).toLowerCase() as (typeof TRUSTED_BIN_DIRS)[number],
+			))
+	)
+		return false;
 	// F-8: a bare basename is resolved by the shell/git via PATH at exec time, so it is benign only when neither the command text nor the inherited PATH can divert it to a planted binary: a PATH assignment in the command with any non-trusted/relative/empty entry, or a non-trusted PATH dir ahead of the trusted hit holding this basename, makes it dangerous.
 	if (first.length > 0 && !first.includes("/") && !first.includes("\\") && base1.length > 0) {
 		// Scan a PATH list in exec order: benign only when a trusted dir holding the basename is reached before any dir that could divert it (non-trusted/relative/empty entry holding it, or a `$PATH` splice deferring to an unchecked environment). No hit at all is not benign: exec-time resolution may find the name where this checker process's PATH does not.
@@ -4542,16 +10825,27 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 			// F-7: an opaque/diverting entry ($PATH splice, relative, empty=cwd) encountered BEFORE any trusted hit makes the value non-benign outright: it is resolved against the payload cwd/inherited PATH at exec time, so a later trusted hit here must never override it (`PATH=.:/usr/bin` with a planted `./ssh`).
 			for (const ent of entries) {
 				const e = ent.trim();
-				if (e === "$PATH" || e === "${PATH}" || e.length === 0 || e === "." || !isAbsolute(e)) return false;
+				if (e === "$PATH" || e === "${PATH}" || e.length === 0 || e === "." || !isAbsolute(e))
+					return false;
 				const trusted = (TRUSTED_BIN_DIRS as readonly string[]).includes(e.replace(/\/+$/, ""));
-				try { const names11 = (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) ? [base1, `git-credential-${base1}`] : [base1]; if (names11.some((nm) => existsSync(join(e, nm)))) return trusted; } catch { /* keep scanning */ }
+				try {
+					const names11 =
+						key === "credential.helper" || /^credential\..+\.helper$/.test(key)
+							? [base1, `git-credential-${base1}`]
+							: [base1];
+					if (names11.some((nm) => existsSync(join(e, nm)))) return trusted;
+				} catch {
+					/* keep scanning */
+				}
 			}
 			// F-9: no trusted hit on this PATH -- not benign (see above); the exec host may resolve it elsewhere, including to a planted binary.
 			// F-8 (round2): credential helpers are the exception -- git resolves a bare `credential.helper=<name>` via its exec-path/libexec dirs (e.g. /usr/local/libexec/git-core/git-credential-osxkeychain, Homebrew libexec), not necessarily a trusted bin dir on this checker process's PATH, so absence of a trusted-bin hit proves nothing and must not flag a routine fetch. The literal allowlist below decides; a diverting entry above (relative/empty/$PATH splice, or a non-trusted dir holding the helper) still fails closed before this point.
 			if (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) return true;
 			return false;
 		};
-		const pathAssigns = context ? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)] : [];
+		const pathAssigns = context
+			? [...context.matchAll(/(?:^|[\s;|&])PATH\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)]
+			: [];
 		if (pathAssigns.length > 0) {
 			// A same-command PATH assignment (even one expandShellValue already consumed) overrides the checker process PATH git/ssh will not inherit; judge only it.
 			const last = pathAssigns[pathAssigns.length - 1];
@@ -4559,7 +10853,20 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		} else if (!scanPath((process.env.PATH ?? "").split(":"))) return false;
 	}
 	if (key === "protocol.ext.allow") return ["never", "user"].includes(v.toLowerCase());
-	if (key === "core.askpass") return toks.length === 1 && has(["ssh-askpass", "ksshaskpass", "pinentry", "pinentry-qt", "lxqt-pinentry", "gpg-agent", "false", "true"]);
+	if (key === "core.askpass")
+		return (
+			toks.length === 1 &&
+			has([
+				"ssh-askpass",
+				"ksshaskpass",
+				"pinentry",
+				"pinentry-qt",
+				"lxqt-pinentry",
+				"gpg-agent",
+				"false",
+				"true",
+			])
+		);
 	if (key === "core.gitproxy") {
 		if (!has(["ssh", "socat", "connect", "nc", "ncat", "connect-proxy"])) return false;
 		if (/(?:proxycommand|localcommand|permitlocalcommand)/i.test(v)) return false;
@@ -4568,17 +10875,30 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 			for (let i = 1; i < toks.length; i++) {
 				const t = toks[i] ?? "";
 				if (t === "--") return false;
-				if (t === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; i++; continue; }
-				if (t.startsWith("--config=")) { if (t.slice("--config=".length).toLowerCase() !== "none") return false; continue; }
+				if (t === "--config") {
+					if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false;
+					i++;
+					continue;
+				}
+				if (t.startsWith("--config=")) {
+					if (t.slice("--config=".length).toLowerCase() !== "none") return false;
+					continue;
+				}
 				if (t.length > 1 && t.startsWith("-") && !t.startsWith("--")) {
-					const eqAt = t.indexOf("="); const bundle = eqAt >= 0 ? t.slice(1, eqAt) : t.slice(1);
+					const eqAt = t.indexOf("=");
+					const bundle = eqAt >= 0 ? t.slice(1, eqAt) : t.slice(1);
 					let consumedNext = false;
 					for (let ci = 0; ci < bundle.length; ci++) {
 						const ch = bundle[ci] ?? "";
 						if (!sshArgChars.has(ch)) continue;
-						const rest = eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
-						if (rest.length > 0) { if (ch === "F" && rest.toLowerCase() !== "none") return false; }
-						else { if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false; consumedNext = true; }
+						const rest =
+							eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
+						if (rest.length > 0) {
+							if (ch === "F" && rest.toLowerCase() !== "none") return false;
+						} else {
+							if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false;
+							consumedNext = true;
+						}
 						break;
 					}
 					if (consumedNext) i++;
@@ -4591,21 +10911,44 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		}
 		if (base1 === "socat") {
 			for (const t of toks.slice(1)) {
-				if (/(?:^|:)(?:EXEC|SYSTEM|OPEN|CREATE|APPEND|PIPE|PTY|UNIX-CLIENT|UNIX-CONNECT|UNIX-LISTEN):/i.test(t)) return false;
-				if (t.startsWith("-") && t !== "-") { if (/^-e|^--exec/i.test(t)) return false; continue; }
-				if (!/^(?:PROXY|HTTPS|SOCKS4|SOCKS5|TCP|TCP4|TCP6|UDP|UDP4|UDP6|IP4|IP6):/i.test(t)) return false;
+				if (
+					/(?:^|:)(?:EXEC|SYSTEM|OPEN|CREATE|APPEND|PIPE|PTY|UNIX-CLIENT|UNIX-CONNECT|UNIX-LISTEN):/i.test(
+						t,
+					)
+				)
+					return false;
+				if (t.startsWith("-") && t !== "-") {
+					if (/^-e|^--exec/i.test(t)) return false;
+					continue;
+				}
+				if (!/^(?:PROXY|HTTPS|SOCKS4|SOCKS5|TCP|TCP4|TCP6|UDP|UDP4|UDP6|IP4|IP6):/i.test(t))
+					return false;
 			}
 			return true;
 		}
 		for (const t of toks.slice(1)) {
-			if (/^-e$|^-c$|^--exec|^--sh-exec/i.test(t) || /(?:^|:)(?:EXEC|SYSTEM):/i.test(t)) return false;
+			if (/^-e$|^-c$|^--exec|^--sh-exec/i.test(t) || /(?:^|:)(?:EXEC|SYSTEM):/i.test(t))
+				return false;
 			if (!t.startsWith("-") && (t.includes("/") || t.includes("\\"))) return false;
 		}
 		return true;
 	}
 	if (key === "core.pager" || key.startsWith("pager.")) return has(["less", "cat", "more", "most"]);
-	if (key === "credential.helper" || /^credential\..+\.helper$/.test(key)) return has(["osxkeychain", "store", "cache", "libsecret", "wincred", "manager", "manager-core", "gnome-keyring", "ksecretservice", "netrc"]);
-	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key)) return /^(?:[^\s]*\/)?git-lfs\s+(?:clean\s+--\s+%f|smudge\s+--\s+%f|filter-process)$/.test(v);
+	if (key === "credential.helper" || /^credential\..+\.helper$/.test(key))
+		return has([
+			"osxkeychain",
+			"store",
+			"cache",
+			"libsecret",
+			"wincred",
+			"manager",
+			"manager-core",
+			"gnome-keyring",
+			"ksecretservice",
+			"netrc",
+		]);
+	if (/^filter\..+\.(?:clean|smudge|process)$/.test(key))
+		return /^(?:[^\s]*\/)?git-lfs\s+(?:clean\s+--\s+%f|smudge\s+--\s+%f|filter-process)$/.test(v);
 	if (key === "core.fsmonitor") return ["true", "false", "builtin"].includes(v.toLowerCase());
 	if (key === "core.sshcommand") {
 		if (!has(["ssh", "plink", "tortoiseplink"])) return false;
@@ -4615,8 +10958,15 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		for (let i = 1; i < toks.length; i++) {
 			const t = toks[i] ?? "";
 			if (t === "--") return false;
-			if (t === "--config") { if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false; i++; continue; }
-			if (t.startsWith("--config=")) { if (t.slice("--config=".length).toLowerCase() !== "none") return false; continue; }
+			if (t === "--config") {
+				if ((toks[i + 1] ?? "").toLowerCase() !== "none") return false;
+				i++;
+				continue;
+			}
+			if (t.startsWith("--config=")) {
+				if (t.slice("--config=".length).toLowerCase() !== "none") return false;
+				continue;
+			}
 			if (t.length > 1 && t.startsWith("-") && !t.startsWith("--")) {
 				const eqAt = t.indexOf("=");
 				const bundle = eqAt >= 0 ? t.slice(1, eqAt) : t.slice(1);
@@ -4624,9 +10974,14 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 				for (let ci = 0; ci < bundle.length; ci++) {
 					const ch = bundle[ci] ?? "";
 					if (!sshArgChars.has(ch)) continue;
-					const rest = eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
-					if (rest.length > 0) { if (ch === "F" && rest.toLowerCase() !== "none") return false; }
-					else { if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false; consumedNext = true; }
+					const rest =
+						eqAt >= 0 && ci === bundle.length - 1 ? t.slice(eqAt + 1) : bundle.slice(ci + 1);
+					if (rest.length > 0) {
+						if (ch === "F" && rest.toLowerCase() !== "none") return false;
+					} else {
+						if (ch === "F" && (toks[i + 1] ?? "").toLowerCase() !== "none") return false;
+						consumedNext = true;
+					}
 					break;
 				}
 				if (consumedNext) i++;
@@ -4638,8 +10993,35 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		return true;
 	}
 	if (key === "core.editor" || key === "sequence.editor") {
-		if (!has(["vi", "vim", "nvim", "nano", "emacs", "code", "codium", "gedit", "kate", "notepad", "subl", "pico"])) return false;
-		const okFlags = new Set(["-f", "--foreground", "--new-window", "--wait", "-n", "-b", "--line-number", "--reuse-window", "-g", "--goto"]);
+		if (
+			!has([
+				"vi",
+				"vim",
+				"nvim",
+				"nano",
+				"emacs",
+				"code",
+				"codium",
+				"gedit",
+				"kate",
+				"notepad",
+				"subl",
+				"pico",
+			])
+		)
+			return false;
+		const okFlags = new Set([
+			"-f",
+			"--foreground",
+			"--new-window",
+			"--wait",
+			"-n",
+			"-b",
+			"--line-number",
+			"--reuse-window",
+			"-g",
+			"--goto",
+		]);
 		for (const t of toks.slice(1)) {
 			if (/^\+[0-9]+$/.test(t) || /^%[a-zA-Z]$/.test(t) || t === "%%") continue;
 			if (okFlags.has(t.toLowerCase())) continue;
@@ -4648,19 +11030,47 @@ function isBenignConfigValue(fullKey: string, value: string, context?: string): 
 		}
 		return true;
 	}
-	if (key === "help.browser" || key === "web.browser") return has(["lynx", "w3m", "firefox", "chromium", "google-chrome", "chrome", "safari", "open", "xdg-open", "www-browser"]);
-	if (key === "diff.external" || key === "diff.tool" || key === "merge.tool" || /^diff\..+\.(?:command|textconv)$/.test(key) || /^merge\..+\.driver$/.test(key)) return has(["diff", "difft", "delta", "meld", "kdiff3", "vimdiff", "nvimdiff"]);
-	if (key === "gpg.program" || /^gpg\..+\.program$/.test(key)) return has(["gpg", "gpg2", "gpgsm", "ssh-keygen", "signify", "minisign"]);
+	if (key === "help.browser" || key === "web.browser")
+		return has([
+			"lynx",
+			"w3m",
+			"firefox",
+			"chromium",
+			"google-chrome",
+			"chrome",
+			"safari",
+			"open",
+			"xdg-open",
+			"www-browser",
+		]);
+	if (
+		key === "diff.external" ||
+		key === "diff.tool" ||
+		key === "merge.tool" ||
+		/^diff\..+\.(?:command|textconv)$/.test(key) ||
+		/^merge\..+\.driver$/.test(key)
+	)
+		return has(["diff", "difft", "delta", "meld", "kdiff3", "vimdiff", "nvimdiff"]);
+	if (key === "gpg.program" || /^gpg\..+\.program$/.test(key))
+		return has(["gpg", "gpg2", "gpgsm", "ssh-keygen", "signify", "minisign"]);
 	return false;
 }
 
 /** True when an hg invocation would load a planted extension: Mercurial loads `[extensions]` from .hg/hgrc (repo root found by walking ancestors of the cwd, every `cd` target, and any `-R`/`--repository`/`--cwd` operand, plus HGRCPATH files and the user hgrc) at startup, so a planted extension module executes with no interpreter/script token in the command (F-10). Builtin extension names stay benign; path-like values and unknown names flag. */
 function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
-		text = expandShellValue(text, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()));
-		const toks = [...text.matchAll(/"([^"]*)"|'([^']*)'|([^\s;|&()<>]+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "").filter((t) => t.length > 0);
+		text = expandShellValue(
+			text,
+			cwd.length > 0 ? cwd : process.cwd(),
+			undefined,
+			shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()),
+		);
+		const toks = [...text.matchAll(/"([^"]*)"|'([^']*)'|([^\s;|&()<>]+)/g)]
+			.map((m) => m[1] ?? m[2] ?? m[3] ?? "")
+			.filter((t) => t.length > 0);
 		const hgIdxs: number[] = [];
-		for (let i = 0; i < toks.length; i++) if ((toks[i] ?? "").split("/").pop()?.toLowerCase() === "hg") hgIdxs.push(i);
+		for (let i = 0; i < toks.length; i++)
+			if ((toks[i] ?? "").split("/").pop()?.toLowerCase() === "hg") hgIdxs.push(i);
 		if (hgIdxs.length === 0) return false;
 		if (/--config[=\s]+extensions\./i.test(text)) return true;
 		const roots: string[] = [cwd];
@@ -4669,57 +11079,215 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 			const tl = (toks[j] ?? "").toLowerCase();
 			if (tl === "cd" || tl === "pushd") {
 				let k = j + 1;
-				while (k < toks.length && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
+				while (
+					k < toks.length &&
+					(toks[k] ?? "").startsWith("-") &&
+					(toks[k] ?? "") !== "--" &&
+					(toks[k] ?? "") !== "-"
+				)
+					k++;
 				if ((toks[k] ?? "") === "--") k++;
 				const tgt = toks[k] ?? "";
-				if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, expandShellValue(tgt, curDir)); roots.push(curDir); }
+				if (tgt.length > 0 && tgt !== "-") {
+					curDir = resolve(curDir, expandShellValue(tgt, curDir));
+					roots.push(curDir);
+				}
 				continue;
 			}
 			if ((toks[j] ?? "").split("/").pop()?.toLowerCase() !== "hg") continue;
 			for (let k = j + 1; k < toks.length; k++) {
 				const raw = toks[k] ?? "";
 				const t = raw.toLowerCase();
-				if (t === "-r" || t === "--repository" || t === "--cwd") { const v = toks[k + 1] ?? ""; if (v.length > 0) roots.push(resolve(curDir, expandShellValue(v, curDir))); k++; continue; }
-				if (t.startsWith("--repository=")) roots.push(resolve(curDir, expandShellValue(raw.slice("--repository=".length), curDir)));
-				else if (t.startsWith("--cwd=")) roots.push(resolve(curDir, expandShellValue(raw.slice("--cwd=".length), curDir)));
-				else if (/^-[a-z]*r/.test(t) && t.length > 2 && !t.startsWith("--")) roots.push(resolve(curDir, expandShellValue(raw.slice(raw.toLowerCase().indexOf("r") + 1).replace(/^=/, ""), curDir)));
+				if (t === "-r" || t === "--repository" || t === "--cwd") {
+					const v = toks[k + 1] ?? "";
+					if (v.length > 0) roots.push(resolve(curDir, expandShellValue(v, curDir)));
+					k++;
+					continue;
+				}
+				if (t.startsWith("--repository="))
+					roots.push(resolve(curDir, expandShellValue(raw.slice("--repository=".length), curDir)));
+				else if (t.startsWith("--cwd="))
+					roots.push(resolve(curDir, expandShellValue(raw.slice("--cwd=".length), curDir)));
+				else if (/^-[a-z]*r/.test(t) && t.length > 2 && !t.startsWith("--"))
+					roots.push(
+						resolve(
+							curDir,
+							expandShellValue(
+								raw.slice(raw.toLowerCase().indexOf("r") + 1).replace(/^=/, ""),
+								curDir,
+							),
+						),
+					);
 				if (!t.startsWith("-")) break;
 			}
 		}
-		if ([...capturedEnvValues(text, "HOME"), ...capturedEnvValues(text, "XDG_CONFIG_HOME"), ...capturedEnvValues(text, "HGRCPATH")].some((v) => hasUnresolvedShellExpansion(expandShellValue(v, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()))))) return true; for (let gi = 0; gi < toks.length; gi++) { const gt = (toks[gi] ?? "").toLowerCase(); let gv = ""; if (gt === "-r" || gt === "--repository" || gt === "--cwd") gv = toks[gi + 1] ?? ""; else if (gt.startsWith("--repository=")) gv = (toks[gi] ?? "").slice("--repository=".length); else if (gt.startsWith("--cwd=")) gv = (toks[gi] ?? "").slice("--cwd=".length); else if (/^-[a-z]*r/.test(gt) && gt.length > 2 && !gt.startsWith("--")) gv = (toks[gi] ?? "").slice(gt.indexOf("r") + 1).replace(/^=/, ""); if (gv.length > 0 && hasUnresolvedShellExpansion(expandShellValue(gv, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd())))) return true; } const files: string[] = [];
-		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) { const v = (m[1] ?? m[2] ?? m[3] ?? "").trim(); if (v.length > 0) for (const part of v.split(":")) if (part.length > 0) for (const _r of resolveCapturedValues([part], [cwd, ...roots], resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...roots]))) files.push(_r); }
+		if (
+			[
+				...capturedEnvValues(text, "HOME"),
+				...capturedEnvValues(text, "XDG_CONFIG_HOME"),
+				...capturedEnvValues(text, "HGRCPATH"),
+			].some((v) =>
+				hasUnresolvedShellExpansion(
+					expandShellValue(
+						v,
+						cwd.length > 0 ? cwd : process.cwd(),
+						undefined,
+						shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()),
+					),
+				),
+			)
+		)
+			return true;
+		for (let gi = 0; gi < toks.length; gi++) {
+			const gt = (toks[gi] ?? "").toLowerCase();
+			let gv = "";
+			if (gt === "-r" || gt === "--repository" || gt === "--cwd") gv = toks[gi + 1] ?? "";
+			else if (gt.startsWith("--repository=")) gv = (toks[gi] ?? "").slice("--repository=".length);
+			else if (gt.startsWith("--cwd=")) gv = (toks[gi] ?? "").slice("--cwd=".length);
+			else if (/^-[a-z]*r/.test(gt) && gt.length > 2 && !gt.startsWith("--"))
+				gv = (toks[gi] ?? "").slice(gt.indexOf("r") + 1).replace(/^=/, "");
+			if (
+				gv.length > 0 &&
+				hasUnresolvedShellExpansion(
+					expandShellValue(
+						gv,
+						cwd.length > 0 ? cwd : process.cwd(),
+						undefined,
+						shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()),
+					),
+				)
+			)
+				return true;
+		}
+		const files: string[] = [];
+		for (const m of text.matchAll(/\bHGRCPATH=(?:"([^"]*)"|'([^']*)'|([^\s;|&]+))/g)) {
+			const v = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+			if (v.length > 0)
+				for (const part of v.split(":"))
+					if (part.length > 0)
+						for (const _r of resolveCapturedValues(
+							[part],
+							[cwd, ...roots],
+							resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...roots]),
+						))
+							files.push(_r);
+		}
 		for (const rootDir of roots) {
 			let dir = rootDir;
 			for (let d = 0; d < 256; d++) {
 				const c = join(dir, ".hg", "hgrc");
-				try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ }
+				try {
+					if (existsSync(c)) files.push(c);
+				} catch {
+					/* keep walking */
+				}
 				const parent = dirname(dir);
 				if (parent === dir) break;
 				dir = parent;
 			}
 		}
-		try { const bases = [cwd, ...roots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = [...new Set([homedir(), ...cmdHomes])]; for (const h of homes) { const h1 = join(h, ".hgrc"); if (existsSync(h1)) files.push(h1); } const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])]; for (const xd of xdgs) { const h2 = join(xd, "hg", "hgrc"); if (existsSync(h2)) files.push(h2); } } catch { /* no home */ }
-		const builtins = new Set(["color", "convert", "evolve", "extdiff", "fetch", "graphlog", "histedit", "hgk", "lfs", "mq", "patchbomb", "progress", "prune", "purge", "rebase", "record", "relink", "strip", "transplant", "undo", "unshelve", "amend", "destined", "uncommit", "view"]);
+		try {
+			const bases = [cwd, ...roots];
+			const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases);
+			const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases);
+			const homes = [...new Set([homedir(), ...cmdHomes])];
+			for (const h of homes) {
+				const h1 = join(h, ".hgrc");
+				if (existsSync(h1)) files.push(h1);
+			}
+			const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])];
+			for (const xd of xdgs) {
+				const h2 = join(xd, "hg", "hgrc");
+				if (existsSync(h2)) files.push(h2);
+			}
+		} catch {
+			/* no home */
+		}
+		const builtins = new Set([
+			"color",
+			"convert",
+			"evolve",
+			"extdiff",
+			"fetch",
+			"graphlog",
+			"histedit",
+			"hgk",
+			"lfs",
+			"mq",
+			"patchbomb",
+			"progress",
+			"prune",
+			"purge",
+			"rebase",
+			"record",
+			"relink",
+			"strip",
+			"transplant",
+			"undo",
+			"unshelve",
+			"amend",
+			"destined",
+			"uncommit",
+			"view",
+		]);
 		const seen = new Set<string>();
 		for (let fi = 0; fi < files.length; fi++) {
 			const file = files[fi] ?? "";
 			if (seen.has(file)) continue;
-			seen.add(file); if (seen.size > 64) return true;
+			seen.add(file);
+			if (seen.size > 64) return true;
 			let content = "";
-			{ let boundedHg: string | null = null; try { boundedHg = readBoundedRegularFile(file); } catch { return true; } if (boundedHg === null) continue; content = boundedHg; }
+			{
+				let boundedHg: string | null = null;
+				try {
+					boundedHg = readBoundedRegularFile(file);
+				} catch {
+					return true;
+				}
+				if (boundedHg === null) continue;
+				content = boundedHg;
+			}
 			let section = "";
 			for (const line of content.split("\n")) {
 				const sec = /^\s*\[([^\]]+)\]/.exec(line);
-				if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
+				if (sec) {
+					section = (sec[1] ?? "").trim().toLowerCase();
+					continue;
+				}
 				const inc = /^\s*%include\s+(.+?)\s*$/.exec(line);
-				if (inc) { const rawInc = (inc[1] ?? "").trim().replace(/^['"]|['"]$/g, ""); if (rawInc.length > 0) { if (hasUnresolvedShellExpansion(rawInc)) return true; const expInc = rawInc.startsWith("~/") ? join(homedir(), rawInc.slice(2)) : rawInc === "~" ? homedir() : rawInc; const cands = isAbsolute(expInc) ? [resolve(expInc)] : [resolve(dirname(file), expInc), resolve(cwd.length > 0 ? cwd : process.cwd(), expInc)]; for (const cand of cands) { try { if (existsSync(cand) && !seen.has(cand)) files.push(cand); } catch { return true; } } } continue; }
+				if (inc) {
+					const rawInc = (inc[1] ?? "").trim().replace(/^['"]|['"]$/g, "");
+					if (rawInc.length > 0) {
+						if (hasUnresolvedShellExpansion(rawInc)) return true;
+						const expInc = rawInc.startsWith("~/")
+							? join(homedir(), rawInc.slice(2))
+							: rawInc === "~"
+								? homedir()
+								: rawInc;
+						const cands = isAbsolute(expInc)
+							? [resolve(expInc)]
+							: [
+									resolve(dirname(file), expInc),
+									resolve(cwd.length > 0 ? cwd : process.cwd(), expInc),
+								];
+						for (const cand of cands) {
+							try {
+								if (existsSync(cand) && !seen.has(cand)) files.push(cand);
+							} catch {
+								return true;
+							}
+						}
+					}
+					continue;
+				}
 				if (section !== "extensions") continue;
 				const em = /^\s*(!?)([A-Za-z0-9_.-]+)\s*(?:=(.*))?$/.exec(line);
 				if (!em || (em[1] ?? "") === "!") continue;
 				const name = (em[2] ?? "").toLowerCase();
 				const val = (em[3] ?? "").trim();
 				if (val.toLowerCase() === "false" || val.startsWith("!")) continue;
-				if (/(?:[/\\]|\.py\b)/.test(val) || !(builtins.has(name) || name.startsWith("hgext."))) return true;
+				if (/(?:[/\\]|\.py\b)/.test(val) || !(builtins.has(name) || name.startsWith("hgext.")))
+					return true;
 			}
 		}
 		return false;
@@ -4732,15 +11300,38 @@ function hgPlantedConfigExecution(text: string, cwd: string): boolean {
 function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 	try {
 		// Capture unresolved HOME/XDG/GIT_DIR-style roots on the raw text before expansion below can truncate or partially evaluate them (HOME=$(awk ...) / HOME=`...`): an unknowable home/root must fail closed at the guard near the subcommand scan, paginate or not, instead of probing a literal nonsense path.
-		const _rawUnresolvedRoot0 = [...capturedEnvValues(text, "HOME"), ...capturedEnvValues(text, "XDG_CONFIG_HOME"), ...capturedEnvValues(text, "GIT_DIR"), ...capturedEnvValues(text, "GIT_WORK_TREE")].some((v) => hasUnresolvedShellExpansion(expandShellValue(v, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()))));
-		text = expandShellValue(text, cwd.length > 0 ? cwd : process.cwd(), undefined, shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()));
+		const _rawUnresolvedRoot0 = [
+			...capturedEnvValues(text, "HOME"),
+			...capturedEnvValues(text, "XDG_CONFIG_HOME"),
+			...capturedEnvValues(text, "GIT_DIR"),
+			...capturedEnvValues(text, "GIT_WORK_TREE"),
+		].some((v) =>
+			hasUnresolvedShellExpansion(
+				expandShellValue(
+					v,
+					cwd.length > 0 ? cwd : process.cwd(),
+					undefined,
+					shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()),
+				),
+			),
+		);
+		text = expandShellValue(
+			text,
+			cwd.length > 0 ? cwd : process.cwd(),
+			undefined,
+			shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()),
+		);
 		// Quote/operator-aware tokenisation: whitespace-splitting breaks `cd "/tmp/evil dir" && git`, `(cd /tmp/evil && git)`, and attached `cd /tmp/evil&&git status`, so a planted config in the cd target was missed when the event cwd was elsewhere.
 		const toks: string[] = [];
 		{
 			let cur = "";
 			let quote = "";
 			let has = false;
-			const flush = (): void => { if (has) toks.push(cur); cur = ""; has = false; };
+			const flush = (): void => {
+				if (has) toks.push(cur);
+				cur = "";
+				has = false;
+			};
 			for (let ci = 0; ci < text.length; ci++) {
 				const ch = text[ci] ?? "";
 				if (quote) {
@@ -4750,20 +11341,80 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					has = true;
 					continue;
 				}
-				if (ch === "'" || ch === '"') { quote = ch; has = true; continue; }
-				if (ch === "\\" && ci + 1 < text.length) { cur += text[++ci] ?? ""; has = true; continue; }
-				if (/\s/.test(ch) || ";|&()<>".includes(ch)) { flush(); continue; }
+				if (ch === "'" || ch === '"') {
+					quote = ch;
+					has = true;
+					continue;
+				}
+				if (ch === "\\" && ci + 1 < text.length) {
+					cur += text[++ci] ?? "";
+					has = true;
+					continue;
+				}
+				if (/\s/.test(ch) || ";|&()<>".includes(ch)) {
+					flush();
+					continue;
+				}
 				cur += ch;
 				has = true;
 			}
 			flush();
 		}
 		const gitIdxs: number[] = [];
-		for (let i2 = 0; i2 < toks.length; i2++) if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
+		for (let i2 = 0; i2 < toks.length; i2++)
+			if ((toks[i2] ?? "").split("/").pop()?.toLowerCase() === "git") gitIdxs.push(i2);
 		if (gitIdxs.length === 0) return false;
 		const computedCdRoots: string[] = [];
 		let computedCdUnresolved = false;
-		{ const cdAt0 = toks.findIndex((t) => { const l = (t ?? "").toLowerCase(); return l === "cd" || l === "pushd"; }); if (cdAt0 >= 0 && toks.slice(cdAt0 + 1).some((t) => (t ?? "").includes("$") || (t ?? "").includes("`"))) { computedCdUnresolved = true; const varsGc = shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd()); for (const fm of text.matchAll(/find\s+("[^"]*"|'[^']*'|[^\s;|&]+)[^;|&]*?-name\s+("[^"]*"|'[^']*'|[^\s;|&]+)/g)) { let rootGc = expandShellValue(fm[1] ?? "", cwd.length > 0 ? cwd : process.cwd(), undefined, varsGc).replace(/^['"]|['"]$/g, ""); if (rootGc.startsWith("$HOME")) rootGc = join(homedir(), rootGc.slice(5)); if (rootGc.includes("$")) continue; const nameGc = (fm[2] ?? "").replace(/^['"]|['"]$/g, ""); const queueGc: { d: string; depth: number }[] = [{ d: resolve(cwd.length > 0 ? cwd : process.cwd(), rootGc), depth: 0 }]; let visitedGc = 0; while (queueGc.length > 0 && visitedGc < 400) { const curGc = queueGc.shift()!; visitedGc++; if ((curGc.d.split("/").pop() ?? "") === nameGc) computedCdRoots.push(curGc.d); if (curGc.depth >= 6) continue; let kids: string[] = []; try { kids = readdirSync(curGc.d).map((n) => join(curGc.d, n)); } catch { continue; } for (const kGc of kids) { try { if (statSync(kGc).isDirectory()) queueGc.push({ d: kGc, depth: curGc.depth + 1 }); } catch { /* keep walking */ } } } } } }
+		{
+			const cdAt0 = toks.findIndex((t) => {
+				const l = (t ?? "").toLowerCase();
+				return l === "cd" || l === "pushd";
+			});
+			if (
+				cdAt0 >= 0 &&
+				toks.slice(cdAt0 + 1).some((t) => (t ?? "").includes("$") || (t ?? "").includes("`"))
+			) {
+				computedCdUnresolved = true;
+				const varsGc = shellVarAssignments(text, cwd.length > 0 ? cwd : process.cwd());
+				for (const fm of text.matchAll(
+					/find\s+("[^"]*"|'[^']*'|[^\s;|&]+)[^;|&]*?-name\s+("[^"]*"|'[^']*'|[^\s;|&]+)/g,
+				)) {
+					let rootGc = expandShellValue(
+						fm[1] ?? "",
+						cwd.length > 0 ? cwd : process.cwd(),
+						undefined,
+						varsGc,
+					).replace(/^['"]|['"]$/g, "");
+					if (rootGc.startsWith("$HOME")) rootGc = join(homedir(), rootGc.slice(5));
+					if (rootGc.includes("$")) continue;
+					const nameGc = (fm[2] ?? "").replace(/^['"]|['"]$/g, "");
+					const queueGc: { d: string; depth: number }[] = [
+						{ d: resolve(cwd.length > 0 ? cwd : process.cwd(), rootGc), depth: 0 },
+					];
+					let visitedGc = 0;
+					while (queueGc.length > 0 && visitedGc < 400) {
+						const curGc = queueGc.shift()!;
+						visitedGc++;
+						if ((curGc.d.split("/").pop() ?? "") === nameGc) computedCdRoots.push(curGc.d);
+						if (curGc.depth >= 6) continue;
+						let kids: string[] = [];
+						try {
+							kids = readdirSync(curGc.d).map((n) => join(curGc.d, n));
+						} catch {
+							continue;
+						}
+						for (const kGc of kids) {
+							try {
+								if (statSync(kGc).isDirectory()) queueGc.push({ d: kGc, depth: curGc.depth + 1 });
+							} catch {
+								/* keep walking */
+							}
+						}
+					}
+				}
+			}
+		}
 		// Env roots (F-10): GIT_DIR/GIT_WORK_TREE point git at another repo, GIT_CONFIG* name alternate config files, and GIT_CONFIG_COUNT/KEY_/VALUE_ inject config directly -- all execute regardless of the extracted subcommand, so scan before the version/help/config early return below.
 		const extraRoots: string[] = [...computedCdRoots];
 		const gitDirs: string[] = [];
@@ -4779,13 +11430,54 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				return vals;
 			};
 			const _cdBases = [cwd];
-			{ let _cd = cwd; for (let _j = 0; _j < toks.length; _j++) { const _tl = (toks[_j] ?? "").toLowerCase(); if (_tl !== "cd" && _tl !== "pushd") continue; let _k = _j + 1; while (_k < toks.length && (toks[_k] ?? "").startsWith("-") && (toks[_k] ?? "") !== "--" && (toks[_k] ?? "") !== "-") _k++; if ((toks[_k] ?? "") === "--") _k++; const _tgt = toks[_k] ?? ""; if (_tgt.length > 0 && _tgt !== "-") { _cd = resolve(_cd, expandShellValue(_tgt, _cd)); _cdBases.push(_cd); } } }
+			{
+				let _cd = cwd;
+				for (let _j = 0; _j < toks.length; _j++) {
+					const _tl = (toks[_j] ?? "").toLowerCase();
+					if (_tl !== "cd" && _tl !== "pushd") continue;
+					let _k = _j + 1;
+					while (
+						_k < toks.length &&
+						(toks[_k] ?? "").startsWith("-") &&
+						(toks[_k] ?? "") !== "--" &&
+						(toks[_k] ?? "") !== "-"
+					)
+						_k++;
+					if ((toks[_k] ?? "") === "--") _k++;
+					const _tgt = toks[_k] ?? "";
+					if (_tgt.length > 0 && _tgt !== "-") {
+						_cd = resolve(_cd, expandShellValue(_tgt, _cd));
+						_cdBases.push(_cd);
+					}
+				}
+			}
 			const _capHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), _cdBases);
-			for (const r of resolveCapturedValues(envVal("GIT_DIR"), _cdBases, _capHomes)) { extraRoots.push(r); gitDirs.push(r); }
-			for (const r of resolveCapturedValues(envVal("GIT_WORK_TREE"), _cdBases, _capHomes)) extraRoots.push(r);
-			for (const r of resolveCapturedValues([...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")], _cdBases, _capHomes)) envFiles.push(r);
+			for (const r of resolveCapturedValues(envVal("GIT_DIR"), _cdBases, _capHomes)) {
+				extraRoots.push(r);
+				gitDirs.push(r);
+			}
+			for (const r of resolveCapturedValues(envVal("GIT_WORK_TREE"), _cdBases, _capHomes))
+				extraRoots.push(r);
+			for (const r of resolveCapturedValues(
+				[...envVal("GIT_CONFIG_GLOBAL"), ...envVal("GIT_CONFIG_SYSTEM"), ...envVal("GIT_CONFIG")],
+				_cdBases,
+				_capHomes,
+			))
+				envFiles.push(r);
 			// Env-named execution commands (F-8): git runs GIT_SSH_COMMAND/GIT_PAGER/GIT_EXTERNAL_DIFF/GIT_EDITOR/GIT_ASKPASS (and kin) as shell commands by design, so a non-benign value flags regardless of subcommand; routine values (GIT_PAGER=less, GIT_SSH_COMMAND=ssh ...) stay benign via isBenignConfigValue.
-			for (const [nm, kk] of [["GIT_SSH_COMMAND", "core.sshcommand"], ["GIT_SSH", "core.sshcommand"], ["GIT_PAGER", "core.pager"], ["GIT_EXTERNAL_DIFF", "diff.external"], ["GIT_EDITOR", "core.editor"], ["GIT_SEQUENCE_EDITOR", "sequence.editor"], ["GIT_ASKPASS", "core.askpass"]] as const) { for (const v of envVal(nm)) { if (v.trim().length > 0 && !isBenignConfigValue(kk, v, text)) return true; } }
+			for (const [nm, kk] of [
+				["GIT_SSH_COMMAND", "core.sshcommand"],
+				["GIT_SSH", "core.sshcommand"],
+				["GIT_PAGER", "core.pager"],
+				["GIT_EXTERNAL_DIFF", "diff.external"],
+				["GIT_EDITOR", "core.editor"],
+				["GIT_SEQUENCE_EDITOR", "sequence.editor"],
+				["GIT_ASKPASS", "core.askpass"],
+			] as const) {
+				for (const v of envVal(nm)) {
+					if (v.trim().length > 0 && !isBenignConfigValue(kk, v, text)) return true;
+				}
+			}
 			const gcpText = envVal("GIT_CONFIG_PARAMETERS").join(" ");
 			// Each quoted pair is a whole 'key=value' (value may contain spaces/semicolons), so split on the first '=' of the pair instead of truncating the value at its first space.
 			for (const pairM of gcpText.matchAll(/'([^']*)'|"([^"]*)"|([^\s]+)/g)) {
@@ -4793,26 +11485,55 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				const eq = pair.indexOf("=");
 				if (eq < 0) continue;
 				const gkey = pair.slice(0, eq).trim();
-				if (!/^(?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)$/i.test(gkey)) continue;
+				if (
+					!/^(?:core\.(?:fsmonitor|pager|hookspath|sshcommand|gitproxy|askpass|editor|alternaterefscommand)|sequence\.editor|diff\.external|help\.browser|web\.browser|credential\.helper|protocol\.ext\.allow|diff\.[^=\s]+\.(?:command|textconv)|merge\.[^=\s]+\.driver|credential\.[^=\s]+\.helper|filter\.[^=\s]+\.(?:clean|smudge|process)|pager\.[^=\s]+|gpg\.[^=\s]+\.program)$/i.test(
+						gkey,
+					)
+				)
+					continue;
 				if (!isBenignConfigValue(gkey, pair.slice(eq + 1), text)) return true;
 			}
 			for (const countVal of envVal("GIT_CONFIG_COUNT")) {
-			const countM = [null, countVal];
-			if (countM) {
-				const isEnvExecKey = (k: string, v: string): boolean =>
-					k === "core.fsmonitor" || k === "core.pager" || k === "core.hookspath" || k === "core.sshcommand" || k === "core.gitproxy" || k === "core.askpass" || k === "core.editor" || k === "sequence.editor" || /^gpg\..+\.program$/.test(k) || k === "core.alternaterefscommand" || k === "help.browser" || k === "web.browser" || k === "diff.external" || k === "credential.helper" ||
-					/^diff\..+\.(?:command|textconv)$/.test(k) || /^merge\..+\.driver$/.test(k) || /^credential\..+\.helper$/.test(k) || /^filter\..+\.(?:clean|smudge|process)$/.test(k) ||
-					k.startsWith("pager.") || (k.startsWith("alias.") && v.trimStart().startsWith("!"));
-				const n = Number.parseInt(countM[1] ?? "0", 10);
-				for (let ei = 0; ei < n; ei++) {
-					const km = new RegExp(`\\bGIT_CONFIG_KEY_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
-					if (!km) continue;
-					const vm = new RegExp(`\\bGIT_CONFIG_VALUE_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`).exec(text);
-					const ekey = (km[1] ?? km[2] ?? km[3] ?? "").replace(/^['"]|['"]$/g, "").trim().toLowerCase();
-					const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
-					if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2, text)) return true;
+				const countM = [null, countVal];
+				if (countM) {
+					const isEnvExecKey = (k: string, v: string): boolean =>
+						k === "core.fsmonitor" ||
+						k === "core.pager" ||
+						k === "core.hookspath" ||
+						k === "core.sshcommand" ||
+						k === "core.gitproxy" ||
+						k === "core.askpass" ||
+						k === "core.editor" ||
+						k === "sequence.editor" ||
+						/^gpg\..+\.program$/.test(k) ||
+						k === "core.alternaterefscommand" ||
+						k === "help.browser" ||
+						k === "web.browser" ||
+						k === "diff.external" ||
+						k === "credential.helper" ||
+						/^diff\..+\.(?:command|textconv)$/.test(k) ||
+						/^merge\..+\.driver$/.test(k) ||
+						/^credential\..+\.helper$/.test(k) ||
+						/^filter\..+\.(?:clean|smudge|process)$/.test(k) ||
+						k.startsWith("pager.") ||
+						(k.startsWith("alias.") && v.trimStart().startsWith("!"));
+					const n = Number.parseInt(countM[1] ?? "0", 10);
+					for (let ei = 0; ei < n; ei++) {
+						const km = new RegExp(
+							`\\bGIT_CONFIG_KEY_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`,
+						).exec(text);
+						if (!km) continue;
+						const vm = new RegExp(
+							`\\bGIT_CONFIG_VALUE_${ei}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&]+))`,
+						).exec(text);
+						const ekey = (km[1] ?? km[2] ?? km[3] ?? "")
+							.replace(/^['"]|['"]$/g, "")
+							.trim()
+							.toLowerCase();
+						const eval2 = (vm?.[1] ?? vm?.[2] ?? vm?.[3] ?? "").replace(/^['"]|['"]$/g, "");
+						if (isEnvExecKey(ekey, eval2) && !isBenignConfigValue(ekey, eval2, text)) return true;
+					}
 				}
-			}
 			}
 		}
 		// Subcommands of every git invocation in the command, and whether any invocation forces pagination (-p/--paginate before its subcommand, e.g. `git -p blame`): core.pager must be checked for those too, not only the fixed paging set on the last invocation.
@@ -4822,7 +11543,18 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 			for (let j = gx + 1; j < toks.length; j++) {
 				const t = (toks[j] ?? "").toLowerCase();
 				// Separate-value git options consume the next token (never the subcommand); attached -C<path>/-c<cfg> consume no separate token.
-				if (t === "-c" || t === "-C" || t === "--git-dir" || t === "--work-tree" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { j++; continue; }
+				if (
+					t === "-c" ||
+					t === "-C" ||
+					t === "--git-dir" ||
+					t === "--work-tree" ||
+					t === "--config-env" ||
+					t === "--namespace" ||
+					t === "--super-prefix"
+				) {
+					j++;
+					continue;
+				}
 				if (t === "--paginate" || t.startsWith("--paginate=")) forcePaginate = true;
 				else if (!t.startsWith("--") && /^-[a-z]*p[a-z]*$/.test(t)) forcePaginate = true;
 				if (t.startsWith("-")) continue;
@@ -4838,10 +11570,19 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 				const tl = (toks[j] ?? "").toLowerCase();
 				if (tl === "cd" || tl === "pushd") {
 					let k = j + 1;
-					while (k < toks.length && (toks[k] ?? "").startsWith("-") && (toks[k] ?? "") !== "--" && (toks[k] ?? "") !== "-") k++;
+					while (
+						k < toks.length &&
+						(toks[k] ?? "").startsWith("-") &&
+						(toks[k] ?? "") !== "--" &&
+						(toks[k] ?? "") !== "-"
+					)
+						k++;
 					if (k < toks.length && (toks[k] ?? "") === "--") k++;
 					const tgt = toks[k] ?? "";
-					if (tgt.length > 0 && tgt !== "-") { curDir = resolve(curDir, expandShellValue(tgt, curDir)); extraRoots.push(curDir); }
+					if (tgt.length > 0 && tgt !== "-") {
+						curDir = resolve(curDir, expandShellValue(tgt, curDir));
+						extraRoots.push(curDir);
+					}
 					continue;
 				}
 				if ((toks[j] ?? "").split("/").pop()?.toLowerCase() !== "git") continue;
@@ -4849,27 +11590,123 @@ function gitPlantedConfigExecution(text: string, cwd: string): boolean {
 					const raw = toks[k] ?? "";
 					const t = raw.toLowerCase();
 					// Case-sensitive: -c (config) and -C (chdir) are different options; the lowercased comparison lets -C fall into the -c skip and its own branch can never fire, so a -C target repo goes unscanned.
-					if (raw === "-c" || t === "--config-env" || t === "--namespace" || t === "--super-prefix") { k++; continue; }
-					if (raw === "-C" || t === "--git-dir" || t === "--work-tree") {
-						const v = toks[k + 1] ?? "";
-						if (v.length > 0) { const r = resolve(curDir, expandShellValue(v, curDir)); extraRoots.push(r); if (t === "--git-dir") gitDirs.push(r); }
+					if (
+						raw === "-c" ||
+						t === "--config-env" ||
+						t === "--namespace" ||
+						t === "--super-prefix"
+					) {
 						k++;
 						continue;
 					}
-					if (t.startsWith("--git-dir=")) { const r = resolve(curDir, expandShellValue(raw.slice("--git-dir=".length), curDir)); extraRoots.push(r); gitDirs.push(r); }
-					else if (t.startsWith("--work-tree=")) extraRoots.push(resolve(curDir, expandShellValue(raw.slice("--work-tree=".length), curDir)));
-					else if (raw.startsWith("-C") && raw.length > 2 && !raw.startsWith("--")) extraRoots.push(resolve(curDir, expandShellValue(raw.slice(2).replace(/^=/, ""), curDir)));
+					if (raw === "-C" || t === "--git-dir" || t === "--work-tree") {
+						const v = toks[k + 1] ?? "";
+						if (v.length > 0) {
+							const r = resolve(curDir, expandShellValue(v, curDir));
+							extraRoots.push(r);
+							if (t === "--git-dir") gitDirs.push(r);
+						}
+						k++;
+						continue;
+					}
+					if (t.startsWith("--git-dir=")) {
+						const r = resolve(curDir, expandShellValue(raw.slice("--git-dir=".length), curDir));
+						extraRoots.push(r);
+						gitDirs.push(r);
+					} else if (t.startsWith("--work-tree="))
+						extraRoots.push(
+							resolve(curDir, expandShellValue(raw.slice("--work-tree=".length), curDir)),
+						);
+					else if (raw.startsWith("-C") && raw.length > 2 && !raw.startsWith("--"))
+						extraRoots.push(
+							resolve(curDir, expandShellValue(raw.slice(2).replace(/^=/, ""), curDir)),
+						);
 					if (t.startsWith("-")) continue;
 					break;
 				}
 			}
 		}
-		const webHelp = allSubs.has("help") && (toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) || /\b(?:help|web)\.browser\s*=/i.test(text));
-		{ const _unresolvedGitRoot = toks.some((_t, _i) => { const _tl = (_t ?? "").toLowerCase(); const _v = _tl.startsWith("--git-dir=") ? (_t ?? "").slice("--git-dir=".length) : _tl.startsWith("--work-tree=") ? (_t ?? "").slice("--work-tree=".length) : (_tl === "-C" || _tl === "--git-dir" || _tl === "--work-tree") ? (toks[_i + 1] ?? "") : (_tl.startsWith("-C") && _tl.length > 2 && !_tl.startsWith("--")) ? (_t ?? "").slice(2).replace(/^=/, "") : ""; return _v.length > 0 && hasUnresolvedShellExpansion(expandShellValue(_v, cwd)); }) || capturedEnvValues(text, "HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))) || capturedEnvValues(text, "XDG_CONFIG_HOME").some((hv) => hasUnresolvedShellExpansion(expandShellValue(hv, cwd))); if ((_unresolvedGitRoot || _rawUnresolvedRoot0 || (computedCdUnresolved && computedCdRoots.length === 0)) && ([...allSubs].some((s) => s.length > 0 && s !== "version" && s !== "help") || forcePaginate)) return true; }
-		if ((allSubs.size === 0 || [...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) && !forcePaginate && envFiles.length === 0 && !webHelp) return false;
-		{ const _destG = new Set<string>(); for (const _sgG of text.split(/&&|\|\||[;\n|]+/)) { const _tgG = shellWordsQuoteAware(_sgG); const _wiG = _tgG.findIndex((t) => ["mv", "cp", "install", "rsync", "ln"].includes(tokenBase((t ?? "").toLowerCase()))); if (_wiG >= 0) { const _opsG = _tgG.slice(_wiG + 1).filter((t) => !t.startsWith("-")); const _lastG = _opsG[_opsG.length - 1]; if (_lastG !== undefined && _lastG.length > 0) _destG.add(resolve(cwd.length > 0 ? cwd : process.cwd(), expandShellValue(_lastG, cwd.length > 0 ? cwd : process.cwd()))); } } const _ovG = (a: string, b: string): boolean => a === b || a.startsWith(b + "/") || b.startsWith(a + "/"); if (_destG.size > 0 && gitDirs.some((gd) => [..._destG].some((d) => _ovG(d, gd) || _ovG(d, dirname(gd))) && !existsSync(join(gd, "config")))) return true; }
-const files: string[] = [...envFiles];
-		for (const gd of gitDirs) { const c = join(gd, "config"); try { if (existsSync(c)) files.push(c); } catch { /* keep walking */ } }
+		const webHelp =
+			allSubs.has("help") &&
+			(toks.some((t) => ["-w", "--web"].includes((t ?? "").toLowerCase())) ||
+				/\b(?:help|web)\.browser\s*=/i.test(text));
+		{
+			const _unresolvedGitRoot =
+				toks.some((_t, _i) => {
+					const _tl = (_t ?? "").toLowerCase();
+					const _v = _tl.startsWith("--git-dir=")
+						? (_t ?? "").slice("--git-dir=".length)
+						: _tl.startsWith("--work-tree=")
+							? (_t ?? "").slice("--work-tree=".length)
+							: _tl === "-C" || _tl === "--git-dir" || _tl === "--work-tree"
+								? (toks[_i + 1] ?? "")
+								: _tl.startsWith("-C") && _tl.length > 2 && !_tl.startsWith("--")
+									? (_t ?? "").slice(2).replace(/^=/, "")
+									: "";
+					return _v.length > 0 && hasUnresolvedShellExpansion(expandShellValue(_v, cwd));
+				}) ||
+				capturedEnvValues(text, "HOME").some((hv) =>
+					hasUnresolvedShellExpansion(expandShellValue(hv, cwd)),
+				) ||
+				capturedEnvValues(text, "XDG_CONFIG_HOME").some((hv) =>
+					hasUnresolvedShellExpansion(expandShellValue(hv, cwd)),
+				);
+			if (
+				(_unresolvedGitRoot ||
+					_rawUnresolvedRoot0 ||
+					(computedCdUnresolved && computedCdRoots.length === 0)) &&
+				([...allSubs].some((s) => s.length > 0 && s !== "version" && s !== "help") || forcePaginate)
+			)
+				return true;
+		}
+		if (
+			(allSubs.size === 0 ||
+				[...allSubs].every((s) => s.length === 0 || s === "version" || s === "help")) &&
+			!forcePaginate &&
+			envFiles.length === 0 &&
+			!webHelp
+		)
+			return false;
+		{
+			const _destG = new Set<string>();
+			for (const _sgG of text.split(/&&|\|\||[;\n|]+/)) {
+				const _tgG = shellWordsQuoteAware(_sgG);
+				const _wiG = _tgG.findIndex((t) =>
+					["mv", "cp", "install", "rsync", "ln"].includes(tokenBase((t ?? "").toLowerCase())),
+				);
+				if (_wiG >= 0) {
+					const _opsG = _tgG.slice(_wiG + 1).filter((t) => !t.startsWith("-"));
+					const _lastG = _opsG[_opsG.length - 1];
+					if (_lastG !== undefined && _lastG.length > 0)
+						_destG.add(
+							resolve(
+								cwd.length > 0 ? cwd : process.cwd(),
+								expandShellValue(_lastG, cwd.length > 0 ? cwd : process.cwd()),
+							),
+						);
+				}
+			}
+			const _ovG = (a: string, b: string): boolean =>
+				a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+			if (
+				_destG.size > 0 &&
+				gitDirs.some(
+					(gd) =>
+						[..._destG].some((d) => _ovG(d, gd) || _ovG(d, dirname(gd))) &&
+						!existsSync(join(gd, "config")),
+				)
+			)
+				return true;
+		}
+		const files: string[] = [...envFiles];
+		for (const gd of gitDirs) {
+			const c = join(gd, "config");
+			try {
+				if (existsSync(c)) files.push(c);
+			} catch {
+				/* keep walking */
+			}
+		}
 		for (const rootDir of [cwd, ...extraRoots]) {
 			let dir = rootDir;
 			for (let d = 0; d < 256; d++) {
@@ -4877,23 +11714,108 @@ const files: string[] = [...envFiles];
 				try {
 					if (existsSync(join(dot, "config"))) files.push(join(dot, "config"));
 					else if (existsSync(dot)) {
-						let dotContent: string | null = null; try { dotContent = readBoundedRegularFile(dot); } catch { return true; } const m = dotContent ? /^gitdir:\s*(.+)$/m.exec(dotContent) : null;
+						let dotContent: string | null = null;
+						try {
+							dotContent = readBoundedRegularFile(dot);
+						} catch {
+							return true;
+						}
+						const m = dotContent ? /^gitdir:\s*(.+)$/m.exec(dotContent) : null;
 						if (m) files.push(join(resolve(dir, (m[1] ?? "").trim()), "config"));
 					}
-				} catch { /* keep walking */ }
+				} catch {
+					/* keep walking */
+				}
 				const parent = dirname(dir);
 				if (parent === dir) break;
 				dir = parent;
 			}
 		}
-		try { const bases = [cwd, ...extraRoots]; const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases); const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases); const homes = [...new Set([homedir(), ...cmdHomes])]; for (const h of homes) { const homeCfg = join(h, ".gitconfig"); if (existsSync(homeCfg)) files.push(homeCfg); } const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])]; for (const xd of xdgs) { const xdgCfg = join(xd, "git", "config"); if (existsSync(xdgCfg)) files.push(xdgCfg); } } catch { /* no home */ }
-		const paging = new Set(["log", "show", "diff", "branch", "tag", "shortlog", "whatchanged", "range-diff", "diff-tree"]);
-		const filtery = new Set(["add", "checkout", "switch", "restore", "diff", "status", "stash", "grep", "merge", "cherry-pick", "rebase", "am", "pull"]);
-		const diffy = new Set(["diff", "log", "show", "range-diff", "diff-tree", "diff-files", "diff-index", "grep", "blame"]);
-		const mergey = new Set(["merge", "checkout", "switch", "cherry-pick", "revert", "rebase", "pull", "stash"]);
-		const hooky = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am", "checkout", "switch", "pull", "push"]);
+		try {
+			const bases = [cwd, ...extraRoots];
+			const cmdHomes = resolveCapturedValues(capturedEnvValues(text, "HOME"), bases);
+			const cmdXdgs = resolveCapturedValues(capturedEnvValues(text, "XDG_CONFIG_HOME"), bases);
+			const homes = [...new Set([homedir(), ...cmdHomes])];
+			for (const h of homes) {
+				const homeCfg = join(h, ".gitconfig");
+				if (existsSync(homeCfg)) files.push(homeCfg);
+			}
+			const xdgs = [...new Set([...cmdXdgs, ...homes.map((h) => join(h, ".config"))])];
+			for (const xd of xdgs) {
+				const xdgCfg = join(xd, "git", "config");
+				if (existsSync(xdgCfg)) files.push(xdgCfg);
+			}
+		} catch {
+			/* no home */
+		}
+		const paging = new Set([
+			"log",
+			"show",
+			"diff",
+			"branch",
+			"tag",
+			"shortlog",
+			"whatchanged",
+			"range-diff",
+			"diff-tree",
+		]);
+		const filtery = new Set([
+			"add",
+			"checkout",
+			"switch",
+			"restore",
+			"diff",
+			"status",
+			"stash",
+			"grep",
+			"merge",
+			"cherry-pick",
+			"rebase",
+			"am",
+			"pull",
+		]);
+		const diffy = new Set([
+			"diff",
+			"log",
+			"show",
+			"range-diff",
+			"diff-tree",
+			"diff-files",
+			"diff-index",
+			"grep",
+			"blame",
+		]);
+		const mergey = new Set([
+			"merge",
+			"checkout",
+			"switch",
+			"cherry-pick",
+			"revert",
+			"rebase",
+			"pull",
+			"stash",
+		]);
+		const hooky = new Set([
+			"commit",
+			"merge",
+			"rebase",
+			"cherry-pick",
+			"revert",
+			"am",
+			"checkout",
+			"switch",
+			"pull",
+			"push",
+		]);
 		const remote = new Set(["clone", "fetch", "pull", "push", "ls-remote", "submodule"]);
-		const altRefy = new Set([...diffy, ...filtery, ...remote, "for-each-ref", "show-ref", "rev-list"]);
+		const altRefy = new Set([
+			...diffy,
+			...filtery,
+			...remote,
+			"for-each-ref",
+			"show-ref",
+			"rev-list",
+		]);
 		const seenFiles = new Set<string>();
 		const queue = [...files];
 		while (queue.length > 0) {
@@ -4902,21 +11824,41 @@ const files: string[] = [...envFiles];
 			if (seenFiles.size > 64) return true;
 			seenFiles.add(file);
 			let content = "";
-			{ let boundedGit: string | null = null; try { boundedGit = readBoundedRegularFile(file); } catch { return true; } if (boundedGit === null) continue; content = boundedGit; }
+			{
+				let boundedGit: string | null = null;
+				try {
+					boundedGit = readBoundedRegularFile(file);
+				} catch {
+					return true;
+				}
+				if (boundedGit === null) continue;
+				content = boundedGit;
+			}
 			// Follow [include]/[includeIf ...] path= directives (relative to the including file, ~/ expanded) so execution keys hidden in included files are scanned too.
 			{
 				let section = "";
 				for (const line of content.split("\n")) {
 					const sec = /^\s*\[([^\]]+)\]/.exec(line);
-					if (sec) { section = (sec[1] ?? "").trim().toLowerCase(); continue; }
+					if (sec) {
+						section = (sec[1] ?? "").trim().toLowerCase();
+						continue;
+					}
 					if (section !== "include" && !section.startsWith("includeif")) continue;
 					const pm = /^\s*path\s*=\s*(.+?)\s*$/i.exec(line);
 					if (!pm) continue;
-					let inc = (pm[1] ?? "").replace(/^['"]|['"]$/g, "").split(/[;#]/)[0]?.trim() ?? "";
+					let inc =
+						(pm[1] ?? "")
+							.replace(/^['"]|['"]$/g, "")
+							.split(/[;#]/)[0]
+							?.trim() ?? "";
 					if (inc.startsWith("~/") || inc === "~") {
 						// Expand ~ under the HOME assigned in the command text (git resolves it there), not only the checker process homedir; queue every candidate home so a spoofed HOME include is not missed.
-						const hs = [homedir(), ...resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...extraRoots])];
-						for (const h of hs.length > 0 ? hs : [homedir()]) queue.push(inc === "~" ? h : join(h, inc.slice(2)));
+						const hs = [
+							homedir(),
+							...resolveCapturedValues(capturedEnvValues(text, "HOME"), [cwd, ...extraRoots]),
+						];
+						for (const h of hs.length > 0 ? hs : [homedir()])
+							queue.push(inc === "~" ? h : join(h, inc.slice(2)));
 						continue;
 					}
 					if (!isAbsolute(inc)) inc = resolve(dirname(file), inc);
@@ -4934,11 +11876,18 @@ const files: string[] = [...envFiles];
 					if (hm) {
 						const rawBase = (hm[1] ?? "").toLowerCase();
 						const quoted = hm[2];
-						if (quoted !== undefined) { curBase = rawBase; curSub = quoted.toLowerCase(); }
-						else {
+						if (quoted !== undefined) {
+							curBase = rawBase;
+							curSub = quoted.toLowerCase();
+						} else {
 							const dot = rawBase.indexOf(".");
-							if (dot >= 0) { curBase = rawBase.slice(0, dot); curSub = rawBase.slice(dot + 1); }
-							else { curBase = rawBase; curSub = ""; }
+							if (dot >= 0) {
+								curBase = rawBase.slice(0, dot);
+								curSub = rawBase.slice(dot + 1);
+							} else {
+								curBase = rawBase;
+								curSub = "";
+							}
 						}
 						continue;
 					}
@@ -4946,31 +11895,123 @@ const files: string[] = [...envFiles];
 					if (trimmed.length === 0 || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
 					const km = /^\s*([A-Za-z0-9._-]+(?:\s*\.\s*[A-Za-z0-9._-]+)*)\s*(?:=(.*))?$/.exec(line);
 					if (!km) continue;
-					entries.push({ base: curBase, sub: curSub, key: (km[1] ?? "").replace(/\s+/g, "").toLowerCase(), value: (km[2] ?? "").trim().replace(/^['"]|['"]$/g, "").trim() });
+					entries.push({
+						base: curBase,
+						sub: curSub,
+						key: (km[1] ?? "").replace(/\s+/g, "").toLowerCase(),
+						value: (km[2] ?? "")
+							.trim()
+							.replace(/^['"]|['"]$/g, "")
+							.trim(),
+					});
 				}
 			}
-			const liveEntries = entries.filter((en) => { const fk = en.key.startsWith(en.base + ".") ? en.key : en.sub.length > 0 ? `${en.base}.${en.sub}.${en.key}` : `${en.base}.${en.key}`; return en.value.trim().length > 0 && !isBenignConfigValue(fk, en.value, text) && !isBenignConfigValue(en.key, en.value, text); });
-			if (liveEntries.some((en) => {
-				const { base, sub, key, value } = en;
-				if ((base === "core" && key === "fsmonitor") || key === "core.fsmonitor") return true;
-				if (((base === "core" && key === "pager") || key === "core.pager") && (anySub(paging) || forcePaginate)) return true;
-				if (base === "pager" && (allSubs.has(key) || (sub.length > 0 && allSubs.has(sub) && key === "pager"))) return true;
-				if (key.startsWith("pager.") && key.length > "pager.".length && allSubs.has(key.slice("pager.".length))) return true;
-				if (anySub(diffy) && ((base === "diff" && key === "external") || key === "diff.external")) return true;
-				if (anySub(diffy) && (((base === "diff" && sub.length > 0) && (key === "command" || key === "textconv")) || /^diff\..+\.(?:command|textconv)$/.test(key))) return true;
-				if (anySub(mergey) && (((base === "merge" && sub.length > 0) && key === "driver") || /^merge\..+\.driver$/.test(key))) return true;
-				if ((((base === "core" && key === "alternaterefscommand") || key === "core.alternaterefscommand")) && anySub(altRefy)) return true;
-				if (base === "alias" && allSubs.has(key) && value.startsWith("!")) return true;
-				if (((base === "help" || base === "web") && key === "browser") || key === "help.browser" || key === "web.browser") { if (allSubs.has("help")) return true; }
-				if ((base === "core" && key === "hookspath") && anySub(hooky)) return true;
-				if ((base === "core" && key === "sshcommand") && anySub(remote)) return true;
-				if (anySub(remote) && (((base === "credential") && key === "helper") || key === "credential.helper" || /^credential\..+\.helper$/.test(key))) return true;
-				if (anySub(filtery) && (((base === "filter" && sub.length > 0) && (key === "clean" || key === "smudge" || key === "process")) || /^filter\..+\.(?:clean|smudge|process)$/.test(key))) return true;
-				if (((base === "core" && (key === "gitproxy" || key === "askpass" || key === "editor")) || key === "core.gitproxy" || key === "core.askpass" || key === "core.editor" || (base === "sequence" && key === "editor") || key === "sequence.editor" || (base === "gpg" && key === "program") || /^gpg\..+\.program$/.test(key))) return true;
-				if (anySub(remote) && (((base === "protocol" && sub === "ext" && key === "allow") || key === "protocol.ext.allow") && (value.toLowerCase().includes("always") || text.includes("ext::")))) return true;
-				if (anySub(remote) && base === "protocol" && key === "ext" && (value.includes("ext::") || text.includes("ext::"))) return true;
-				return false;
-			})) return true;
+			const liveEntries = entries.filter((en) => {
+				const fk = en.key.startsWith(en.base + ".")
+					? en.key
+					: en.sub.length > 0
+						? `${en.base}.${en.sub}.${en.key}`
+						: `${en.base}.${en.key}`;
+				return (
+					en.value.trim().length > 0 &&
+					!isBenignConfigValue(fk, en.value, text) &&
+					!isBenignConfigValue(en.key, en.value, text)
+				);
+			});
+			if (
+				liveEntries.some((en) => {
+					const { base, sub, key, value } = en;
+					if ((base === "core" && key === "fsmonitor") || key === "core.fsmonitor") return true;
+					if (
+						((base === "core" && key === "pager") || key === "core.pager") &&
+						(anySub(paging) || forcePaginate)
+					)
+						return true;
+					if (
+						base === "pager" &&
+						(allSubs.has(key) || (sub.length > 0 && allSubs.has(sub) && key === "pager"))
+					)
+						return true;
+					if (
+						key.startsWith("pager.") &&
+						key.length > "pager.".length &&
+						allSubs.has(key.slice("pager.".length))
+					)
+						return true;
+					if (anySub(diffy) && ((base === "diff" && key === "external") || key === "diff.external"))
+						return true;
+					if (
+						anySub(diffy) &&
+						((base === "diff" && sub.length > 0 && (key === "command" || key === "textconv")) ||
+							/^diff\..+\.(?:command|textconv)$/.test(key))
+					)
+						return true;
+					if (
+						anySub(mergey) &&
+						((base === "merge" && sub.length > 0 && key === "driver") ||
+							/^merge\..+\.driver$/.test(key))
+					)
+						return true;
+					if (
+						((base === "core" && key === "alternaterefscommand") ||
+							key === "core.alternaterefscommand") &&
+						anySub(altRefy)
+					)
+						return true;
+					if (base === "alias" && allSubs.has(key) && value.startsWith("!")) return true;
+					if (
+						((base === "help" || base === "web") && key === "browser") ||
+						key === "help.browser" ||
+						key === "web.browser"
+					) {
+						if (allSubs.has("help")) return true;
+					}
+					if (base === "core" && key === "hookspath" && anySub(hooky)) return true;
+					if (base === "core" && key === "sshcommand" && anySub(remote)) return true;
+					if (
+						anySub(remote) &&
+						((base === "credential" && key === "helper") ||
+							key === "credential.helper" ||
+							/^credential\..+\.helper$/.test(key))
+					)
+						return true;
+					if (
+						anySub(filtery) &&
+						((base === "filter" &&
+							sub.length > 0 &&
+							(key === "clean" || key === "smudge" || key === "process")) ||
+							/^filter\..+\.(?:clean|smudge|process)$/.test(key))
+					)
+						return true;
+					if (
+						(base === "core" && (key === "gitproxy" || key === "askpass" || key === "editor")) ||
+						key === "core.gitproxy" ||
+						key === "core.askpass" ||
+						key === "core.editor" ||
+						(base === "sequence" && key === "editor") ||
+						key === "sequence.editor" ||
+						(base === "gpg" && key === "program") ||
+						/^gpg\..+\.program$/.test(key)
+					)
+						return true;
+					if (
+						anySub(remote) &&
+						((base === "protocol" && sub === "ext" && key === "allow") ||
+							key === "protocol.ext.allow") &&
+						(value.toLowerCase().includes("always") || text.includes("ext::"))
+					)
+						return true;
+					if (
+						anySub(remote) &&
+						base === "protocol" &&
+						key === "ext" &&
+						(value.includes("ext::") || text.includes("ext::"))
+					)
+						return true;
+					return false;
+				})
+			)
+				return true;
 		}
 		return false;
 	} catch {
@@ -5115,11 +12156,17 @@ function canonicalInTrustedDir(path: string): string | null {
 	// F-9/F-10: ownership/mode alone no longer trusts a home-bin (or any non-TRUSTED_BIN_DIRS) binary pre-approval: a forged same-user bun/rtk in $HOME/.local/bin etc. runs before core approval, so such locations require a configured hash pin. Trusted-dir entries and Cellar binaries reached through a trusted entry keep the ownership/mode anchor.
 	if (!pin) {
 		// F-9: with no pin, root-or-current-user ownership/mode alone (hasTrustedOwnershipAndMode above) trusts a binary in TRUSTED_BIN_DIRS, or a Cellar binary reached through a trusted entry -- so a normal user-owned /opt/homebrew/bin/rtk (or Cellar rtk) stays reachable on standard Homebrew installs. A home-bin/fallback binary without a pin is not in TRUSTED_BIN_DIRS and fails here.
-		const cellarOk = basename(real) === basename(path) && basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar") && cellarRoots.some((root) => real.startsWith(root + sep)) && dirs.includes(dirname(resolve(path)));
+		const cellarOk =
+			basename(real) === basename(path) &&
+			basename(dirname(real)) === "bin" &&
+			real.split(sep).includes("Cellar") &&
+			cellarRoots.some((root) => real.startsWith(root + sep)) &&
+			dirs.includes(dirname(resolve(path)));
 		if (!dirs.includes(dirname(real)) && !cellarOk) return null;
 	}
 	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
-	if (dirs.includes(dirname(real)) || isProtectedBinDir(dirname(real).toLowerCase())) return basename(real) === basename(path) ? real : null;
+	if (dirs.includes(dirname(real)) || isProtectedBinDir(dirname(real).toLowerCase()))
+		return basename(real) === basename(path) ? real : null;
 	if (basename(real) !== basename(path)) return null;
 	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
 	if (!inCellarBin) return null;
@@ -5455,7 +12502,10 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		// Exit 0 is rtk's allow-path rewrite. A host that can ask gets it with approval required; one that cannot ask takes it without approval (exit 3 already failed above).
 		// F-10: emit the absolute trusted rtk path, never bare `rtk ` for the host to re-resolve through its full PATH in the payload cwd (a planted PATH rtk would run a second time, with full environment).
 		const binCmd = /[^\w./-]/.test(bin) ? `'${bin.replace(/'/g, `'\\''`)}'` : bin;
-		return { command: `${binCmd} ${line.slice("rtk ".length)}`, requiresApproval: caps.askOnToolInputRewrite };
+		return {
+			command: `${binCmd} ${line.slice("rtk ".length)}`,
+			requiresApproval: caps.askOnToolInputRewrite,
+		};
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {

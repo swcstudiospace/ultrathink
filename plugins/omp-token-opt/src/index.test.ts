@@ -388,14 +388,22 @@ describe("tokenOpt gap fixes", () => {
 		const cwd = tempDir("token-opt-bare-");
 		// F-7/F-9/F-10: an override rtk is spawned pre-approval only with a valid TOKEN_OPT_RTK_SHA256 pin, and the child env names it via TOKEN_OPT_RTK (inherited-HOME dirs are not enumerated candidates, F-9), so the child inherits pin and path for the fake binary.
 		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
-		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256").update(readFileSync(join(bin, "rtk"))).digest("hex");
+		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256")
+			.update(readFileSync(join(bin, "rtk")))
+			.digest("hex");
 		try {
-			const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
+			const rewritten = (await toolCallInChild({
+				home,
+				path: bin,
+				cwd,
+				command: "git status",
+			})) as {
 				input: { command: string };
 			} | null;
 			expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
 		} finally {
-			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256; else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
+			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256;
+			else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
 		}
 	});
 
@@ -420,7 +428,12 @@ describe("tokenOpt gap fixes", () => {
 			"})();",
 		].join("\n");
 		const proc = Bun.spawn([process.execPath, "-e", script], {
-			env: { ...process.env, HOME: opts.home, PATH: opts.path, TOKEN_OPT_RTK: join(opts.home, ".local", "bin", "rtk") },
+			env: {
+				...process.env,
+				HOME: opts.home,
+				PATH: opts.path,
+				TOKEN_OPT_RTK: join(opts.home, ".local", "bin", "rtk"),
+			},
 			stdout: "pipe",
 			stderr: "pipe",
 		});
