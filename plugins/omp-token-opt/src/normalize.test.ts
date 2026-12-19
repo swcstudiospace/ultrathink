@@ -12,6 +12,13 @@ import { join } from "node:path";
 afterEach(drainCleanups);
 
 describe("normalizeOutput", () => {
+	test("a long ASCII run keeps tab stops, and a keycap at its edge keeps its width", () => {
+		const run = "x".repeat(37);
+		expect(normalizeOutput(`${run}\t|`)).toBe(`${run}${" ".repeat(8 - (37 % 8))}|`);
+		expect(normalizeOutput(`${run}1\uFE0F\u20E3\tZ`)).toBe(`${run}1\uFE0F\u20E3 Z`);
+		expect(normalizeOutput(`${run}\n${run}\t|`)).toBe(`${run}\n${run}${" ".repeat(3)}|`);
+	});
+
 	test("strips colour, cursor and hyperlink sequences", () => {
 		expect(normalizeOutput("\x1b[32mok\x1b[0m \x1b]8;;https://e.test\x07link\x1b]8;;\x07")).toBe(
 			"ok link",

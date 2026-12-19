@@ -136,6 +136,8 @@ function isStrongRtl(cp: number): boolean {
 	return inRange && (LETTER_RE === null || hasProperty(LETTER_RE, cp));
 }
 
+const NON_ASCII_RE = /[^\u0000-\u007f]/;
+
 /**
  * Neutralizes intrinsic directionality: on a line mixing strong LTR and strong RTL runs, each run is
  * wrapped in a directional isolate (LRI/RLI...PDI) so a strong run (e.g. a Hebrew filename fragment)
@@ -144,6 +146,8 @@ function isStrongRtl(cp: number): boolean {
 function neutralizeMixedDirection(text: string): { text: string; runs: number } {
 	let runs = 0;
 	const lines = text.split("\n").map((line) => {
+		// No strong RTL code point exists below U+0080, so an all-ASCII line is never wrapped.
+		if (!NON_ASCII_RE.test(line)) return line;
 		const toks: { s: string; dir: "ltr" | "rtl" | "mark" | "digit" | "other" }[] = [];
 		for (let i = 0; i < line.length; ) {
 			const d = codePointAt(line, i);
@@ -656,6 +660,40 @@ export function normalizeCheckedOutput(text: string): { text: string; sanitized:
 	let unpairedRegionalIndicator = false;
 	while (i < text.length) {
 		const code = text.charCodeAt(i);
+		// A run of printable ASCII and LF entered from a plain-ASCII state carries no escape, fold, join or width context, so it is copied as one block.
+		// The last two units stay on the slow path so the width lookahead for the block's final character sees real input.
+		if (
+			code >= 0x20 &&
+			code <= 0x7e &&
+			prevCp < 0x80 &&
+			prevSignificantCp < 0x80 &&
+			!afterVirama &&
+			!afterZwj &&
+			!unpairedRegionalIndicator
+		) {
+			let j = i + 1;
+			while (j < text.length) {
+				const c = text.charCodeAt(j);
+				if ((c >= 0x20 && c <= 0x7e) || c === LF) j += 1;
+				else break;
+			}
+			const end = j - 2;
+			if (end > i) {
+				const block = text.slice(i, end);
+				out += block;
+				const nl = block.lastIndexOf("\n");
+				col = nl < 0 ? col + block.length : block.length - nl - 1;
+				const last = block.charCodeAt(block.length - 1);
+				prevCp = last;
+				prevSignificantCp = last;
+				afterZwj = false;
+				afterVirama = false;
+				unpairedRegionalIndicator = false;
+				expectLowSurrogate = false;
+				i = end;
+				continue;
+			}
+		}
 		if (code === ESC) {
 			sanitized = true;
 			if (i + 1 >= text.length) {
