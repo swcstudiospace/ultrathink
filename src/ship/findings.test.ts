@@ -1601,4 +1601,43 @@ describe("reconcileRound with parsed diff evidence", () => {
 		});
 		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
+
+	test("a path-only finding re-raised with a line moves to that line and settles when it changes", () => {
+		const ledger = createLedger("acme/app", 7);
+		const pathOnly = raw({
+			body: "console-ci.yml: workflow runs with default token permissions",
+			path: ".github/workflows/console-ci.yml",
+			severity: "minor",
+		});
+		reconcileRound(ledger, [{ ...pathOnly, line: undefined }], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const reraised = reconcileRound(ledger, [{ ...pathOnly, line: 5 }], {
+			round: 2,
+			headSha: "b".repeat(40),
+		});
+		expect(reraised.raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[0]?.location).toEqual({
+			path: ".github/workflows/console-ci.yml",
+			lineStart: 5,
+			side: "RIGHT",
+		});
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () =>
+				changedRangesFromDiff(
+					[
+						"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+						"--- a/.github/workflows/console-ci.yml",
+						"+++ b/.github/workflows/console-ci.yml",
+						"@@ -5 +5 @@",
+						"-permissions: write-all",
+						"+permissions: read-all",
+					].join("\n"),
+				),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
 });

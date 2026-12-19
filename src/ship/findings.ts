@@ -341,6 +341,9 @@ export interface ReconcileResult {
  * all, has nothing to check and is never auto-addressed: a change elsewhere in
  * the file is not evidence the flagged construct changed.
  *
+ * A path-only finding re-raised with a line takes that line as its location
+ * (above), so from then on a change to that line settles it.
+ *
  * Migration: a path-only finding already open in an existing ledger was
  * recorded without `lineEvidenceOnly`; it keeps the rule it was raised under
  * and settles when a line of its file is rewritten or deleted. Every finding
@@ -483,7 +486,9 @@ export function reconcileRound(
 	}
 	const addressed: Finding[] = [];
 	// One diff lookup per distinct raised head per round, however many open
-	// findings share it; unlocated and line-only path-only findings never look one up.
+	// findings share it. Unlocated findings and path-only findings carrying
+	// `lineEvidenceOnly` skip the lookup; legacy path-only findings (no
+	// `lineEvidenceOnly`) still perform it to check for a change in their file.
 	const rangesByHead = new Map<string, ChangedRanges | undefined>();
 	const rangesFor = (raisedHead: string): ChangedRanges | undefined => {
 		if (!rangesByHead.has(raisedHead))
