@@ -247,6 +247,9 @@ describe("createDeepseekReviewCompleter", () => {
 	});
 
 	test("a reasoning-exhausted reply (empty content, reasoning trace, finish length) retries once at the escalated cap", async () => {
+		// Deliberate cost tradeoff: the single retry re-sends the full
+		// request at 4x the output cap (16384 vs 4096), trading cost and
+		// latency for a scored leg instead of a discarded one.
 		// The 2026-12-19 Realm/Substrate signature (substrate run
 		// 50485147626): the model spent the whole 4096-token cap in
 		// reasoning_content and never emitted its answer.
@@ -326,6 +329,19 @@ describe("createDeepseekReviewCompleter", () => {
 			})("s", "u"),
 		).rejects.toThrow(/finish_reason=stop, reasoning_content=present/);
 		expect(stopped.calls).toHaveLength(1);
+
+		const truncated = fakeFetch(() =>
+			jsonResponse({
+				choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }],
+			}),
+		);
+		await expect(
+			createDeepseekReviewCompleter({
+				env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+				fetchFn: truncated.fetchFn,
+			})("s", "u"),
+		).rejects.toThrow(/finish_reason=length, reasoning_content=absent/);
+		expect(truncated.calls).toHaveLength(1);
 	});
 
 	test("missing key throws before fetch; HTTP errors classify and redact", async () => {

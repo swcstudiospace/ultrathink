@@ -30,6 +30,13 @@ export const API_REVIEW_MAX_TOKENS = 4096;
  * that spent the whole first cap in `reasoning_content` (see
  * `inspectOpenAiReply`) is retried once at four times the configured cap,
  * never above this ceiling.
+ *
+ * Cost tradeoff (deliberate): the retry re-sends the full request (same
+ * prompt and diff) and may spend up to four times the first call's output
+ * budget, so a reasoning-exhausted leg costs roughly 5x the output tokens
+ * and two round trips of latency. It is accepted because the alternative is
+ * a scoreless leg; it is bounded to exactly one retry and only fires on the
+ * reasoning-budget signature.
  */
 const DEEPSEEK_REVIEW_RETRY_MAX_TOKENS = 16384;
 /** Default Claude review model (owner-selected: Claude Haiku 5.5). */
@@ -341,13 +348,14 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 			fetchFn: opts.fetchFn ?? globalThis.fetch,
 			parse: openAiReplyText,
 			// The reasoning-budget signature only: the reply was explicitly
-			// cut off (`finish_reason: "length"`) with no answer text. Any
-			// other empty reply (no trace, or a trace that stopped normally)
-			// is a provider failure, not a budget problem, and fails without
-			// a retry.
+			// cut off (`finish_reason: "length"`) with no answer text AND a
+			// reasoning trace. Any other empty reply (no trace, or a trace
+			// that stopped normally) is a provider failure, not a budget
+			// problem, and fails without a retry. The retry is the costed
+			// 4x escalation described at DEEPSEEK_REVIEW_RETRY_MAX_TOKENS.
 			emptyRetryMaxTokens: (reply) => {
 				const inspection = inspectOpenAiReply(reply);
-				if (inspection.finishReason !== "length") return undefined;
+				if (inspection.finishReason !== "length" || !inspection.reasoningPresent) return undefined;
 				if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
 				return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
 			},
