@@ -135,6 +135,10 @@ describe("targetsPluginSource", () => {
 			"bash -o pipefail /tmp/x.sh",
 			"deno run --config cfg.json /tmp/x.ts",
 			"python3 -W ignore /tmp/x.py",
+			// Any path-like word after an interpreter or runner counts, so runner commands with path arguments are refused too.
+			"python3 -m pytest /tmp/tests/",
+			"bun test /tmp/foo.test.ts",
+			"python3 -m http.server --directory /tmp/public/",
 		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
@@ -145,6 +149,8 @@ describe("targetsPluginSource", () => {
 			"bun install",
 			"deno task check",
 			"bun --cwd dir run build",
+			"python3 -m pytest",
+			"pytest /tmp/tests/",
 		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
