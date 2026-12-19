@@ -10,9 +10,10 @@
 
 /**
  * Per path, the inclusive raised-head line ranges a diff removed or rewrote.
- * A path is present only when at least one raised-head line changed: a file
- * the diff only inserted into is absent, so presence is the file-level
- * evidence that settles a finding citing no line.
+ * A path is present only when at least one raised-head line changed: the
+ * `count > 0` guard in `changedRangesFromDiff` keeps a file the diff only
+ * inserted into absent. Presence is file-level evidence: it settles a finding
+ * citing no line, whichever line of the file was removed or rewritten.
  */
 export type ChangedRanges = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
 
@@ -62,8 +63,9 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 
 /**
  * True when the finding's line was changed. Insertions never count, not even
- * at the seam next to the line. A finding without a line has no line to check
- * here; file-level evidence for it is the path's presence in the ranges.
+ * at the seam next to the line, because `changedRangesFromDiff` records no
+ * range for them. A finding without a line has no line to check here;
+ * file-level evidence for it is the path's presence in the ranges.
  * Absent ranges (no diff available) never count: missing evidence fails
  * closed.
  */
