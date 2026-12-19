@@ -614,7 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
- * A script is flagged only when its path (or any other path word of the command) resolves under the tree, so scripts run from elsewhere pass: blocking them would make every script run fail on a host that cannot ask (omp). Residual risk, owner-accepted 2026-12-19 (see docs in SPE-52309): a script outside the tree whose body builds a tree path at run time is not caught here; the write-time content scan above and the guard rules cover the literal cases.
+ * A script is flagged only when its path (or any other path word of the command) resolves under the tree, so scripts run from elsewhere pass: blocking them would make every script run fail on a host that cannot ask (omp). Residual risk, owner-accepted 2026-12-19 (SPE-52309): a script outside the tree can still modify `hooks/` or `src/` when it runs, on any host, if its body was written before this guard was loaded, was written by a tool this check does not see, or builds a tree path at run time; nothing here inspects a script body when it is run, so the write-time content scan below covers only a body written through a checked tool that names the tree literally.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -676,7 +676,7 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it can reach hooks/source, even though its own path is outside the tree.
+		// Scan the written content too: a payload naming this tree literally (see mentionsPluginTree) is refused here, at write time. This does not cover a script body written earlier, by an unchecked tool, or one that builds a tree path at run time; running such a script outside the tree is not flagged (residual risk, SPE-52309).
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
