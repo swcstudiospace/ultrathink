@@ -716,7 +716,7 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a script/text payload naming this tree would overwrite hooks/source when later executed, even though its own path is outside the tree.
+		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it (including ones isScriptExecution does not recognise) can reach hooks/source, even though its own path is outside the tree.
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {

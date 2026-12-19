@@ -94,6 +94,7 @@ describe("targetsPluginSource", () => {
 			// Single-quoted for the shell, with embedded `'` closed, escaped, and reopened, so any root path yields a well-formed script.
 			const quotedRoot = `'${root.replaceAll("'", `'\\''`)}'`;
 			// Bodies no static scan resolves: a variable-built path, `cd` then a relative write, a nested script, and `make`; plus one benign at check time that may be swapped before the host runs it.
+			// Intended policy (see targetsPluginSource docs and CHANGELOG): every script run asks, or is blocked on a host that cannot ask, whatever its body and cwd. The benign entries (`benign.sh`, `run.py`, `run_tests.sh`) pin that on purpose; narrowing the rule is a policy change and must update them.
 			writeFileSync(join(dir, "vars.sh"), `P=${quotedRoot}; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
 			writeFileSync(join(dir, "cd.sh"), `cd ${quotedRoot} && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
 			writeFileSync(join(dir, "nested.sh"), "bash ./vars.sh\n");
