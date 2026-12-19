@@ -5,7 +5,12 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
-import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, DEFAULT_CAP, headTail, shrinkToolText } from "./compress.ts";
+import {
+	escapeSequenceEndAt,
+	normalizeCheckedOutput,
+	trimUnterminatedEscape,
+} from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -95,6 +100,8 @@ function notifySafe(
 }
 
 const LEDGER_WARNING_CODE = "TOKEN_OPT_LEDGER";
+const FAIL_CLOSED_WARNING_CODE = "TOKEN_OPT_FAIL_CLOSED";
+const FAIL_CLOSED_TEXT = "token-opt: tool result omitted (normalization failed)";
 
 /** Surfaces dropped ledger writes through Node's warning channel, as remote-sink does. Carries no paths or content. */
 function reportLedgerDrop(drop: LedgerDrop): void {
@@ -1102,6 +1109,99 @@ function isEmptyToolResult(text: string): boolean {
 	return lines.length === 1 && lines[0] === "No matches found";
 }
 
+/** Prefix of `text` within `limit` code units, cut at a grapheme-safe point: no lone surrogate, dangling ZWJ, half flag pair, or base whose combining/selector/modifier continuation was cut off. */
+function graphemeSafeSlice(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	if (limit <= 0) return "";
+	// Index-based (F-4): advance `end` and slice once at the end, instead of re-slicing the
+	// retained prefix per dropped code point (O(n^2) on a long combining-mark run at the cut).
+	let end = limit;
+	// Decodes the last code point before `end` in `text` (a lone surrogate decodes as itself, never as half a pair).
+	const decodeLast = (e: number): { cp: number; start: number } | null => {
+		if (e <= 0) return null;
+		const last = text.charCodeAt(e - 1);
+		if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+			const hi = text.charCodeAt(e - 2);
+			if (hi >= 0xd800 && hi <= 0xdbff)
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+		}
+		return { cp: last, start: e - 1 };
+	};
+	const dropLast = (): void => {
+		const d = decodeLast(end);
+		if (d) end = d.start;
+	};
+	if (end > 0) {
+		const last = text.charCodeAt(end - 1);
+		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+	}
+	const isExtend = (cp: number): boolean =>
+		cp === 0x200d ||
+		cp === 0x20e3 ||
+		(cp >= 0xfe00 && cp <= 0xfe0f) ||
+		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	// Isolate depth at each boundary up to the cut (F-4): reserve room for the PDIs balance will
+	// append, so balancing never trims this grapheme-cleaned head - its trim could drop one RI
+	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
+	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
+	{
+		let depth = 0;
+		for (let i = 0; i < limit && i < text.length; ) {
+			const cp = text.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			if (i < depthAt.length) depthAt[i] = depth;
+		}
+	}
+	while (end > 0) {
+		if (decodeLast(end)?.cp === 0x200d) {
+			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI.
+			dropLast();
+			continue;
+		}
+		// Count only the contiguous RI run at the very end, by code point, excluding any RI joined
+		// to the run by ZWJ (those are not flag pairs and must not affect parity).
+		let trailingRi = 0;
+		for (let e = end; e > 0; ) {
+			const d = decodeLast(e);
+			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
+			if (decodeLast(d.start)?.cp === 0x200d) break;
+			trailingRi += 1;
+			e = d.start;
+		}
+		if (trailingRi % 2 === 1) {
+			dropLast();
+			// Mirror headTail: dropping the odd RI can expose a ZWJ-joined RI, which drops too.
+			const exposed = decodeLast(end);
+			if (
+				exposed &&
+				exposed.cp >= 0x1f1e6 &&
+				exposed.cp <= 0x1f1ff &&
+				decodeLast(exposed.start)?.cp === 0x200d
+			)
+				end = exposed.start;
+			continue;
+		}
+		const nextCp = text.codePointAt(end);
+		// A following ZWJ alone does not orphan the base (the ZWJ is simply cut away); any other
+		// extend continuation (combining mark, selector, modifier) orphans it, so drop the base.
+		if (nextCp !== undefined && nextCp !== 0x200d && isExtend(nextCp)) {
+			dropLast();
+			continue;
+		}
+		if (end + (depthAt[end] ?? 0) > limit) {
+			dropLast();
+			continue;
+		}
+		break;
+	}
+	return balanceDirectionalIsolates(text.slice(0, end), limit);
+}
+
 function l2Key(tenant: string, key: string): string {
 	const digest = createHash("sha256").update(tenant).update("\0").update(key).digest("hex");
 	return `tokopt:v1:${digest}`;
@@ -1246,24 +1346,304 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function record(point: SavingsPoint): void {
 		const snap = ledger.record(point);
 		publish(snap);
-		sink?.push({
-			at: point.at,
-			sessionId: activeSession(),
-			kind: "savings",
-			source: point.source,
-			baseline: point.baseline,
-			current: point.current,
-			saved: point.saved,
-		});
+		try {
+			sink?.push({
+				at: point.at,
+				sessionId: activeSession(),
+				kind: "savings",
+				source: point.source,
+				baseline: point.baseline,
+				current: point.current,
+				saved: point.saved,
+			});
+		} catch {
+			// fail open: the ledger point is already booked; a sink fault must not look like
+			// record() failed and trigger a second booking (F-1).
+		}
 	}
 
 	function spendBudget(text: string): void {
 		if (budget) budget.handle.spend(estimateTokens(text));
 	}
 
+	/**
+	 * Spend attempted exactly once per booking (F-1): booking helpers call this AFTER their
+	 * ledger record, so a spend fault is swallowed here instead of propagating to a caller
+	 * catch / fail-closed retry that would spend (or re-record) a second time for one emission.
+	 * A record fault still propagates before any spend, so a caller retry spends once.
+	 */
+	function trySpendBudget(text: string): void {
+		try {
+			spendBudget(text);
+		} catch {
+			// spend already attempted for this emission; never retry it
+		}
+	}
+
 	function compressRecord(baseline: number, current: number, text: string): void {
 		record({ at: Date.now(), source: "compress", baseline, current, saved: baseline - current });
-		spendBudget(text);
+		trySpendBudget(text);
+	}
+
+	/** Single booking contract for a normalized-but-unshrunk result: ledger point and budget spend, exactly once. */
+	function normalizeRecord(baseline: number, current: number, text: string): void {
+		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
+		trySpendBudget(text);
+	}
+
+	/**
+	 * Telescoping booking (joined -> normalized -> emitted) with exactly one budget spend of the
+	 * emitted text: a normalize point when normalization itself saved, a compress point when the
+	 * emitted text shrank below the compress baseline, covering every path (main/rtk/skim) so a
+	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
+	 */
+	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
+		const emittedTokens = estimateTokens(emittedText);
+		const compressBaseline = Math.min(baseline, normalizedTokens);
+		const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
+		const hasCompress = emittedTokens < compressBaseline;
+		// Never throw (F-1): a fault after an earlier record in this sequence has already
+		// persisted that point, so propagating to a caller catch/retry would re-record it
+		// and re-spend. Each step is guarded; the spend happens exactly once below.
+		if (hasNormalize && !hasCompress) {
+			try {
+				normalizeRecord(baseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
+			return;
+		}
+		if (hasNormalize) {
+			try {
+				record({
+					at: Date.now(),
+					source: "normalize",
+					baseline,
+					current: normalizedTokens,
+					saved: baseline - normalizedTokens,
+				});
+			} catch {
+				// swallowed: no retry may re-record a point this sequence already persisted
+			}
+		}
+		if (hasCompress) {
+			try {
+				compressRecord(compressBaseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
+		} else trySpendBudget(emittedText);
+	}
+
+	function capNow(): number {
+		return budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+	}
+
+	/**
+	 * Head/tail pre-cap applied BEFORE normalization on flag-on paths: normalize expands TABs up to 8x and
+	 * neutralizeMixedDirection builds a token per code point, so bounding the raw input first keeps that
+	 * work constant-size for multi-megabyte hostile output. The omitted marker keeps the cut honest, and
+	 * the post-normalize shrink still applies the real cap. Inputs at or under the raw limit are untouched.
+	 */
+	function preCapRaw(text: string, cap: number): string {
+		const rawLimit = Math.max(cap, DEFAULT_CAP) * 8;
+		if (text.length <= rawLimit) return text;
+		const headLen = Math.floor(rawLimit * 0.6);
+		const tailLen = rawLimit - headLen;
+		// F-1/F-5: escape-aware head cut judged on the FULL text, never by LF-snapping the
+		// fragment: a literal LF inside a string payload aborts that sequence in the full
+		// scan, so a sequence whose full-text end extends past the cut (including a payload
+		// LF only after the cut) truncates the head at its introducer. Sequences ending at
+		// or before the cut scan identically in fragment and full text and are kept; a
+		// fragment-unterminated tail (grapheme back-off) is then trimmed as before.
+		let head = graphemeSafeSlice(text, headLen);
+		{
+			let cut = head.length;
+			for (let j = 0; j < cut && j < headLen; ) {
+				const c = text.charCodeAt(j);
+				const isIntro =
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f;
+				if (isIntro) {
+					const seqEnd = escapeSequenceEndAt(text, j);
+					if (seqEnd > headLen) {
+						cut = j;
+						break;
+					}
+					j = Math.max(seqEnd, j + 1);
+					continue;
+				}
+				j += 1;
+			}
+			head = trimUnterminatedEscape(head.slice(0, cut));
+		}
+		let tailStart = text.length - tailLen;
+		if (tailStart < text.length) {
+			const first = text.charCodeAt(tailStart);
+			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+		}
+		// F-1 tail: if the cut lands inside an escape spanning it, advance past that sequence (found via a
+		// bounded backward window); if inconclusive, start at the next LF, else drop the tail fragment.
+		let dropTail = false;
+		{
+			const winStart = Math.max(0, tailStart - 4096);
+			const win = text.slice(winStart, tailStart);
+			const lastLf = win.lastIndexOf("\n");
+			let lastIntro = -1;
+			for (let j = win.length - 1; j >= 0; j -= 1) {
+				const c = win.charCodeAt(j);
+				if (
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f
+				) {
+					lastIntro = j;
+					break;
+				}
+			}
+			if (lastLf > lastIntro) {
+				// Line boundary after any introducer in the window: safe.
+			} else if (lastIntro >= 0) {
+				const seqEnd = escapeSequenceEndAt(text, winStart + lastIntro);
+				if (seqEnd > tailStart) tailStart = seqEnd;
+			} else {
+				const lf = text.indexOf("\n", tailStart);
+				if (lf >= 0) tailStart = lf;
+				else dropTail = true;
+			}
+		}
+		if (tailStart < text.length) {
+			const first = text.charCodeAt(tailStart);
+			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+		}
+		// Index-based tail cleanup (F-3/F-4): advance tailStart and slice once, instead of
+		// re-slicing the retained tail per dropped code point (O(n^2) on a long mark run).
+		// RI parity mirrors headTail: a tail starting on the second RI of a pair drops that
+		// orphan, and an odd leading RI run drops whole, so no half-flag survives the marker.
+		if (!dropTail) {
+			const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+			const decodePrev = (e: number): { cp: number; start: number } | null => {
+				if (e <= 0) return null;
+				const last = text.charCodeAt(e - 1);
+				if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+					const hi = text.charCodeAt(e - 2);
+					if (hi >= 0xd800 && hi <= 0xdbff)
+						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+				}
+				return { cp: last, start: e - 1 };
+			};
+			for (;;) {
+				const before = tailStart;
+				while (tailStart < text.length) {
+					const cp = text.codePointAt(tailStart) ?? 0;
+					const isExtend =
+						cp === 0x200d ||
+						cp === 0x20e3 ||
+						(cp >= 0xfe00 && cp <= 0xfe0f) ||
+						(cp >= 0xe0100 && cp <= 0xe01ef) ||
+						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+						/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+					if (isRI(cp) || !isExtend) break;
+					tailStart += cp > 0xffff ? 2 : 1;
+				}
+				if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+					let offset = 0;
+					for (let e = tailStart; e > 0; ) {
+						const d = decodePrev(e);
+						if (!d || !isRI(d.cp)) break;
+						if (decodePrev(d.start)?.cp === 0x200d) break;
+						offset += 1;
+						e = d.start;
+					}
+					if (offset % 2 === 1) tailStart += 2;
+					let lead = 0;
+					while (
+						tailStart + lead * 2 < text.length &&
+						isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
+					)
+						lead += 1;
+					if (lead % 2 === 1) tailStart += lead * 2;
+				}
+				if (tailStart === before) break;
+			}
+		}
+		const tail = dropTail ? "" : text.slice(tailStart);
+		const omitted = text.length - head.length - tail.length;
+		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
+	}
+
+	function normalizeCheckedBounded(
+		text: string,
+		cap: number,
+	): {
+		text: string;
+		sanitized: boolean;
+		preCapped: boolean;
+	} {
+		const bounded = preCapRaw(text, cap);
+		const result = normalizeCheckedOutput(bounded);
+		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
+		return { text: result.text, sanitized: result.sanitized, preCapped: bounded !== text };
+	}
+
+	function normalizeBounded(text: string, cap: number): string {
+		return normalizeCheckedBounded(text, cap).text;
+	}
+
+	/**
+	 * Final closure pass (F-1): runs AFTER preCap/normalize/shrink composition, whose cuts and
+	 * joins (head/marker/tail, balance-reopened isolates, appended PDIs) can recombine a split
+	 * escape/Cf/grapheme sequence or leave isolates unbalanced after the last scan. Re-normalizing
+	 * strips every such recombined control (fresh balance PDIs included; neutralizeMixedDirection
+	 * then re-inserts only balanced wraps), iterating to a fixed point. The +64 slack keeps an
+	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
+	 */
+	function finalizeNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 4; i += 1) {
+			const normalized = normalizeCheckedOutput(cur).text;
+			const sized =
+				normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
+			if (sized === cur) return sized;
+			cur = sized;
+		}
+		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked -
+		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
+		// last scan can leave isolates unbalanced. Close bounded and balanced instead: the
+		// final normalize is escape-free with balanced wraps, and shrinkToolText /
+		// graphemeSafeSlice only cut it while balancing isolates within cap.
+		const normalized = normalizeCheckedOutput(cur).text;
+		if (normalized.length <= cap + 64) return normalized;
+		const shrunk = shrinkToolText(normalized, cap).text;
+		if (shrunk.length <= cap + 64) return shrunk;
+		return balanceDirectionalIsolates(headTail(normalized, cap));
+	}
+
+	/**
+	 * Final pass for text already normalized and shrunk (F-2): balance isolates and re-cap
+	 * WITHOUT re-running normalizeCheckedOutput, which strips every incoming isolate and
+	 * re-wraps each run fresh - losing shrink's balanced PDIs/re-openers, expanding past cap,
+	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
+	 * recombine an escape, so balancing is the only closure these paths need.
+	 */
+	function finalizeAlreadyNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 3; i += 1) {
+			if (cur.length <= cap + 64) return balanceDirectionalIsolates(cur, cap + 64);
+			cur = shrinkToolText(cur, cap).text;
+		}
+		return balanceDirectionalIsolates(headTail(cur, cap));
 	}
 
 	function activeSession(): string {
@@ -1367,7 +1747,30 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const capped = text.split("\n").slice(0, 200).join("\n");
+				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
+				// normalization, so capping raw \n lines first could emit far more than 200 lines.
+				const spanCap = capNow();
+				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
+				const normalized = checkedSpan ? checkedSpan.text : text;
+				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				const shrunkSpan =
+					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
+				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
+				// telescoping contract as tool results, so capNow() tiers actually tighten.
+				try {
+					bookTelescoped(
+						estimateTokens(text),
+						checkedSpan?.sanitized && !checkedSpan.preCapped
+							? estimateTokens(normalized)
+							: estimateTokens(text),
+						capped,
+					);
+				} catch {
+					// bookTelescoped spends exactly once internally (F-1); this catch fires only
+					// on a record fault before spend, so one guarded spend here cannot double-book.
+					trySpendBudget(capped);
+				}
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -1588,16 +1991,32 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
 			if (texts.length === 0) return undefined;
-			const rewrite = (text: string) => ({ text });
+			// Central gate (F-1/F-2): every rewrite return, for every tool, passes through normalizeOutput when
+			// the flag is on, so no branch (empty/dedupe pointers, rtk, skim, main) can emit raw ESC/C1/CR. Tool
+			// is not a trust boundary here: a read/grep result (or a skim slice of one) is attacker-controlled
+			// file content and reaches the same terminal transcript as bash output.
+			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
+			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
+			const rewrite = (text: string, alreadyNormalized = false) => ({
+				// F-1/F-2: raw text closes with the final normalize pass; already-normalized
+				// main/rtk/skim output closes balance-only, never re-normalized (its balanced
+				// isolates would be stripped and re-wrapped, expanding past cap).
+				text: flags.normalizeOutput
+					? alreadyNormalized
+						? finalizeAlreadyNormalized(text, capNow())
+						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
+					: text,
+			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
 			if (isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
+				const gated = rewrite(pointer);
 				const baseline = estimateTokens(joined);
-				const current = estimateTokens(pointer);
-				if (baseline > current) compressRecord(baseline, current, pointer);
-				else spendBudget(pointer);
-				return rewrite(pointer);
+				const current = estimateTokens(gated.text);
+				if (baseline > current) compressRecord(baseline, current, gated.text);
+				else spendBudget(gated.text);
+				return gated;
 			}
 			if (joined.length > DEDUPE_MIN_CHARS) {
 				const sessionId = activeSession();
@@ -1615,42 +2034,133 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					.digest("hex");
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
-					const subject = str(event.input?.path) || str(event.input?.command);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subject.slice(0, 80)}` : ""}`;
+					const rawSubject = str(event.input?.path) || str(event.input?.command);
+					const subject = flags.normalizeOutput
+						? normalizeBounded(rawSubject, capNow())
+						: rawSubject;
+					const subjectSlice = graphemeSafeSlice(subject, 80);
+					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
+					const gated = rewrite(pointer);
 					const baseline = estimateTokens(joined);
-					const current = estimateTokens(pointer);
-					compressRecord(baseline, current, pointer);
-					return rewrite(pointer);
+					const current = estimateTokens(gated.text);
+					compressRecord(baseline, current, gated.text);
+					return gated;
 				}
 				seen.add(hash);
 			}
 			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
+				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
+				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
+				if (flags.normalizeOutput) {
+					const rtkCap = capNow();
+					const {
+						text: normalized,
+						sanitized,
+						preCapped,
+					} = normalizeCheckedBounded(joined, rtkCap);
+					if (sanitized || preCapped) {
+						const baseline = estimateTokens(joined);
+						const normalizedTokens = estimateTokens(normalized);
+						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
+						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
+						const emitted = rewrite(out, true);
+						bookTelescoped(baseline, preCapped ? baseline : normalizedTokens, emitted.text);
+						return emitted;
+					}
+				}
 				spendBudget(joined);
 				return undefined;
 			}
+			// Skim applies only to read results. Its slices are file content, so the central gate (not
+			// skimmed.length) is what keeps escapes out; fall through to the main path when skim
+			// saves nothing so a sanitized-but-not-shorter read result still rewrites instead of
+			// returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
-				if (budget) {
-					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
-				}
-				const baseline = estimateTokens(joined);
-				const current = estimateTokens(skimmed);
-				if (baseline > current) {
-					compressRecord(baseline, current, skimmed);
-					return rewrite(skimmed);
+				// Skim on the full joined text first (F-2): skimSource is a line scan with no
+				// per-code-point work, so it stays bounded, whereas normalizing first would
+				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
+				// skimmed result, then shrink to cap so estimates match the emitted text.
+				const skimmedRaw = skimSource(joined, event.input.path);
+				if (skimmedRaw.length < joined.length) {
+					rememberSkim(event.input.path, joined);
+					const skimChecked = flags.normalizeOutput
+						? normalizeCheckedBounded(skimmedRaw, capNow())
+						: null;
+					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
+					const shrunkSkim = shrinkToolText(skimBase, capNow());
+					const baseline = estimateTokens(joined);
+					const emitted = rewrite(shrunkSkim.text, true);
+					bookTelescoped(
+						baseline,
+						skimChecked?.sanitized && !skimChecked.preCapped ? estimateTokens(skimBase) : baseline,
+						emitted.text,
+					);
+					return emitted;
 				}
 			}
+			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
+			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
+			const normalizedText = checked ? checked.text : joined;
+			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
+			// shrink the normalized text and book only against the final emitted text. A sanitized
+			// result rewrites even when it grows tokens; it just books no saving.
+			const sanitized = checked?.sanitized ?? false;
+			const preCapped = checked?.preCapped ?? false;
+			const text = normalizedText;
 			const shrunk = budget
-				? shrinkToolText(joined, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(joined);
-			if (shrunk.saved <= 0) {
+				? shrinkToolText(text, capFor(budget.handle.tier(), DEFAULT_CAP))
+				: shrinkToolText(text);
+			const out = shrunk.saved > 0 ? shrunk.text : text;
+			const baseline = estimateTokens(joined);
+			const emitted = rewrite(out, true);
+			if (!sanitized && !preCapped && shrunk.saved === 0) {
 				spendBudget(joined);
 				return undefined;
 			}
-			compressRecord(shrunk.baseline, shrunk.current, shrunk.text);
-			return rewrite(shrunk.text);
+			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the
+			// normalized token count, never a pre-rewrite estimate.
+			const normalizedTokens = estimateTokens(text);
+			bookTelescoped(baseline, sanitized && !preCapped ? normalizedTokens : baseline, emitted.text);
+			return emitted;
 		} catch {
+			// Fail closed when normalization is on: never emit the raw joined text (ESC/C1/bare CR
+			// intact) because a scanner/shrink/ledger step threw. Re-emit a sanitized fallback;
+			// if even that throws, emit nothing rather than the unsanitized original.
+			if (flags.normalizeOutput) {
+				try {
+					const raw = (event.texts ?? []).join("\n");
+					const cap = capNow();
+					const checkedNorm = normalizeCheckedBounded(raw, cap);
+					const normalized = checkedNorm.text;
+					const shrunk = shrinkToolText(normalized, cap);
+					let out = shrunk.saved > 0 ? shrunk.text : normalized;
+					if (out.length > cap) out = headTail(out, cap);
+					// F-1: close with the final normalize pass (re-shrinking inside if it expands
+					// past cap) instead of emitting balance-inserted PDIs unscanned.
+					const emitted = finalizeAlreadyNormalized(out, cap);
+					try {
+						bookTelescoped(
+							estimateTokens(raw),
+							checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
+							emitted,
+						);
+					} catch {
+						// Same F-1 contract as read_span: spend only if booking faulted pre-spend.
+						trySpendBudget(emitted);
+					}
+					return { text: emitted };
+				} catch (err) {
+					// F-10: distinguishable marker plus a warning, never a silent empty result.
+					reportFailure(FAIL_CLOSED_WARNING_CODE, "toolResult normalization", err);
+					try {
+						spendBudget(FAIL_CLOSED_TEXT);
+					} catch {
+						// fail open on bookkeeping
+					}
+					return { text: FAIL_CLOSED_TEXT };
+				}
+			}
 			return undefined;
 		}
 	});
