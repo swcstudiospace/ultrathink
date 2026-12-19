@@ -614,11 +614,13 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
+ * Running a script is flagged wherever it is run unless `scriptsAnywhere` is false, in which case only a script run from inside the tree is: the tool-call guard uses that form, because a host that cannot ask would otherwise block every `./x.sh` and `python3 x.py`.
  */
 export function targetsPluginSource(
 	name: string | undefined,
 	input: Record<string, unknown>,
 	cwd?: string,
+	options?: { scriptsAnywhere?: boolean },
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
@@ -735,7 +737,8 @@ export function targetsPluginSource(
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				if (isScriptExecution(text)) return true;
+				if (isScriptExecution(text) && (options?.scriptsAnywhere !== false || resolvesUnderPluginRoot(".", base)))
+					return true;
 			}
 		}
 	}
@@ -1935,7 +1938,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						!isKnownNonShellTool(event.toolName))
 				)
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
-				if (targetsPluginSource(event.toolName, input, event.cwd))
+				if (targetsPluginSource(event.toolName, input, event.cwd, { scriptsAnywhere: false }))
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				field = shellCommandField(event.toolName, input, event.cwd);
 				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
+import { FakeHost } from "./host/fake-host.ts";
 import { createOmpHost, type PiLike } from "./host/omp.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -68,6 +69,21 @@ describe("targetsPluginSource", () => {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
 		}
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
+	});
+
+	test("a host that cannot ask still runs scripts from outside the tree; from inside the tree they are blocked", async () => {
+		const mount = () => {
+			const host = new FakeHost({ askOnToolInputRewrite: false });
+			createTokenOpt(host, { flags: ALL_FLAGS_OFF, rtkBinary: () => null, rtkExtensionPresent: () => false });
+			return host;
+		};
+		for (const command of ["./fetch_report.sh", "bash build.sh", "python3 run.py", "./run_tests.sh 2>&1; echo $?"]) {
+			expect(await mount().emit("toolCall", { toolName: "bash", cwd: "/tmp", input: { command } }), command).toBeUndefined();
+			const inTree = await mount().emit("toolCall", { toolName: "bash", cwd: PLUGIN_ROOT, input: { command } });
+			expect(inTree?.requiresApproval, command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp", { scriptsAnywhere: false }), command).toBe(false);
+		}
 	});
 
 	test("F-4/F-1: compound write tools, variant path fields, written script content, and script execution flag", () => {
