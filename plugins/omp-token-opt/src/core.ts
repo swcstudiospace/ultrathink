@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -614,7 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
- * A script is flagged only when its path (or any other path word of the command) resolves under the tree, so scripts run from elsewhere pass: blocking them would make every script run fail on a host that cannot ask (omp). Residual risk, owner-accepted 2026-12-19 (SPE-52309): a script outside the tree can still modify `hooks/` or `src/` when it runs, on any host, if its body was written before this guard was loaded, was written by a tool this check does not see, or builds a tree path at run time; nothing here inspects a script body when it is run, so the write-time content scan below covers only a body written through a checked tool that names the tree literally.
+ * Running a script is flagged when its path (or any other path word of the command) resolves under the tree, or when the body of a script file it runs, read at call time, names the tree (see mentionsPluginTree); a script elsewhere whose body does not name the tree passes, because blocking every script run fails every one on a host that cannot ask (omp). Words after a `cd`/`pushd` in the command are also resolved against that directory (`cd hooks && bash setup.sh`). Residual risk, owner-accepted 2026-12-19 (SPE-52309): a script outside the tree can still modify `hooks/` or `src/` when its body builds a tree path at run time, runs another script that names the tree, or is changed between this check and its execution.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -651,6 +651,44 @@ export function targetsPluginSource(
 	]);
 	const isPathField = (field: string): boolean =>
 		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) || nameTokens(field).includes("path");
+	// Interpreter/direct execution of a script file: its body is not in this command, so the files it names are read below and checked for the tree.
+	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
+	const INTERPRETERS: ReadonlySet<string> = new Set([
+		"python",
+		"python3",
+		"bash",
+		"sh",
+		"zsh",
+		"fish",
+		"node",
+		"bun",
+		"deno",
+		"ruby",
+		"perl",
+		"php",
+		"lua",
+		"source",
+	]);
+	const isScriptWord = (token: string): boolean =>
+		!token.startsWith("-") && (SCRIPT_EXT.test(token) || isPathLikeToken(token));
+	const isScriptExecution = (toks: string[]): boolean => {
+		let i = 0;
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
+		while (
+			["sudo", "env", "time", "nice", "nohup"].includes(
+				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
+			)
+		)
+			i++;
+		const first = (toks[i] ?? "").toLowerCase();
+		const firstBase = first.split("/").pop() ?? "";
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		// Every remaining word counts, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`) and runner subcommands (`bun run`, `deno run`) put the script after other words.
+		if (first === "." || INTERPRETERS.has(firstBase)) return toks.slice(i + 1).some(isScriptWord);
+		return false;
+	};
+	// Bodies larger than this are not scanned and fail closed.
+	const MAX_SCRIPT_BYTES = 1 << 20;
 	// Content naming this tree: the literal plugin root, a plugin-internal relative path, or a shell token resolving under it from `base`.
 	const SENSITIVE = [
 		"hooks/muse-pre-tool",
@@ -661,13 +699,25 @@ export function targetsPluginSource(
 		".muse-plugin/plugin.json",
 	];
 	const rootFold = PLUGIN_ROOT.toLowerCase();
-	const mentionsPluginTree = (value: string): boolean => {
+	const mentionsPluginTree = (value: string, from: string = base): boolean => {
 		const folded = value.toLowerCase();
 		if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
 		for (const token of shellTokens(value)) {
-			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, from)) return true;
 		}
 		return false;
+	};
+	// True when `token` names a regular file whose body names the tree (or is too large to scan). Missing files, directories, and unreadable files run nothing this check could read.
+	const scriptBodyMentionsTree = (token: string, from: string): boolean => {
+		try {
+			const file = resolve(from, dequotedValue(token));
+			const info = statSync(file);
+			if (!info.isFile()) return false;
+			if (info.size > MAX_SCRIPT_BYTES) return true;
+			return mentionsPluginTree(readFileSync(file, "utf8"), from);
+		} catch {
+			return false;
+		}
 	};
 	if (isWriteLikeTool(name)) {
 		for (const field of Object.keys(input)) {
@@ -676,7 +726,7 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a payload naming this tree literally (see mentionsPluginTree) is refused here, at write time. This does not cover a script body written earlier, by an unchecked tool, or one that builds a tree path at run time; running such a script outside the tree is not flagged (residual risk, SPE-52309).
+		// Scan the written content too: a payload naming this tree literally (see mentionsPluginTree) is refused here, at write time; a script body written another way is scanned when it is run (see scriptBodyMentionsTree).
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
@@ -697,9 +747,33 @@ export function targetsPluginSource(
 					resolvesUnderPluginRoot(whole, base)
 				)
 					return true;
-				for (const token of shellTokens(text)) {
-					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+				const toks = shellTokens(text);
+				// Directories the command may run in: the cwd plus every `cd`/`pushd` target, each resolved against the one before it, so `cd hooks && bash setup.sh` resolves `setup.sh` in the directory it runs in.
+				const bases = [base];
+				for (let i = 0; i < toks.length; i++) {
+					if (toks[i] !== "cd" && toks[i] !== "pushd") continue;
+					let j = i + 1;
+					while (j < toks.length && (toks[j] ?? "").startsWith("-")) j++;
+					const target = toks[j];
+					if (target === undefined) continue;
+					const expanded =
+						target === "~"
+							? homedir()
+							: target.startsWith("~/")
+								? join(homedir(), target.slice(2))
+								: target;
+					bases.push(resolve(bases[bases.length - 1] ?? base, expanded));
 				}
+				for (const token of toks) {
+					if (isPathLikeToken(token) && bases.some((b) => resolvesUnderPluginRoot(token, b)))
+						return true;
+				}
+				// A script run outside the tree is flagged when the body of a script file it names names the tree, whoever wrote that body and whenever; each command segment is checked, so a run after `cd dir &&` or `;` counts.
+				if (
+					text.split(/[;&|\n()`]+/).some((segment) => isScriptExecution(shellTokens(segment))) &&
+					toks.some((t) => isScriptWord(t) && bases.some((b) => scriptBodyMentionsTree(t, b)))
+				)
+					return true;
 			}
 		}
 	}

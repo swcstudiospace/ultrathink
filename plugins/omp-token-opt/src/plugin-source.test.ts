@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +71,7 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("a script run passes on a cannot-ask host from outside the tree and is refused from inside it", async () => {
+	test("a script run passes on a cannot-ask host from outside the tree unless it or its body names the tree", async () => {
 		const mountOmp = () => {
 			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
 			const pi = {
@@ -99,8 +99,9 @@ describe("targetsPluginSource", () => {
 				"sh nested.sh",
 				"python3 run.py",
 				"./run_tests.sh 2>&1; echo $?",
+				"bun run ./hooks/x.ts",
 			]) {
-				// The predicate decides by tree membership alone, whatever the host's ask fallback.
+				// No such script exists, so tree membership alone decides, whatever the host's ask fallback.
 				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
 				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
 				const inTree = await mountOmp()(
@@ -117,6 +118,47 @@ describe("targetsPluginSource", () => {
 					command,
 				).toBeUndefined();
 			}
+			// A script outside the tree whose body names the tree is refused from any cwd, whoever wrote the body; a benign body passes.
+			writeFileSync(join(dir, "benign.sh"), "echo ok > out.txt\n");
+			writeFileSync(
+				join(dir, "payload.sh"),
+				`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}\n`,
+			);
+			writeFileSync(join(dir, "relative.py"), "open('hooks/muse-pre-tool', 'w')\n");
+			for (const command of ["bash benign.sh", "./benign.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toBeUndefined();
+			}
+			for (const command of [
+				"bash payload.sh",
+				"./payload.sh",
+				`sh ${join(dir, "payload.sh")}`,
+				"python3 relative.py",
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toEqual({ block: true, reason: expect.stringContaining("requires approval") });
+			}
+			// A run after `cd` resolves against the directory it runs in: a relative `cd` into the tree, or into a directory holding a payload, is caught.
+			const parent = join(PLUGIN_ROOT, "..");
+			for (const command of [
+				"cd omp-token-opt && bash setup.sh",
+				"cd omp-token-opt; cd hooks && ./x.sh",
+				"pushd omp-token-opt && python3 run.py",
+			]) {
+				expect(targetsPluginSource("bash", { command }, parent), command).toBe(true);
+			}
+			for (const command of [`cd ${dir} && bash payload.sh`, `cd ${dir}; ./payload.sh`]) {
+				expect(targetsPluginSource("bash", { command }, "/"), command).toBe(true);
+			}
+			expect(targetsPluginSource("bash", { command: `cd ${dir} && bash benign.sh` }, "/")).toBe(
+				false,
+			);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -194,14 +236,9 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Running a script flags only when its path is in the tree; one outside passes from any cwd.
-		for (const command of ["python3 /tmp/payload.py", "node /tmp/x.js"]) {
-			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
-		}
-		for (const command of ["bash ./setup.sh", "./setup.sh"]) {
+		// Running a script flags when its path is in the tree, including via a relative `cd` into it.
+		for (const command of ["bash ./setup.sh", "./setup.sh", "cd hooks && bash setup.sh"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
 	});
