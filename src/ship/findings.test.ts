@@ -251,7 +251,7 @@ describe("reconcileRound", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
-	test("a finding citing only a file clears on any change in it; one citing no file never clears", () => {
+	test("a finding citing only a file never clears on a change elsewhere in it; one citing no file never clears", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -271,8 +271,8 @@ describe("reconcileRound", () => {
 			headSha: "b".repeat(40),
 			...evidence,
 		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(ledger.findings[1]?.disposition.status).toBe("open");
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
 
 	test("a repeat review of the same head is not a fresh review", () => {
@@ -1480,49 +1480,47 @@ describe("reconcileRound with parsed diff evidence", () => {
 	test.each([
 		["a rewrite", ["@@ -3 +3 @@", "-uses: actions/deploy@main", "+uses: actions/deploy@v4"]],
 		["a deletion", ["@@ -3 +2,0 @@", "-uses: actions/deploy@main"]],
-	])(
-		"%s of the flagged line settles both the path-only finding and the line finding",
-		(_, hunk) => {
-			const ledger = createLedger("acme/app", 7);
-			reconcileRound(
-				ledger,
-				[
-					{
-						...raw({
-							body: "console-ci.yml: workflow runs with default token permissions",
-							path: ".github/workflows/console-ci.yml",
-							severity: "minor",
-						}),
-						line: undefined,
-					},
-					raw({
-						body: "console-ci.yml: deploy step uses an unpinned action",
+	])("%s of the flagged line settles the line finding but not the path-only finding", (_, hunk) => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
 						path: ".github/workflows/console-ci.yml",
-						line: 3,
 						severity: "minor",
 					}),
-				],
-				{ round: 1, headSha: "a".repeat(40) },
-			);
-			const diff = [
-				"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
-				"--- a/.github/workflows/console-ci.yml",
-				"+++ b/.github/workflows/console-ci.yml",
-				...hunk,
-			].join("\n");
-			const { addressed } = reconcileRound(ledger, [], {
-				round: 2,
-				headSha: "b".repeat(40),
-				changedSince: () => changedRangesFromDiff(diff),
-			});
-			expect(addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
-		},
-	);
+					line: undefined,
+				},
+				raw({
+					body: "console-ci.yml: deploy step uses an unpinned action",
+					path: ".github/workflows/console-ci.yml",
+					line: 3,
+					severity: "minor",
+				}),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const diff = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+			...hunk,
+		].join("\n");
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff(diff),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-2"]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
 
-	test("a deletion elsewhere in the file settles the path-only finding but not the line finding", () => {
-		// File-level granularity is the path-only rule: a finding that cites no
-		// line cannot be narrowed further, so any removed or rewritten line in its
-		// file settles it, while a cited line must itself change.
+	test("a deletion elsewhere in the file settles neither the path-only finding nor the line finding", () => {
+		// A change elsewhere in a file is not evidence the flagged construct
+		// changed: a path-only finding has no line to check, so it never settles
+		// on silence, and a cited line must itself change.
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -1556,7 +1554,7 @@ describe("reconcileRound with parsed diff evidence", () => {
 			headSha: "b".repeat(40),
 			changedSince: () => changedRangesFromDiff(diff),
 		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(ledger.findings[1]?.disposition.status).toBe("open");
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
 });

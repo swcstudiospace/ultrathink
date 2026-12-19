@@ -505,16 +505,13 @@ export function reconcileRound(
 			continue;
 		}
 		const location = finding.location;
-		if (!location) continue;
+		// A cited line must itself have changed. A finding citing no line has no
+		// flagged construct to check: a change elsewhere in its file is not
+		// evidence, so it never settles on silence.
+		if (location?.lineStart === undefined) continue;
 		const ranges = rangesIndexFor(finding.headSha);
 		const locationKey = normaliseFindingPath(location.path).toLowerCase();
-		// A cited line must itself have changed; a finding that cites only a file
-		// settles for any change in that file.
-		const lineCited = location.lineStart !== undefined;
-		const changed = lineCited
-			? locationChanged(ranges, locationKey, location.lineStart)
-			: ranges?.has(locationKey) === true;
-		if (!changed) continue;
+		if (!locationChanged(ranges, locationKey, location.lineStart)) continue;
 		finding.disposition = {
 			status: "addressed",
 			round: input.round,
