@@ -933,6 +933,18 @@ function isSufficientDispositionReason(reason: string): boolean {
 	return trimmed.length >= 10 && trimmed.split(/\s+/).filter(Boolean).length >= 2;
 }
 
+/**
+ * True when a comment body carries a marker-shaped line outside code
+ * fences - the same visibility the applier below uses. Lets callers
+ * (muse-ci's authorisation step) skip work for authors who cannot
+ * possibly have a marker applied (F-13). A superset of the applier's
+ * candidate set is safe here: it never decides application, only
+ * whether an author's permission is worth resolving.
+ */
+export function commentHasVisibleDispositionMarker(body: string): boolean {
+	return linesOutsideFences(body).some((line) => MARKER_PATTERN.test(line.trim()));
+}
+
 export function applyDispositionMarkers(
 	ledger: FindingLedger,
 	comments: readonly DispositionComment[],
@@ -952,18 +964,24 @@ export function applyDispositionMarkers(
 	const appliedIds = new Set(ledger.appliedDispositionCommentIds);
 	for (const comment of comments) {
 		if (appliedIds.has(comment.id)) continue;
-		// One-shot semantics: every comment carrying a marker line is
-		// recorded seen below whether honoured or ignored, so an ignored
-		// marker (unknown id, author/reason gate, already resolved) is
-		// never replayed on a later run once its finding exists.
-		const recordSeen = () => {
-			if (!appliedIds.has(comment.id)) {
-				appliedIds.add(comment.id);
-				ledger.appliedDispositionCommentIds?.push(comment.id);
-			}
-		};
+		// One-shot semantics (issue #543, owner ruling 2026-12-18): a
+		// comment id is recorded ONLY when one of its markers was actually
+		// applied (see the end of this loop). An ignored marker - author
+		// gate, reason gate, unknown finding id, already machine-resolved -
+		// never burns its id, so the same comment is re-judged on a later
+		// run and a corrected or newly-applicable marker in it can still
+		// be consumed. The previous record-on-ignore behaviour burned the
+		// one-shot of markers the driver itself had refused (e.g. every
+		// human marker while the allowlist derived the org slug).
+		// Per-marker independence (F-12): consumption is judged per marker,
+		// not per comment - if ANY marker in this comment was ignored, the
+		// comment id is NOT recorded even when a sibling marker applied,
+		// so the ignored marker stays consumable on a later run. The
+		// applied sibling simply re-judges to its existing disposition.
+		let appliedFromComment = false;
+		let satisfiedFromComment = false;
+		const ignoredBefore = ignored.length;
 		const visibleLines = linesOutsideFences(comment.body);
-		const hasMarkerLine = visibleLines.some((l) => MARKER_PATTERN.test(l.trim()));
 		// The bot's own verdict comments render finding text verbatim; a
 		// marker-shaped line inside one is quoted evidence, not a disposition.
 		// Anchored to a whole line (a quoted substring does not exempt a
@@ -975,15 +993,11 @@ export function applyDispositionMarkers(
 			.some((l) =>
 				verdictMarkers.some((marker) => l.trim() === marker || l.trim().startsWith(marker)),
 			);
-		if (isVerdictComment) {
-			if (hasMarkerLine) recordSeen();
-			continue;
-		}
+		if (isVerdictComment) continue;
 		const authorLower = comment.author.trim().toLowerCase();
 		for (const line of visibleLines) {
 			const m = MARKER_PATTERN.exec(line.trim());
 			if (!m) continue;
-			recordSeen();
 			const findingId = m[1] as string;
 			const status = m[2] as "false-positive" | "waived" | "disputed";
 			const reason = (m[3] ?? "").trim();
@@ -1029,6 +1043,19 @@ export function applyDispositionMarkers(
 			}
 			if (finding.disposition.status === "addressed" || finding.disposition.status === "superseded")
 				continue;
+			// Idempotence for replayed mixed comments (F-15): a marker that
+			// already produced this finding's current disposition - same
+			// comment, same status - is satisfied, not re-applied, so the
+			// disposition keeps its original round/head provenance instead
+			// of being re-stamped by every replay of an un-burned comment.
+			if (
+				finding.disposition.status === status &&
+				finding.disposition.evidence ===
+					`disposition marker in comment ${comment.id} by ${comment.author}`
+			) {
+				satisfiedFromComment = true;
+				continue;
+			}
 			// Latest allowlisted marker wins among open/disputed/waived/
 			// false-positive (F-5): a corrective owner marker (e.g. disputed
 			// after a waived) must not be ignored forever just because an
@@ -1046,11 +1073,16 @@ export function applyDispositionMarkers(
 			};
 			if (status === "disputed") delete finding.roundResolved;
 			else finding.roundResolved = input.round;
-			if (!appliedIds.has(comment.id)) {
-				appliedIds.add(comment.id);
-				ledger.appliedDispositionCommentIds?.push(comment.id);
-			}
+			appliedFromComment = true;
 			if (!applied.includes(finding)) applied.push(finding);
+		}
+		if (
+			(appliedFromComment || satisfiedFromComment) &&
+			ignored.length === ignoredBefore &&
+			!appliedIds.has(comment.id)
+		) {
+			appliedIds.add(comment.id);
+			ledger.appliedDispositionCommentIds?.push(comment.id);
 		}
 	}
 	return { applied, ignored };
