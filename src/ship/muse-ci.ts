@@ -1567,7 +1567,11 @@ export async function main(
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
 			round.score === null || round.score === undefined ? "no score" : `${round.score}/5`;
-		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})`);
+		const via =
+			round.signalSource || round.model
+				? ` via ${[round.signalSource, round.model].filter(Boolean).join(" ")}`
+				: "";
+		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})${via}`);
 	}
 	const last = outcome.rounds.at(-1);
 	const score = last?.score === null || last?.score === undefined ? "no score" : `${last.score}/5`;
