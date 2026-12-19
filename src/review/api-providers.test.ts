@@ -11,6 +11,7 @@ import {
 	DEEPSEEK_API_URL,
 	DEEPSEEK_REVIEW_API_DEFAULT_MODEL,
 	DEEPSEEK_REVIEW_API_MODEL_ENV,
+	DEEPSEEK_REVIEW_MAX_TOKENS,
 	createClaudeReviewCompleter,
 	createDeepseekReviewCompleter,
 	resolveClaudeReviewModel,
@@ -210,13 +211,39 @@ describe("createDeepseekReviewCompleter", () => {
 		expect(headers["content-type"]).toBe("application/json");
 		const body = requestBody(calls[0]?.init);
 		expect(body.model).toBe(DEEPSEEK_REVIEW_API_DEFAULT_MODEL);
-		expect(body.max_tokens).toBe(API_REVIEW_MAX_TOKENS);
+		expect(body.max_tokens).toBe(DEEPSEEK_REVIEW_MAX_TOKENS);
 		expect(body.stream).toBe(false);
 		expect(body.messages).toEqual([
 			{ role: "system", content: "system prompt" },
 			{ role: "user", content: "fenced diff" },
 		]);
 		expect(JSON.stringify(body)).not.toContain("image");
+	});
+
+	test("a reasoning-only reply cut at the output cap throws an actionable error", async () => {
+		const { fetchFn } = fakeFetch(() =>
+			jsonResponse({
+				choices: [
+					{
+						finish_reason: "length",
+						message: { role: "assistant", content: "", reasoning_content: "Let me analyze this diff..." },
+					},
+				],
+			}),
+		);
+		const complete = createDeepseekReviewCompleter({ env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY }, fetchFn });
+		await expect(complete("s", "u")).rejects.toThrow("output token cap reached before any answer text");
+	});
+
+	test("an explicit maxTokens still overrides the DeepSeek default", async () => {
+		const { fetchFn, calls } = fakeFetch(() => jsonResponse(DEEPSEEK_REPLY));
+		const complete = createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn,
+			maxTokens: 2048,
+		});
+		await complete("s", "u");
+		expect(requestBody(calls[0]?.init).max_tokens).toBe(2048);
 	});
 
 	test("env override model is sent; array content parts are joined", async () => {
