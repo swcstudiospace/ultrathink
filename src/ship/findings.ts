@@ -122,13 +122,6 @@ export interface Finding {
 	 */
 	kbPackPresent?: boolean;
 	/**
-	 * Set on every finding recorded since settlement became line-only. A
-	 * path-only finding without it predates that rule (an existing ledger)
-	 * and still settles on a change in its file, so it cannot stay open
-	 * indefinitely.
-	 */
-	lineEvidenceOnly?: true;
-	/**
 	 * Earlier location paths this finding was retargeted from (confirmed
 	 * rename, or a re-raise at a new path), kept so reconcile can still
 	 * match a re-raise at any of those paths instead of allocating a
@@ -344,11 +337,12 @@ export interface ReconcileResult {
  * A path-only finding re-raised with a line takes that line as its location
  * (above), so from then on a change to that line settles it.
  *
- * Migration: a path-only finding already open in an existing ledger was
- * recorded without `lineEvidenceOnly`; it keeps the rule it was raised under
- * and settles when a line of its file is rewritten or deleted. Every finding
- * recorded now carries `lineEvidenceOnly`, so only those legacy records take
- * this path.
+ * Migration: a path-only finding already open in an existing ledger, which a
+ * change anywhere in its file used to clear, takes the same rule. The ledger
+ * blob is unauthenticated, so no stored flag may select a looser rule. Each
+ * clears when a re-raise cites a line (a later change to that line then
+ * settles it) or when a `muse-disposition: F-<n> false-positive|waived
+ * <reason>` marker (`applyDispositionMarkers`) disposes of it.
  *
  * Rounds restart at 1 on every CI run, so the head, not the round number, is
  * what separates a fresh review from a repeat. Disputed findings are exempt:
@@ -477,7 +471,6 @@ export function reconcileRound(
 			disposition: { status: "open", round: input.round },
 			roundRaised: input.round,
 			rubricVersion: ledger.rubricVersion,
-			lineEvidenceOnly: true,
 		};
 		ledger.findings.push(finding);
 		openByKey.set(key, finding);
@@ -486,9 +479,7 @@ export function reconcileRound(
 	}
 	const addressed: Finding[] = [];
 	// One diff lookup per distinct raised head per round, however many open
-	// findings share it. Unlocated findings and path-only findings carrying
-	// `lineEvidenceOnly` skip the lookup; legacy path-only findings (no
-	// `lineEvidenceOnly`) still perform it to check for a change in their file.
+	// findings share it; unlocated and path-only findings never look one up.
 	const rangesByHead = new Map<string, ChangedRanges | undefined>();
 	const rangesFor = (raisedHead: string): ChangedRanges | undefined => {
 		if (!rangesByHead.has(raisedHead))
@@ -527,17 +518,11 @@ export function reconcileRound(
 		const location = finding.location;
 		// A cited line must itself have changed. A finding citing no line has no
 		// flagged construct to check: a change elsewhere in its file is not
-		// evidence, so it never settles on silence, unless it is a legacy record
-		// (no `lineEvidenceOnly`), which settles on a change in its file.
-		if (!location) continue;
-		if (location.lineStart === undefined && finding.lineEvidenceOnly === true) continue;
+		// evidence, so it never settles on silence.
+		if (location?.lineStart === undefined) continue;
 		const ranges = rangesIndexFor(finding.headSha);
 		const locationKey = normaliseFindingPath(location.path).toLowerCase();
-		const changed =
-			location.lineStart === undefined
-				? ranges?.has(locationKey) === true
-				: locationChanged(ranges, locationKey, location.lineStart);
-		if (!changed) continue;
+		if (!locationChanged(ranges, locationKey, location.lineStart)) continue;
 		finding.disposition = {
 			status: "addressed",
 			round: input.round,
@@ -1312,7 +1297,6 @@ export function parseLedgerFromComment(body: string): FindingLedger | undefined 
 				(d.headSha !== undefined && typeof d.headSha !== "string") ||
 				(f.evidence !== undefined && typeof f.evidence !== "string") ||
 				(f.kbPackPresent !== undefined && typeof f.kbPackPresent !== "boolean") ||
-				(f.lineEvidenceOnly !== undefined && f.lineEvidenceOnly !== true) ||
 				(f.lineCommentId !== undefined &&
 					!(Number.isInteger(f.lineCommentId) && f.lineCommentId > 0)) ||
 				(f.priorPaths !== undefined &&

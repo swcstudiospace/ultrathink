@@ -115,7 +115,7 @@ describe("insertions never clear a finding", () => {
 		expect(locationChanged(guard, "g.ts", 11)).toBe(false);
 	});
 
-	test("an insertion-only file does not register as changed, whatever the insertion shape", () => {
+	test("insertions of any shape add no range; only a file's deletions and rewrites register it", () => {
 		const perms = changedRangesFromDiff(
 			[
 				"diff --git a/ci.yml b/ci.yml",
