@@ -264,8 +264,10 @@ jobs:
           # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter,
           # each replacing the previous on any failure. Claude and DeepSeek
           # call their APIs (no CLI install); a leg whose secret is absent
-          # skips cleanly; the Muse leg is unchanged.
+          # skips cleanly; the Muse leg is unchanged. The ai-security stage
+          # opts into the same chain so an exhausted Muse does not fail it.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
+          MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
           ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
           ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}

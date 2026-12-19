@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 import { OMP_OPENROUTER_DEFAULT_MODEL } from "../review/omp-openrouter.ts";
@@ -8,11 +8,14 @@ import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { MUSE_REVIEW_EFFORT, MUSE_REVIEW_MODEL, type reviewWithMuse } from "./muse-review.ts";
 import {
 	anyHierarchyLegCredentialed,
+	completeWithHierarchy,
 	createHierarchySession,
+	extractJsonObjectReply,
 	hierarchyEnabled,
 	resolveHierarchyOpenRouterModel,
 	reviewWithHierarchy,
 	usesHierarchyReviewer,
+	type HierarchyCompletionInput,
 	type HierarchyReviewInput,
 } from "./review-hierarchy.ts";
 import type { ReviewResult, Run } from "./types.ts";
@@ -619,5 +622,224 @@ describe("hierarchy helpers", () => {
 		expect(usesHierarchyReviewer({ reviewer: "hierarchy" })).toBe(true);
 		expect(usesHierarchyReviewer({ reviewer: "muse" })).toBe(false);
 		expect(usesHierarchyReviewer({ reviewer: "greptile" })).toBe(false);
+	});
+});
+
+describe("completeWithHierarchy", () => {
+	const baseCompletion = (over: Partial<HierarchyCompletionInput>): HierarchyCompletionInput => ({
+		muse: () => fakeCompleter("muse-unused").complete,
+		system: "system prompt",
+		user: "user prompt",
+		cwd: "/repo",
+		timeoutMs: 1000,
+		env: { HOME: NO_HOME },
+		...over,
+	});
+
+	test("muse primary when credentialed, without touching the claude seam", async () => {
+		const muse = fakeCompleter("muse-reply");
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: { HOME: NO_HOME, MUSE_OAUTH_TOKEN: "muse-token-test" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "muse",
+			model: MUSE_REVIEW_MODEL,
+			signalSource: "muse-ember",
+			text: "muse-reply",
+		});
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("muse failure falls through to the claude seam", async () => {
+		const muse = fakeCompleter(new Error("quota exhausted"));
+		const reply = '{"findings": []}';
+		const claude = fakeCompleter(reply);
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "claude",
+			model: "claude-haiku-5-5",
+			signalSource: "claude-api",
+			text: reply,
+		});
+	});
+
+	test("uncredentialed legs are skipped and never called", async () => {
+		const muse = fakeCompleter(new Error("muse must not run"));
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const deepseek = fakeCompleter("ds-reply");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: { HOME: NO_HOME, DEEPSEEK_API_KEY: "ds-test" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+			}),
+		);
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "deepseek",
+			model: "deepseek-v4-flash-vision-exp",
+			signalSource: "deepseek-api",
+			text: "ds-reply",
+		});
+		expect(muse.calls).toHaveLength(0);
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("validation rejection falls through to the next credentialed leg", async () => {
+		const claude = fakeCompleter("garbage");
+		const deepseek = fakeCompleter("good");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					DEEPSEEK_API_KEY: "ds-test",
+				},
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+				validate: (text) => (text === "good" ? undefined : "not valid"),
+			}),
+		);
+		expect(outcome).toMatchObject({ ok: true, leg: "deepseek", text: "good" });
+	});
+
+	test("sticky session starts from the sticky leg", async () => {
+		const muse = fakeCompleter(new Error("muse must not run"));
+		const claude = fakeCompleter("c");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				session: { leg: "claude" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome).toMatchObject({ ok: true, leg: "claude", text: "c" });
+		expect(muse.calls).toHaveLength(0);
+	});
+
+	test("all legs failing enumerates every leg", async () => {
+		const muse = fakeCompleter(new Error("muse boom"));
+		const claude = fakeCompleter(new Error("claude boom"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome.ok).toBe(false);
+		const error = outcome.error ?? "";
+		expect(error).toContain("all hierarchy legs failed");
+		expect(error).toContain("muse: muse boom");
+		expect(error).toContain("claude: claude boom");
+		expect(error).toContain("deepseek: skipped");
+		expect(error).toContain("qwen: skipped");
+		expect(error).toContain("openrouter: skipped");
+	});
+
+	test("ULTRATHINK_REVIEW_HIERARCHY=off pins Muse", async () => {
+		const muse = fakeCompleter(new Error("muse down"));
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					ULTRATHINK_REVIEW_HIERARCHY: "off",
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome.ok).toBe(false);
+		const error = outcome.error ?? "";
+		expect(error).toContain("muse: muse down");
+		expect(error).not.toContain("claude:");
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("museOnly pins Muse with the hierarchy on", async () => {
+		const muse = fakeCompleter(new Error("muse down"));
+		const claude = fakeCompleter("claude must not run");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				museOnly: true,
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome.ok).toBe(false);
+		expect(outcome.error ?? "").not.toContain("claude:");
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("timeoutMs bounds the chain: a leg spending it skips the remaining legs", async () => {
+		let clock = 1_000;
+		const nowSpy = spyOn(Date, "now").mockImplementation(() => clock);
+		const budgets: number[] = [];
+		const claude = fakeCompleter("claude must not run");
+		try {
+			const outcome = await completeWithHierarchy(
+				baseCompletion({
+					timeoutMs: 50,
+					env: {
+						HOME: NO_HOME,
+						MUSE_OAUTH_TOKEN: "muse-token-test",
+						ANTHROPIC_API_KEY: "sk-ant-test",
+					},
+					muse: (timeoutMs) => {
+						budgets.push(timeoutMs);
+						return async () => {
+							clock += 60;
+							throw new Error("muse hung");
+						};
+					},
+					providers: { claude: claude.complete },
+				}),
+			);
+			expect(outcome.ok).toBe(false);
+			expect(budgets).toEqual([50]);
+			expect(outcome.error ?? "").toContain("claude: skipped (stage timeout of 50ms spent)");
+			expect(claude.calls).toHaveLength(0);
+		} finally {
+			nowSpy.mockRestore();
+		}
+	});
+
+	test("extractJsonObjectReply strips fences and extracts the first object", () => {
+		expect(extractJsonObjectReply('```json\n{"a":1}\n```')).toBe('{"a":1}');
+		expect(extractJsonObjectReply('here: {"a":1} trailing')).toBe('{"a":1}');
+		expect(extractJsonObjectReply("no json")).toBe("no json");
 	});
 });

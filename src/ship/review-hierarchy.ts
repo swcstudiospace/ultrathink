@@ -186,6 +186,22 @@ function shortError(text: string, max = 200): string {
 	return line.length <= max ? line : `…${line.slice(-(max - 1))}`;
 }
 
+/** Test seams for the completer legs: an entry replaces the real API or CLI completer, credential gating still applies. */
+export interface HierarchyProviderSeams {
+	claude?: MuseCompleter;
+	deepseek?: MuseCompleter;
+	qwen?: MuseCompleter;
+	openrouter?: MuseCompleter;
+}
+
+/** Narrow context the completer legs read, shared by the review and completion entry points. */
+type CompleterLegContext = {
+	cwd: string;
+	timeoutMs: number;
+	providers?: HierarchyProviderSeams;
+	openrouterModel?: string;
+};
+
 export interface HierarchyReviewInput {
 	run?: Run;
 	/** Test seam: replace the whole muse leg (defaults to `reviewWithMuse`). */
@@ -194,12 +210,7 @@ export interface HierarchyReviewInput {
 	 * Test seam: completers for the qwen/openrouter legs; an entry replaces
 	 * the lane-A completer for that leg. Credential gating still applies.
 	 */
-	providers?: {
-		claude?: MuseCompleter;
-		deepseek?: MuseCompleter;
-		qwen?: MuseCompleter;
-		openrouter?: MuseCompleter;
-	};
+	providers?: HierarchyProviderSeams;
 	cwd: string;
 	/** owner/repo */
 	repo: string;
@@ -216,6 +227,37 @@ export interface HierarchyReviewInput {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to every leg's prompt; absent = unchanged. */
 	promptPrefix?: string;
+}
+
+/** Outcome of one generic completion through the hierarchy: the winning leg's stamp and raw reply, or the per-leg failures. */
+export interface HierarchyCompletionOutcome {
+	ok: boolean;
+	leg?: HierarchyLeg;
+	model?: string;
+	signalSource?: string;
+	text?: string;
+	error?: string;
+}
+
+/** Input for one generic completion through the same chain and credential rules as the review hierarchy. */
+export interface HierarchyCompletionInput {
+	/** Builds the Muse leg's completer for the leg's remaining stage budget (ms); the caller owns its exec/prompt-file shape. */
+	muse: (timeoutMs: number) => MuseCompleter;
+	system: string;
+	user: string;
+	cwd: string;
+	/** Stage-level bound (ms) shared by every leg: each leg gets only what is left, and legs reached after it is spent are skipped. */
+	timeoutMs: number;
+	env?: Record<string, string | undefined>;
+	run?: Run;
+	session?: HierarchySession;
+	/** Configured ship.openrouterModel; the env selection still overrides it. */
+	openrouterModel?: string;
+	providers?: HierarchyProviderSeams;
+	/** Pins Muse for this call regardless of ULTRATHINK_REVIEW_HIERARCHY (a caller's own egress opt-out). */
+	museOnly?: boolean;
+	/** Per-leg acceptance: return an error string to treat the reply as a leg failure and fall through to the next leg. */
+	validate?: (text: string) => string | undefined;
 }
 
 type LegOutcome =
@@ -290,10 +332,15 @@ function extractFirstJsonObject(text: string): string {
 	return text;
 }
 
+/** Drops an optional markdown code fence, then returns the first balanced JSON object in the reply. */
+export function extractJsonObjectReply(text: string): string {
+	return extractFirstJsonObject(stripCodeFence(text));
+}
+
 /** The model one completer leg pins: Claude and DeepSeek resolve from env+default, Qwen pins, OpenRouter follows its selection chain. */
 function modelForLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
-	input: HierarchyReviewInput,
+	input: CompleterLegContext,
 	env: EnvMap,
 ): string {
 	if (leg === "claude") return resolveClaudeReviewModel(env);
@@ -306,7 +353,7 @@ function modelForLeg(
 function completerForLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
 	model: string,
-	input: HierarchyReviewInput,
+	input: CompleterLegContext,
 	run: Run,
 	env: EnvMap,
 ): MuseCompleter {
@@ -357,7 +404,7 @@ async function runCompleterLeg(
 	} catch (error) {
 		return { leg, ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
-	const parsed = parseReview(extractFirstJsonObject(stripCodeFence(text)));
+	const parsed = parseReview(extractJsonObjectReply(text));
 	if (!parsed.ok) return { leg, ok: false, error: parsed.error };
 	if (parsed.score === GREPTILE_MAX_SCORE && parsed.comments.length > 0) {
 		return {
@@ -467,5 +514,71 @@ export async function reviewWithHierarchy(input: HierarchyReviewInput): Promise<
 		// Each leg segment is already capped; the composed error may run longer so every leg stays named.
 		error: shortError(`all hierarchy review legs failed: ${failures.join("; ")}`, 600),
 		at: now(),
+	};
+}
+
+/**
+ * Generic completion through the same five-bot hierarchy and credential
+ * rules as `reviewWithHierarchy`: the first leg whose reply passes validation
+ * wins, a sticky session tries its winning leg first, and a failed round
+ * names every leg. `ULTRATHINK_REVIEW_HIERARCHY=off` or `museOnly` pins Muse.
+ * `timeoutMs` bounds the whole chain, not each leg: every leg runs under the
+ * budget still left, and once it is spent the remaining legs are skipped.
+ */
+export async function completeWithHierarchy(
+	input: HierarchyCompletionInput,
+): Promise<HierarchyCompletionOutcome> {
+	const run = input.run ?? defaultRun;
+	const env = input.env ?? process.env;
+	const allLegs: readonly HierarchyLeg[] =
+		hierarchyEnabled(env) && !input.museOnly ? REVIEW_HIERARCHY_LEGS : ["muse"];
+	const sticky = input.session?.leg;
+	const order: readonly HierarchyLeg[] =
+		sticky && allLegs.includes(sticky)
+			? [sticky, ...allLegs.filter((leg) => leg !== sticky)]
+			: allLegs;
+	const deadline = Date.now() + input.timeoutMs;
+	const failures: string[] = [];
+	for (const leg of order) {
+		const skipped = skipReason(leg, env);
+		if (skipped) {
+			failures.push(`${leg}: skipped (${skipped})`);
+			continue;
+		}
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) {
+			failures.push(`${leg}: skipped (stage timeout of ${input.timeoutMs}ms spent)`);
+			continue;
+		}
+		const signal = AbortSignal.timeout(remainingMs);
+		try {
+			let model: string;
+			let signalSource: string;
+			let text: string;
+			if (leg === "muse") {
+				text = await input.muse(remainingMs)(input.system, input.user, signal);
+				model = MUSE_REVIEW_MODEL;
+				signalSource = LEG_SIGNAL_SOURCE.muse;
+			} else {
+				model = modelForLeg(leg, input, env);
+				const legContext = { ...input, timeoutMs: remainingMs };
+				const completer = completerForLeg(leg, model, legContext, run, env);
+				text = await completer(input.system, input.user, signal);
+				signalSource = LEG_SIGNAL_SOURCE[leg];
+			}
+			const invalid = input.validate?.(text);
+			if (invalid !== undefined) throw new Error(invalid);
+			if (input.session) input.session.leg = leg;
+			return { ok: true, leg, model, signalSource, text };
+		} catch (error) {
+			failures.push(
+				`${leg}: ${shortError(error instanceof Error ? error.message : String(error), 160)}`,
+			);
+		}
+	}
+	if (input.session) input.session.leg = undefined;
+	return {
+		ok: false,
+		error: shortError(`all hierarchy legs failed: ${failures.join("; ")}`, 600),
 	};
 }
