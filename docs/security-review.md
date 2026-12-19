@@ -121,10 +121,31 @@ chains: impacts no single finding shows.
   three claims exercise all three ceiling paths (capped, demoted,
   demoted-on-unverifiable-signal); the case fails if the ceiling ever
   leaks.
+- **Data egress (policy decision):** before the hierarchy the pass was
+  Muse-only and OAuth-gated, so the diff and the deterministic findings
+  left the runner for one provider. With the hierarchy on, a Muse
+  failure sends the full PR diff plus every D-ref finding (SCA
+  advisories and Opengrep matches: provenance, severity, path and
+  body) to Claude API, DeepSeek API, Qwen CLI and OpenRouter in turn,
+  each under its own provider's retention and training terms. This
+  widens the security pass's egress scope to the same provider set the
+  review already sends the diff to; it is accepted deliberately so an
+  exhausted Muse does not fail the stage. A repo whose code or
+  findings must not reach those providers sets
+  `ULTRATHINK_REVIEW_HIERARCHY=off` (Muse only) or
+  `MUSE_SECURITY_AI=off` (no AI pass), or leaves the non-Muse
+  providers' credentials unset so those legs skip.
 - **Cost note:** the pass is a second model call per review round. It
   runs every round in shadow so Phase 7 has calibration evidence;
   `MUSE_SECURITY_AI=off` is its off-switch, and
   `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse for the pass.
+  **Latency:** each hierarchy leg gets the stage's full `timeoutMs` (no
+  shared deadline), and the legs run in sequence, so when legs fail or
+  hang the stage's worst case is roughly five times the old single
+  Muse call (up to five model calls, each billed by its provider). The
+  stage `timeoutMs` is a per-leg bound, not a stage bound: size it for
+  the chain, or pin Muse with `ULTRATHINK_REVIEW_HIERARCHY=off` to keep
+  the single-call bound.
 
 ## Reconciliation with the detections programme (P-SPE-15, SPE-46296)
 
