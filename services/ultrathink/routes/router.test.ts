@@ -756,7 +756,7 @@ describe("penalties, pool shares, pressure scaling and load history", () => {
 		logLines = [];
 	});
 
-	/** A fresh app over its own state directory: its own penalty table, pools, load history and auth windows. */
+	/** A fresh app over its own state directory: its own penalty table, pools and load history. */
 	function build(
 		overrides: Partial<UltrathinkConfig> = {},
 		extras: {
@@ -883,31 +883,32 @@ describe("penalties, pool shares, pressure scaling and load history", () => {
 		expect((await app.handle(badBearer(), OTHER_CLIENT)).status).toBe(401);
 	});
 
-	test("under pressure the owner window is halved: 30 requests pass the window, the 31st is rate limited", async () => {
+	test("owner runs carry no request window, pressured or calm: the 61st run is still admitted", async () => {
 		const pressured = build().app;
 		const cookie = await ownerCookie(pressured);
-		// One lag sample above the 100 ms target steps the factor to its 0.5 floor.
+		// One lag sample above the 100 ms target steps the factor to its 0.5 floor;
+		// the factor no longer gates requests, so the run count changes nothing.
 		pressured.observeRuntime(sample(1000));
-		for (let i = 0; i < 30; i++) expect((await ownerRun(pressured, cookie)).status).toBe(202);
-		const limited = await ownerRun(pressured, cookie);
-		expect(limited.status).toBe(429);
-		expect(await limited.json()).toEqual({ error: "rate_limited" });
+		for (let i = 0; i < 61; i++) expect((await ownerRun(pressured, cookie)).status).toBe(202);
 
 		const calm = build().app;
 		const calmCookie = await ownerCookie(calm);
-		for (let i = 0; i < 60; i++) expect((await ownerRun(calm, calmCookie)).status).toBe(202);
-		expect((await ownerRun(calm, calmCookie)).status).toBe(429);
+		for (let i = 0; i < 61; i++) expect((await ownerRun(calm, calmCookie)).status).toBe(202);
 	}, 30_000);
 
-	test("a foreign Origin is refused before the owner window and the pool: it spends neither, and a same-origin run still gets through", async () => {
+	test("a foreign Origin is refused before the pool: it spends nothing, and a same-origin run still gets through", async () => {
 		const { app } = build();
 		const cookie = await ownerCookie(app);
 		const before = runCount();
 		for (let i = 0; i < 61; i++)
 			expect((await ownerRun(app, cookie, "https://evil.test")).status).toBe(403);
 		expect(runCount()).toBe(before);
-		expect((await ownerRun(app, cookie)).status).toBe(202);
-		expect(runCount()).toBe(before + 1);
+		const admitted = await ownerRun(app, cookie);
+		expect(admitted.status).toBe(202);
+		// runCount() reads through the store's 100-row list cap, so once this
+		// shared store holds a hundred runs it cannot show the +1; the run id can.
+		const { runId } = (await admitted.json()) as { runId: string };
+		expect(store.getRunForOwner(runId, OWNER_ID)).not.toBeNull();
 	}, 30_000);
 
 	test("a connector holds at most capacity minus reserve; the owner is still admitted into the reserve", async () => {
