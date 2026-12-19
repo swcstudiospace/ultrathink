@@ -33,6 +33,17 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
+	test("a deletion records its old-side line, not the new-side position", () => {
+		const del = [
+			"diff --git a/d.yml b/d.yml",
+			"--- a/d.yml",
+			"+++ b/d.yml",
+			"@@ -3 +2,0 @@",
+			"-x",
+		].join("\n");
+		expect(changedRangesFromDiff(del).get("d.yml")).toEqual([[3, 3]]);
+	});
+
 	test("a pure insertion removes no line, so it marks nothing", () => {
 		expect(ranges.get("src/ins.ts")).toBeUndefined();
 	});

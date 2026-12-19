@@ -21,9 +21,12 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 
 /**
  * Parses `git diff -U0 --no-renames` output into the raised-head lines each
- * file's hunks removed or rewrote. A pure insertion (`-N,0`) removes no line,
- * so it contributes nothing: the lines around it are unchanged, and a guard
- * added above a flagged line is not evidence that the flagged line changed. A
+ * file's hunks removed or rewrote. Ranges come from the old (`-`) side only;
+ * the new-side position is ignored, and an omitted old count means one line,
+ * so a deletion `@@ -3 +2,0 @@` records `[3, 3]`, not the new-side line 2. A
+ * pure insertion (`-N,0`) removes no line, so it contributes nothing: the
+ * lines around it are unchanged, and a guard added above a flagged line is
+ * not evidence that the flagged line changed. A
  * `--- ` line counts as a file header only before the file's first hunk: a
  * removed line whose text starts with `-- ` renders the same way and is body.
  * Paths git would quote (quotes, backslashes, control bytes) are not decoded;

@@ -328,11 +328,15 @@ export interface ReconcileResult {
  *
  * An open finding this round does not raise is addressed only on evidence,
  * never on disappearance alone (a reviewer miss must not launder a finding):
- * the reviewed head differs from the head that raised it and its location is
- * in the diff between the two heads (`changedSince`; absent evidence keeps a
- * located finding open). A finding citing only a file clears on any change in
- * that file; a finding citing no file has nothing to check and is never
- * auto-addressed (a human waives or disposes of it). Rounds restart at 1 on
+ * the reviewed head differs from the head that raised it and its cited line
+ * is in the diff between the two heads (`changedSince`; absent evidence keeps
+ * a located finding open). A finding citing a file but no line, or no file at
+ * all, has nothing to check and is never auto-addressed: a change elsewhere in
+ * the file is not evidence the flagged construct changed. Path-only findings
+ * already open in an existing ledger (which a change anywhere in their file
+ * used to clear) therefore stay open across rounds until a `muse-disposition:`
+ * marker (`applyDispositionMarkers`) waives or disposes of them. Rounds
+ * restart at 1 on
  * every CI run, so the head, not the round number, is what
  * separates a fresh review from a repeat. Disputed findings are exempt: a
  * dispute is a human stance.
