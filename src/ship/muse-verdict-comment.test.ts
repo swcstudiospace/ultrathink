@@ -72,6 +72,14 @@ describe("buildVerdictComment", () => {
 			outcome: { status: "armed", reason: "gate passed" },
 		});
 		expect(plain).not.toContain("**Reviewer:**");
+		// A malformed value is never rendered (PR #558, finding F-5).
+		const injected = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: "deadbeef` **injected**",
+		});
+		expect(injected).not.toContain("**Reviewer:**");
+		expect(injected).not.toContain("injected");
 	});
 
 	test("findings addressed across rounds vs outstanding in the final round", () => {

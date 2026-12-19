@@ -164,19 +164,30 @@ function isGateCheck(o: Record<string, unknown>): boolean {
 	// `workflowName: "ci"`), so the (name, workflow) pair alone misses it -
 	// and counting it made that PR's 5/5 verdict read as failing CI
 	// (check 154802940254, ACTION_REQUIRED, 2026-12-18). This arm is
-	// deliberately narrow (PR #558, finding F-1): the rollup carries no app
-	// provenance, so the only details-URL shape admitted here is the bare
-	// check page GitHub itself assigns an API-posted check -
-	// `https://github.com/<owner>/<repo>/runs/<check-id>`, nothing after the
-	// id (PR #558, finding F-4: host and path are anchored, not just the
-	// `/runs/<id>` suffix). A workflow job's check points at
-	// `/actions/runs/<id>/job/<id>`; a like-named third-party check with a
-	// custom details URL - even one ending in `/runs/<digits>` on another
-	// host or under a deeper path - matches neither shape.
-	// Both still classify as CI, so no genuine failure is masked.
+	// deliberately narrow (PR #558, findings F-1/F-4/F-8): the rollup
+	// carries no app provenance, so admission requires ALL the signals of
+	// an API-posted check: (1) the exact gate name (checked above);
+	// (2) the bare check page GitHub itself assigns an API-posted check -
+	// `https://github.com/<owner>/<repo>/runs/<check-id>`, host and path
+	// anchored, nothing after the id; (3) born completed -
+	// `startedAt === completedAt`, because an API-posted check is created
+	// in its terminal state while a workflow job always passes through
+	// in-progress (check 154802940254: started and completed 00:46:35).
+	// A workflow job's check fails (2) and (3); a like-named third-party
+	// check with a custom details URL fails (2); a job-shaped entry with
+	// the bare URL but a real duration fails (3). The residual is stated,
+	// not hidden: an actor who can already post API checks in the repo
+	// could forge all three signals - the same trust class the
+	// workflowName:"" arm above has always admitted, since the verdict
+	// check itself is API-posted by such an actor.
 	const detailsUrl = str(o.detailsUrl);
+	const startedAt = str(o.startedAt);
+	const completedAt = str(o.completedAt);
 	return (
-		detailsUrl !== undefined && /^https:\/\/github\.com\/[^/]+\/[^/]+\/runs\/\d+$/.test(detailsUrl)
+		detailsUrl !== undefined &&
+		/^https:\/\/github\.com\/[^/]+\/[^/]+\/runs\/\d+$/.test(detailsUrl) &&
+		startedAt !== undefined &&
+		startedAt === completedAt
 	);
 }
 

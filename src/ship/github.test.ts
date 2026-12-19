@@ -311,6 +311,8 @@ describe("createGithub", () => {
 				status: "COMPLETED",
 				conclusion: "ACTION_REQUIRED",
 				detailsUrl: "https://github.com/swcstudiospace/Omega-Prime/runs/154802940254",
+				startedAt: "2026-12-18T00:46:35Z",
+				completedAt: "2026-12-18T00:46:35Z",
 			},
 			{
 				__typename: "CheckRun",
@@ -406,6 +408,27 @@ describe("createGithub", () => {
 			expect(classifyChecks(rollup)).toBe("failing");
 			expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
 		}
+	});
+
+	test("classifyChecks: a bare-URL entry with a real duration still counts as CI (PR #558 F-4 masking case)", () => {
+		// The masking case the F-1 arm must not swallow: an entry with the
+		// gate's name and GitHub's bare check-page URL shape, but with a
+		// job-like duration (started before it completed) is not an
+		// API-posted check - it classifies as CI and its failure stands.
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "FAILURE",
+				detailsUrl: "https://github.com/swcstudiospace/Omega-Prime/runs/154802940254",
+				startedAt: "2026-12-18T00:45:58Z",
+				completedAt: "2026-12-18T00:46:35Z",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("failing");
+		expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
 	});
 
 	test("failedCheckNames: cancelled and timed-out checks are failures (PR #558 F-2)", () => {

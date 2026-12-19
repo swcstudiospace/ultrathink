@@ -118,15 +118,27 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "author=$author" >> "$GITHUB_OUTPUT"
 
-      # Base-governed reviewer resolution (review-hardening, 2026-12-19):
-      # the reviewer that grades this PR is the pin recorded on the PR's
-      # BASE branch, read through the API at the base SHA - never the pin
-      # in the executing caller file. A stale branch reviews under current
-      # law on its next run, and a PR cannot choose its own judge by
-      # editing its branch's caller. Resolution failure stops the job
-      # before any review runs; there is no fallback to the local pin.
-      # Drift between the local and base pins is declared to the driver
-      # (MUSE_REVIEW_CONFIG_DRIFT) and printed on the verdict.
+      # Base-governed reviewer resolution (review-hardening, 2026-12-19).
+      # What this step guarantees is exactly one property, stated no
+      # wider than the code enforces: the pin VALUE that grades a PR is
+      # read from the PR's BASE branch (API, at the base SHA); the pin
+      # value written in the executing caller file is never read, so
+      # editing it cannot change which reviewer grades the PR. A stale
+      # branch therefore reviews under current law on its next run.
+      # Resolution failure stops the job before any review runs; there
+      # is no fallback to the local pin. Drift between the local and
+      # base pins is declared to the driver (MUSE_REVIEW_CONFIG_DRIFT)
+      # and printed on the verdict, and drivers at or after ultrathink
+      # PR #558 also print their own checkout HEAD on the verdict.
+      #
+      # What it does NOT guarantee: the resolution LOGIC lives in this
+      # file, and on pull_request events GitHub executes the workflow
+      # file from the PR's merge ref, so this file is PR-controlled
+      # text. A wholesale workflow rewrite is bounded by diff visibility
+      # and the verdict's reviewer declaration, not by this step.
+      # Complete closure requires a base-branch reusable workflow or a
+      # pull_request_target model - a separate trigger change, not
+      # claimed here. (Header note states the same boundary.)
       - name: Resolve reviewer from the PR base branch
         id: reviewer
         env:

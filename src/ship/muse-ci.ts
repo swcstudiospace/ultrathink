@@ -365,7 +365,7 @@ function armAutoMergeWithGh(input: {
  * fail; the one deliberate difference is provenance - the rollup path can
  * exclude the gate's own checks, which is the point of the change.
  */
-function failedCheckNamesWithGh(input: {
+export function failedCheckNamesWithGh(input: {
 	run: Run;
 	cwd: string;
 	timeoutMs?: number;
