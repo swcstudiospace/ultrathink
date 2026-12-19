@@ -94,11 +94,15 @@ directory's README for provenance, licence and the precision bar).
 
 ## Stage 3: AI chained-exploit pass (SPE-46295, landed)
 
-A second model pass (`src/ship/ai-security.ts`) in the incumbent
-reviewer's shape - headless muse exec, empty preset, tools off, same
-model route and step cap - over the diff plus the deterministic
-stages' findings, numbered D1..Dn. Its one job is exploitable chains:
-impacts no single finding shows.
+A second model pass (`src/ship/ai-security.ts`) over the diff plus the
+deterministic stages' findings, numbered D1..Dn. It runs through the
+same five-bot replacement chain as the review - Muse headless `muse
+exec` first (empty preset, tools off, same model route and step cap),
+then Claude API, DeepSeek API, Qwen CLI, OpenRouter via omp; the first
+leg whose reply passes `parseAiReply` wins and stamps the stage detail
+`via <signalSource> <model>`. Every leg failing or skipping records the
+stage failed naming each leg's reason. Its one job is exploitable
+chains: impacts no single finding shows.
 
 - **The ceiling (owner's HITL default, enforced by the driver, not by
   asking the model nicely):** blocker is never available to this
@@ -119,7 +123,8 @@ impacts no single finding shows.
   leaks.
 - **Cost note:** the pass is a second model call per review round. It
   runs every round in shadow so Phase 7 has calibration evidence;
-  `MUSE_SECURITY_AI=off` is its off-switch.
+  `MUSE_SECURITY_AI=off` is its off-switch, and
+  `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse for the pass.
 
 ## Reconciliation with the detections programme (P-SPE-15, SPE-46296)
 
