@@ -308,6 +308,24 @@ describe("createDeepseekReviewCompleter", () => {
 			})("s", "u"),
 		).rejects.toThrow(/finish_reason=stop, reasoning_content=absent/);
 		expect(plain.calls).toHaveLength(1);
+
+		const stopped = fakeFetch(() =>
+			jsonResponse({
+				choices: [
+					{
+						finish_reason: "stop",
+						message: { role: "assistant", content: "", reasoning_content: "thinking…" },
+					},
+				],
+			}),
+		);
+		await expect(
+			createDeepseekReviewCompleter({
+				env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+				fetchFn: stopped.fetchFn,
+			})("s", "u"),
+		).rejects.toThrow(/finish_reason=stop, reasoning_content=present/);
+		expect(stopped.calls).toHaveLength(1);
 	});
 
 	test("missing key throws before fetch; HTTP errors classify and redact", async () => {

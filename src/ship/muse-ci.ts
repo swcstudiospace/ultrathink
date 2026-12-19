@@ -1582,7 +1582,19 @@ export async function main(
 	// `muse exec` children via `defaultRun`'s inherited env: minting above
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
 	scrubMuseBotSecrets(env);
-	const configDriftNote = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
+	// The drift note is caller-supplied env: accept only the exact shape the
+	// reference workflow emits (two pins, the local one possibly "invalid");
+	// anything else is dropped rather than printed on the verdict.
+	const rawDrift = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
+	const configDriftNote =
+		rawDrift &&
+		/^reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale$/.test(
+			rawDrift,
+		)
+			? rawDrift
+			: undefined;
+	if (rawDrift && !configDriftNote)
+		console.error("muse-ci: ignoring malformed MUSE_REVIEW_CONFIG_DRIFT");
 	// The driver's own HEAD, read from its own checkout: the one reviewer
 	// declaration a caller cannot fabricate, printed on every verdict.
 	const reviewerSha = ((): string | undefined => {

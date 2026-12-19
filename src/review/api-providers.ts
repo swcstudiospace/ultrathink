@@ -340,14 +340,14 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 			model,
 			fetchFn: opts.fetchFn ?? globalThis.fetch,
 			parse: openAiReplyText,
-			// The reasoning-budget signature only: the reply carried a
-			// reasoning trace but no answer text, either explicitly cut off
-			// (`finish_reason: "length"`) or with the trace present. A reply
-			// with neither is a provider failure, not a budget problem, and
-			// fails without a retry.
+			// The reasoning-budget signature only: the reply was explicitly
+			// cut off (`finish_reason: "length"`) with no answer text. Any
+			// other empty reply (no trace, or a trace that stopped normally)
+			// is a provider failure, not a budget problem, and fails without
+			// a retry.
 			emptyRetryMaxTokens: (reply) => {
 				const inspection = inspectOpenAiReply(reply);
-				if (inspection.finishReason !== "length" && !inspection.reasoningPresent) return undefined;
+				if (inspection.finishReason !== "length") return undefined;
 				if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
 				return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
 			},
