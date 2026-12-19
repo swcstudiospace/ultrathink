@@ -31,7 +31,7 @@ export const API_REVIEW_MAX_TOKENS = 4096;
  * `inspectOpenAiReply`) is retried once at four times the configured cap,
  * never above this ceiling.
  */
-export const DEEPSEEK_REVIEW_RETRY_MAX_TOKENS = 16384;
+const DEEPSEEK_REVIEW_RETRY_MAX_TOKENS = 16384;
 /** Default Claude review model (owner-selected: Claude Haiku 5.5). */
 export const CLAUDE_REVIEW_API_DEFAULT_MODEL = "claude-haiku-5-5";
 /** Default DeepSeek review model (owner-selected: DeepSeek V4 Flash Vision Exp). */
