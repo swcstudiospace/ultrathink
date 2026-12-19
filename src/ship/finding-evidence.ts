@@ -8,7 +8,12 @@
  * stops mentioning a finding is not evidence the code was fixed.
  */
 
-/** Per path, the inclusive raised-head line ranges a diff changed. */
+/**
+ * Per path, the inclusive raised-head line ranges a diff removed or rewrote.
+ * A path is present only when at least one raised-head line changed: a file
+ * the diff only inserted into is absent, so presence is the file-level
+ * evidence that settles a finding citing no line.
+ */
 export type ChangedRanges = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
 
 const OLD_FILE = /^--- (?:a\/)?(.+?)\t?$/;
@@ -56,10 +61,11 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 }
 
 /**
- * True when the finding's line was changed. A finding without a line has no
- * location to check: a change elsewhere in its file is not evidence the
- * flagged construct changed. Absent ranges (no diff available) never count:
- * missing evidence fails closed.
+ * True when the finding's line was changed. Insertions never count, not even
+ * at the seam next to the line. A finding without a line has no line to check
+ * here; file-level evidence for it is the path's presence in the ranges.
+ * Absent ranges (no diff available) never count: missing evidence fails
+ * closed.
  */
 export function locationChanged(
 	ranges: ChangedRanges | undefined,
