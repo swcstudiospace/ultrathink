@@ -103,7 +103,7 @@ describe("targetsPluginSource", () => {
 				"bash vars.sh",
 				"./cd.sh",
 				"sh nested.sh",
-				`bash ${join(dir, "make.sh")}`,
+				`bash ${join(dir, "make.sh").replaceAll("\\", "/")}`,
 				"bash benign.sh",
 				"python3 run.py",
 				"./run_tests.sh 2>&1; echo $?",
@@ -111,6 +111,7 @@ describe("targetsPluginSource", () => {
 				for (const askOnToolInputRewrite of [false, true]) {
 					for (const cwd of [dir, PLUGIN_ROOT]) {
 						const label = `${command} @ ${cwd} (ask: ${askOnToolInputRewrite})`;
+						rtkConsulted = 0;
 						const blocked = await mount(askOnToolInputRewrite).emit("toolCall", { toolName: "bash", cwd, input: { command } });
 						expect(blocked?.requiresApproval, label).toBe(true);
 						expect(rtkConsulted, label).toBe(0);
@@ -119,6 +120,7 @@ describe("targetsPluginSource", () => {
 				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
 			}
 			// Control: a non-script command on a host that can ask reaches rtk, so the zero count above is the script guard answering.
+			rtkConsulted = 0;
 			expect((await mount(true).emit("toolCall", { toolName: "bash", cwd: dir, input: { command: "ls" } }))?.requiresApproval).toBe(true);
 			expect(rtkConsulted).toBe(1);
 		} finally {
