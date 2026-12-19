@@ -176,9 +176,10 @@ describe("login", () => {
 		expect(result).toEqual({ ok: false, reason: "invalid" });
 	});
 
-	test("an empty client address throws TypeError in login and allowApprovalAttempt alike", async () => {
+	test("an empty client address throws TypeError in login, allowRequest and allowApprovalAttempt alike", async () => {
 		const auth = makeAuth(makeClock());
 		await expect(auth.login({ password: PASSWORD, clientIp: "" })).rejects.toThrow(TypeError);
+		expect(() => auth.allowRequest({ clientIp: "", ownerId: "owner" })).toThrow(TypeError);
 		expect(() => auth.allowApprovalAttempt("")).toThrow(TypeError);
 	});
 
@@ -396,6 +397,352 @@ describe("logoutCookie", () => {
 	test("expires the session cookie with Max-Age=0 and an empty value", () => {
 		const cookie = makeAuth(makeClock()).logoutCookie();
 		expect(cookie).toBe("__Host-ut_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
+	});
+});
+
+describe("allowRequest", () => {
+	test("owner is limited to 60 requests per minute", () => {
+		const clock = makeClock();
+		const auth = makeAuth(clock);
+		for (let i = 0; i < 60; i++) {
+			expect(auth.allowRequest({ clientIp: `10.0.0.${i}`, ownerId: "owner" })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "10.0.1.1", ownerId: "owner" });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+		expect(denied.retryAfterSec).toBeGreaterThan(0);
+		clock.t += 60_000;
+		expect(auth.allowRequest({ clientIp: "10.0.1.1", ownerId: "owner" })).toEqual({ ok: true });
+	});
+
+	test("client IP is limited to 120 requests per minute", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 120; i++) {
+			expect(auth.allowRequest({ clientIp: "203.0.113.7", ownerId: `owner-${i}` })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "203.0.113.7", ownerId: "owner-extra" });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("ip");
+		expect(denied.retryAfterSec).toBeGreaterThan(0);
+	});
+
+	test("a principal is limited to 60 per minute while another principal on the same IP still passes", () => {
+		const clock = makeClock();
+		const auth = makeAuth(clock);
+		const ip = "203.0.113.8";
+		const first = "bearer:0123456789abcdef";
+		const second = "key:connector";
+		for (let i = 0; i < 60; i++) {
+			expect(auth.allowRequest({ clientIp: ip, ownerId: `owner-${i}`, principal: first })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: ip, ownerId: "owner-x", principal: first });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("principal");
+		expect(denied.retryAfterSec).toBeGreaterThan(0);
+		// 61 IP hits so far; the second principal passes until the IP window (120) closes.
+		for (let i = 0; i < 59; i++) {
+			expect(
+				auth.allowRequest({ clientIp: ip, ownerId: `owner-b${i}`, principal: second }),
+			).toEqual({ ok: true });
+		}
+		const ipDenied = auth.allowRequest({ clientIp: ip, ownerId: "owner-y", principal: second });
+		expect(ipDenied.ok).toBe(false);
+		if (ipDenied.ok) return;
+		expect(ipDenied.scope).toBe("ip");
+		clock.t += 60_000;
+		expect(auth.allowRequest({ clientIp: ip, ownerId: "owner-x", principal: first })).toEqual({
+			ok: true,
+		});
+	});
+
+	test("the owner window applies across principals and honours the ownerLimit override", () => {
+		const auth = makeAuth(makeClock());
+		const first = "bearer:aaaa";
+		const second = "bearer:bbbb";
+		for (let i = 0; i < 10; i++) {
+			expect(
+				auth.allowRequest({
+					clientIp: `10.1.0.${i}`,
+					ownerId: "owner",
+					principal: first,
+					ownerLimit: 10,
+				}),
+			).toEqual({ ok: true });
+		}
+		const denied = auth.allowRequest({
+			clientIp: "10.1.1.1",
+			ownerId: "owner",
+			principal: second,
+			ownerLimit: 10,
+		});
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+		// The default owner window (60) is unaffected for other owners.
+		expect(
+			auth.allowRequest({ clientIp: "10.1.1.1", ownerId: "other", principal: second }),
+		).toEqual({ ok: true });
+	});
+
+	test("principal ids longer than 128 characters are hashed to one window", () => {
+		const auth = makeAuth(makeClock());
+		const long = `bearer:${"x".repeat(200)}`;
+		for (let i = 0; i < 60; i++) {
+			expect(
+				auth.allowRequest({ clientIp: `10.2.0.${i}`, ownerId: `owner-${i}`, principal: long }),
+			).toEqual({ ok: true });
+		}
+		const denied = auth.allowRequest({ clientIp: "10.2.1.1", ownerId: "owner-z", principal: long });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("principal");
+		expect(
+			auth.allowRequest({ clientIp: "10.2.1.1", ownerId: "owner-z", principal: `${long}y` }),
+		).toEqual({ ok: true });
+	});
+
+	test("scale 0.5 halves the owner window: 30 admitted, the 31st denied as owner with a 60-second retry-after", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 30; i++) {
+			expect(auth.allowRequest({ clientIp: `10.3.0.${i}`, ownerId: "owner", scale: 0.5 })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "10.3.1.1", ownerId: "owner", scale: 0.5 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+		expect(denied.retryAfterSec).toBe(60);
+	});
+
+	test("scale 0.5 halves the IP window: 60 admitted, the 61st denied as ip", () => {
+		const auth = makeAuth(makeClock());
+		const ip = "203.0.113.20";
+		for (let i = 0; i < 60; i++) {
+			expect(auth.allowRequest({ clientIp: ip, ownerId: `owner-${i}`, scale: 0.5 })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: ip, ownerId: "owner-x", scale: 0.5 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("ip");
+	});
+
+	test("scale 0.5 halves the principal window: 30 admitted, the 31st denied as principal", () => {
+		const auth = makeAuth(makeClock());
+		const principal = "bearer:cccc";
+		for (let i = 0; i < 30; i++) {
+			expect(
+				auth.allowRequest({
+					clientIp: `10.4.0.${i}`,
+					ownerId: `owner-${i}`,
+					principal,
+					scale: 0.5,
+				}),
+			).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({
+			clientIp: "10.4.1.1",
+			ownerId: "owner-x",
+			principal,
+			scale: 0.5,
+		});
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("principal");
+	});
+
+	test("the ownerLimit override is scaled too: 240 at scale 0.5 admits 120", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 120; i++) {
+			expect(
+				auth.allowRequest({
+					clientIp: `10.7.0.${i}`,
+					ownerId: "connector",
+					ownerLimit: 240,
+					scale: 0.5,
+				}),
+			).toEqual({ ok: true });
+		}
+		const denied = auth.allowRequest({
+			clientIp: "10.7.1.1",
+			ownerId: "connector",
+			ownerLimit: 240,
+			scale: 0.5,
+		});
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+	});
+
+	test("scale 0.001 clamps to 0.1: six owner requests admitted, the seventh denied", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 6; i++) {
+			expect(
+				auth.allowRequest({ clientIp: `10.8.0.${i}`, ownerId: "owner", scale: 0.001 }),
+			).toEqual({ ok: true });
+		}
+		const denied = auth.allowRequest({ clientIp: "10.8.1.1", ownerId: "owner", scale: 0.001 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+	});
+
+	test("NaN, Infinity and non-number scales fail closed to 0.1", () => {
+		const invalid: unknown[] = [
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+			"half",
+		];
+		for (const scale of invalid) {
+			const auth = makeAuth(makeClock());
+			for (let i = 0; i < 6; i++) {
+				expect(
+					auth.allowRequest({ clientIp: `10.9.0.${i}`, ownerId: "owner", scale: scale as number }),
+				).toEqual({
+					ok: true,
+				});
+			}
+			const denied = auth.allowRequest({
+				clientIp: "10.9.1.1",
+				ownerId: "owner",
+				scale: scale as number,
+			});
+			expect(denied.ok).toBe(false);
+			if (denied.ok) return;
+			expect(denied.scope).toBe("owner");
+		}
+	});
+
+	test("a scale above 1 clamps to 1: 60 owner requests admitted", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 60; i++) {
+			expect(auth.allowRequest({ clientIp: `10.10.0.${i}`, ownerId: "owner", scale: 5 })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "10.10.1.1", ownerId: "owner", scale: 5 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+	});
+
+	test("an explicit scale of 1 keeps the default owner window of 60", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 60; i++) {
+			expect(auth.allowRequest({ clientIp: `10.11.0.${i}`, ownerId: "owner", scale: 1 })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "10.11.1.1", ownerId: "owner", scale: 1 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+	});
+
+	test("the scale applies to each call against counts already recorded", () => {
+		const auth = makeAuth(makeClock());
+		for (let i = 0; i < 40; i++) {
+			expect(auth.allowRequest({ clientIp: `10.12.0.${i}`, ownerId: "owner" })).toEqual({
+				ok: true,
+			});
+		}
+		const denied = auth.allowRequest({ clientIp: "10.12.1.1", ownerId: "owner", scale: 0.5 });
+		expect(denied.ok).toBe(false);
+		if (denied.ok) return;
+		expect(denied.scope).toBe("owner");
+	});
+
+	test("an ownerLimit of zero throws TypeError rather than admitting one request per window", () => {
+		const auth = makeAuth(makeClock());
+		expect(() =>
+			auth.allowRequest({ clientIp: "198.51.100.1", ownerId: "owner", ownerLimit: 0 }),
+		).toThrow(TypeError);
+	});
+
+	test("filling the request table with principals does not refuse a new client IP", () => {
+		const auth = makeAuth(makeClock());
+		const ownerLimit = 1_000_000;
+		// 100 principals per IP keeps each IP under its window while the principal table fills to its cap.
+		for (let i = 0; i < 10_000; i++) {
+			const clientIp = `10.1.0.${Math.floor(i / 100)}`;
+			expect(
+				auth.allowRequest({ clientIp, ownerId: "owner", principal: `p${i}`, ownerLimit }),
+			).toEqual({
+				ok: true,
+			});
+		}
+		expect(auth.allowRequest({ clientIp: "198.51.100.200", ownerId: "owner", ownerLimit })).toEqual(
+			{ ok: true },
+		);
+	});
+
+	test("a full principal table reclaims expired windows only at the prune interval", () => {
+		const clock = makeClock();
+		const start = clock.t;
+		const auth = makeAuth(clock);
+		const ownerLimit = 1_000_000;
+		const churn = (from: number, to: number) => {
+			for (let i = from; i < to; i++) {
+				const clientIp = `10.1.0.${Math.floor(i / 100)}`;
+				expect(
+					auth.allowRequest({ clientIp, ownerId: "owner", principal: `p${i}`, ownerLimit }),
+				).toEqual({
+					ok: true,
+				});
+			}
+		};
+		// The first principal hit schedules a prune at start + 60s. The rest of the 10,000 keys expire at start + 90s.
+		clock.t = start;
+		churn(0, 1);
+		clock.t = start + 30_000;
+		churn(1, 10_000);
+		// The scheduled prune reclaims the first key and schedules the next one for start + 120s.
+		clock.t = start + 60_000;
+		expect(
+			auth.allowRequest({
+				clientIp: "198.51.100.1",
+				ownerId: "owner",
+				principal: "tick",
+				ownerLimit,
+			}),
+		).toEqual({
+			ok: true,
+		});
+		// Every churned window has expired, but the next prune is not due, so the full table still refuses.
+		clock.t = start + 90_000;
+		expect(
+			auth.allowRequest({
+				clientIp: "198.51.100.200",
+				ownerId: "owner",
+				principal: "probe",
+				ownerLimit,
+			}),
+		).toMatchObject({ ok: false, scope: "principal" });
+		clock.t = start + 120_000;
+		expect(
+			auth.allowRequest({
+				clientIp: "198.51.100.200",
+				ownerId: "owner",
+				principal: "probe",
+				ownerLimit,
+			}),
+		).toEqual({
+			ok: true,
+		});
 	});
 });
 
