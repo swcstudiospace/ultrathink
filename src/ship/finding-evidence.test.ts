@@ -106,6 +106,24 @@ describe("insertion seams", () => {
 		// above a flagged line is that line's fix shape (issue #542).
 		expect(locationChanged(guard, "g.ts", 11)).toBe(true);
 	});
+
+	test("an unrelated insertion evidences only its own seam line, not nearby flagged lines", () => {
+		const imports = changedRangesFromDiff(
+			[
+				"diff --git a/g.ts b/g.ts",
+				"--- a/g.ts",
+				"+++ b/g.ts",
+				"@@ -2,0 +3 @@",
+				'+import "x";',
+			].join("\n"),
+		);
+		// A new import above line 3 does not reach a finding a line further down.
+		expect(locationChanged(imports, "g.ts", 4)).toBe(false);
+		expect(locationChanged(imports, "g.ts", 12)).toBe(false);
+		// Accepted cost of the seam rule: the diff carries no intent, so the
+		// same unrelated insertion does evidence the one line it precedes.
+		expect(locationChanged(imports, "g.ts", 3)).toBe(true);
+	});
 });
 
 describe("issue #542: the PR #135 insertion shapes", () => {

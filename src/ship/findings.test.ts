@@ -1470,6 +1470,45 @@ describe("reconcileRound with parsed diff evidence (issue #542)", () => {
 		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
+	test("an insertion elsewhere in the file settles a path-only finding but leaves a path-plus-line finding open", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
+						path: ".github/workflows/console-ci.yml",
+						severity: "minor",
+					}),
+					line: undefined,
+				},
+				raw({
+					body: "console-ci.yml: deploy step uses an unpinned action",
+					path: ".github/workflows/console-ci.yml",
+					line: 20,
+					severity: "minor",
+				}),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const diff = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+			"@@ -2,0 +3,2 @@",
+			"+permissions:",
+			"+  contents: read",
+		].join("\n");
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff(diff),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[1]?.disposition.status).toBe("open");
+	});
+
 	test("a line-1 finding settles on a prepended remedy; a citation away from the seam stays open (F-73 / F-93 shapes)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(

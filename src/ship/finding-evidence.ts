@@ -25,11 +25,14 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
  * and because the file must register as changed at all for the path-only
  * rule ("a finding citing only a file settles on any change in it") to see
  * insertion-only changes. An insertion is never evidence for any other
- * line: the lines around the seam are unchanged. A `--- ` line counts as a
- * file header only before the file's first hunk: a removed line whose text
- * starts with `-- ` renders the same way and is body. Paths git would
- * quote (quotes, backslashes, control bytes) are not decoded; they never
- * match a finding's path, so they fail closed.
+ * line: the lines around the seam are unchanged. The seam carries no
+ * intent, so an unrelated insertion landing directly above a flagged line
+ * (a new import, a comment) evidences that line too; that is the accepted
+ * cost of the #542 remedy shape, bounded to the one seam line. A `--- `
+ * line counts as a file header only before the file's first hunk: a
+ * removed line whose text starts with `-- ` renders the same way and is
+ * body. Paths git would quote (quotes, backslashes, control bytes) are not
+ * decoded; they never match a finding's path, so they fail closed.
  */
 export function changedRangesFromDiff(diff: string): ChangedRanges {
 	const ranges = new Map<string, Array<readonly [number, number]>>();
