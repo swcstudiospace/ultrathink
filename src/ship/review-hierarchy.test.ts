@@ -325,6 +325,31 @@ describe("reviewWithHierarchy", () => {
 		expect(result.error).toContain("qwen: qwen boom");
 		expect(result.error).toContain("openrouter:");
 		expect(result.error).toContain("not JSON");
+		expect(result.error).toContain("claude: skipped (no ANTHROPIC_API_KEY");
+		expect(result.error).toContain("deepseek: skipped (no DEEPSEEK_API_KEY");
+	});
+
+	test("all five legs failing names every leg's error", async () => {
+		const { run } = diffRun();
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse("muse boom"),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: fakeCompleter("not json at all").complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("failed");
+		expect(result.error).toContain("muse: muse boom");
+		expect(result.error).toContain("claude: claude boom");
+		expect(result.error).toContain("deepseek: deepseek boom");
+		expect(result.error).toContain("qwen: qwen boom");
+		expect(result.error).toContain("openrouter:");
 	});
 
 	test("credential-absent legs are skipped with reasons and never spawned", async () => {
@@ -334,6 +359,8 @@ describe("reviewWithHierarchy", () => {
 			museCalled = true;
 			return completed();
 		}) as typeof reviewWithMuse;
+		const claude = fakeCompleter('{"score": 5, "comments": []}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
 		const qwen = fakeCompleter('{"score": 5, "comments": []}');
 		const openrouter = fakeCompleter('{"score": 5, "comments": []}');
 		const result = await reviewWithHierarchy(
@@ -341,15 +368,24 @@ describe("reviewWithHierarchy", () => {
 				run,
 				env: { HOME: NO_HOME },
 				museReview,
-				providers: { qwen: qwen.complete, openrouter: openrouter.complete },
+				providers: {
+					claude: claude.complete,
+					deepseek: deepseek.complete,
+					qwen: qwen.complete,
+					openrouter: openrouter.complete,
+				},
 			}),
 		);
 		expect(result.status).toBe("failed");
 		expect(museCalled).toBe(false);
+		expect(claude.calls).toHaveLength(0);
+		expect(deepseek.calls).toHaveLength(0);
 		expect(qwen.calls).toHaveLength(0);
 		expect(openrouter.calls).toHaveLength(0);
 		expect(calls).toHaveLength(0);
 		expect(result.error).toContain(`muse: skipped (no ${MUSE_OAUTH_TOKEN_ENV}`);
+		expect(result.error).toContain("claude: skipped (no ANTHROPIC_API_KEY");
+		expect(result.error).toContain("deepseek: skipped (no DEEPSEEK_API_KEY");
 		expect(result.error).toContain("qwen: skipped (no qwen auth");
 		expect(result.error).toContain("openrouter: skipped (no OpenRouter key");
 	});
@@ -446,6 +482,100 @@ describe("reviewWithHierarchy", () => {
 		);
 		expect(result.model).toBe("env/model-2");
 	});
+
+	test("muse failure falls through to claude with its API stamp and default model", async () => {
+		const { run } = diffRun();
+		const claude = fakeCompleter('{"score": 4, "comments": [{"body": "bug in x"}]}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test" },
+				museReview: failedMuse("muse boom"),
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(4);
+		expect(result.signalSource).toBe("claude-api");
+		expect(result.model).toBe("claude-haiku-5-5");
+		expect(claude.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(0);
+	});
+
+	test("claude failure falls through to deepseek with its API stamp and default model", async () => {
+		const { run } = diffRun();
+		const claude = fakeCompleter(new Error("claude boom"));
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse(),
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+			}),
+		);
+		expect(result.signalSource).toBe("deepseek-api");
+		expect(result.model).toBe("deepseek-v4-flash-vision-exp");
+		expect(claude.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(1);
+	});
+
+	test("deepseek failure falls through to qwen in the five-leg order", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse(),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
+					qwen: qwen.complete,
+				},
+			}),
+		);
+		expect(result.signalSource).toBe("qwen-code");
+		expect(qwen.calls).toHaveLength(1);
+	});
+
+	test("model env overrides stamp the claude and deepseek legs", async () => {
+		const { run } = diffRun();
+		const claudeResult = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: {
+					...envAll,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					ULTRATHINK_CLAUDE_REVIEW_MODEL: "claude-haiku-5-5-1m",
+				},
+				museReview: failedMuse(),
+				providers: { claude: fakeCompleter('{"score": 5, "comments": []}').complete },
+			}),
+		);
+		expect(claudeResult.signalSource).toBe("claude-api");
+		expect(claudeResult.model).toBe("claude-haiku-5-5-1m");
+
+		const deepseekResult = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: {
+					...envAll,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					DEEPSEEK_API_KEY: "ds-test",
+					ULTRATHINK_DEEPSEEK_REVIEW_MODEL: "deepseek-v4-pro",
+				},
+				museReview: failedMuse(),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					deepseek: fakeCompleter('{"score": 5, "comments": []}').complete,
+				},
+			}),
+		);
+		expect(deepseekResult.signalSource).toBe("deepseek-api");
+		expect(deepseekResult.model).toBe("deepseek-v4-pro");
+	});
 });
 
 describe("hierarchy helpers", () => {
@@ -454,6 +584,8 @@ describe("hierarchy helpers", () => {
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, [MUSE_OAUTH_TOKEN_ENV]: "tok" })).toBe(
 			true,
 		);
+		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, ANTHROPIC_API_KEY: "k" })).toBe(true);
+		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, DEEPSEEK_API_KEY: "k" })).toBe(true);
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, QWEN_API_KEY: "k" })).toBe(true);
 		expect(
 			anyHierarchyLegCredentialed({ HOME: NO_HOME, ULTRATHINK_OPENROUTER_KEY: "sk-or-x" }),

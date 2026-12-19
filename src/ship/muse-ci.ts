@@ -493,7 +493,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
-	// Hierarchy default (owner decision): Muse > Qwen > OpenRouter, sticky
+	// Hierarchy default (owner decision): Muse > Claude > DeepSeek > Qwen > OpenRouter, sticky
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
@@ -1499,8 +1499,9 @@ export async function main(
 	// Decoupled auth (W1c): with no shared secret in the env, adopt the PR
 	// author's own enrolled Muse token from the host store. Fail closed when
 	// no leg of the active reviewer can run: with the hierarchy on (the
-	// default) that means NO leg credentialed (Muse token, qwen auth, or an
-	// OpenRouter key); with it off, the Muse token alone decides, as before.
+	// default) that means NO leg credentialed (Muse token, Anthropic API key,
+	// DeepSeek API key, qwen auth, or an OpenRouter key); with it off, the
+	// Muse token alone decides, as before.
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
@@ -1509,7 +1510,7 @@ export async function main(
 				repo,
 				prNumber,
 				reason: uncredentialedReason(
-					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no ANTHROPIC_API_KEY, no DEEPSEEK_API_KEY, no qwen auth, and no OpenRouter key)",
 					env.PR_AUTHOR_LOGIN,
 				),
 				...(seams?.run ? { run: seams.run } : {}),
