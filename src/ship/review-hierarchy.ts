@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Three-bot review hierarchy (hubot chain: Muse > Qwen > OpenRouter-via-omp):
+ * Five-bot review hierarchy (hubot chain: Muse > Claude > DeepSeek > Qwen > OpenRouter):
  * each bot REPLACES the previous one on any failure: never a parallel vote.
  * The first bot to return a completed, score-consistent review wins; its
  * model id and signal source stamp the result so the gate record always
@@ -28,6 +28,14 @@ import {
 	createOmpOpenRouterCompleter,
 	OMP_OPENROUTER_DEFAULT_MODEL,
 } from "../review/omp-openrouter.ts";
+import {
+	CLAUDE_API_KEY_ENV,
+	DEEPSEEK_API_KEY_ENV,
+	createClaudeReviewCompleter,
+	createDeepseekReviewCompleter,
+	resolveClaudeReviewModel,
+	resolveDeepseekReviewModel,
+} from "../review/api-providers.ts";
 import { QWEN_REVIEW_EFFORT, QWEN_REVIEW_MODEL, createQwenCompleter } from "../review/qwen.ts";
 import {
 	baseBranch,
@@ -41,7 +49,7 @@ import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
 /** The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped. */
-const REVIEW_HIERARCHY_LEGS = ["muse", "qwen", "openrouter"] as const;
+const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "deepseek", "qwen", "openrouter"] as const;
 
 /** Env switch for the CI driver's hierarchy default: anything but "off" (case-insensitive, trimmed) keeps it on. */
 const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
@@ -52,6 +60,8 @@ export type HierarchyLeg = (typeof REVIEW_HIERARCHY_LEGS)[number];
 /** Signal source stamped on a result each leg produces when it wins. */
 const LEG_SIGNAL_SOURCE: Record<HierarchyLeg, string> = {
 	muse: "muse-ember",
+	claude: "claude-api",
+	deepseek: "deepseek-api",
 	qwen: "qwen-code",
 	openrouter: "omp-openrouter",
 };
@@ -95,6 +105,16 @@ function qwenCredentialed(env: EnvMap): boolean {
 	return existsSync(join(home, ".qwen", "settings.json"));
 }
 
+/** Claude runs on the Anthropic API key (`ANTHROPIC_API_KEY`). */
+function claudeCredentialed(env: EnvMap): boolean {
+	return Boolean(env[CLAUDE_API_KEY_ENV]?.trim());
+}
+
+/** DeepSeek runs on the DeepSeek API key (`DEEPSEEK_API_KEY`). */
+function deepseekCredentialed(env: EnvMap): boolean {
+	return Boolean(env[DEEPSEEK_API_KEY_ENV]?.trim());
+}
+
 /** OpenRouter runs on the key the omp bot itself accepts: `OPENROUTER_API_KEY`, else the shared resolver (stored key, else `ULTRATHINK_OPENROUTER_KEY`). */
 function openrouterCredentialed(env: EnvMap): boolean {
 	if (env.OPENROUTER_API_KEY?.trim()) return true;
@@ -107,7 +127,11 @@ function openrouterCredentialed(env: EnvMap): boolean {
  */
 export function anyHierarchyLegCredentialed(env: EnvMap = process.env): boolean {
 	return (
-		resolveMuseOAuthToken(env) !== undefined || qwenCredentialed(env) || openrouterCredentialed(env)
+		resolveMuseOAuthToken(env) !== undefined ||
+		claudeCredentialed(env) ||
+		deepseekCredentialed(env) ||
+		qwenCredentialed(env) ||
+		openrouterCredentialed(env)
 	);
 }
 
@@ -117,6 +141,16 @@ function skipReason(leg: HierarchyLeg, env: EnvMap): string | undefined {
 		return resolveMuseOAuthToken(env)
 			? undefined
 			: `no ${MUSE_OAUTH_TOKEN_ENV} for headless muse exec`;
+	}
+	if (leg === "claude") {
+		return claudeCredentialed(env)
+			? undefined
+			: `no ${CLAUDE_API_KEY_ENV} for the Claude API review leg`;
+	}
+	if (leg === "deepseek") {
+		return deepseekCredentialed(env)
+			? undefined
+			: `no ${DEEPSEEK_API_KEY_ENV} for the DeepSeek API review leg`;
 	}
 	if (leg === "qwen") {
 		return qwenCredentialed(env)
@@ -161,6 +195,8 @@ export interface HierarchyReviewInput {
 	 * the lane-A completer for that leg. Credential gating still applies.
 	 */
 	providers?: {
+		claude?: MuseCompleter;
+		deepseek?: MuseCompleter;
 		qwen?: MuseCompleter;
 		openrouter?: MuseCompleter;
 	};
@@ -254,7 +290,51 @@ function extractFirstJsonObject(text: string): string {
 	return text;
 }
 
-/** One completer leg (qwen/openrouter): acquire the diff, fence it with a fresh nonce, complete, then judge the reply exactly as the muse leg does. */
+/** The model one completer leg pins: Claude and DeepSeek resolve from env+default, Qwen pins, OpenRouter follows its selection chain. */
+function modelForLeg(
+	leg: Exclude<HierarchyLeg, "muse">,
+	input: HierarchyReviewInput,
+	env: EnvMap,
+): string {
+	if (leg === "claude") return resolveClaudeReviewModel(env);
+	if (leg === "deepseek") return resolveDeepseekReviewModel(env);
+	if (leg === "qwen") return QWEN_REVIEW_MODEL;
+	return resolveHierarchyOpenRouterModel(env, input.openrouterModel);
+}
+
+/** The completer for one leg: the test seam when supplied, else the real API or CLI completer. */
+function completerForLeg(
+	leg: Exclude<HierarchyLeg, "muse">,
+	model: string,
+	input: HierarchyReviewInput,
+	run: Run,
+	env: EnvMap,
+): MuseCompleter {
+	const seam = input.providers?.[leg];
+	if (seam) return seam;
+	if (leg === "claude") return createClaudeReviewCompleter({ model, env });
+	if (leg === "deepseek") return createDeepseekReviewCompleter({ model, env });
+	if (leg === "qwen") {
+		return createQwenCompleter({
+			model,
+			reasoningEffort: QWEN_REVIEW_EFFORT,
+			env,
+			cwd: input.cwd,
+			timeoutMs: input.timeoutMs,
+			run,
+		});
+	}
+	return createOmpOpenRouterCompleter({
+		model,
+		thinking: "max",
+		env,
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+		run,
+	});
+}
+
+/** One completer leg (claude/deepseek/qwen/openrouter): acquire the diff, fence it with a fresh nonce, complete, then judge the reply exactly as the muse leg does. */
 async function runCompleterLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
 	input: HierarchyReviewInput,
@@ -263,31 +343,11 @@ async function runCompleterLeg(
 ): Promise<LegOutcome> {
 	const acquired = acquireDiff(input, run);
 	if (!acquired.ok) return { leg, ok: false, error: acquired.error };
-	const model =
-		leg === "openrouter"
-			? resolveHierarchyOpenRouterModel(env, input.openrouterModel)
-			: QWEN_REVIEW_MODEL;
-	const completer =
-		input.providers?.[leg] ??
-		(leg === "qwen"
-			? createQwenCompleter({
-					model: QWEN_REVIEW_MODEL,
-					reasoningEffort: QWEN_REVIEW_EFFORT,
-					env,
-					cwd: input.cwd,
-					timeoutMs: input.timeoutMs,
-					run,
-				})
-			: createOmpOpenRouterCompleter({
-					model,
-					thinking: "max",
-					env,
-					cwd: input.cwd,
-					timeoutMs: input.timeoutMs,
-					run,
-				}));
+	let model = "";
 	let text: string;
 	try {
+		model = modelForLeg(leg, input, env);
+		const completer = completerForLeg(leg, model, input, run, env);
 		const nonce = randomBytes(16).toString("hex");
 		const baseSystem = input.promptPrefix
 			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
@@ -368,8 +428,9 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 }
 
 /**
- * Reviews the PR diff with the first bot that completes: Muse, then Qwen,
- * then OpenRouter (via omp), each replacing the previous on ANY failure.
+ * Reviews the PR diff with the first bot that completes: Muse, then Claude,
+ * then DeepSeek, then Qwen, then OpenRouter (via omp), each replacing the
+ * previous on ANY failure.
  * A sticky `session` tries its winning leg first on later calls. When every
  * leg fails or is credential-skipped, the failed result names each leg.
  */

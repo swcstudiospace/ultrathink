@@ -947,6 +947,8 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			"ULTRATHINK_REVIEW_HIERARCHY",
 			"ULTRATHINK_OPENROUTER_KEY",
 			"OPENROUTER_API_KEY",
+			"ANTHROPIC_API_KEY",
+			"DEEPSEEK_API_KEY",
 			"QWEN_API_KEY",
 			"HOME",
 		] as const;
@@ -955,6 +957,8 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		process.env.HOME = "/nonexistent-ci-home";
 		delete process.env.ULTRATHINK_OPENROUTER_KEY;
 		delete process.env.OPENROUTER_API_KEY;
+		delete process.env.ANTHROPIC_API_KEY;
+		delete process.env.DEEPSEEK_API_KEY;
 		delete process.env.QWEN_API_KEY;
 		if (hierarchy === undefined) delete process.env.ULTRATHINK_REVIEW_HIERARCHY;
 		else process.env.ULTRATHINK_REVIEW_HIERARCHY = hierarchy;
