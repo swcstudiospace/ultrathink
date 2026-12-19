@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +8,27 @@ import { ALL_FLAGS_OFF } from "./flags.ts";
 import { createOmpHost, type PiLike } from "./host/omp.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** A fresh omp host binding with every flag off and no rtk, returning its tool_call handler. */
+const mountOmp = () => {
+	let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
+	const pi = {
+		setLabel() {},
+		zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+		registerTool() {},
+		registerCommand() {},
+		on(event: string, fn: (event: unknown, ctx: unknown) => unknown) {
+			if (event === "tool_call") handler = fn;
+		},
+		events: { emit() {} },
+	};
+	createTokenOpt(createOmpHost(pi as unknown as PiLike), {
+		flags: ALL_FLAGS_OFF,
+		rtkBinary: () => null,
+		rtkExtensionPresent: () => false,
+	});
+	return handler!;
+};
 
 describe("targetsPluginSource", () => {
 	test("write-like tools targeting the tree flag; read-only tools carrying the same path do not", () => {
@@ -72,25 +92,6 @@ describe("targetsPluginSource", () => {
 	});
 
 	test("a script run passes on a cannot-ask host from outside the tree and is refused from inside it", async () => {
-		const mountOmp = () => {
-			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
-			const pi = {
-				setLabel() {},
-				zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
-				registerTool() {},
-				registerCommand() {},
-				on(event: string, fn: (event: unknown, ctx: unknown) => unknown) {
-					if (event === "tool_call") handler = fn;
-				},
-				events: { emit() {} },
-			};
-			createTokenOpt(createOmpHost(pi as unknown as PiLike), {
-				flags: ALL_FLAGS_OFF,
-				rtkBinary: () => null,
-				rtkExtensionPresent: () => false,
-			});
-			return handler!;
-		};
 		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
 		try {
 			for (const command of [
@@ -206,6 +207,58 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
 	});
 
+	test("shell write rules: a write to the tree or to a spawned binary is refused on any host", () => {
+		const tree = join(PLUGIN_ROOT, "src/core.ts");
+		for (const command of [
+			`cp payload ${tree}`,
+			`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}`,
+			`cd ${PLUGIN_ROOT}/src && cp payload core.ts`,
+			"cp evil /usr/local/bin/bun",
+			"ln -sf /tmp/evil /opt/homebrew/bin/rtk",
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp", false), command).toBe(true);
+		}
+		for (const command of ["cp a /tmp/b", "cp tool /usr/local/bin/other-tool"]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+	});
+
+	test("a computed destination asks where the host can ask and passes where it cannot", () => {
+		// 146 of 34,155 real omp bash commands have one; blocking them on omp would repeat the script-run bug.
+		for (const command of [
+			'TMP=$(mktemp -d); cp a "$TMP/b"',
+			"cp x `cat /tmp/dest`/y",
+			'for t in a b; do echo $t > "/tmp/$t.log"; done',
+		]) {
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp", false), command).toBe(false);
+		}
+	});
+
+	test("omp handler: a computed destination runs, a write to the tree or a spawned binary is blocked", async () => {
+		const handler = mountOmp();
+		const blocked = { block: true, reason: expect.stringContaining("requires approval") };
+		for (const command of [
+			'TMP=$(mktemp -d); cp a "$TMP/b"',
+			'for t in a b; do echo $t > "/tmp/$t.log"; done',
+		]) {
+			expect(
+				await handler({ toolName: "bash", cwd: "/tmp", input: { command } }, {}),
+				command,
+			).toBeUndefined();
+		}
+		for (const command of [
+			`cp payload ${join(PLUGIN_ROOT, "src/core.ts")}`,
+			"cp evil /usr/local/bin/bun",
+		]) {
+			expect(
+				await handler({ toolName: "bash", cwd: "/tmp", input: { command } }, {}),
+				command,
+			).toEqual(blocked);
+		}
+	});
+
 	test("F-2: sole bare payload on an unknown tool is likely-shell; on a known tool it is not", () => {
 		for (const field of ["payload", "code", "input", "body", "content"]) {
 			expect(isLikelyShellCall("custom_ext", { [field]: "git status" }, "/tmp"), field).toBe(true);
@@ -244,27 +297,15 @@ describe("toolCall catch (F-4)", () => {
 	});
 });
 
-describe("hooks integrity (F-1)", () => {
-	test("no hook consults the in-tree manifest and no all-zero hashes remain shipped", () => {
+describe("hooks integrity (F-7)", () => {
+	// docs/THREAT-MODEL.md: an in-tree hash manifest is rewritten by the same overwrite that replaces the source, so none ships and no hook consults one.
+	test("no hook consults an in-tree manifest and none is shipped", () => {
 		for (const hook of ["muse-pre-tool", "muse-prompt"]) {
 			const text = readFileSync(join(PLUGIN_ROOT, "hooks", hook), "utf8");
 			expect(text).not.toContain("sha256sum");
 			expect(text).not.toContain("-c hooks/integrity.sha256");
 			expect(text).toContain('"$root/.muse-plugin/plugin.json"');
 		}
-		for (const entry of [
-			existsSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"))
-				? readFileSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"), "utf8")
-				: "",
-		]) {
-			for (const line of entry.split("\n").filter((l) => l.trim().length > 0)) {
-				const [hash, path] = line.trim().split(/\s+/);
-				expect(hash).not.toBe("0".repeat(64));
-				const digest = createHash("sha256")
-					.update(readFileSync(join(PLUGIN_ROOT, path ?? "")))
-					.digest("hex");
-				expect(digest).toBe(hash ?? "");
-			}
-		}
+		expect(existsSync(join(PLUGIN_ROOT, "hooks/integrity.sha256"))).toBe(false);
 	});
 });

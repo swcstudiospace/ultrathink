@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
@@ -14,6 +14,8 @@ import {
 } from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
+import { needsAsk, shellFinding } from "./guard/index.ts";
+import { dequote, foldRoots, resolvesUnder } from "./guard/paths.ts";
 import {
 	clearSkimArchive,
 	readSkimSpan,
@@ -510,6 +512,12 @@ const PLUGIN_ROOT = ((): string => {
 	}
 })();
 
+/** What a command must not write (docs/THREAT-MODEL.md): this plugin's tree, and the `bun` and `rtk` files the hooks spawn before approval. */
+const ASSET_ROOTS = foldRoots([
+	PLUGIN_ROOT,
+	...TRUSTED_BIN_DIRS.flatMap((dir) => [`${dir}/bun`, `${dir}/rtk`]),
+]);
+
 const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set([
 	"write",
 	"edit",
@@ -537,44 +545,9 @@ function isWriteLikeTool(name: string): boolean {
 	);
 }
 
-/** Dequoted, escape-resolved form of one shell word or whole path value. */
-function dequotedValue(raw: string): string {
-	let value = raw.trim();
-	if (
-		value.length >= 2 &&
-		((value.startsWith('"') && value.endsWith('"')) ||
-			(value.startsWith("'") && value.endsWith("'")))
-	)
-		value = value.slice(1, -1);
-	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
-}
-
-/** True when the whole path `raw` resolves (against `base`, `~`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
+/** True when the whole path `raw` resolves (against `base`, `~`-expanded, symlinks followed) to an asset root or a path under one. */
 function resolvesUnderPluginRoot(raw: string, base: string): boolean {
-	let value = dequotedValue(raw);
-	if (value.length === 0) return false;
-	const home = homedir();
-	// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
-	if (value === "~") value = home;
-	else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
-	const lexical = resolve(base, value);
-	const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
-	let canon = lexical;
-	try {
-		canon = realpathSync(manual);
-	} catch {
-		try {
-			canon = join(realpathSync(dirname(lexical)), basename(lexical));
-		} catch {
-			// keep the lexical form
-		}
-	}
-	const rootFold = PLUGIN_ROOT.toLowerCase();
-	for (const candidate of [canon, lexical, manual]) {
-		const folded = candidate.toLowerCase();
-		if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
-	}
-	return false;
+	return resolvesUnder(raw, base, ASSET_ROOTS);
 }
 
 /** Path-like shell words only: containing a separator, `.`/`..`, or a script extension. Bare words (`git`, `status`) resolved against a plugin-root cwd would otherwise falsely appear to target the tree. */
@@ -593,7 +566,7 @@ function shellTokens(command: string): string[] {
 	const tokens: string[] = [];
 	for (const word of command.split(/[\s|&;<>()`]+/)) {
 		if (word.length === 0) continue;
-		const token = dequotedValue(word).replace(/[,;]+$/, "");
+		const token = dequote(word).replace(/[,;]+$/, "");
 		if (token.length === 0 || token.includes("://")) continue;
 		tokens.push(token);
 		const eq = token.indexOf("=");
@@ -620,6 +593,8 @@ export function targetsPluginSource(
 	name: string | undefined,
 	input: Record<string, unknown>,
 	cwd?: string,
+	/** False on a host that cannot ask the user (omp): findings that only need a prompt (see `needsAsk`) then pass instead of blocking. */
+	canAsk = true,
 ): boolean {
 	if (name === undefined || name.trim() === "") return false;
 	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
@@ -689,7 +664,7 @@ export function targetsPluginSource(
 		for (const field of commandFieldsOf(input)) {
 			for (const text of stringValues(input[field])) {
 				if (text.trim().length === 0) continue;
-				const whole = dequotedValue(text);
+				const whole = dequote(text);
 				if (
 					!whole.includes("://") &&
 					!/\s/.test(whole) &&
@@ -697,6 +672,8 @@ export function targetsPluginSource(
 					resolvesUnderPluginRoot(whole, base)
 				)
 					return true;
+				const found = shellFinding(text, { cwd: base, roots: ASSET_ROOTS });
+				if (found !== null && (canAsk || !needsAsk(found))) return true;
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
@@ -1899,7 +1876,7 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						!isKnownNonShellTool(event.toolName))
 				)
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
-				if (targetsPluginSource(event.toolName, input, event.cwd))
+				if (targetsPluginSource(event.toolName, input, event.cwd, caps.askOnToolInputRewrite))
 					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				field = shellCommandField(event.toolName, input, event.cwd);
 				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
