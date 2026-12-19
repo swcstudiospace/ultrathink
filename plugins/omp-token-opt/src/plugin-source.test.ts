@@ -131,11 +131,21 @@ describe("targetsPluginSource", () => {
 			"bun --bun run /tmp/x.ts",
 			"deno run /tmp/x.ts",
 			"node /tmp/x.js",
+			"bun --cwd dir run /tmp/x.ts",
+			"bash -o pipefail /tmp/x.sh",
+			"deno run --config cfg.json /tmp/x.ts",
+			"python3 -W ignore /tmp/x.py",
 		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
-		for (const command of ["bun run build", "bun test", "bun install", "deno task check"]) {
+		for (const command of [
+			"bun run build",
+			"bun test",
+			"bun install",
+			"deno task check",
+			"bun --cwd dir run build",
+		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}

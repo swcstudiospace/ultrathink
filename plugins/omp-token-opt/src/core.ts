@@ -683,18 +683,10 @@ export function targetsPluginSource(
 		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
-			// Runner subcommands (`bun run`, `bun test`, `deno run`) take the script as a later word: skip them so `bun run ./x.ts` and `bun test path/x.sh` are classified by that word, while `bun run build` and a bare `bun test` stay non-script.
-			const runner = ["bun", "deno", "node"].includes(firstBase);
-			let subcommandChecked = false;
-			for (let j = i + 1; j < toks.length; j++) {
-				const t = toks[j] ?? "";
-				if (t.startsWith("-")) continue;
-				if (runner && !subcommandChecked) {
-					subcommandChecked = true;
-					if (["run", "test", "exec", "x"].includes(t.toLowerCase())) continue;
-				}
-				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
-			}
+			// Check every remaining word, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`, `bash -o pipefail ./x.sh`) and runner subcommands (`bun run`, `deno run`) put the script after other words. `bun run build` and a bare `bun test` stay non-script because no word names a script or path.
+			return toks
+				.slice(i + 1)
+				.some((t) => !t.startsWith("-") && (SCRIPT_EXT.test(t) || isPathLikeToken(t)));
 		}
 		return false;
 	};
