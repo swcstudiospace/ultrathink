@@ -359,6 +359,68 @@ describe("createGithub", () => {
 		expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
 	});
 
+	test("classifyChecks: a like-named check with a custom details URL still counts as CI (PR #558 F-1)", () => {
+		// The provenance arm admits only GitHub's bare check-page shape; a
+		// third-party check that borrows the gate's name but links elsewhere
+		// is CI evidence, never the gate.
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "external-ci",
+				status: "COMPLETED",
+				conclusion: "FAILURE",
+				detailsUrl: "https://ci.example.com/checks/12345",
+			},
+			{
+				__typename: "CheckRun",
+				name: "verify (3.12)",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+				detailsUrl:
+					"https://github.com/swcstudiospace/Omega-Prime/actions/runs/50194992180/job/154801594063",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("failing");
+		expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
+	});
+
+	test("failedCheckNames: cancelled and timed-out checks are failures (PR #558 F-2)", () => {
+		// The rollup derivation is the single source for the merge-held
+		// evidence list; its failing set deliberately includes CANCELLED
+		// and TIMED_OUT alongside FAILURE (FAILED_CONCLUSIONS in github.ts),
+		// matching the buckets `gh pr checks` reported as fail.
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "slow suite",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "TIMED_OUT",
+				detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+			},
+			{
+				__typename: "CheckRun",
+				name: "cancelled suite",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "CANCELLED",
+				detailsUrl: "https://github.com/o/r/actions/runs/1/job/3",
+			},
+			{
+				__typename: "CheckRun",
+				name: "green suite",
+				workflowName: "ci",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+				detailsUrl: "https://github.com/o/r/actions/runs/1/job/4",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("failing");
+		expect(failedCheckNames(rollup)).toEqual(["slow suite", "cancelled suite"]);
+	});
+
 	test("prStatus parses fields and normalizes mergeable", () => {
 		const { run } = fakeRun(() => ({
 			stdout: JSON.stringify({

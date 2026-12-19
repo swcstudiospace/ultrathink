@@ -59,6 +59,21 @@ describe("buildVerdictComment", () => {
 		expect(plain).not.toContain("**Review configuration:**");
 	});
 
+	test("the driver's own HEAD renders as the reviewer declaration when present", () => {
+		const sha = "92765870b989860bfa24e7b1470ff45ed7e41795";
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: sha,
+		});
+		expect(body).toContain(`**Reviewer:** \`${sha}\``);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Reviewer:**");
+	});
+
 	test("findings addressed across rounds vs outstanding in the final round", () => {
 		const body = buildVerdictComment({
 			rounds: [

@@ -321,6 +321,12 @@ export function buildVerdictComment(input: {
 	 * produced under a different reviewer than the verdict names.
 	 */
 	configDrift?: string;
+	/**
+	 * The driver checkout's own HEAD, read by the driver itself. Rendered
+	 * on every verdict that carries it, so the reviewer that graded the PR
+	 * is declared by the reviewer - not only by the caller's drift note.
+	 */
+	reviewerSha?: string;
 	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
 	readjudicated?: readonly Finding[];
 	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
@@ -359,6 +365,11 @@ export function buildVerdictComment(input: {
 		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
 	if (input.configDrift)
 		lines.push("", `**Review configuration:** ${safeVerdictText(input.configDrift)}`);
+	if (input.reviewerSha)
+		lines.push(
+			"",
+			`**Reviewer:** \`${input.reviewerSha}\` - this driver checkout's own HEAD, read by the driver itself.`,
+		);
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));

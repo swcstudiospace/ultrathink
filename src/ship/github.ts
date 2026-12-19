@@ -163,14 +163,16 @@ function isGateCheck(o: Record<string, unknown>): boolean {
 	// the token belongs to (Omega-Prime PR #147's degraded verdict reads
 	// `workflowName: "ci"`), so the (name, workflow) pair alone misses it -
 	// and counting it made that PR's 5/5 verdict read as failing CI
-	// (check 154802940254, ACTION_REQUIRED, 2026-12-18). The discriminator
-	// that survives is the details URL: a workflow job's check always
-	// points at its `/actions/runs/<id>/job/<id>` page, while an API-posted
-	// check points at its bare `/runs/<check-id>` page or a custom URL. A
-	// like-named job from another workflow keeps its actions URL and still
-	// classifies as CI, so no genuine failure is masked by this arm.
+	// (check 154802940254, ACTION_REQUIRED, 2026-12-18). This arm is
+	// deliberately narrow (PR #558, finding F-1): the rollup carries no app
+	// provenance, so the only details-URL shape admitted here is the bare
+	// check page GitHub itself assigns an API-posted check -
+	// `/<owner>/<repo>/runs/<check-id>`, nothing after the id. A workflow
+	// job's check points at `/actions/runs/<id>/job/<id>`; a like-named
+	// third-party check with a custom details URL matches neither shape.
+	// Both still classify as CI, so no genuine failure is masked.
 	const detailsUrl = str(o.detailsUrl);
-	return detailsUrl !== undefined && !detailsUrl.includes("/actions/runs/");
+	return detailsUrl !== undefined && /\/runs\/\d+$/.test(detailsUrl);
 }
 
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {

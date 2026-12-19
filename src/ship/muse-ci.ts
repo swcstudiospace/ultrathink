@@ -18,6 +18,8 @@
  * host, both via `bun src/ship/muse-ci.ts` with REPO / PR_NUMBER / HEAD_REF
  * in the env.
  */
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
@@ -130,6 +132,12 @@ export interface MuseCiInput {
 	 * base-governed resolution.
 	 */
 	configDriftNote?: string;
+	/**
+	 * The driver checkout's own HEAD, read by the driver itself in main()
+	 * (never supplied by the caller); rendered on the verdict so every
+	 * verdict declares the reviewer that graded the PR.
+	 */
+	reviewerSha?: string;
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
 	review?: (headSha: string) => Promise<ReviewResult>;
@@ -345,7 +353,18 @@ function armAutoMergeWithGh(input: {
 	}
 }
 
-/** Names of the PR's failed checks, for the merge-held message; [] when the query fails. */
+/**
+ * Names of the PR's failed checks, for the merge-held message; [] when the query fails.
+ *
+ * Behaviour, called out (PR #558, finding F-2): the names derive from the
+ * statusCheckRollup via `failedCheckNames` (github.ts) - the same
+ * classification `classifyChecks` gates on - not from `gh pr checks`
+ * buckets. The failing set is FAILED_CONCLUSIONS / FAILED_STATES
+ * (FAILURE, CANCELLED, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE /
+ * FAILURE, ERROR), which covers every outcome `gh pr checks` buckets as
+ * fail; the one deliberate difference is provenance - the rollup path can
+ * exclude the gate's own checks, which is the point of the change.
+ */
 function failedCheckNamesWithGh(input: {
 	run: Run;
 	cwd: string;
@@ -1318,6 +1337,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					outcome,
 					...(stopNote ? { stopNote } : {}),
 					...(input.configDriftNote ? { configDrift: input.configDriftNote } : {}),
+					...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
 					driverScoreGate: driverScoreGateMode(config),
@@ -1575,6 +1595,20 @@ export async function main(
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
 	scrubMuseBotSecrets(env);
 	const configDriftNote = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
+	// The driver's own HEAD, read from its own checkout: the one reviewer
+	// declaration a caller cannot fabricate, printed on every verdict.
+	const reviewerSha = ((): string | undefined => {
+		try {
+			const out = execFileSync(
+				"git",
+				["-C", join(import.meta.dir, "..", ".."), "rev-parse", "HEAD"],
+				{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+			).trim();
+			return /^[0-9a-f]{40}$/.test(out) ? out : undefined;
+		} catch {
+			return undefined;
+		}
+	})();
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
@@ -1582,6 +1616,7 @@ export async function main(
 		...(headRef ? { headRef } : {}),
 		...(bot ? { bot } : {}),
 		...(configDriftNote ? { configDriftNote } : {}),
+		...(reviewerSha ? { reviewerSha } : {}),
 	});
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
