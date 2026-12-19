@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
-import { FakeHost } from "./host/fake-host.ts";
 import { createOmpHost, type PiLike } from "./host/omp.ts";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -72,61 +71,78 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("every host, whether or not it can ask, blocks scripts run from anywhere: their bodies can reach the tree indirectly and change before they run", async () => {
-		// rtk is consulted only after the plugin-source guard lets a call through, so a spy on it shows which branch answered: a host that can ask also asks when rtk is missing, which alone would not prove the script guard fired.
-		let rtkConsulted = 0;
-		const mount = (askOnToolInputRewrite: boolean) => {
-			const host = new FakeHost({ askOnToolInputRewrite });
-			createTokenOpt(host, {
-				flags: ALL_FLAGS_OFF,
-				rtkBinary: () => {
-					rtkConsulted++;
-					return null;
+	test("scripts run from inside the tree are blocked on a cannot-ask host; scripts elsewhere still run there", async () => {
+		const mountOmp = () => {
+			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
+			const pi = {
+				setLabel() {},
+				zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+				registerTool() {},
+				registerCommand() {},
+				on(event: string, fn: (event: unknown, ctx: unknown) => unknown) {
+					if (event === "tool_call") handler = fn;
 				},
+				events: { emit() {} },
+			};
+			createTokenOpt(createOmpHost(pi as unknown as PiLike), {
+				flags: ALL_FLAGS_OFF,
+				rtkBinary: () => null,
 				rtkExtensionPresent: () => false,
 			});
-			return host;
+			return handler!;
 		};
 		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
 		try {
-			// The real plugin root as a shell path on every platform (Windows separators become `/`), without the trailing separator.
-			const root = PLUGIN_ROOT.replaceAll("\\", "/").replace(/\/+$/, "");
-			// Single-quoted for the shell, with embedded `'` closed, escaped, and reopened, so any root path yields a well-formed script.
-			const quotedRoot = `'${root.replaceAll("'", `'\\''`)}'`;
-			// Bodies no static scan resolves: a variable-built path, `cd` then a relative write, a nested script, and `make`; plus one benign at check time that may be swapped before the host runs it.
-			// Intended policy (see targetsPluginSource docs and CHANGELOG): every script run asks, or is blocked on a host that cannot ask, whatever its body and cwd. The benign entries (`benign.sh`, `run.py`, `run_tests.sh`) pin that on purpose; narrowing the rule is a policy change and must update them.
-			writeFileSync(join(dir, "vars.sh"), `P=${quotedRoot}; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
-			writeFileSync(join(dir, "cd.sh"), `cd ${quotedRoot} && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
-			writeFileSync(join(dir, "nested.sh"), "bash ./vars.sh\n");
-			writeFileSync(join(dir, "make.sh"), "make -C \"$TARGET\" install\n");
-			writeFileSync(join(dir, "benign.sh"), "echo ok\n");
 			for (const command of [
 				"bash vars.sh",
 				"./cd.sh",
 				"sh nested.sh",
-				`bash ${join(dir, "make.sh").replaceAll("\\", "/")}`,
-				"bash benign.sh",
 				"python3 run.py",
 				"./run_tests.sh 2>&1; echo $?",
+				"bun run ./hooks/x.ts",
 			]) {
-				for (const askOnToolInputRewrite of [false, true]) {
-					for (const cwd of [dir, PLUGIN_ROOT]) {
-						const label = `${command} @ ${cwd} (ask: ${askOnToolInputRewrite})`;
-						rtkConsulted = 0;
-						const blocked = await mount(askOnToolInputRewrite).emit("toolCall", { toolName: "bash", cwd, input: { command } });
-						expect(blocked?.requiresApproval, label).toBe(true);
-						expect(rtkConsulted, label).toBe(0);
-					}
-				}
-				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				// The guard itself decides, independent of any host's ask fallback.
+				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+				const inTree = await mountOmp()(
+					{ toolName: "bash", cwd: PLUGIN_ROOT, input: { command } },
+					{},
+				);
+				expect(inTree, command).toEqual({
+					block: true,
+					reason: expect.stringContaining("requires approval"),
+				});
+				const outside = await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {});
+				expect(outside, command).toBeUndefined();
 			}
-			// Control: a non-script command on a host that can ask reaches rtk, so the zero count above is the script guard answering.
-			rtkConsulted = 0;
-			expect((await mount(true).emit("toolCall", { toolName: "bash", cwd: dir, input: { command: "ls" } }))?.requiresApproval).toBe(true);
-			expect(rtkConsulted).toBe(1);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("runner subcommands are classified by the script word they take", () => {
+		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them from the plugin root.
+		for (const command of [
+			"bun run /tmp/x.ts",
+			"bun test /tmp/script.sh",
+			"bun --bun run /tmp/x.ts",
+			"deno run /tmp/x.ts",
+			"node /tmp/x.js",
+		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		for (const command of ["bun run build", "bun test", "bun install", "deno task check"]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+		}
+		// A script inside the tree is flagged from any cwd by its own path.
+		expect(
+			targetsPluginSource(
+				"bash",
+				{ command: `bun run ${join(PLUGIN_ROOT, "hooks/x.ts")}` },
+				"/tmp",
+			),
+		).toBe(true);
 	});
 
 	test("F-4/F-1: compound write tools, variant path fields, written script content, and script execution flag", () => {
@@ -156,16 +172,17 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Executing a script whose contents were written earlier flags from any cwd.
+		// Executing a script flags from inside the tree, not from elsewhere.
 		for (const command of [
 			"python3 /tmp/payload.py",
 			"bash ./setup.sh",
 			"node /tmp/x.js",
 			"./setup.sh",
 		]) {
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
-		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
+		expect(targetsPluginSource("bash", { command: "python3 --version" }, PLUGIN_ROOT)).toBe(false);
 	});
 
 	test("F-2: sole bare payload on an unknown tool is likely-shell; on a known tool it is not", () => {

@@ -614,7 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
- * Running a script is flagged wherever it is run, on every host: for command carriers (shell-like, unknown, or delegation tools) the branch below returns true when `isScriptExecution` matches, regardless of any tree match or `cwd`. Its body is not in the command, can change between this check and execution, and can reach the tree indirectly (variable-built paths, `cd` then relative writes, nested or sourced scripts, `make`, generated files), so no scan of it is a sound basis for letting it run.
+ * Running a script is flagged only from inside the tree: for command carriers (shell-like, unknown, or delegation tools) the branch below returns true when `isScriptExecution` matches and `cwd` resolves under PLUGIN_ROOT, where its body's relative writes land in the tree. A script whose own path is in the tree is flagged from any `cwd` by the token scan, and a payload naming the tree is refused when it is written (see the write-like branch); scripts elsewhere (project test/build wrappers) are left to the normal rewrite path so hosts that cannot ask keep running them.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -683,9 +683,16 @@ export function targetsPluginSource(
 		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
+			// Runner subcommands (`bun run`, `bun test`, `deno run`) take the script as a later word: skip them so `bun run ./x.ts` and `bun test path/x.sh` are classified by that word, while `bun run build` and a bare `bun test` stay non-script.
+			const runner = ["bun", "deno", "node"].includes(firstBase);
+			let subcommandChecked = false;
 			for (let j = i + 1; j < toks.length; j++) {
 				const t = toks[j] ?? "";
 				if (t.startsWith("-")) continue;
+				if (runner && !subcommandChecked) {
+					subcommandChecked = true;
+					if (["run", "test", "exec", "x"].includes(t.toLowerCase())) continue;
+				}
 				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
 			}
 		}
@@ -740,7 +747,7 @@ export function targetsPluginSource(
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				if (isScriptExecution(text)) return true;
+				if (isScriptExecution(text) && resolvesUnderPluginRoot(".", base)) return true;
 			}
 		}
 	}
