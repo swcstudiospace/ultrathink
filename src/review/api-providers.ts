@@ -347,8 +347,7 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 			// fails without a retry.
 			emptyRetryMaxTokens: (reply) => {
 				const inspection = inspectOpenAiReply(reply);
-				if (inspection.finishReason !== "length" && !inspection.reasoningPresent)
-					return undefined;
+				if (inspection.finishReason !== "length" && !inspection.reasoningPresent) return undefined;
 				if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
 				return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
 			},

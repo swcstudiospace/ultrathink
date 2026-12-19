@@ -264,7 +264,9 @@ describe("createDeepseekReviewCompleter", () => {
 			usage: { completion_tokens: API_REVIEW_MAX_TOKENS },
 		};
 		let n = 0;
-		const { fetchFn, calls } = fakeFetch(() => jsonResponse(n++ === 0 ? exhausted : DEEPSEEK_REPLY));
+		const { fetchFn, calls } = fakeFetch(() =>
+			jsonResponse(n++ === 0 ? exhausted : DEEPSEEK_REPLY),
+		);
 		const text = await createDeepseekReviewCompleter({
 			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
 			fetchFn,
@@ -291,7 +293,9 @@ describe("createDeepseekReviewCompleter", () => {
 				env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
 				fetchFn: always.fetchFn,
 			})("s", "u"),
-		).rejects.toThrow(/returned no completion text \(finish_reason=length, reasoning_content=present\)/);
+		).rejects.toThrow(
+			/returned no completion text \(finish_reason=length, reasoning_content=present\)/,
+		);
 		expect(always.calls).toHaveLength(2);
 
 		const plain = fakeFetch(() =>
