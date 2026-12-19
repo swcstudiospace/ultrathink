@@ -25,6 +25,13 @@ export const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 export const ANTHROPIC_VERSION = "2023-06-01";
 /** Output token cap for one API review call. */
 export const API_REVIEW_MAX_TOKENS = 4096;
+/**
+ * Output token cap for the DeepSeek review call. DeepSeek models think by
+ * default and the reasoning tokens (`reasoning_content`) share the output
+ * cap with the answer, so the 4096 default can be spent on reasoning alone
+ * and leave `content` empty.
+ */
+export const DEEPSEEK_REVIEW_MAX_TOKENS = 16384;
 /** Default Claude review model (owner-selected: Claude Haiku 5.5). */
 export const CLAUDE_REVIEW_API_DEFAULT_MODEL = "claude-haiku-5-5";
 /** Default DeepSeek review model (owner-selected: DeepSeek V4 Flash Vision Exp). */
@@ -49,8 +56,19 @@ export interface ApiReviewCompleterOptions {
 	env?: EnvMap;
 	/** Fetch implementation; defaults to the global `fetch` at call time. */
 	fetchFn?: DecisionsFetch;
-	/** Output token cap; defaults to {@link API_REVIEW_MAX_TOKENS}. */
+	/** Output token cap; defaults to {@link API_REVIEW_MAX_TOKENS} (Claude) or {@link DEEPSEEK_REVIEW_MAX_TOKENS} (DeepSeek). */
 	maxTokens?: number;
+}
+
+/** True when the provider stopped at the output token cap (`max_tokens` / `length`). */
+function hitOutputCap(body: unknown): boolean {
+	if (body === null || typeof body !== "object") return false;
+	const record = body as { stop_reason?: unknown; choices?: unknown };
+	if (record.stop_reason === "max_tokens") return true;
+	const first = Array.isArray(record.choices)
+		? (record.choices[0] as { finish_reason?: unknown } | undefined)
+		: undefined;
+	return first?.finish_reason === "length";
 }
 
 function errorText(error: unknown): string {
@@ -199,8 +217,11 @@ async function postReviewCall(opts: {
 	}
 	const text = opts.parse(body);
 	if (text === undefined || text === "") {
+		const hint = hitOutputCap(body)
+			? " (output token cap reached before any answer text; reasoning tokens share the cap)"
+			: "";
 		throw new Error(
-			redactSecrets(`${opts.label} returned no completion text: ${raw.slice(0, 300)}`, opts.apiKey),
+			redactSecrets(`${opts.label} returned no completion text${hint}: ${raw.slice(0, 300)}`, opts.apiKey),
 		);
 	}
 	return text;
@@ -254,7 +275,7 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 		const apiKey = env[DEEPSEEK_API_KEY_ENV]?.trim();
 		if (!apiKey) throw new Error(`deepseek review: ${DEEPSEEK_API_KEY_ENV} is not set`);
 		const model = resolveDeepseekReviewModel(env, opts.model);
-		const maxTokens = opts.maxTokens ?? API_REVIEW_MAX_TOKENS;
+		const maxTokens = opts.maxTokens ?? DEEPSEEK_REVIEW_MAX_TOKENS;
 		return postReviewCall({
 			label: "deepseek review",
 			url: DEEPSEEK_API_URL,
