@@ -614,7 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
- * Running a script is flagged wherever it is run, on every host: for command carriers (shell-like, unknown, or delegation tools) the branch below returns true when `isScriptExecution` matches, regardless of any tree match or `cwd`. Its body is not in the command, can change between this check and execution, and can reach the tree indirectly (variable-built paths, `cd` then relative writes, nested or sourced scripts, `make`, generated files), so no scan of it, including the write-time content scan below, is a sound basis for letting it run.
+ * A script is flagged only when its path (or any other path word of the command) resolves under the tree, so scripts run from elsewhere pass: blocking them would make every script run fail on a host that cannot ask (omp). Residual risk, owner-accepted 2026-12-19 (see docs in SPE-52309): a script outside the tree whose body builds a tree path at run time is not caught here; the write-time content scan above and the guard rules cover the literal cases.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -651,45 +651,6 @@ export function targetsPluginSource(
 	]);
 	const isPathField = (field: string): boolean =>
 		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) || nameTokens(field).includes("path");
-	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
-	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
-	const INTERPRETERS: ReadonlySet<string> = new Set([
-		"python",
-		"python3",
-		"bash",
-		"sh",
-		"zsh",
-		"fish",
-		"node",
-		"bun",
-		"deno",
-		"ruby",
-		"perl",
-		"php",
-		"lua",
-		"source",
-	]);
-	const isScriptExecution = (text: string): boolean => {
-		const toks = shellTokens(text);
-		let i = 0;
-		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
-		while (
-			["sudo", "env", "time", "nice", "nohup"].includes(
-				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
-			)
-		)
-			i++;
-		const first = (toks[i] ?? "").toLowerCase();
-		const firstBase = first.split("/").pop() ?? "";
-		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
-		if (first === "." || INTERPRETERS.has(firstBase)) {
-			// Check every remaining word, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`, `bash -o pipefail ./x.sh`) and runner subcommands (`bun run`, `deno run`) put the script after other words. `bun run build` and a bare `bun test` stay non-script because no word names a script or path.
-			return toks
-				.slice(i + 1)
-				.some((t) => !t.startsWith("-") && (SCRIPT_EXT.test(t) || isPathLikeToken(t)));
-		}
-		return false;
-	};
 	// Content naming this tree: the literal plugin root, a plugin-internal relative path, or a shell token resolving under it from `base`.
 	const SENSITIVE = [
 		"hooks/muse-pre-tool",
@@ -715,7 +676,7 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it (including ones isScriptExecution does not recognise) can reach hooks/source, even though its own path is outside the tree.
+		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it can reach hooks/source, even though its own path is outside the tree.
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
@@ -739,7 +700,6 @@ export function targetsPluginSource(
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				if (isScriptExecution(text)) return true;
 			}
 		}
 	}

@@ -71,7 +71,7 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("every script run is blocked on a cannot-ask host, from inside the tree and from anywhere else", async () => {
+	test("a script run passes on a cannot-ask host from outside the tree and is refused from inside it", async () => {
 		const mountOmp = () => {
 			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
 			const pi = {
@@ -99,11 +99,10 @@ describe("targetsPluginSource", () => {
 				"sh nested.sh",
 				"python3 run.py",
 				"./run_tests.sh 2>&1; echo $?",
-				"bun run ./hooks/x.ts",
 			]) {
-				// The guard itself decides, independent of any host's ask fallback and of cwd.
+				// The predicate decides by tree membership alone, whatever the host's ask fallback.
 				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
 				const inTree = await mountOmp()(
 					{ toolName: "bash", cwd: PLUGIN_ROOT, input: { command } },
 					{},
@@ -112,19 +111,16 @@ describe("targetsPluginSource", () => {
 					block: true,
 					reason: expect.stringContaining("requires approval"),
 				});
-				const outside = await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {});
-				expect(outside, command).toEqual({
-					block: true,
-					reason: expect.stringContaining("requires approval"),
-				});
+				// Outside the tree omp must not block: it cannot ask, so a block is a hard failure (live A/B: 10 of 10 script runs blocked).
+				expect(await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}), command).toBeUndefined();
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
-	test("runner subcommands are classified by the script word they take", () => {
-		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them, from any cwd.
+	test("runner subcommands are flagged by the tree they name, not by running a script", () => {
+		// Absolute paths outside the tree pass from any cwd.
 		for (const command of [
 			"bun run /tmp/x.ts",
 			"bun test /tmp/script.sh",
@@ -135,20 +131,23 @@ describe("targetsPluginSource", () => {
 			"bash -o pipefail /tmp/x.sh",
 			"deno run --config cfg.json /tmp/x.ts",
 			"python3 -W ignore /tmp/x.py",
-			// Any path-like word after an interpreter or runner counts, so runner commands with path arguments are refused too.
 			"python3 -m pytest /tmp/tests/",
 			"bun test /tmp/foo.test.ts",
 			"python3 -m http.server --directory /tmp/public/",
 		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		// A relative script word resolves against the cwd: inside the tree it names the tree, elsewhere it does not.
+		for (const command of ["bash -o pipefail x.sh", "bun --cwd dir run x.ts", "node ./x.js"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		for (const command of [
 			"bun run build",
 			"bun test",
 			"bun install",
 			"deno task check",
-			"bun --cwd dir run build",
 			"python3 -m pytest",
 			"pytest /tmp/tests/",
 		]) {
@@ -165,7 +164,7 @@ describe("targetsPluginSource", () => {
 		).toBe(true);
 	});
 
-	test("F-4/F-1: compound write tools, variant path fields, written script content, and script execution flag", () => {
+	test("F-4/F-1: compound write tools, variant path fields, written script content, and script paths flag", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of ["write_file", "file_edit", "WriteFile"]) {
 			expect(targetsPluginSource(name, { target_path: target }, "/tmp"), name).toBe(true);
@@ -192,15 +191,14 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Executing a script flags from any cwd: its body can reach the tree without naming it.
-		for (const command of [
-			"python3 /tmp/payload.py",
-			"bash ./setup.sh",
-			"node /tmp/x.js",
-			"./setup.sh",
-		]) {
+		// Running a script flags only when its path is in the tree; one outside passes from any cwd.
+		for (const command of ["python3 /tmp/payload.py", "node /tmp/x.js"]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		for (const command of ["bash ./setup.sh", "./setup.sh"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
 	});
