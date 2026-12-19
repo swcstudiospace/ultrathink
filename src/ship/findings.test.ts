@@ -1557,4 +1557,48 @@ describe("reconcileRound with parsed diff evidence", () => {
 		expect(addressed).toEqual([]);
 		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
+
+	test("a path-only finding from an existing ledger still settles on a change in its file", () => {
+		// Migration escape hatch: a record without `lineEvidenceOnly` predates
+		// line-only settlement and keeps the file-level rule, so it cannot stay
+		// open indefinitely; insertions still do not count.
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
+						path: ".github/workflows/console-ci.yml",
+						severity: "minor",
+					}),
+					line: undefined,
+				},
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const recorded = ledger.findings[0];
+		if (!recorded) throw new Error("finding was not recorded");
+		delete recorded.lineEvidenceOnly;
+		const legacy = parseLedgerFromComment(ledgerCommentBlock(ledger));
+		if (!legacy) throw new Error("legacy ledger did not parse");
+		const header = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+		];
+		const inserted = reconcileRound(legacy, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff([...header, "@@ -2,0 +3 @@", "+#"].join("\n")),
+		});
+		expect(inserted.addressed).toEqual([]);
+		const { addressed } = reconcileRound(legacy, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () =>
+				changedRangesFromDiff([...header, "@@ -40 +39,0 @@", "-# unrelated comment"].join("\n")),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
 });
