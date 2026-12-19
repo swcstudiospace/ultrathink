@@ -98,6 +98,13 @@ function makeOmpHarness(capabilities?: Partial<HostCapabilities>): HostHarness {
 			case "turnStart":
 			case "shutdown":
 				return handler({});
+			case "toolCall": {
+				const reply = await handler(payload);
+				// omp blocks a requiresApproval reply natively; translate that native block back to the core-level requiresApproval-on-original outcome.
+				if (reply && typeof reply === "object" && (reply as { block?: unknown }).block === true)
+					return { input: (payload as { input: unknown }).input, requiresApproval: true };
+				return reply;
+			}
 			default:
 				return handler(payload);
 		}
@@ -172,12 +179,15 @@ describe("omp binding", () => {
 		return captured;
 	}
 
-	test("claims every capability unless told otherwise", () => {
+	test("claims every capability except asking on a rewritten input, unless told otherwise", () => {
 		const pi = { setLabel() {}, zod: {}, registerTool() {}, registerCommand() {}, on() {} };
-		expect(createOmpHost(pi as unknown as PiLike).capabilities).toEqual(FULL_CAPABILITIES);
+		expect(createOmpHost(pi as unknown as PiLike).capabilities).toEqual({
+			...FULL_CAPABILITIES,
+			askOnToolInputRewrite: false,
+		});
 		expect(
 			createOmpHost(pi as unknown as PiLike, { providerRequestHook: false }).capabilities,
-		).toEqual({ ...FULL_CAPABILITIES, providerRequestHook: false });
+		).toEqual({ ...FULL_CAPABILITIES, askOnToolInputRewrite: false, providerRequestHook: false });
 	});
 
 	test("builds tool schemas from the plain parameter description", () => {
