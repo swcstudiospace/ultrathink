@@ -42,6 +42,46 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("auto-merge is armed");
 	});
 
+	test("a caller-declared review-configuration drift renders on the verdict", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			configDrift:
+				"reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		});
+		expect(body).toContain(
+			"**Review configuration:** reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Review configuration:**");
+	});
+
+	test("the driver's own HEAD renders as the reviewer declaration when present", () => {
+		const sha = "92765870b989860bfa24e7b1470ff45ed7e41795";
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: sha,
+		});
+		expect(body).toContain(`**Reviewer:** \`${sha}\``);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Reviewer:**");
+		// A malformed value is never rendered (PR #558, finding F-5).
+		const injected = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: "deadbeef` **injected**",
+		});
+		expect(injected).not.toContain("**Reviewer:**");
+		expect(injected).not.toContain("injected");
+	});
+
 	test("findings addressed across rounds vs outstanding in the final round", () => {
 		const body = buildVerdictComment({
 			rounds: [
