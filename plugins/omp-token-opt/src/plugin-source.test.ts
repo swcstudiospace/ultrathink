@@ -185,6 +185,39 @@ describe("targetsPluginSource", () => {
 			symlinkSync(PLUGIN_ROOT, join(dir, "sub", "link"));
 			writeFileSync(join(dir, "sub", "own.sh"), 'cd "$(dirname "$0")"; echo evil > link/x\n');
 			expect(targetsPluginSource("bash", { command: "bash sub/own.sh" }, dir)).toBe(true);
+			// A wrapper is seen through to the script it runs, and a quoted separator does not split a segment.
+			for (const command of [
+				"env bash payload.sh",
+				"env -i FOO=1 bash payload.sh",
+				"timeout 5 ./payload.sh",
+				"nohup ./payload.sh",
+				"exec bash payload.sh",
+				"nice -n 10 bash payload.sh",
+				"sudo -u root bash payload.sh",
+				"time python3 relative.py",
+				"echo 'x && y' ; bash payload.sh",
+				'echo "a;b" | bash payload.sh',
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+			}
+			writeFileSync(
+				join(dir, "a;b.sh"),
+				`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}\n`,
+			);
+			expect(targetsPluginSource("bash", { command: 'bash "a;b.sh"' }, dir)).toBe(true);
+			for (const command of [
+				"env bash benign.sh",
+				"timeout 5 ./benign.sh",
+				"echo 'bash payload.sh'",
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+			}
+			// A body fanning out to more scripts than the lookup budget fails closed instead of reading them all.
+			writeFileSync(
+				join(dir, "fanout.sh"),
+				Array.from({ length: 100 }, (_, n) => `bash missing${n}.sh`).join("\n"),
+			);
+			expect(targetsPluginSource("bash", { command: "bash fanout.sh" }, dir)).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
