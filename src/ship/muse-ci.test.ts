@@ -1714,17 +1714,24 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 });
 
 describe("main env wiring: drift note + reviewer SHA", () => {
-	test("accepts the exact template the reference workflow emits", () => {
+	test("accepts the exact templates the reference workflow emits", () => {
 		const workflow = readFileSync(
 			join(import.meta.dir, "..", "..", "docs", "examples", "muse-review-caller.yml"),
 			"utf8",
 		);
-		const template = /^\s*drift="([^"]+)"$/m.exec(workflow)?.[1];
-		expect(template).toBeDefined();
-		const emit = (base: string, local: string) =>
-			(template ?? "").replace("${base_pin}", base).replace("${local_pin}", local);
-		expect(parseConfigDriftNote(emit(SHA_A, SHA_B))).toBe(emit(SHA_A, SHA_B));
-		expect(parseConfigDriftNote(`  ${emit(SHA_A, "invalid")}\n`)).toBe(emit(SHA_A, "invalid"));
+		const templates = [...workflow.matchAll(/^\s*drift="([^"]+)"$/gm)].map((m) => m[1] ?? "");
+		expect(templates).toHaveLength(2);
+		for (const template of templates) {
+			const emit = (base: string, local: string) =>
+				template
+					.replace("${base_pin}", base)
+					.replace("${base_sha}", base)
+					.replace("${local_pin}", local);
+			expect(parseConfigDriftNote(emit(SHA_A, SHA_B))).toBe(emit(SHA_A, SHA_B));
+		}
+		const stale = templates.find((t) => t.includes("${base_pin}")) ?? "";
+		const invalid = stale.replace("${base_pin}", SHA_A).replace("${local_pin}", "invalid");
+		expect(parseConfigDriftNote(`  ${invalid}\n`)).toBe(invalid);
 	});
 
 	test("drops absent, malformed, and injected drift values", () => {

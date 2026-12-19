@@ -306,6 +306,31 @@ describe("createDeepseekReviewCompleter", () => {
 		expect(calls).toHaveLength(2);
 	});
 
+	test("a failed retry redacts the key from the first reply's raw text embedded in the error", async () => {
+		const exhausted = {
+			choices: [
+				{
+					finish_reason: "length",
+					message: { role: "assistant", content: "", reasoning_content: `echo ${DEEPSEEK_KEY}` },
+				},
+			],
+		};
+		let n = 0;
+		const { fetchFn, calls } = fakeFetch(() => {
+			if (n++ === 0) return jsonResponse(exhausted);
+			throw new Error("socket hang up");
+		});
+		const failure = createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn,
+		})("s", "u");
+		await expect(failure).rejects.toThrow(
+			/reasoning_content.*echo .*escalated retry failed: .*socket hang up/,
+		);
+		await expect(failure).rejects.not.toThrow(DEEPSEEK_KEY);
+		expect(calls).toHaveLength(2);
+	});
+
 	test("a still-empty reply after the retry fails naming the finish reason; a plain empty reply never retries", async () => {
 		const exhausted = {
 			choices: [

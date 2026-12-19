@@ -29,9 +29,12 @@
 # bounded by diff visibility and the verdict's declared pin. Complete
 # closure - a caller the PR cannot edit at all - requires a base-branch
 # reusable workflow or a pull_request_target model and is a separate
-# trigger change, not claimed here. Behaviour change: a PR whose base
-# branch has no caller file or no 40-hex pin fails closed; land the
-# caller on the base branch first.
+# trigger change, not claimed here. Rollout: a PR whose base branch has
+# no caller file at all (HTTP 404 - the bootstrap PR that adds the
+# caller, or a branch cut before it landed) falls back to this file's
+# own 40-hex pin, declared as drift on the verdict, so existing open
+# PRs keep reviewing. A base caller that exists but carries no 40-hex
+# pin, or any other read failure, still fails closed.
 #
 # Mechanics follow the W1 reference workflow in ultrathink (the CI driver
 # src/ship/muse-ci.ts: review, cap-10 fix loop, verdict check run, GitHub
@@ -136,8 +139,11 @@ jobs:
       # the PR (a PR that edits this step itself is not covered - see
       # below). A stale branch therefore reviews under current law on
       # its next run.
-      # Resolution failure stops the job before any review runs; there
-      # is no fallback to the local pin. Drift between the local and
+      # Resolution failure stops the job before any review runs. The one
+      # fallback is bootstrap: when the base branch has no caller file
+      # (HTTP 404), the executing caller's own 40-hex pin is used and
+      # declared as drift. A base caller without a 40-hex pin, or any
+      # other read failure, has no fallback. Drift between the local and
       # base pins is declared to the driver (MUSE_REVIEW_CONFIG_DRIFT)
       # and printed on the verdict, and drivers at or after ultrathink
       # PR #558 also print their own checkout HEAD on the verdict.
@@ -167,13 +173,31 @@ jobs:
             echo "::error::could not resolve the PR base SHA; refusing to review under the executing caller's pin" >&2
             exit 1
           fi
+          # The local pin is PR-controlled text: only a clean 40-hex
+          # value is echoed into an output; anything else is reported
+          # as "invalid" so it cannot inject extra GITHUB_OUTPUT lines.
+          local_pin="invalid"
+          if printf '%s' "$LOCAL_PIN" | grep -qE '^[0-9a-f]{40}$'; then
+            local_pin="$LOCAL_PIN"
+          fi
           err_file="$(mktemp)"
           if ! caller_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/muse-review.yml?ref=$base_sha" --jq .content 2>"$err_file")"; then
+            # Bootstrap fallback: the base branch has no caller yet, so
+            # there is no base law to defer to; review under the
+            # executing caller's pin, declared as drift on the verdict.
+            if grep -q 'HTTP 404' "$err_file" && [ "$local_pin" != "invalid" ]; then
+              rm -f "$err_file"
+              drift="the PR base branch has no muse-review.yml at ${base_sha}; reviewed under the executing caller's pin (${local_pin}) until the caller lands on the base branch"
+              echo "ref=$local_pin" >> "$GITHUB_OUTPUT"
+              echo "drift=$drift" >> "$GITHUB_OUTPUT"
+              echo "::warning::review-configuration drift: $drift"
+              exit 0
+            fi
             # gh's stderr is echoed for diagnosis only after token-shaped
             # text (gh*_/github_pat_ tokens, Bearer/token credentials) is
             # redacted, so nothing credential-like reaches the job log.
             gh_err="$(head -c 300 "$err_file" | tr '\n' ' ' | sed -E 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/***/g; s/([Bb]earer|[Tt]oken)[[:space:]]+[A-Za-z0-9._~+\/=-]+/\1 ***/g')"
-            echo "::error::could not read the base branch's muse-review.yml at $base_sha (gh: $gh_err). If the file is missing on the base branch, land the caller there first." >&2
+            echo "::error::could not read the base branch's muse-review.yml at $base_sha (gh: $gh_err); refusing to review" >&2
             rm -f "$err_file"
             exit 1
           fi
@@ -190,13 +214,6 @@ jobs:
             exit 1
           fi
           base_pin="$pin_token"
-          # The local pin is PR-controlled text: only a clean 40-hex
-          # value is echoed into an output; anything else is reported
-          # as "invalid" so it cannot inject extra GITHUB_OUTPUT lines.
-          local_pin="invalid"
-          if printf '%s' "$LOCAL_PIN" | grep -qE '^[0-9a-f]{40}$'; then
-            local_pin="$LOCAL_PIN"
-          fi
           echo "ref=$base_pin" >> "$GITHUB_OUTPUT"
           if [ "$base_pin" != "$local_pin" ]; then
             drift="reviewer resolved from the PR base branch (pin ${base_pin}) because the executing caller's pin (${local_pin}) is stale"

@@ -208,21 +208,24 @@ async function postReviewCall(opts: {
 	url: string;
 	headers: Record<string, string>;
 	body: unknown;
-	/** Rebuilds the request body for a retry at a different output-token cap; required when `emptyRetry` is. */
-	bodyFor?: (maxTokens: number) => unknown;
+	/**
+	 * One escalated retry for an empty reply. `maxTokens` gets a reply that
+	 * parsed to no completion text and returns the output-token cap for ONE
+	 * retry, or undefined to fail the leg. Only a reply whose shape proves
+	 * the budget - not the model - was the problem may retry; anything else
+	 * fails on the first reply. `bodyFor` rebuilds the request body at that
+	 * cap; the two travel together so neither can be set without the other.
+	 */
+	emptyRetry?: {
+		maxTokens: (body: unknown) => number | undefined;
+		bodyFor: (maxTokens: number) => unknown;
+	};
 	apiKey: string;
 	keyEnv: string;
 	modelEnv: string;
 	model: string;
 	fetchFn: DecisionsFetch;
 	parse: (body: unknown) => string | undefined;
-	/**
-	 * Given a reply that parsed to no completion text, returns the
-	 * output-token cap for ONE retry, or undefined to fail the leg. Only a
-	 * reply whose shape proves the budget - not the model - was the problem
-	 * may retry; anything else fails on the first reply.
-	 */
-	emptyRetryMaxTokens?: (body: unknown) => number | undefined;
 	/** One-line diagnosis of a no-text reply (finish reason, token counts), embedded in the failure. */
 	emptyDetail?: (body: unknown) => string;
 	signal?: AbortSignal;
@@ -273,10 +276,11 @@ async function postReviewCall(opts: {
 		if (text !== undefined && text !== "") return text;
 		const detail = opts.emptyDetail?.(parsed);
 		const empty = `${opts.label} returned no completion text${detail ? ` (${detail})` : ""}: ${raw.slice(0, 300)}`;
-		const retryMax = attempt === 0 ? opts.emptyRetryMaxTokens?.(parsed) : undefined;
-		if (retryMax !== undefined && opts.bodyFor) {
+		const retry = attempt === 0 ? opts.emptyRetry : undefined;
+		const retryMax = retry?.maxTokens(parsed);
+		if (retry && retryMax !== undefined) {
 			firstEmpty = empty;
-			body = opts.bodyFor(retryMax);
+			body = retry.bodyFor(retryMax);
 			continue;
 		}
 		throw new Error(redactSecrets(withFirstEmpty(empty), opts.apiKey));
@@ -349,25 +353,28 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 				authorization: `Bearer ${apiKey}`,
 			},
 			body: bodyFor(maxTokens),
-			bodyFor,
-			apiKey,
-			keyEnv: DEEPSEEK_API_KEY_ENV,
-			modelEnv: DEEPSEEK_REVIEW_API_MODEL_ENV,
-			model,
-			fetchFn: opts.fetchFn ?? globalThis.fetch,
-			parse: openAiReplyText,
 			// The reasoning-budget signature only: the reply was explicitly
 			// cut off (`finish_reason: "length"`) with no answer text AND a
 			// reasoning trace. Any other empty reply (no trace, or a trace
 			// that stopped normally) is a provider failure, not a budget
 			// problem, and fails without a retry. The retry is the costed
 			// 4x escalation described at DEEPSEEK_REVIEW_RETRY_MAX_TOKENS.
-			emptyRetryMaxTokens: (reply) => {
-				const inspection = inspectOpenAiReply(reply);
-				if (inspection.finishReason !== "length" || !inspection.reasoningPresent) return undefined;
-				if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
-				return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
+			emptyRetry: {
+				bodyFor,
+				maxTokens: (reply) => {
+					const inspection = inspectOpenAiReply(reply);
+					if (inspection.finishReason !== "length" || !inspection.reasoningPresent)
+						return undefined;
+					if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
+					return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
+				},
 			},
+			apiKey,
+			keyEnv: DEEPSEEK_API_KEY_ENV,
+			modelEnv: DEEPSEEK_REVIEW_API_MODEL_ENV,
+			model,
+			fetchFn: opts.fetchFn ?? globalThis.fetch,
+			parse: openAiReplyText,
 			emptyDetail: (reply) => {
 				const inspection = inspectOpenAiReply(reply);
 				return [

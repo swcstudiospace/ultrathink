@@ -1506,14 +1506,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 }
 
 /**
- * The drift note is caller-supplied env: accept only the exact shape the
+ * The drift note is caller-supplied env: accept only the exact shapes the
  * reference workflow (docs/examples/muse-review-caller.yml) emits - two
- * pins, the local one possibly "invalid"; anything else is dropped rather
- * than printed on the verdict. muse-ci.test.ts pins the workflow's emitted
- * template to this pattern so the two cannot drift apart silently.
+ * pins, the local one possibly "invalid", or the bootstrap note (base
+ * branch has no caller file; reviewed under the local pin); anything else
+ * is dropped rather than printed on the verdict. muse-ci.test.ts pins the
+ * workflow's emitted templates to this pattern so the two cannot drift
+ * apart silently.
  */
 export const CONFIG_DRIFT_NOTE_PATTERN =
-	/^reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale$/;
+	/^(?:reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale|the PR base branch has no muse-review\.yml at [0-9a-f]{40}; reviewed under the executing caller's pin \([0-9a-f]{40}\) until the caller lands on the base branch)$/;
 
 export function parseConfigDriftNote(raw: string | undefined): string | undefined {
 	const note = raw?.trim();
