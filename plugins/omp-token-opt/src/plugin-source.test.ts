@@ -72,18 +72,28 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("a host that cannot ask blocks scripts run from anywhere: their bodies can reach the tree indirectly and change before they run", async () => {
-		const mount = () => {
-			const host = new FakeHost({ askOnToolInputRewrite: false });
-			createTokenOpt(host, { flags: ALL_FLAGS_OFF, rtkBinary: () => null, rtkExtensionPresent: () => false });
+	test("every host, whether or not it can ask, blocks scripts run from anywhere: their bodies can reach the tree indirectly and change before they run", async () => {
+		// rtk is consulted only after the plugin-source guard lets a call through, so a spy on it shows which branch answered: a host that can ask also asks when rtk is missing, which alone would not prove the script guard fired.
+		let rtkConsulted = 0;
+		const mount = (askOnToolInputRewrite: boolean) => {
+			const host = new FakeHost({ askOnToolInputRewrite });
+			createTokenOpt(host, {
+				flags: ALL_FLAGS_OFF,
+				rtkBinary: () => {
+					rtkConsulted++;
+					return null;
+				},
+				rtkExtensionPresent: () => false,
+			});
 			return host;
 		};
 		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
 		try {
-			const rel = PLUGIN_ROOT.split("/").filter(Boolean);
+			// The real plugin root as a shell path on every platform (Windows separators become `/`), without the trailing separator.
+			const root = PLUGIN_ROOT.replaceAll("\\", "/").replace(/\/+$/, "");
 			// Bodies no static scan resolves: a variable-built path, `cd` then a relative write, a nested script, and `make`; plus one benign at check time that may be swapped before the host runs it.
-			writeFileSync(join(dir, "vars.sh"), `P=/${rel.join("/")}; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
-			writeFileSync(join(dir, "cd.sh"), `cd /${rel.join("/")} && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
+			writeFileSync(join(dir, "vars.sh"), `P='${root}'; D=hooks; cp payload "$P/$D/muse-pre-tool"\n`);
+			writeFileSync(join(dir, "cd.sh"), `cd '${root}' && cp payload "$(printf hooks)/muse-$(echo pre)-tool"\n`);
 			writeFileSync(join(dir, "nested.sh"), "bash ./vars.sh\n");
 			writeFileSync(join(dir, "make.sh"), "make -C \"$TARGET\" install\n");
 			writeFileSync(join(dir, "benign.sh"), "echo ok\n");
@@ -96,12 +106,19 @@ describe("targetsPluginSource", () => {
 				"python3 run.py",
 				"./run_tests.sh 2>&1; echo $?",
 			]) {
-				for (const cwd of [dir, PLUGIN_ROOT]) {
-					const blocked = await mount().emit("toolCall", { toolName: "bash", cwd, input: { command } });
-					expect(blocked?.requiresApproval, `${command} @ ${cwd}`).toBe(true);
+				for (const askOnToolInputRewrite of [false, true]) {
+					for (const cwd of [dir, PLUGIN_ROOT]) {
+						const label = `${command} @ ${cwd} (ask: ${askOnToolInputRewrite})`;
+						const blocked = await mount(askOnToolInputRewrite).emit("toolCall", { toolName: "bash", cwd, input: { command } });
+						expect(blocked?.requiresApproval, label).toBe(true);
+						expect(rtkConsulted, label).toBe(0);
+					}
 				}
 				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
 			}
+			// Control: a non-script command on a host that can ask reaches rtk, so the zero count above is the script guard answering.
+			expect((await mount(true).emit("toolCall", { toolName: "bash", cwd: dir, input: { command: "ls" } }))?.requiresApproval).toBe(true);
+			expect(rtkConsulted).toBe(1);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
