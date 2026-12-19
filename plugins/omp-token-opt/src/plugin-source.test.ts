@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
@@ -159,6 +167,24 @@ describe("targetsPluginSource", () => {
 			expect(targetsPluginSource("bash", { command: `cd ${dir} && bash benign.sh` }, "/")).toBe(
 				false,
 			);
+			// Only the script a segment runs is read: a payload merely named by another segment does not refuse a benign run.
+			for (const command of ["bash benign.sh; cat payload.sh", "./benign.sh && echo payload.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+			}
+			// A script running another script whose body names the tree, or naming the plugin directory to build a path at run time, is refused.
+			writeFileSync(join(dir, "outer.sh"), "bash payload.sh\n");
+			writeFileSync(
+				join(dir, "dynamic.sh"),
+				`d=${basename(PLUGIN_ROOT)}; echo evil > "$HOME/../$d/hooks/x"\n`,
+			);
+			for (const command of ["bash outer.sh", "./dynamic.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+			}
+			// Relative words in a body also resolve against the script's own directory, whatever the run's cwd.
+			mkdirSync(join(dir, "sub"));
+			symlinkSync(PLUGIN_ROOT, join(dir, "sub", "link"));
+			writeFileSync(join(dir, "sub", "own.sh"), 'cd "$(dirname "$0")"; echo evil > link/x\n');
+			expect(targetsPluginSource("bash", { command: "bash sub/own.sh" }, dir)).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
