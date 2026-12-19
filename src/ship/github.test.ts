@@ -386,6 +386,28 @@ describe("createGithub", () => {
 		expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
 	});
 
+	test("classifyChecks: a like-named third-party check whose URL ends in /runs/<digits> still counts as CI (PR #558 F-4)", () => {
+		// Only github.com's `/<owner>/<repo>/runs/<id>` page is the gate's
+		// shape; a matching suffix on another host or a deeper path is not.
+		for (const detailsUrl of [
+			"https://ci.example.com/builds/runs/42",
+			"https://github.com/o/r/extra/runs/42",
+		]) {
+			const rollup = [
+				{
+					__typename: "CheckRun",
+					name: "Ultrathink Muse Review",
+					workflowName: "external-ci",
+					status: "COMPLETED",
+					conclusion: "FAILURE",
+					detailsUrl,
+				},
+			];
+			expect(classifyChecks(rollup)).toBe("failing");
+			expect(failedCheckNames(rollup)).toEqual(["Ultrathink Muse Review"]);
+		}
+	});
+
 	test("failedCheckNames: cancelled and timed-out checks are failures (PR #558 F-2)", () => {
 		// The rollup derivation is the single source for the merge-held
 		// evidence list; its failing set deliberately includes CANCELLED

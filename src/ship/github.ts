@@ -167,12 +167,17 @@ function isGateCheck(o: Record<string, unknown>): boolean {
 	// deliberately narrow (PR #558, finding F-1): the rollup carries no app
 	// provenance, so the only details-URL shape admitted here is the bare
 	// check page GitHub itself assigns an API-posted check -
-	// `/<owner>/<repo>/runs/<check-id>`, nothing after the id. A workflow
-	// job's check points at `/actions/runs/<id>/job/<id>`; a like-named
-	// third-party check with a custom details URL matches neither shape.
+	// `https://github.com/<owner>/<repo>/runs/<check-id>`, nothing after the
+	// id (PR #558, finding F-4: host and path are anchored, not just the
+	// `/runs/<id>` suffix). A workflow job's check points at
+	// `/actions/runs/<id>/job/<id>`; a like-named third-party check with a
+	// custom details URL - even one ending in `/runs/<digits>` on another
+	// host or under a deeper path - matches neither shape.
 	// Both still classify as CI, so no genuine failure is masked.
 	const detailsUrl = str(o.detailsUrl);
-	return detailsUrl !== undefined && /\/runs\/\d+$/.test(detailsUrl);
+	return (
+		detailsUrl !== undefined && /^https:\/\/github\.com\/[^/]+\/[^/]+\/runs\/\d+$/.test(detailsUrl)
+	);
 }
 
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {
