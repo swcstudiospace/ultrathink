@@ -241,11 +241,12 @@ export interface HierarchyCompletionOutcome {
 
 /** Input for one generic completion through the same chain and credential rules as the review hierarchy. */
 export interface HierarchyCompletionInput {
-	/** The Muse leg's completer; the caller owns its exec/prompt-file shape. */
-	muse: MuseCompleter;
+	/** Builds the Muse leg's completer for the leg's remaining stage budget (ms); the caller owns its exec/prompt-file shape. */
+	muse: (timeoutMs: number) => MuseCompleter;
 	system: string;
 	user: string;
 	cwd: string;
+	/** Stage-level bound (ms) shared by every leg: each leg gets only what is left, and legs reached after it is spent are skipped. */
 	timeoutMs: number;
 	env?: Record<string, string | undefined>;
 	run?: Run;
@@ -253,6 +254,8 @@ export interface HierarchyCompletionInput {
 	/** Configured ship.openrouterModel; the env selection still overrides it. */
 	openrouterModel?: string;
 	providers?: HierarchyProviderSeams;
+	/** Pins Muse for this call regardless of ULTRATHINK_REVIEW_HIERARCHY (a caller's own egress opt-out). */
+	museOnly?: boolean;
 	/** Per-leg acceptance: return an error string to treat the reply as a leg failure and fall through to the next leg. */
 	validate?: (text: string) => string | undefined;
 }
@@ -518,19 +521,23 @@ export async function reviewWithHierarchy(input: HierarchyReviewInput): Promise<
  * Generic completion through the same five-bot hierarchy and credential
  * rules as `reviewWithHierarchy`: the first leg whose reply passes validation
  * wins, a sticky session tries its winning leg first, and a failed round
- * names every leg. `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse.
+ * names every leg. `ULTRATHINK_REVIEW_HIERARCHY=off` or `museOnly` pins Muse.
+ * `timeoutMs` bounds the whole chain, not each leg: every leg runs under the
+ * budget still left, and once it is spent the remaining legs are skipped.
  */
 export async function completeWithHierarchy(
 	input: HierarchyCompletionInput,
 ): Promise<HierarchyCompletionOutcome> {
 	const run = input.run ?? defaultRun;
 	const env = input.env ?? process.env;
-	const allLegs: readonly HierarchyLeg[] = hierarchyEnabled(env) ? REVIEW_HIERARCHY_LEGS : ["muse"];
+	const allLegs: readonly HierarchyLeg[] =
+		hierarchyEnabled(env) && !input.museOnly ? REVIEW_HIERARCHY_LEGS : ["muse"];
 	const sticky = input.session?.leg;
 	const order: readonly HierarchyLeg[] =
 		sticky && allLegs.includes(sticky)
 			? [sticky, ...allLegs.filter((leg) => leg !== sticky)]
 			: allLegs;
+	const deadline = Date.now() + input.timeoutMs;
 	const failures: string[] = [];
 	for (const leg of order) {
 		const skipped = skipReason(leg, env);
@@ -538,18 +545,25 @@ export async function completeWithHierarchy(
 			failures.push(`${leg}: skipped (${skipped})`);
 			continue;
 		}
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) {
+			failures.push(`${leg}: skipped (stage timeout of ${input.timeoutMs}ms spent)`);
+			continue;
+		}
+		const signal = AbortSignal.timeout(remainingMs);
 		try {
 			let model: string;
 			let signalSource: string;
 			let text: string;
 			if (leg === "muse") {
-				text = await input.muse(input.system, input.user);
+				text = await input.muse(remainingMs)(input.system, input.user, signal);
 				model = MUSE_REVIEW_MODEL;
 				signalSource = LEG_SIGNAL_SOURCE.muse;
 			} else {
 				model = modelForLeg(leg, input, env);
-				const completer = completerForLeg(leg, model, input, run, env);
-				text = await completer(input.system, input.user);
+				const legContext = { ...input, timeoutMs: remainingMs };
+				const completer = completerForLeg(leg, model, legContext, run, env);
+				text = await completer(input.system, input.user, signal);
 				signalSource = LEG_SIGNAL_SOURCE[leg];
 			}
 			const invalid = input.validate?.(text);

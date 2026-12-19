@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 import { OMP_OPENROUTER_DEFAULT_MODEL } from "../review/omp-openrouter.ts";
@@ -627,7 +627,7 @@ describe("hierarchy helpers", () => {
 
 describe("completeWithHierarchy", () => {
 	const baseCompletion = (over: Partial<HierarchyCompletionInput>): HierarchyCompletionInput => ({
-		muse: fakeCompleter("muse-unused").complete,
+		muse: () => fakeCompleter("muse-unused").complete,
 		system: "system prompt",
 		user: "user prompt",
 		cwd: "/repo",
@@ -642,7 +642,7 @@ describe("completeWithHierarchy", () => {
 		const outcome = await completeWithHierarchy(
 			baseCompletion({
 				env: { HOME: NO_HOME, MUSE_OAUTH_TOKEN: "muse-token-test" },
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete },
 			}),
 		);
@@ -667,7 +667,7 @@ describe("completeWithHierarchy", () => {
 					MUSE_OAUTH_TOKEN: "muse-token-test",
 					ANTHROPIC_API_KEY: "sk-ant-test",
 				},
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete },
 			}),
 		);
@@ -687,7 +687,7 @@ describe("completeWithHierarchy", () => {
 		const outcome = await completeWithHierarchy(
 			baseCompletion({
 				env: { HOME: NO_HOME, DEEPSEEK_API_KEY: "ds-test" },
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete, deepseek: deepseek.complete },
 			}),
 		);
@@ -730,7 +730,7 @@ describe("completeWithHierarchy", () => {
 					ANTHROPIC_API_KEY: "sk-ant-test",
 				},
 				session: { leg: "claude" },
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete },
 			}),
 		);
@@ -748,7 +748,7 @@ describe("completeWithHierarchy", () => {
 					MUSE_OAUTH_TOKEN: "muse-token-test",
 					ANTHROPIC_API_KEY: "sk-ant-test",
 				},
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete },
 			}),
 		);
@@ -773,7 +773,7 @@ describe("completeWithHierarchy", () => {
 					MUSE_OAUTH_TOKEN: "muse-token-test",
 					ANTHROPIC_API_KEY: "sk-ant-test",
 				},
-				muse: muse.complete,
+				muse: () => muse.complete,
 				providers: { claude: claude.complete },
 			}),
 		);
@@ -782,6 +782,59 @@ describe("completeWithHierarchy", () => {
 		expect(error).toContain("muse: muse down");
 		expect(error).not.toContain("claude:");
 		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("museOnly pins Muse with the hierarchy on", async () => {
+		const muse = fakeCompleter(new Error("muse down"));
+		const claude = fakeCompleter("claude must not run");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				museOnly: true,
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome.ok).toBe(false);
+		expect(outcome.error ?? "").not.toContain("claude:");
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("timeoutMs bounds the chain: a leg spending it skips the remaining legs", async () => {
+		let clock = 1_000;
+		const nowSpy = spyOn(Date, "now").mockImplementation(() => clock);
+		const budgets: number[] = [];
+		const claude = fakeCompleter("claude must not run");
+		try {
+			const outcome = await completeWithHierarchy(
+				baseCompletion({
+					timeoutMs: 50,
+					env: {
+						HOME: NO_HOME,
+						MUSE_OAUTH_TOKEN: "muse-token-test",
+						ANTHROPIC_API_KEY: "sk-ant-test",
+					},
+					muse: (timeoutMs) => {
+						budgets.push(timeoutMs);
+						return async () => {
+							clock += 60;
+							throw new Error("muse hung");
+						};
+					},
+					providers: { claude: claude.complete },
+				}),
+			);
+			expect(outcome.ok).toBe(false);
+			expect(budgets).toEqual([50]);
+			expect(outcome.error ?? "").toContain("claude: skipped (stage timeout of 50ms spent)");
+			expect(claude.calls).toHaveLength(0);
+		} finally {
+			nowSpy.mockRestore();
+		}
 	});
 
 	test("extractJsonObjectReply strips fences and extracts the first object", () => {

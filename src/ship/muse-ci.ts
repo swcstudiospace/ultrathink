@@ -500,6 +500,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
+	// The ai-security pass keeps its own sticky session, so a review-leg
+	// failure never changes which provider the security pass tries first.
+	const securityHierarchySession = createHierarchySession();
 	// Five-suite session (assigned below, after the PR status read and
 	// before the first review): the review closure forwards its
 	// per-spawn uplift prefix when ULTRATHINK_CI_UPLIFT is on. Absent
@@ -998,7 +1001,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			env: input.env ?? process.env,
 			stages: config.stages,
 			kbPackPresent: kbPack !== undefined,
-			session: hierarchySession,
+			session: securityHierarchySession,
 			openrouterModel: config.openrouterModel,
 		});
 		raws.push(...security.raws);

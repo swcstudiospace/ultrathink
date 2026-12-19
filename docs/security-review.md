@@ -132,20 +132,23 @@ chains: impacts no single finding shows.
   review already sends the diff to; it is accepted deliberately so an
   exhausted Muse does not fail the stage. A repo whose code or
   findings must not reach those providers sets
-  `ULTRATHINK_REVIEW_HIERARCHY=off` (Muse only) or
-  `MUSE_SECURITY_AI=off` (no AI pass), or leaves the non-Muse
-  providers' credentials unset so those legs skip.
+  `MUSE_SECURITY_AI_HIERARCHY=off` (this pass on Muse only, the review
+  keeps its hierarchy), `ULTRATHINK_REVIEW_HIERARCHY=off` (Muse only
+  for both) or `MUSE_SECURITY_AI=off` (no AI pass), or leaves the
+  non-Muse providers' credentials unset so those legs skip.
 - **Cost note:** the pass is a second model call per review round. It
   runs every round in shadow so Phase 7 has calibration evidence;
   `MUSE_SECURITY_AI=off` is its off-switch, and
-  `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse for the pass.
-  **Latency:** each hierarchy leg gets the stage's full `timeoutMs` (no
-  shared deadline), and the legs run in sequence, so when legs fail or
-  hang the stage's worst case is roughly five times the old single
-  Muse call (up to five model calls, each billed by its provider). The
-  stage `timeoutMs` is a per-leg bound, not a stage bound: size it for
-  the chain, or pin Muse with `ULTRATHINK_REVIEW_HIERARCHY=off` to keep
-  the single-call bound.
+  `MUSE_SECURITY_AI_HIERARCHY=off` pins Muse for the pass.
+  **Latency:** the stage's `timeoutMs` bounds the whole chain, not each
+  leg. The legs share one deadline: each runs under the time still left
+  (the Muse/Qwen/OpenRouter child's timeout, the API legs' abort
+  signal), and once it is spent the remaining legs record `skipped
+  (stage timeout of <N>ms spent)`. A failing chain can still bill up to
+  five model calls, one per provider.
+- **Sticky leg:** the pass keeps its own sticky session across rounds,
+  separate from the review's, so a review-leg failure never changes
+  which provider the security pass tries first.
 
 ## Reconciliation with the detections programme (P-SPE-15, SPE-46296)
 

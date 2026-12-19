@@ -328,6 +328,34 @@ describe("runAiSecurityStage", () => {
 		expect(result.run.detail).toContain("openrouter: skipped");
 	});
 
+	test("MUSE_SECURITY_AI_HIERARCHY=off keeps the pass on Muse: no other provider sees the diff", async () => {
+		let claudeCalled = false;
+		const result = await runAiSecurityStage({
+			run: () => ({ exitCode: 1, stdout: "", stderr: "Subscription quota exhausted" }),
+			cwd: "/tmp",
+			diff,
+			deterministic: DETERMINISTIC,
+			kbPackPresent: false,
+			env: {
+				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "off",
+				MUSE_OAUTH_TOKEN: "test-token",
+				ANTHROPIC_API_KEY: "sk-ant-test",
+			},
+			timeoutMs: 5000,
+			providers: {
+				claude: async () => {
+					claudeCalled = true;
+					return JSON.stringify({ findings: [] });
+				},
+			},
+		});
+		expect(result.run.status).toBe("failed");
+		expect(result.run.detail).toContain("muse:");
+		expect(result.run.detail).not.toContain("claude:");
+		expect(claudeCalled).toBe(false);
+	});
+
 	test("a diff over the review cap fails before any leg runs", async () => {
 		let called = false;
 		const result = await runAiSecurityStage({

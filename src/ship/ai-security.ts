@@ -29,6 +29,12 @@
  * the round. Muse runs the incumbent reviewer's shape: headless muse
  * exec, empty preset, all tools off, the same model route and step cap,
  * OAuth only (fail-closed when no token resolves).
+ *
+ * Egress opt-out: MUSE_SECURITY_AI_HIERARCHY=off pins this pass to Muse
+ * (the diff and D-ref findings never reach the non-Muse providers) while
+ * the review keeps its hierarchy. `timeoutMs` bounds the whole chain:
+ * legs share one deadline, so the stage never exceeds the configured
+ * bound however many legs fail.
  */
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -60,6 +66,9 @@ export const AI_SECURITY_STAGE = "ai-security";
 /** System prompt shared by every hierarchy leg; the pass contract rides in the user prompt. */
 const AI_SECURITY_SYSTEM =
 	"Reply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.";
+
+/** Per-repo egress opt-out for this pass only: "off" pins Muse, other values keep the hierarchy. */
+const AI_SECURITY_HIERARCHY_ENV = "MUSE_SECURITY_AI_HIERARCHY";
 
 /** One finding as the AI pass claimed it, before ceiling enforcement. */
 export interface AiClaimedFinding {
@@ -358,18 +367,20 @@ export async function runAiSecurityStage(input: {
 		kbPackPresent: input.kbPackPresent,
 	});
 	const completion = await completeWithHierarchy({
-		muse: createMuseSecurityCompleter({
-			run,
-			cwd: input.cwd,
-			timeoutMs: input.timeoutMs,
-			env,
-		}),
+		muse: (timeoutMs) =>
+			createMuseSecurityCompleter({
+				run,
+				cwd: input.cwd,
+				timeoutMs,
+				env,
+			}),
 		system: AI_SECURITY_SYSTEM,
 		user: prompt,
 		cwd: input.cwd,
 		timeoutMs: input.timeoutMs,
 		env,
 		run,
+		museOnly: env[AI_SECURITY_HIERARCHY_ENV]?.trim().toLowerCase() === "off",
 		...(input.session ? { session: input.session } : {}),
 		...(input.openrouterModel ? { openrouterModel: input.openrouterModel } : {}),
 		...(input.providers ? { providers: input.providers } : {}),
