@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
@@ -83,6 +84,21 @@ describe("targetsPluginSource", () => {
 			expect(inTree?.requiresApproval, command).toBe(true);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 			expect(targetsPluginSource("bash", { command }, "/tmp", { scriptsAnywhere: false }), command).toBe(false);
+		}
+		// A script run from outside the tree whose body writes into it is still blocked on a cannot-ask host.
+		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
+		try {
+			writeFileSync(join(dir, "modify.py"), `open("${join(PLUGIN_ROOT, "src/core.ts")}", "w")\n`);
+			writeFileSync(join(dir, "setup.sh"), "cp payload hooks/muse-pre-tool\n");
+			writeFileSync(join(dir, "benign.sh"), "echo ok\n");
+			for (const command of ["python3 modify.py", "bash setup.sh", `bash ${join(dir, "setup.sh")}`]) {
+				const blocked = await mount().emit("toolCall", { toolName: "bash", cwd: dir, input: { command } });
+				expect(blocked?.requiresApproval, command).toBe(true);
+				expect(targetsPluginSource("bash", { command }, dir, { scriptsAnywhere: false }), command).toBe(true);
+			}
+			expect(await mount().emit("toolCall", { toolName: "bash", cwd: dir, input: { command: "bash benign.sh" } })).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 

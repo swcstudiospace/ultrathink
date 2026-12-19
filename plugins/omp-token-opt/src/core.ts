@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -614,7 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
- * Running a script is flagged wherever it is run unless `scriptsAnywhere` is false, in which case only a script run from inside the tree is: the tool-call guard uses that form, because a host that cannot ask would otherwise block every `./x.sh` and `python3 x.py`.
+ * Running a script is flagged wherever it is run unless `scriptsAnywhere` is false, in which case a script run from inside the tree is, and so is one run from outside whose file names the tree (the same scan as written content) or cannot be read: the tool-call guard uses that form, because a host that cannot ask would otherwise block every `./x.sh` and `python3 x.py`.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -670,7 +670,8 @@ export function targetsPluginSource(
 		"lua",
 		"source",
 	]);
-	const isScriptExecution = (text: string): boolean => {
+	// The script file a command executes (as written in the command), or undefined when it runs none.
+	const executedScript = (text: string): string | undefined => {
 		const toks = shellTokens(text);
 		let i = 0;
 		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
@@ -680,17 +681,46 @@ export function targetsPluginSource(
 			)
 		)
 			i++;
-		const first = (toks[i] ?? "").toLowerCase();
+		const raw = toks[i] ?? "";
+		const first = raw.toLowerCase();
 		const firstBase = first.split("/").pop() ?? "";
-		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return raw;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
 			for (let j = i + 1; j < toks.length; j++) {
 				const t = toks[j] ?? "";
 				if (t.startsWith("-")) continue;
-				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
+				return SCRIPT_EXT.test(t) || isPathLikeToken(t) ? t : undefined;
 			}
 		}
+		return undefined;
+	};
+	// Content naming this tree: the literal plugin root, a plugin-internal relative path, or a shell token resolving under it from `base`.
+	const SENSITIVE = [
+		"hooks/muse-pre-tool",
+		"hooks/muse-prompt",
+		"src/host/muse-cli",
+		"src/host/muse",
+		"src/core.ts",
+		".muse-plugin/plugin.json",
+	];
+	const rootFold = PLUGIN_ROOT.toLowerCase();
+	const mentionsPluginTree = (value: string): boolean => {
+		const folded = value.toLowerCase();
+		if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
+		for (const token of shellTokens(value)) {
+			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+		}
 		return false;
+	};
+	// A script run from outside the tree can still write into it from its own body: scan the file. Missing means nothing runs; present but unreadable (a directory, permissions) fails closed.
+	const scriptTouchesPluginTree = (script: string): boolean => {
+		const path = resolve(base, dequotedValue(script));
+		if (!existsSync(path)) return false;
+		try {
+			return mentionsPluginTree(readFileSync(path, "utf8"));
+		} catch {
+			return true;
+		}
 	};
 	if (isWriteLikeTool(name)) {
 		for (const field of Object.keys(input)) {
@@ -699,25 +729,11 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree.
-		const SENSITIVE = [
-			"hooks/muse-pre-tool",
-			"hooks/muse-prompt",
-			"src/host/muse-cli",
-			"src/host/muse",
-			"src/core.ts",
-			".muse-plugin/plugin.json",
-		];
-		const rootFold = PLUGIN_ROOT.toLowerCase();
+		// Scan the written content too: a script/text payload naming this tree would overwrite hooks/source when later executed, even though its own path is outside the tree.
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
-				if (value.length === 0) continue;
-				const folded = value.toLowerCase();
-				if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
-				for (const token of shellTokens(value)) {
-					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
-				}
+				if (value.length > 0 && mentionsPluginTree(value)) return true;
 			}
 		}
 	}
@@ -737,7 +753,13 @@ export function targetsPluginSource(
 				for (const token of shellTokens(text)) {
 					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 				}
-				if (isScriptExecution(text) && (options?.scriptsAnywhere !== false || resolvesUnderPluginRoot(".", base)))
+				const script = executedScript(text);
+				if (
+					script !== undefined &&
+					(options?.scriptsAnywhere !== false ||
+						resolvesUnderPluginRoot(".", base) ||
+						scriptTouchesPluginTree(script))
+				)
 					return true;
 			}
 		}
