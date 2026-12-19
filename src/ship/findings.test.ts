@@ -1437,40 +1437,8 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 	});
 });
 
-describe("reconcileRound with parsed diff evidence (issue #542)", () => {
-	test("a path-only finding settles when its file's only change is an insertion (F-74 shape)", () => {
-		const ledger = createLedger("acme/app", 7);
-		reconcileRound(
-			ledger,
-			[
-				{
-					...raw({
-						body: "console-ci.yml: workflow runs with default token permissions",
-						path: ".github/workflows/console-ci.yml",
-						severity: "minor",
-					}),
-					line: undefined,
-				},
-			],
-			{ round: 1, headSha: "a".repeat(40) },
-		);
-		const diff = [
-			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
-			"--- a/.github/workflows/console-ci.yml",
-			"+++ b/.github/workflows/console-ci.yml",
-			"@@ -2,0 +3,2 @@",
-			"+permissions:",
-			"+  contents: read",
-		].join("\n");
-		const { addressed } = reconcileRound(ledger, [], {
-			round: 2,
-			headSha: "b".repeat(40),
-			changedSince: () => changedRangesFromDiff(diff),
-		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-	});
-
-	test("an insertion elsewhere in the file settles a path-only finding but leaves a path-plus-line finding open", () => {
+describe("reconcileRound with parsed diff evidence", () => {
+	test("an insertion-only change settles neither a path-only finding nor a line finding at its seam", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -1486,7 +1454,7 @@ describe("reconcileRound with parsed diff evidence (issue #542)", () => {
 				raw({
 					body: "console-ci.yml: deploy step uses an unpinned action",
 					path: ".github/workflows/console-ci.yml",
-					line: 20,
+					line: 3,
 					severity: "minor",
 				}),
 			],
@@ -1497,50 +1465,15 @@ describe("reconcileRound with parsed diff evidence (issue #542)", () => {
 			"--- a/.github/workflows/console-ci.yml",
 			"+++ b/.github/workflows/console-ci.yml",
 			"@@ -2,0 +3,2 @@",
-			"+permissions:",
-			"+  contents: read",
+			"+# unrelated comment",
+			"+",
 		].join("\n");
 		const { addressed } = reconcileRound(ledger, [], {
 			round: 2,
 			headSha: "b".repeat(40),
 			changedSince: () => changedRangesFromDiff(diff),
 		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(ledger.findings[1]?.disposition.status).toBe("open");
-	});
-
-	test("a line-1 finding settles on a prepended remedy; a citation away from the seam stays open (F-73 / F-93 shapes)", () => {
-		const ledger = createLedger("acme/app", 7);
-		reconcileRound(
-			ledger,
-			[
-				raw({
-					body: "0028.sql: duplicate keys survive the migration",
-					path: "console/drizzle/0028.sql",
-					line: 1,
-					severity: "minor",
-				}),
-				raw({
-					body: "0028.sql: cursor remap is missing",
-					path: "console/drizzle/0028.sql",
-					line: 4,
-					severity: "minor",
-				}),
-			],
-			{ round: 1, headSha: "a".repeat(40) },
-		);
-		const diff = [
-			"diff --git a/console/drizzle/0028.sql b/console/drizzle/0028.sql",
-			"--- a/console/drizzle/0028.sql",
-			"+++ b/console/drizzle/0028.sql",
-			"@@ -0,0 +1,26 @@",
-		].join("\n");
-		const { addressed } = reconcileRound(ledger, [], {
-			round: 2,
-			headSha: "b".repeat(40),
-			changedSince: () => changedRangesFromDiff(diff),
-		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(ledger.findings[1]?.disposition.status).toBe("open");
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
 });
