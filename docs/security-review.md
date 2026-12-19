@@ -95,14 +95,15 @@ directory's README for provenance, licence and the precision bar).
 ## Stage 3: AI chained-exploit pass (SPE-46295, landed)
 
 A second model pass (`src/ship/ai-security.ts`) over the diff plus the
-deterministic stages' findings, numbered D1..Dn. It runs through the
-same five-bot replacement chain as the review - Muse headless `muse
-exec` first (empty preset, tools off, same model route and step cap),
-then Claude API, DeepSeek API, Qwen CLI, OpenRouter via omp; the first
-leg whose reply passes `parseAiReply` wins and stamps the stage detail
-`via <signalSource> <model>`. Every leg failing or skipping records the
-stage failed naming each leg's reason. Its one job is exploitable
-chains: impacts no single finding shows.
+deterministic stages' findings, numbered D1..Dn. By default it runs on
+Muse only: headless `muse exec` (empty preset, tools off, same model
+route and step cap). With `MUSE_SECURITY_AI_HIERARCHY=on` it runs
+through the same five-bot replacement chain as the review - Muse
+first, then Claude API, DeepSeek API, Qwen CLI, OpenRouter via omp; the
+first leg whose reply passes `parseAiReply` wins and stamps the stage
+detail `via <signalSource> <model>`. Every leg failing or skipping
+records the stage failed naming each leg's reason. Its one job is
+exploitable chains: impacts no single finding shows.
 
 - **The ceiling (owner's HITL default, enforced by the driver, not by
   asking the model nicely):** blocker is never available to this
@@ -121,25 +122,21 @@ chains: impacts no single finding shows.
   three claims exercise all three ceiling paths (capped, demoted,
   demoted-on-unverifiable-signal); the case fails if the ceiling ever
   leaks.
-- **Data egress (policy decision):** before the hierarchy the pass was
-  Muse-only and OAuth-gated, so the diff and the deterministic findings
-  left the runner for one provider. With the hierarchy on, a Muse
-  failure sends the full PR diff plus every D-ref finding (SCA
+- **Data egress (opt-in):** by default the pass is Muse-only and
+  OAuth-gated, so the diff and the deterministic findings leave the
+  runner for one provider. A repo that sets
+  `MUSE_SECURITY_AI_HIERARCHY=on` opts into the hierarchy: a Muse
+  failure then sends the full PR diff plus every D-ref finding (SCA
   advisories and Opengrep matches: provenance, severity, path and
   body) to Claude API, DeepSeek API, Qwen CLI and OpenRouter in turn,
-  each under its own provider's retention and training terms. This
-  widens the security pass's egress scope to the same provider set the
-  review already sends the diff to; it is accepted deliberately so an
-  exhausted Muse does not fail the stage. A repo whose code or
-  findings must not reach those providers sets
-  `MUSE_SECURITY_AI_HIERARCHY=off` (this pass on Muse only, the review
-  keeps its hierarchy), `ULTRATHINK_REVIEW_HIERARCHY=off` (Muse only
-  for both) or `MUSE_SECURITY_AI=off` (no AI pass), or leaves the
-  non-Muse providers' credentials unset so those legs skip.
+  each under its own provider's retention and training terms, so an
+  exhausted Muse does not fail the stage. `ULTRATHINK_REVIEW_HIERARCHY=off`
+  still pins Muse for both the review and this pass, and
+  `MUSE_SECURITY_AI=off` disables the pass.
 - **Cost note:** the pass is a second model call per review round. It
   runs every round in shadow so Phase 7 has calibration evidence;
-  `MUSE_SECURITY_AI=off` is its off-switch, and
-  `MUSE_SECURITY_AI_HIERARCHY=off` pins Muse for the pass.
+  `MUSE_SECURITY_AI=off` is its off-switch, and Muse is the only leg
+  unless `MUSE_SECURITY_AI_HIERARCHY=on`.
   **Latency:** the stage's `timeoutMs` bounds the whole chain, not each
   leg. The legs share one deadline: each runs under the time still left
   (the Muse/Qwen/OpenRouter child's timeout, the API legs' abort

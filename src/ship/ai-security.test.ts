@@ -218,7 +218,7 @@ describe("runAiSecurityStage", () => {
 			diff,
 			deterministic: [],
 			kbPackPresent: false,
-			env: { HOME: NO_HOME },
+			env: { HOME: NO_HOME, MUSE_SECURITY_AI_HIERARCHY: "on" },
 			timeoutMs: 5000,
 		});
 		expect(result.run.status).toBe("failed");
@@ -245,6 +245,7 @@ describe("runAiSecurityStage", () => {
 			kbPackPresent: false,
 			env: {
 				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
 				MUSE_OAUTH_TOKEN: "test-token",
 				ANTHROPIC_API_KEY: "sk-ant-test",
 			},
@@ -278,6 +279,7 @@ describe("runAiSecurityStage", () => {
 			kbPackPresent: false,
 			env: {
 				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
 				ANTHROPIC_API_KEY: "sk-ant-test",
 				DEEPSEEK_API_KEY: "ds-test",
 			},
@@ -309,6 +311,7 @@ describe("runAiSecurityStage", () => {
 			kbPackPresent: false,
 			env: {
 				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
 				MUSE_OAUTH_TOKEN: "test-token",
 				ANTHROPIC_API_KEY: "sk-ant-test",
 			},
@@ -328,7 +331,7 @@ describe("runAiSecurityStage", () => {
 		expect(result.run.detail).toContain("openrouter: skipped");
 	});
 
-	test("MUSE_SECURITY_AI_HIERARCHY=off keeps the pass on Muse: no other provider sees the diff", async () => {
+	test("MUSE_SECURITY_AI_HIERARCHY unset keeps the pass on Muse: no other provider sees the diff", async () => {
 		let claudeCalled = false;
 		const result = await runAiSecurityStage({
 			run: () => ({ exitCode: 1, stdout: "", stderr: "Subscription quota exhausted" }),
@@ -338,7 +341,6 @@ describe("runAiSecurityStage", () => {
 			kbPackPresent: false,
 			env: {
 				HOME: NO_HOME,
-				MUSE_SECURITY_AI_HIERARCHY: "off",
 				MUSE_OAUTH_TOKEN: "test-token",
 				ANTHROPIC_API_KEY: "sk-ant-test",
 			},

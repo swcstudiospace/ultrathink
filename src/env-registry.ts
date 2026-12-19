@@ -1149,7 +1149,7 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"review-app",
 		"string",
 		"ULTRATHINK_REVIEW_HIERARCHY",
-		'Five-bot review hierarchy for the CI driver (Muse > Claude > DeepSeek > Qwen > OpenRouter, each replacing the previous on any failure; Claude and DeepSeek call their APIs, Qwen runs its CLI, OpenRouter runs via omp) and for the AI chained-exploit (ai-security) security stage: unset or any value other than "off" keeps the hierarchy on; "off" pins the single Muse path for both.',
+		'Five-bot review hierarchy for the CI driver (Muse > Claude > DeepSeek > Qwen > OpenRouter, each replacing the previous on any failure; Claude and DeepSeek call their APIs, Qwen runs its CLI, OpenRouter runs via omp): unset or any value other than "off" keeps the hierarchy on; "off" pins the single Muse path. The AI chained-exploit (ai-security) security stage uses the hierarchy only when MUSE_SECURITY_AI_HIERARCHY=on and this is not "off"; otherwise it stays on Muse.',
 	),
 	row(
 		"service",

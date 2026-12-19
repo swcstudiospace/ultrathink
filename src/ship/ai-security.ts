@@ -30,9 +30,10 @@
  * exec, empty preset, all tools off, the same model route and step cap,
  * OAuth only (fail-closed when no token resolves).
  *
- * Egress opt-out: MUSE_SECURITY_AI_HIERARCHY=off pins this pass to Muse
- * (the diff and D-ref findings never reach the non-Muse providers) while
- * the review keeps its hierarchy. `timeoutMs` bounds the whole chain:
+ * Egress is opt-in: by default this pass runs on Muse only, so the diff
+ * and D-ref findings never reach the non-Muse providers.
+ * MUSE_SECURITY_AI_HIERARCHY=on opts the pass into the hierarchy (still
+ * pinned to Muse when ULTRATHINK_REVIEW_HIERARCHY=off). `timeoutMs` bounds the whole chain:
  * legs share one deadline, so the stage never exceeds the configured
  * bound however many legs fail.
  */
@@ -67,7 +68,7 @@ export const AI_SECURITY_STAGE = "ai-security";
 const AI_SECURITY_SYSTEM =
 	"Reply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.";
 
-/** Per-repo egress opt-out for this pass only: "off" pins Muse, other values keep the hierarchy. */
+/** Per-repo egress opt-in for this pass only: "on" enables the hierarchy, anything else pins Muse. */
 const AI_SECURITY_HIERARCHY_ENV = "MUSE_SECURITY_AI_HIERARCHY";
 
 /** One finding as the AI pass claimed it, before ceiling enforcement. */
@@ -380,7 +381,7 @@ export async function runAiSecurityStage(input: {
 		timeoutMs: input.timeoutMs,
 		env,
 		run,
-		museOnly: env[AI_SECURITY_HIERARCHY_ENV]?.trim().toLowerCase() === "off",
+		museOnly: env[AI_SECURITY_HIERARCHY_ENV]?.trim().toLowerCase() !== "on",
 		...(input.session ? { session: input.session } : {}),
 		...(input.openrouterModel ? { openrouterModel: input.openrouterModel } : {}),
 		...(input.providers ? { providers: input.providers } : {}),

@@ -16,7 +16,7 @@ Semantics:
 
 - **Replacement, not a vote.** Any failure of the active leg (quota exhaustion, HTTP 401/403/404/429/5xx, timeout, unparseable reply, score/findings mismatch) falls through to the next leg. The winning leg's model id and signal source stamp the review result.
 - **Credential-absent legs are skipped, never spawned.** A blank or missing key is reported as `skipped (no <KEY> ...)` in the final error when every leg fails.
-- **Same chain for the `ai-security` stage.** The required AI chained-exploit security stage (`src/ship/ai-security.ts`) also runs through this hierarchy: an exhausted Muse no longer fails that stage (its detail names the leg/model, e.g. `via claude-api claude-haiku-5-5`). The Claude/DeepSeek keys cover both the review and the `ai-security` stage; `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse for both; `MUSE_SECURITY_AI_HIERARCHY=off` pins Muse for the `ai-security` stage only (its egress opt-out). The stage keeps its own sticky leg, and its timeout bounds the whole chain rather than each leg.
+- **`ai-security` stage chain is opt-in.** The required AI chained-exploit security stage (`src/ship/ai-security.ts`) runs on Muse only by default, so the PR diff and deterministic findings never reach the other providers. Setting `MUSE_SECURITY_AI_HIERARCHY=on` opts that stage into this hierarchy: an exhausted Muse then no longer fails it (its detail names the leg/model, e.g. `via claude-api claude-haiku-5-5`), and the Claude/DeepSeek keys cover both the review and the `ai-security` stage. `ULTRATHINK_REVIEW_HIERARCHY=off` pins Muse for both. The stage keeps its own sticky leg, and its timeout bounds the whole chain rather than each leg.
 - **Fail closed.** When no leg can run or every leg fails, the review result is `failed` with `score: null` and an error naming each leg's redacted reason. A score is never fabricated.
 - **Model ids are configurable and validated.** Defaults live in `src/review/api-providers.ts` (`CLAUDE_REVIEW_API_DEFAULT_MODEL`, `DEEPSEEK_REVIEW_API_DEFAULT_MODEL`). An invalid id fails the leg naming the variable; the driver never substitutes a different model.
 - **Secrets are redacted.** API keys never reach argv, logs, comments, artifacts or thrown errors (`redactSecrets`).
@@ -86,7 +86,7 @@ Confirm:
 
 - The log names the provider/model that served the review (Muse first; when Muse reports quota exhaustion such as HTTP 429 `Subscription quota exhausted`, the Claude leg runs next and the verdict reflects `claude-api`).
 - When `ANTHROPIC_API_KEY` is added and `DEEPSEEK_API_KEY` is not (or vice versa), the configured leg serves and the unconfigured leg is skipped without failing the chain.
-- The `ai-security` stage line shows `ran` with the same `via <signalSource> <model>` stamp (or a failure naming each leg), so an exhausted Muse no longer caps the driver score at 4/5.
+- With `MUSE_SECURITY_AI_HIERARCHY=on`, the `ai-security` stage line shows `ran` with the same `via <signalSource> <model>` stamp (or a failure naming each leg), so an exhausted Muse no longer caps the driver score at 4/5. Without it, the stage stays on Muse.
 - No key value appears in logs, comments or artifacts.
 - With all five legs uncredentialed or failing, the result is a failed review (no score, no merge).
 
