@@ -218,7 +218,7 @@ async function postReviewCall(opts: {
 	const text = opts.parse(body);
 	if (text === undefined || text === "") {
 		const hint = hitOutputCap(body)
-			? " (output token cap reached before any answer text; reasoning tokens share the cap)"
+			? " (output token cap reached before any answer text)"
 			: "";
 		throw new Error(
 			redactSecrets(`${opts.label} returned no completion text${hint}: ${raw.slice(0, 300)}`, opts.apiKey),
