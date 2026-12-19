@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
@@ -70,6 +71,100 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
+	test("every script run is blocked on a cannot-ask host, from inside the tree and from anywhere else", async () => {
+		const mountOmp = () => {
+			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
+			const pi = {
+				setLabel() {},
+				zod: { object: (shape: Record<string, unknown>) => shape, string: () => "string" },
+				registerTool() {},
+				registerCommand() {},
+				on(event: string, fn: (event: unknown, ctx: unknown) => unknown) {
+					if (event === "tool_call") handler = fn;
+				},
+				events: { emit() {} },
+			};
+			createTokenOpt(createOmpHost(pi as unknown as PiLike), {
+				flags: ALL_FLAGS_OFF,
+				rtkBinary: () => null,
+				rtkExtensionPresent: () => false,
+			});
+			return handler!;
+		};
+		const dir = mkdtempSync(join(tmpdir(), "plugin-source-"));
+		try {
+			for (const command of [
+				"bash vars.sh",
+				"./cd.sh",
+				"sh nested.sh",
+				"python3 run.py",
+				"./run_tests.sh 2>&1; echo $?",
+				"bun run ./hooks/x.ts",
+			]) {
+				// The guard itself decides, independent of any host's ask fallback and of cwd.
+				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				const inTree = await mountOmp()(
+					{ toolName: "bash", cwd: PLUGIN_ROOT, input: { command } },
+					{},
+				);
+				expect(inTree, command).toEqual({
+					block: true,
+					reason: expect.stringContaining("requires approval"),
+				});
+				const outside = await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {});
+				expect(outside, command).toEqual({
+					block: true,
+					reason: expect.stringContaining("requires approval"),
+				});
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("runner subcommands are classified by the script word they take", () => {
+		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them, from any cwd.
+		for (const command of [
+			"bun run /tmp/x.ts",
+			"bun test /tmp/script.sh",
+			"bun --bun run /tmp/x.ts",
+			"deno run /tmp/x.ts",
+			"node /tmp/x.js",
+			"bun --cwd dir run /tmp/x.ts",
+			"bash -o pipefail /tmp/x.sh",
+			"deno run --config cfg.json /tmp/x.ts",
+			"python3 -W ignore /tmp/x.py",
+			// Any path-like word after an interpreter or runner counts, so runner commands with path arguments are refused too.
+			"python3 -m pytest /tmp/tests/",
+			"bun test /tmp/foo.test.ts",
+			"python3 -m http.server --directory /tmp/public/",
+		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+		}
+		for (const command of [
+			"bun run build",
+			"bun test",
+			"bun install",
+			"deno task check",
+			"bun --cwd dir run build",
+			"python3 -m pytest",
+			"pytest /tmp/tests/",
+		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		// A script inside the tree is flagged from any cwd by its own path.
+		expect(
+			targetsPluginSource(
+				"bash",
+				{ command: `bun run ${join(PLUGIN_ROOT, "hooks/x.ts")}` },
+				"/tmp",
+			),
+		).toBe(true);
+	});
+
 	test("F-4/F-1: compound write tools, variant path fields, written script content, and script execution flag", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of ["write_file", "file_edit", "WriteFile"]) {
@@ -97,13 +192,14 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Executing a script whose contents were written earlier flags from any cwd.
+		// Executing a script flags from any cwd: its body can reach the tree without naming it.
 		for (const command of [
 			"python3 /tmp/payload.py",
 			"bash ./setup.sh",
 			"node /tmp/x.js",
 			"./setup.sh",
 		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
 			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);

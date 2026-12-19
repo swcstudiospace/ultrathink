@@ -614,6 +614,7 @@ function stringValues(raw: unknown): string[] {
  * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
  * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
  * `cwd` resolves relative targets; absent/empty, the process cwd is used.
+ * Running a script is flagged wherever it is run, on every host: for command carriers (shell-like, unknown, or delegation tools) the branch below returns true when `isScriptExecution` matches, regardless of any tree match or `cwd`. Its body is not in the command, can change between this check and execution, and can reach the tree indirectly (variable-built paths, `cd` then relative writes, nested or sourced scripts, `make`, generated files), so no scan of it, including the write-time content scan below, is a sound basis for letting it run.
  */
 export function targetsPluginSource(
 	name: string | undefined,
@@ -682,11 +683,28 @@ export function targetsPluginSource(
 		const firstBase = first.split("/").pop() ?? "";
 		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
 		if (first === "." || INTERPRETERS.has(firstBase)) {
-			for (let j = i + 1; j < toks.length; j++) {
-				const t = toks[j] ?? "";
-				if (t.startsWith("-")) continue;
-				return SCRIPT_EXT.test(t) || isPathLikeToken(t);
-			}
+			// Check every remaining word, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`, `bash -o pipefail ./x.sh`) and runner subcommands (`bun run`, `deno run`) put the script after other words. `bun run build` and a bare `bun test` stay non-script because no word names a script or path.
+			return toks
+				.slice(i + 1)
+				.some((t) => !t.startsWith("-") && (SCRIPT_EXT.test(t) || isPathLikeToken(t)));
+		}
+		return false;
+	};
+	// Content naming this tree: the literal plugin root, a plugin-internal relative path, or a shell token resolving under it from `base`.
+	const SENSITIVE = [
+		"hooks/muse-pre-tool",
+		"hooks/muse-prompt",
+		"src/host/muse-cli",
+		"src/host/muse",
+		"src/core.ts",
+		".muse-plugin/plugin.json",
+	];
+	const rootFold = PLUGIN_ROOT.toLowerCase();
+	const mentionsPluginTree = (value: string): boolean => {
+		const folded = value.toLowerCase();
+		if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
+		for (const token of shellTokens(value)) {
+			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
 		}
 		return false;
 	};
@@ -697,25 +715,11 @@ export function targetsPluginSource(
 				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
 			}
 		}
-		// Scan the written content too: a script/text payload naming this tree (literal plugin root or a plugin-internal relative path, or a shell token resolving under it) would overwrite hooks/source when later executed, even though its own path is outside the tree.
-		const SENSITIVE = [
-			"hooks/muse-pre-tool",
-			"hooks/muse-prompt",
-			"src/host/muse-cli",
-			"src/host/muse",
-			"src/core.ts",
-			".muse-plugin/plugin.json",
-		];
-		const rootFold = PLUGIN_ROOT.toLowerCase();
+		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it (including ones isScriptExecution does not recognise) can reach hooks/source, even though its own path is outside the tree.
 		for (const field of Object.keys(input)) {
 			if (isPathField(field)) continue;
 			for (const value of stringValues(input[field])) {
-				if (value.length === 0) continue;
-				const folded = value.toLowerCase();
-				if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
-				for (const token of shellTokens(value)) {
-					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
-				}
+				if (value.length > 0 && mentionsPluginTree(value)) return true;
 			}
 		}
 	}
