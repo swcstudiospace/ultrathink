@@ -44,7 +44,7 @@ import {
 	type StageRun,
 } from "./findings.ts";
 import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
-import { createGithub, failedCheckNames, type Github } from "./github.ts";
+import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
 	countKbOmittedFiles,
@@ -353,35 +353,23 @@ function armAutoMergeWithGh(input: {
 	}
 }
 
-/**
- * Names of the PR's failed checks, for the merge-held message; [] when the query fails.
- *
- * Behaviour, called out (PR #558, finding F-2): the names derive from the
- * statusCheckRollup via `failedCheckNames` (github.ts) - the same
- * classification `classifyChecks` gates on - not from `gh pr checks`
- * buckets. The failing set is FAILED_CONCLUSIONS / FAILED_STATES
- * (FAILURE, CANCELLED, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE /
- * FAILURE, ERROR), which covers every outcome `gh pr checks` buckets as
- * fail; the one deliberate difference is provenance - the rollup path can
- * exclude the gate's own checks, which is the point of the change.
- */
-export function failedCheckNamesWithGh(input: {
+/** Names of the PR's failed checks, for the merge-held message; [] when the query fails. */
+function failedCheckNamesWithGh(input: {
 	run: Run;
 	cwd: string;
 	timeoutMs?: number;
 	prNumber: number;
 }): string[] {
-	const reply = input.run(
-		["gh", "pr", "view", String(input.prNumber), "--json", "statusCheckRollup"],
-		{
-			cwd: input.cwd,
-			timeoutMs: input.timeoutMs,
-		},
-	);
+	const reply = input.run(["gh", "pr", "checks", String(input.prNumber), "--json", "name,bucket"], {
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+	});
 	if (reply.exitCode !== 0) return [];
 	try {
-		const parsed = JSON.parse(reply.stdout) as { statusCheckRollup?: unknown };
-		return failedCheckNames(parsed.statusCheckRollup);
+		const rows = JSON.parse(reply.stdout) as { name?: unknown; bucket?: unknown }[];
+		return rows
+			.filter((row) => row.bucket === "fail" && typeof row.name === "string")
+			.map((row) => row.name as string);
 	} catch {
 		return [];
 	}
