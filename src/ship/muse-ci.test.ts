@@ -1741,7 +1741,11 @@ describe("main env wiring: drift note + reviewer SHA", () => {
 	test("reviewer SHA is git's 40-hex HEAD, else undefined", () => {
 		expect(readReviewerSha(() => `${SHA_A}\n`)).toBe(SHA_A);
 		expect(readReviewerSha(() => "not-a-sha\n")).toBeUndefined();
-		expect(readReviewerSha(() => SHA_A.toUpperCase())).toBeUndefined();
+		// A fixed mixed-case literal: its lowercase form is accepted, so the
+		// rejection below is proven to come from the case check alone.
+		const mixedCase = "0123456789ABCDEFabcdef0123456789ABCDEF01";
+		expect(readReviewerSha(() => mixedCase.toLowerCase())).toBe(mixedCase.toLowerCase());
+		expect(readReviewerSha(() => mixedCase)).toBeUndefined();
 		expect(
 			readReviewerSha(() => {
 				throw new Error("git: not a repository");

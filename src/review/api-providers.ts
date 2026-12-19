@@ -228,6 +228,10 @@ async function postReviewCall(opts: {
 	signal?: AbortSignal;
 }): Promise<string> {
 	let body = opts.body;
+	// Set once the first reply was empty and an escalated retry is sent: if
+	// the retry itself fails (e.g. the provider rejects the raised cap for
+	// this model), the error still carries the first reply's diagnosis.
+	let firstEmpty: string | undefined;
 	for (let attempt = 0; ; attempt++) {
 		let response: Response;
 		try {
@@ -244,9 +248,17 @@ async function postReviewCall(opts: {
 		}
 		const raw = await response.text();
 		if (!response.ok) {
+			const failure = failureMessage(
+				opts.label,
+				response.status,
+				raw,
+				opts.model,
+				opts.keyEnv,
+				opts.modelEnv,
+			);
 			throw new Error(
 				redactSecrets(
-					failureMessage(opts.label, response.status, raw, opts.model, opts.keyEnv, opts.modelEnv),
+					firstEmpty ? `${firstEmpty}; the escalated retry failed: ${failure}` : failure,
 					opts.apiKey,
 				),
 			);
@@ -259,18 +271,15 @@ async function postReviewCall(opts: {
 		}
 		const text = opts.parse(parsed);
 		if (text !== undefined && text !== "") return text;
+		const detail = opts.emptyDetail?.(parsed);
+		const empty = `${opts.label} returned no completion text${detail ? ` (${detail})` : ""}: ${raw.slice(0, 300)}`;
 		const retryMax = attempt === 0 ? opts.emptyRetryMaxTokens?.(parsed) : undefined;
 		if (retryMax !== undefined && opts.bodyFor) {
+			firstEmpty = empty;
 			body = opts.bodyFor(retryMax);
 			continue;
 		}
-		const detail = opts.emptyDetail?.(parsed);
-		throw new Error(
-			redactSecrets(
-				`${opts.label} returned no completion text${detail ? ` (${detail})` : ""}: ${raw.slice(0, 300)}`,
-				opts.apiKey,
-			),
-		);
+		throw new Error(redactSecrets(empty, opts.apiKey));
 	}
 }
 

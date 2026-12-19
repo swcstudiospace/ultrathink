@@ -280,6 +280,32 @@ describe("createDeepseekReviewCompleter", () => {
 		expect(requestBody(calls[1]?.init).max_tokens).toBe(16384);
 	});
 
+	test("a retry the provider rejects (e.g. cap above the model's limit) still reports the first reply's diagnosis", async () => {
+		const exhausted = {
+			choices: [
+				{
+					finish_reason: "length",
+					message: { role: "assistant", content: "", reasoning_content: "thinking…" },
+				},
+			],
+		};
+		let n = 0;
+		const { fetchFn, calls } = fakeFetch(() =>
+			n++ === 0
+				? jsonResponse(exhausted)
+				: new Response(`max_tokens exceeds model limit ${DEEPSEEK_KEY}`, { status: 400 }),
+		);
+		const failure = createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn,
+		})("s", "u");
+		await expect(failure).rejects.toThrow(
+			/returned no completion text \(finish_reason=length, reasoning_content=present\).*escalated retry failed: .*400/,
+		);
+		await expect(failure).rejects.not.toThrow(DEEPSEEK_KEY);
+		expect(calls).toHaveLength(2);
+	});
+
 	test("a still-empty reply after the retry fails naming the finish reason; a plain empty reply never retries", async () => {
 		const exhausted = {
 			choices: [

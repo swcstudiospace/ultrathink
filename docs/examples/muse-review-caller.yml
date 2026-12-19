@@ -166,7 +166,11 @@ jobs:
           fi
           err_file="$(mktemp)"
           if ! caller_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/muse-review.yml?ref=$base_sha" --jq .content 2>"$err_file")"; then
-            echo "::error::could not read the base branch's muse-review.yml at $base_sha (gh: $(head -c 300 "$err_file" | tr '\n' ' ')). If the file is missing on the base branch, land the caller there first." >&2
+            # gh's stderr is echoed for diagnosis only after token-shaped
+            # text (gh*_/github_pat_ tokens, Bearer/token credentials) is
+            # redacted, so nothing credential-like reaches the job log.
+            gh_err="$(head -c 300 "$err_file" | tr '\n' ' ' | sed -E 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/***/g; s/([Bb]earer|[Tt]oken)[[:space:]]+[A-Za-z0-9._~+\/=-]+/\1 ***/g')"
+            echo "::error::could not read the base branch's muse-review.yml at $base_sha (gh: $gh_err). If the file is missing on the base branch, land the caller there first." >&2
             rm -f "$err_file"
             exit 1
           fi
