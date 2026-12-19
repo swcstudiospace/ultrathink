@@ -178,9 +178,10 @@ export function ompCoreDeps(): CoreDeps {
  * omp itself supports all of them.
  */
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
-	// F-14: omp hosts default to FULL_CAPABILITIES (askOnToolInputRewrite:true, the documented contract): a caller that cannot ask must opt OUT explicitly via `capabilities: { askOnToolInputRewrite: false }`, which makes the tool_call handler below block requiresApproval replies. Defaulting to cannot-ask silently suppressed benign rewrites for every createOmpHost(pi) caller that omitted the opt-in.
+	// omp cannot ask by default; an explicit caller override is honoured (spread last).
 	const caps: HostCapabilities = {
 		...FULL_CAPABILITIES,
+		askOnToolInputRewrite: false,
 		...capabilities,
 	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
@@ -204,12 +205,12 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 					input: event.input,
 				});
 				// A cannot-ask host blocks requiresApproval replies (dangerous originals; suppressed/missing rewrites return no reply from the core and fall through to omp's own flow). A host declared able to ask has its reply forwarded verbatim.
-				// Any requiresApproval reply on a cannot-ask host blocks: returning undefined would execute the original unchecked (suppressed/missing rewrites already return no reply from the core, so they still fall through to omp's own flow).
-				if (reply?.requiresApproval && !caps.askOnToolInputRewrite)
+				if (reply?.requiresApproval && reply.dangerous && !caps.askOnToolInputRewrite)
 					return {
 						block: true,
 						reason: "token-opt: command requires approval, unavailable on this host",
 					};
+				if (reply?.requiresApproval && !caps.askOnToolInputRewrite) return undefined;
 				return reply;
 			});
 		},

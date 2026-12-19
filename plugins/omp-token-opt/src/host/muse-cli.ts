@@ -1,10 +1,9 @@
 /** Entry for Muse hook processes: reads the hook payload on stdin, prints the reply on stdout. */
 import { isKnownNonShellTool, isLikelyShellCall } from "../core.ts";
-import { coreToolName, runMuseHook, type MuseHookOutput } from "./muse.ts";
+import { runMuseHook, type MuseHookOutput } from "./muse.ts";
 
 function shouldAsk(p: Record<string, unknown>, input: Record<string, unknown>): boolean {
-	// F-14: normalise exactly as muse.ts does (coreToolName("") for a missing name) so the two layers cannot diverge on a shell call with no tool_name.
-	const name = coreToolName(typeof p.tool_name === "string" ? p.tool_name : "");
+	const name = typeof p.tool_name === "string" ? p.tool_name : undefined;
 	const cwd = typeof p.cwd === "string" && p.cwd.length > 0 ? p.cwd : undefined;
 	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }
@@ -16,9 +15,10 @@ function isNonShellPassThrough(payload: unknown): boolean {
 	if (p.hook_event_name === "UserPromptSubmit") return true;
 	if (p.hook_event_name !== "PreToolUse") return false;
 	const input = p.tool_input;
-	// A non-object tool_input is malformed, never a legitimate non-shell pass-through.
-	if (typeof input !== "object" || input === null || Array.isArray(input)) return false;
-	const rec = input as Record<string, unknown>;
+	const rec =
+		typeof input === "object" && input !== null && !Array.isArray(input)
+			? (input as Record<string, unknown>)
+			: {};
 	return !shouldAsk(p, rec);
 }
 
@@ -32,15 +32,6 @@ function askOnOriginal(payload: unknown): MuseHookOutput | null {
 	const input = p.tool_input;
 	const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 	const rec = isObj ? (input as Record<string, unknown>) : {};
-	// Malformed (non-object) tool_input fails closed for every tool name: shouldAsk on {} would silently pass a known non-shell name.
-	if (!isObj) {
-		return {
-			hookSpecificOutput: {
-				hookEventName: "PreToolUse",
-				permissionDecision: "ask" as const,
-			},
-		};
-	}
 	if (!shouldAsk(p, rec)) return null;
 	return {
 		hookSpecificOutput: {

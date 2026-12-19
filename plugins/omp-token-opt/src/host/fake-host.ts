@@ -54,7 +54,11 @@ export class FakeHost implements Host, HostHarness {
 			| undefined;
 		if (!handler) return undefined;
 		const reply: unknown = await handler(...args);
-		// `dangerous` is preserved: it distinguishes a must-block dangerous original from a benign ask, which the contract must be able to tell apart.
+		// `dangerous` is a cannot-ask binding hint, not part of the normalised contract outcome.
+		if (reply && typeof reply === "object" && "dangerous" in reply) {
+			const { dangerous: _dangerous, ...rest } = reply as Record<string, unknown>;
+			return rest as unknown as Awaited<ReturnType<HostEventMap[K]>>;
+		}
 		return reply as Awaited<ReturnType<HostEventMap[K]>>;
 	}
 

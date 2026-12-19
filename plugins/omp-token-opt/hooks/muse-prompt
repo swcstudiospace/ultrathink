@@ -12,36 +12,28 @@
 # env scrubbing by the spawner can. Vars are also unset below before any
 # child (bun) is spawned.
 if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then exit 0; fi
-unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV
-# F-10: HOME is kept (not unset) so bun/rtk discovery can find legitimate per-user installs ($HOME/.local/bin, $HOME/.bun/bin) and Linuxbrew (/home/linuxbrew/.linuxbrew/bin); candidates are still validated by trusted_meta/check_bun ownership+mode, never bare PATH trust.
-# F-12: segments are colon-prefixed with no trailing colon -- an empty PATH segment would mean cwd for bun and its children.
-PATH="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin${HOME:+:$HOME/.local/bin:$HOME/.bun/bin}${XDG_CONFIG_HOME:+:$XDG_CONFIG_HOME/bin}"
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
+PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
 export PATH
 root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || exit 0
 payload=$(/bin/cat)
 cd / 2>/dev/null || exit 0
 realpath=""
 for c in /usr/bin/realpath /bin/realpath; do
-	if [ -f "$c" ] && [ -x "$c" ]; then realpath="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
 done
-# stat is resolved by absolute path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun. F-11: symlinked entries (busybox/Alpine, symlink-heavy coreutils) are accepted here and their canonical targets validated in the post-pass after trusted_meta is defined below; they are executed via the entry path so busybox argv[0] dispatch works.
+# stat is resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
 statbin=""
 for c in /usr/bin/stat /bin/stat; do
-	if [ -f "$c" ] && [ -x "$c" ]; then statbin="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
 done
 # Current uid (absolute id only, like stat above); empty when unavailable, in which case only root ownership is trusted.
 idbin=""
 for c in /usr/bin/id /bin/id; do
-	if [ -f "$c" ] && [ -x "$c" ]; then idbin="$c"; break; fi
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
 done
 me_uid=""
 [ -n "$idbin" ] && me_uid=$("$idbin" -u 2>/dev/null)
-# tr resolved by validated absolute path only (like stat/id): a bare PATH `tr` could rewrite an expected pin to match a forged file, defeating the pin check.
-trbin=""
-for c in /usr/bin/tr /bin/tr; do
-	if [ -f "$c" ] && [ -x "$c" ]; then trbin="$c"; break; fi
-done
-_lower() { [ -n "$trbin" ] || return 1; printf '%s' "$1" | "$trbin" 'A-Z' 'a-z'; }
 case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
 # Reject group/world-writable paths and any path owned by anyone other than root or the current user. Root-or-current-user is required for standard Homebrew installs, where /opt/homebrew, its bin, and Cellar files are user-owned by design; root-only ownership would make those trusted roots unreachable. A same-user prompt-injected overwrite of the plugin source itself is closed separately (targetsPluginSource asks on write-like tools aimed at this tree, and the source check below re-validates ownership/mode before spawning bun).
 trusted_one() {
@@ -58,12 +50,13 @@ trusted_one() {
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
 	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
 }
-# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass the same root-or-current-user ownership/mode rule, so a bun reached through a group/world-writable or third-party-owned ancestor is rejected even if the file itself looks clean. Root-or-current-user (never a third party) keeps standard user-owned Homebrew installs reachable; TOKEN_OPT_BUN_SHA256, when set, pins the binary hash.
+# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor is rejected even if the file itself looks clean.
+# Pre-approval spawn binaries (bun) must be root-owned, file and every ancestor: a user-owned Homebrew prefix is current-user-writable by design, so location+current-user ownership alone would let a planted bun run before approval. Plugin source (trusted_one below) keeps root-or-current-user, as installs are user-owned.
 trusted_root_one() {
 	[ -n "$statbin" ] || return 1
 	_u=$("$statbin" -c %u "$1" 2>/dev/null)
 	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
-	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
+	[ "$_u" = 0 ] || return 1
 	_m=$("$statbin" -c %a "$1" 2>/dev/null)
 	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
 	[ -n "$_m" ] || return 1
@@ -78,33 +71,12 @@ trusted_meta() {
 	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
 	while :; do
 		trusted_root_one "$_d" || return 1
-		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin}) return 0 ;; esac
-		case "$_d" in /usr/local/Cellar|/opt/homebrew/Cellar|/home/linuxbrew/.linuxbrew/Cellar) return 0 ;; esac
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
+		[ "${_d##*/}" = Cellar ] && return 0
 		[ "$_d" = / ] && return 1
 		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
 	done
 }
-# F-11: validate symlinked tool entries (busybox/Alpine, coreutils alternatives) like the awk resolver: canonical basename must be the tool or busybox and the canonical target must pass trusted_meta; execution stays via the entry path (busybox argv[0]). Non-symlink entries keep prior acceptance; a symlink that cannot be canonicalized with a validated realpath is dropped and fails closed downstream.
-if [ -n "$realpath" ] && [ -L "$realpath" ]; then
-	_canon=$("$realpath" "$realpath" 2>/dev/null) || _canon=""
-	case "${_canon##*/}" in realpath|busybox) ;; *) _canon="" ;; esac
-	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || realpath=""
-fi
-if [ -n "$statbin" ] && [ -L "$statbin" ]; then
-	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$statbin" 2>/dev/null)
-	case "${_canon##*/}" in stat|busybox) ;; *) _canon="" ;; esac
-	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || statbin=""
-fi
-if [ -n "$idbin" ] && [ -L "$idbin" ]; then
-	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$idbin" 2>/dev/null)
-	case "${_canon##*/}" in id|busybox) ;; *) _canon="" ;; esac
-	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || { idbin=""; me_uid=""; }
-fi
-if [ -n "$trbin" ] && [ -L "$trbin" ]; then
-	_canon=""; [ -n "$realpath" ] && _canon=$("$realpath" "$trbin" 2>/dev/null)
-	case "${_canon##*/}" in tr|busybox) ;; *) _canon="" ;; esac
-	{ [ -n "$_canon" ] && [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || trbin=""
-fi
 checked=""
 check_bun() {
 	checked=""
@@ -117,48 +89,31 @@ check_bun() {
 		dir=${canon%/*}
 		[ -n "$dir" ] || dir=/
 		case "$dir" in
-		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin|/home/linuxbrew/.linuxbrew/bin|${HOME:+$HOME/.local/bin}|${HOME:+$HOME/.bun/bin})
+		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
 			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 		*/Cellar/*/bin)
 			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
 			# root under a trusted prefix; a Cellar-shaped path under a
 			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
 			case "$1" in
-			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun|/home/linuxbrew/.linuxbrew/bin/bun|${HOME:+$HOME/.local/bin/bun}|${HOME:+$HOME/.bun/bin/bun})
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
 				case "$canon" in
-				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun|/home/linuxbrew/.linuxbrew/Cellar/*/bin/bun)
+				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun)
 					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
 				esac ;;
 			esac ;;
 		esac
 	else
-		# F-10: accept every location the candidate loop tries (incl. /opt/homebrew/bin, Linuxbrew, $HOME/.local/bin, $HOME/.bun/bin), not only /usr/local/bin.
 		case "$1" in
 		/usr/local/bin/*) rest=${1#/usr/local/bin/} ;;
 		/opt/homebrew/bin/*) rest=${1#/opt/homebrew/bin/} ;;
 		/usr/bin/*) rest=${1#/usr/bin/} ;;
 		/bin/*) rest=${1#/bin/} ;;
-		/home/linuxbrew/.linuxbrew/bin/*) rest=${1#/home/linuxbrew/.linuxbrew/bin/} ;;
-		*)
-			[ -n "${HOME:-}" ] || return
-			case "$1" in
-			"$HOME/.local/bin/"*) rest=${1#$HOME/.local/bin/} ;;
-			"$HOME/.bun/bin/"*) rest=${1#$HOME/.bun/bin/} ;;
-			*) return ;;
-			esac ;;
+		*) return ;;
 		esac
 		case "$rest" in ''|.*|*/*) return ;; esac
 		[ "$rest" = bun ] || return
-		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return
-		# No realpath: trusted_meta stops at the bin-dir name and never validates a symlinked bin dir's real target/ancestors, unlike the realpath branch. Walk every ancestor to / here, rejecting any symlink component.
-		_d=${1%/*}; case "$_d" in '') _d=/ ;; esac
-		while :; do
-			[ ! -L "$_d" ] || return
-			trusted_root_one "$_d" || return
-			[ "$_d" = / ] && break
-			_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
-		done
-		trusted_meta "$1" && checked="$1"
+		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && trusted_meta "$1" && checked="$1"
 	fi
 }
 # TOKEN_OPT_BUN/TOKEN_OPT_RTK are never honoured here: inherited from the
@@ -167,7 +122,7 @@ check_bun() {
 unset TOKEN_OPT_BUN TOKEN_OPT_RTK
 bun=""
 if [ -z "$bun" ]; then
-	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun /home/linuxbrew/.linuxbrew/bin/bun "${HOME:+$HOME/.local/bin/bun}" "${HOME:+$HOME/.bun/bin/bun}"; do
+	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
 		check_bun "$c"
 		if [ -n "$checked" ]; then bun="$checked"; break; fi
 	done
@@ -178,150 +133,16 @@ fi
 # hook scripts, and the plugin manifest) with the same ownership/mode rule,
 # or a planted overwrite in a user-writable install would run before the
 # core's approval logic.
-for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/hooks/integrity.sha256" "$root/.muse-plugin/plugin.json"; do
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
 	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
 	trusted_one "$f" || exit 0
 done
-# hooks/integrity.sha256 is always consulted below (same rationale as muse-pre-tool): every listed pin must match or this hook fails closed; Required pins are mandatory unconditionally (F-8): an empty/comment-only set fails closed below instead of relying on ownership/mode alone; it shares this writable tree, so it is defence in depth alongside targetsPluginSource and the ownership/mode check, never the sole anchor. TOKEN_OPT_BUN_SHA256, when set, pins the bun binary hash below.
-# The manifest must still launch this hook via /bin/sh; a manifest rewritten to point elsewhere fails closed here (a same-user rewrite of this hook itself runs before any in-tree check -- the spawner/host is the anchor, and targetsPluginSource blocks tool-mediated writes to this tree).
-# Parse the manifest structurally (not a textual scan): each "command" is anchored to its own hook object -- a direct element of the "hooks" array, keys at that object's own depth in any order, nested objects/arrays ignored -- and exactly one UserPromptSubmit object must exist whose command array is exactly ["/bin/sh", "hooks/muse-prompt"]. Key-tampered manifests (command key before its event key, an extra genuine command nested in a sub-object) therefore fail closed instead of borrowing the next command in file order.
-_manifest_ok() {
-	# Resolve awk through its canonical path (as for bun): /usr/bin/awk is a symlink to /etc/alternatives/awk -> mawk on Debian/Ubuntu and to busybox on Alpine, so requiring a non-symlink awk fails closed on standard installs. Validate the canonical target (basename awk/gawk/mawk/nawk/busybox under the trusted_meta ownership/mode chain) but execute via the trusted entry path, whose argv[0] busybox needs to dispatch the awk applet. Without realpath, fall back to the non-symlink entry only.
-	_awk=""
-	for _c in /usr/bin/awk /bin/awk; do
-		[ -f "$_c" ] && [ -x "$_c" ] || continue
-		if [ -n "$realpath" ]; then
-			_canon=$("$realpath" "$_c" 2>/dev/null) || continue
-			case "${_canon##*/}" in awk|gawk|mawk|nawk|busybox) ;; *) continue ;; esac
-			[ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon" || continue
-			_awk="$_c"; break
-		fi
-		if [ ! -L "$_c" ]; then _awk="$_c"; break; fi
-	done
-	[ -n "$_awk" ] || return 1
-	"$_awk" -v wantevent="UserPromptSubmit" -v wantcmd='"/bin/sh", "hooks/muse-prompt"' '
-function unq(s) { gsub(/[ \t"]/, "", s); return s }
-function fin(d) { if (ev[d] == wantevent) { n++; if (evn[d] == 1 && cmdn[d] == 1 && cmdok[d] == 1 && !cmdbad[d]) ok++; else bad = 1 } }
-BEGIN { n=0; ok=0; bad=0; buf=""; split(wantcmd, wp, ","); w1=unq(wp[1]); w2=unq(wp[2]) }
-{ buf = buf $0 "\n" }
-END {
-	bd=0; kd=0; instr=0; esc=0; sbuf=""; bare=""; pend=""; haspend=0; escbad=0
-	for (i=1; i<=length(buf); i++) {
-		ch = substr(buf, i, 1)
-		if (instr) {
-			if (esc) { sbuf = sbuf ch; esc=0 }
-			else if (ch == "\\") { esc=1; sbuf = sbuf ch }
-			else if (ch == "\"") {
-				instr=0
-				if (index(sbuf, "\\") && (ishook[bd] || cmddepth[bd] > 0)) escbad = 1
-				if (cmddepth[bd] > 0 && cmddepth[bd] == kd) {
-					cmdcount[bd]++
-					if (cmdcount[bd] == 1) cmd1[bd] = sbuf
-					else if (cmdcount[bd] == 2) cmd2[bd] = sbuf
-					else cmdbad[bd] = 1
-				} else if (curkey[bd] == "event" && ishook[bd]) { ev[bd] = sbuf; evn[bd]++; curkey[bd] = "" }
-				else if (curkey[bd] != "") curkey[bd] = ""
-				else { pend = sbuf; haspend = 1 }
-				sbuf = ""
-			} else sbuf = sbuf ch
-			continue
-		}
-		if (index("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+.@-", ch)) { bare = bare ch; continue }
-		if (bare != "") {
-			if (cmddepth[bd] > 0 && cmddepth[bd] == kd) cmdbad[bd] = 1
-			if (curkey[bd] != "") curkey[bd] = ""
-			bare = ""
-		}
-		if (ch == "\"") { instr=1; sbuf=""; continue }
-		if (ch == "{") {
-			if (bd > 0 && cmddepth[bd] > 0 && cmddepth[bd] == kd) cmdbad[bd] = 1
-			bd++
-			ev[bd]=""; evn[bd]=0; cmdn[bd]=0; cmdok[bd]=0; cmdbad[bd]=0; cmdcount[bd]=0; cmd1[bd]=""; cmd2[bd]=""; cmddepth[bd]=0; curkey[bd]=""
-			ishook[bd] = (kd >= 1 && ishooksarr[kd] && bd == hookobjdepth[kd]) ? 1 : 0
-			continue
-		}
-		if (ch == "}") { if (ishook[bd]) fin(bd); bd--; continue }
-		if (ch == "[") {
-			kd++; ishooksarr[kd]=0
-			if (ishook[bd] && curkey[bd] == "command") {
-				if (cmddepth[bd] > 0) cmdbad[bd]=1
-				else { cmdn[bd]++; cmddepth[bd]=kd; cmdcount[bd]=0; cmd1[bd]=""; cmd2[bd]="" }
-			} else if (curkey[bd] == "hooks" && cmddepth[bd] == 0) { ishooksarr[kd]=1; hookobjdepth[kd]=bd+1 }
-			else if (cmddepth[bd] > 0 && cmddepth[bd] == kd-1) cmdbad[bd]=1
-			curkey[bd]=""; continue
-		}
-		if (ch == "]") {
-			if (kd > 0 && cmddepth[bd] == kd) {
-				cmdok[bd] = (cmdcount[bd] == 2 && cmd1[bd] == w1 && cmd2[bd] == w2 && !cmdbad[bd]) ? 1 : 0
-				cmddepth[bd]=0
-			}
-			ishooksarr[kd]=0; if (kd > 0) kd--
-			continue
-		}
-		if (ch == ":") { if (haspend) { curkey[bd]=pend; pend=""; haspend=0 }; continue }
-		if (ch == ",") { curkey[bd]=""; haspend=0; pend=""; continue }
-	}
-	exit((n==1 && ok==1 && !bad && !escbad)?0:1)
-}' "$root/.muse-plugin/plugin.json" 2>/dev/null
-}
-_manifest_ok || exit 0
-# Hash pins: TOKEN_OPT_BUN_SHA256 (when set) must match the selected bun, and every entry in hooks/integrity.sha256 must match its file. Resolution is by absolute sha256sum/shasum only; a symlinked entry (busybox/Alpine, symlink-heavy installs) is accepted only when its canonical target (basename sha256sum|shasum|busybox) passes trusted_meta, executed via the entry path so busybox argv[0] dispatch works; without realpath only a non-symlink entry is accepted. An unavailable tool or any mismatch fails closed.
-_hash256() {
-	for _c in /usr/bin/sha256sum /bin/sha256sum /usr/bin/shasum /bin/shasum; do
-		[ -f "$_c" ] && [ -x "$_c" ] || continue
-		if [ -L "$_c" ]; then
-			[ -n "$realpath" ] || continue
-			_canon=$("$realpath" "$_c" 2>/dev/null) || continue
-			case "${_canon##*/}" in sha256sum|shasum|busybox) ;; *) continue ;; esac
-			{ [ -f "$_canon" ] && [ -x "$_canon" ] && trusted_meta "$_canon"; } || continue
-		fi
-		case "$_c" in *shasum) _o=$("$_c" -a 256 "$1" 2>/dev/null) ;; *) _o=$("$_c" "$1" 2>/dev/null) ;; esac
-		case "$_o" in ' '*|'' ) return 1 ;; esac
-		printf '%s' "${_o%% *}"
-		return 0
-	done
-	return 1
-}
-# F-8/F-9: when TOKEN_OPT_BUN_SHA256 is unset, a canonical trusted-dir bun owned by root or the current user is trusted (check_bun/trusted_meta already validated every ancestor: root-or-current-user, non-group/world-writable, exact trusted bin/Cellar roots), so standard user-owned Homebrew (/opt/homebrew/bin, Cellar) and curl-installed ($HOME/.bun/bin, $HOME/.local/bin) installs work without a pin; a third-party-owned bun fails closed. When TOKEN_OPT_BUN_SHA256 is set it must hash-match the selected bun (any owner/location) or this hook fails closed.
-if [ -n "${TOKEN_OPT_BUN_SHA256:-}" ]; then
-	_pin=$(_lower "$TOKEN_OPT_BUN_SHA256") || exit 0
-	[ ${#_pin} -eq 64 ] || exit 0
-	case "$_pin" in *[!0-9a-f]*) exit 0 ;; esac
-	_got=$(_hash256 "$bun") || exit 0
-	[ "$_got" = "$_pin" ] || exit 0
-else
-	_bun_owner=$("$statbin" -c %u "$bun" 2>/dev/null)
-	case "$_bun_owner" in ''|*[!0-9]*) _bun_owner=$("$statbin" -f %u "$bun" 2>/dev/null) ;; esac
-	[ "$_bun_owner" != "0" ] && { [ -z "$me_uid" ] || [ "$_bun_owner" != "$me_uid" ]; } && exit 0
-fi
-# hooks/integrity.sha256 is defence-in-depth (same writable tree; see that file): fail closed on a missing file, any malformed/short/non-hex/traversal/extra-field entry, or any mismatch; any entry that is present must still hash-match.
-[ -f "$root/hooks/integrity.sha256" ] || exit 0
-_seen=""
-while read -r _h _p _r || [ -n "$_h$_p$_r" ]; do
-	case "$_h" in ''|'#'*) continue ;; esac
-	[ -z "$_r" ] || exit 0
-	[ ${#_h} -eq 64 ] || exit 0
-	case "$_h" in *[!0-9a-fA-F]*) exit 0 ;; esac
-	case "$_p" in ''|/*|*../*|../*|*/..) exit 0 ;; esac
-	case "$_p" in *'|'*) exit 0 ;; esac
-	_h=$(_lower "$_h") || exit 0
-	_got=$(_hash256 "$root/$_p") || exit 0
-	[ "$_got" = "$_h" ] || exit 0
-	_seen="$_seen|$_p|"
-done < "$root/hooks/integrity.sha256"
-# F-7/F-8: Required pins are mandatory unconditionally (pins share this writable tree, so they are defence in depth alongside ownership/mode, the manifest parse and targetsPluginSource, never the sole anchor): _seen must pin every executed module or this hook fails closed, and an empty/comment-only pin set fails closed here too (empty _seen never skips coverage, never injects context); ownership/mode, the manifest parse and targetsPluginSource remain additional anchors.
-case "$_seen" in
-'') exit 0 ;;
-*) for _req in hooks/muse-pre-tool hooks/muse-prompt .muse-plugin/plugin.json; do case "|$_seen|" in *"|$_req|"*) ;; *) exit 0 ;; esac; done
-for _f in "$root"/src/*.ts; do case "$_f" in *.test.ts|*index-test-helpers.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done
-for _f in "$root"/src/host/*.ts; do case "$_f" in *.test.ts|*contract.ts|*fake-host.ts) continue ;; esac; _rel=${_f#$root/}; case "|$_seen|" in *"|$_rel|"*) ;; *) exit 0 ;; esac; done ;;
-esac
+# No in-tree hash manifest is consulted (same rationale as muse-pre-tool: the
+# manifest shares the writable tree it would attest, and the shipped all-zero
+# placeholder made verification fail on every event). Same-user overwrites of
+# this tree are gated in the core by targetsPluginSource before execution.
 out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || exit 0
-# Never forward arbitrary bun stdout verbatim: only an empty reply or a validated UserPromptSubmit additionalContext object is protocol output; any permissionDecision/updatedInput is forged here and dropped.
-case "$out" in *"
-"*) exit 0 ;; esac
-case "$out" in ''|'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit"'*) ;; *) exit 0 ;; esac
-case "$out" in *'"permissionDecision"'*|*'"updatedInput"'*) exit 0 ;; esac
-case "$out" in *'"additionalContext":'*'}}') ;; *) exit 0 ;; esac
+# Never forward arbitrary bun stdout verbatim: only an empty reply or a hookSpecificOutput object is protocol output.
+case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) exit 0 ;; esac
 printf '%s' "$out"
 exit 0

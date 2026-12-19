@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -374,10 +372,9 @@ describe("tokenOpt gap fixes", () => {
 		expect(await toolCallInChild({ home, path: empty, cwd, command: "git status" })).toBeNull();
 	});
 
-	test("a user-installed rtk found only on PATH is spawned via the entrypoint (F-11 PATH fallback), so the command is rewritten", async () => {
+	test("an rtk on PATH outside the trusted directories is never spawned, so the command passes through", async () => {
 		const home = tempDir("token-opt-home-");
-		const bin = join(home, ".local", "bin");
-		mkdirSync(bin, { recursive: true });
+		const bin = tempDir("token-opt-bin-");
 		writeFileSync(
 			join(bin, "rtk"),
 			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join(
@@ -386,25 +383,10 @@ describe("tokenOpt gap fixes", () => {
 			{ mode: 0o755 },
 		);
 		const cwd = tempDir("token-opt-bare-");
-		// F-7/F-9/F-10: an override rtk is spawned pre-approval only with a valid TOKEN_OPT_RTK_SHA256 pin, and the child env names it via TOKEN_OPT_RTK (inherited-HOME dirs are not enumerated candidates, F-9), so the child inherits pin and path for the fake binary.
-		const prevPin = process.env.TOKEN_OPT_RTK_SHA256;
-		process.env.TOKEN_OPT_RTK_SHA256 = createHash("sha256")
-			.update(readFileSync(join(bin, "rtk")))
-			.digest("hex");
-		try {
-			const rewritten = (await toolCallInChild({
-				home,
-				path: bin,
-				cwd,
-				command: "git status",
-			})) as {
-				input: { command: string };
-			} | null;
-			expect(rewritten?.input.command).toBe(`${join(bin, "rtk")} fake git status`);
-		} finally {
-			if (prevPin === undefined) delete process.env.TOKEN_OPT_RTK_SHA256;
-			else process.env.TOKEN_OPT_RTK_SHA256 = prevPin;
-		}
+		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
+			input: { command: string };
+		} | null;
+		expect(rewritten).toBeNull();
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.
@@ -428,12 +410,7 @@ describe("tokenOpt gap fixes", () => {
 			"})();",
 		].join("\n");
 		const proc = Bun.spawn([process.execPath, "-e", script], {
-			env: {
-				...process.env,
-				HOME: opts.home,
-				PATH: opts.path,
-				TOKEN_OPT_RTK: join(opts.home, ".local", "bin", "rtk"),
-			},
+			env: { ...process.env, HOME: opts.home, PATH: opts.path },
 			stdout: "pipe",
 			stderr: "pipe",
 		});

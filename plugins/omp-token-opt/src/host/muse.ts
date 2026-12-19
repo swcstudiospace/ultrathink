@@ -8,19 +8,10 @@
  * Muse rejects any PostToolUse replacement of a tool result, so `rewriteToolResult` is false and the result shrinkers do not run.
  */
 import { createTokenOpt, isKnownNonShellTool, isLikelyShellCall, type CoreDeps } from "../core.ts";
-import type {
-	Host,
-	HostCapabilities,
-	HostCommand,
-	HostEventMap,
-	HostTool,
-	SystemPromptRewrite,
-	ToolInputRewrite,
-} from "./types.ts";
 
 /** Fail-closed shell detection shared with the CLI fallback: likely shell calls, and any tool not known to be non-shell, ask on the original input. */
 function shouldAskOnOriginal(payload: MuseHookPayload, input: Record<string, unknown>): boolean {
-	const name = coreToolName(typeof payload.tool_name === "string" ? payload.tool_name : "");
+	const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
 	const cwd = typeof payload.cwd === "string" && payload.cwd.length > 0 ? payload.cwd : undefined;
 	return isLikelyShellCall(name, input, cwd) || !isKnownNonShellTool(name);
 }
@@ -35,6 +26,16 @@ function askOutput(input?: Record<string, unknown>): MuseHookOutput {
 		},
 	};
 }
+import type {
+	Host,
+	HostCapabilities,
+	HostCommand,
+	HostEventMap,
+	HostTool,
+	SystemPromptRewrite,
+	ToolInputRewrite,
+} from "./types.ts";
+
 export const MUSE_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteToolResult: false,
 	rewriteToolInput: true,
@@ -85,12 +86,9 @@ class CaptureHost implements Host {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** Muse names tools in title case; the core tokenises camelCase, so split camelCase to snake_case before lower-casing (`RunShell` -> `run_shell`, which `isShellLikeTool` recognises; a plain lower-case `runshell` would lose the token boundary). */
-export function coreToolName(name: string): string {
-	return name
-		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-		.toLowerCase();
+/** Muse names tools in title case; the core uses lower-case names. */
+function coreToolName(name: string): string {
+	return name.toLowerCase();
 }
 
 /** Runs one Muse hook event through the core. Never throws: failures on a likely-shell PreToolUse ask on the original input; other failures are `null` (no change). */
@@ -109,8 +107,8 @@ export async function runMuseHook(
 		if (event === "PreToolUse") {
 			const input = payload.tool_input;
 			if (typeof input !== "object" || input === null || Array.isArray(input)) {
-				// Malformed (non-object) tool_input is itself the fail-closed case: ask regardless of tool name, never silent allow. Evaluating shouldAskOnOriginal on {} would pass a known non-shell name through.
-				return askOutput();
+				// Malformed tool_input on a shell-like (or unknown) PreToolUse fails closed, never silent allow.
+				return shouldAskOnOriginal(payload, {}) ? askOutput() : null;
 			}
 			const reply: ToolInputRewrite | undefined = await host.handlers.toolCall?.({
 				toolName: coreToolName(str(payload.tool_name)),
@@ -140,14 +138,7 @@ export async function runMuseHook(
 				systemPrompt: base,
 				cwd,
 			});
-			// F-14: don't blindly slice — if the core ever prepends/reorders prompt parts, slice would drop legitimate context. Keep the appended slice only when base is an exact prefix; otherwise emit every reply part that is not a base part.
-			const replyParts = reply?.systemPrompt ?? [];
-			const isPrefix = base.every((p, i) => replyParts[i] === p);
-			const text = (
-				isPrefix
-					? replyParts.slice(base.length)
-					: replyParts.filter((p) => !base.includes(p as string))
-			)
+			const text = (reply?.systemPrompt.slice(base.length) ?? [])
 				.filter((part): part is string => typeof part === "string")
 				.join("\n");
 			return text
@@ -161,7 +152,7 @@ export async function runMuseHook(
 		const input = p.tool_input;
 		const isObj = typeof input === "object" && input !== null && !Array.isArray(input);
 		const rec = isObj ? (input as Record<string, unknown>) : {};
-		if (str(p.hook_event_name) === "PreToolUse" && (!isObj || shouldAskOnOriginal(p, rec)))
+		if (str(p.hook_event_name) === "PreToolUse" && shouldAskOnOriginal(p, rec))
 			return isObj ? askOutput(rec) : askOutput();
 		return null;
 	}
