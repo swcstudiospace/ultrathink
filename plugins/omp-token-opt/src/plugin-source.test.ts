@@ -71,7 +71,7 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("scripts run from inside the tree are blocked on a cannot-ask host; scripts elsewhere still run there", async () => {
+	test("every script run is blocked on a cannot-ask host, from inside the tree and from anywhere else", async () => {
 		const mountOmp = () => {
 			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
 			const pi = {
@@ -101,9 +101,9 @@ describe("targetsPluginSource", () => {
 				"./run_tests.sh 2>&1; echo $?",
 				"bun run ./hooks/x.ts",
 			]) {
-				// The guard itself decides, independent of any host's ask fallback.
+				// The guard itself decides, independent of any host's ask fallback and of cwd.
 				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
 				const inTree = await mountOmp()(
 					{ toolName: "bash", cwd: PLUGIN_ROOT, input: { command } },
 					{},
@@ -113,7 +113,10 @@ describe("targetsPluginSource", () => {
 					reason: expect.stringContaining("requires approval"),
 				});
 				const outside = await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {});
-				expect(outside, command).toBeUndefined();
+				expect(outside, command).toEqual({
+					block: true,
+					reason: expect.stringContaining("requires approval"),
+				});
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -121,7 +124,7 @@ describe("targetsPluginSource", () => {
 	});
 
 	test("runner subcommands are classified by the script word they take", () => {
-		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them from the plugin root.
+		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them, from any cwd.
 		for (const command of [
 			"bun run /tmp/x.ts",
 			"bun test /tmp/script.sh",
@@ -130,10 +133,11 @@ describe("targetsPluginSource", () => {
 			"node /tmp/x.js",
 		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		for (const command of ["bun run build", "bun test", "bun install", "deno task check"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		// A script inside the tree is flagged from any cwd by its own path.
 		expect(
@@ -172,7 +176,7 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Executing a script flags from inside the tree, not from elsewhere.
+		// Executing a script flags from any cwd: its body can reach the tree without naming it.
 		for (const command of [
 			"python3 /tmp/payload.py",
 			"bash ./setup.sh",
@@ -180,9 +184,9 @@ describe("targetsPluginSource", () => {
 			"./setup.sh",
 		]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
-		expect(targetsPluginSource("bash", { command: "python3 --version" }, PLUGIN_ROOT)).toBe(false);
+		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
 	});
 
 	test("F-2: sole bare payload on an unknown tool is likely-shell; on a known tool it is not", () => {
