@@ -66,10 +66,11 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 /**
  * True when the finding's line was changed. Insertions never count, not even
  * at the seam next to the line, because `changedRangesFromDiff` records no
- * range for them. A finding without a line has no location to check: a change
- * elsewhere in its file is not evidence the flagged construct changed.
- * Absent ranges (no diff available) never count: missing evidence fails
- * closed.
+ * range for them.
+ *
+ * A finding without a line has no location to check: a change elsewhere in
+ * its file is not evidence the flagged construct changed. Absent ranges (no
+ * diff available) never count: missing evidence fails closed.
  */
 export function locationChanged(
 	ranges: ChangedRanges | undefined,
