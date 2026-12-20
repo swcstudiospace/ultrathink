@@ -20,6 +20,7 @@ const config: ShipConfig = {
 	judge: "gate",
 	reviewer: "greptile",
 	openrouterModel: "meta/muse-ember-1.1:free",
+	claudeApiBudgetTokens: 0,
 	skills: ["gsd-"],
 	minScore: 5,
 	requireNoComments: true,

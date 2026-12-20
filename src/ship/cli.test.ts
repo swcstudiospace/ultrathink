@@ -64,6 +64,7 @@ const CONFIG: ShipConfig = {
 	judge: "gate",
 	reviewer: "greptile",
 	openrouterModel: "meta/muse-ember-1.1:free",
+	claudeApiBudgetTokens: 0,
 	owners: [],
 };
 const PR: PrRef = { number: 7, url: "https://github.com/o/r/pull/7", head: "feat", base: "master" };

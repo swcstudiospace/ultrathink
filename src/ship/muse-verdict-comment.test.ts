@@ -462,3 +462,44 @@ describe("readVerdictCommentBody", () => {
 		).toBeUndefined();
 	});
 });
+
+describe("buildVerdictComment provenance (P-SPE-21)", () => {
+	test("a Claude API leg verdict names the leg, the model and its token accounting", () => {
+		const body = buildVerdictComment({
+			rounds: [
+				result({
+					model: "claude-haiku-5.5",
+					signalSource: "claude-api",
+					tokenUsage: {
+						inputTokens: 1000,
+						outputTokens: 200,
+						budgetTokens: 100000,
+						usedTokens: 1200,
+					},
+				}),
+			],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(body).toContain("**Reviewer:** claude-api · claude-haiku-5.5");
+		expect(body).toContain(
+			"**Claude API tokens:** 1200 of 100000 per-run budget (1000 in, 200 out)",
+		);
+	});
+
+	test("a Muse leg verdict names its core and model, with no token line", () => {
+		const body = buildVerdictComment({
+			rounds: [result({ model: "muse-ember-1.1", signalSource: "muse-ember" })],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(body).toContain("**Reviewer:** muse-ember · muse-ember-1.1");
+		expect(body).not.toContain("Claude API tokens");
+	});
+
+	test("a result with no provenance stamps no reviewer line", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(body).not.toContain("**Reviewer:**");
+	});
+});
