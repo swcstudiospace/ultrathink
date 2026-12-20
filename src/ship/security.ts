@@ -23,6 +23,7 @@ import { AI_SECURITY_STAGE, runAiSecurityStage } from "./ai-security.ts";
 import { baseBranch } from "./claude-review.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
 import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
+import type { HierarchyProviderSeams, HierarchySession } from "./review-hierarchy.ts";
 import { runScaStage, SCA_STAGE, type ScaWaiver } from "./sca.ts";
 import { defaultRun } from "./run.ts";
 import type { Run, ShipStageToggles } from "./types.ts";
@@ -155,9 +156,11 @@ export interface SecurityOutcome {
  * Runs the security stages for one review round. The diff is computed
  * once and shared; a diff failure fails every enabled stage with the
  * same reason (each records it, so the verdict shows the whole trio as
- * degraded rather than one opaque gap).
+ * degraded rather than one opaque gap). The AI chained-exploit pass is
+ * async: it runs the five-bot hierarchy (Muse, then Claude, DeepSeek,
+ * Qwen and OpenRouter), so each enabled leg can replace a failed one.
  */
-export function runSecurityStages(input: {
+export async function runSecurityStages(input: {
 	run?: Run;
 	cwd: string;
 	repo: string;
@@ -171,7 +174,13 @@ export function runSecurityStages(input: {
 	kbPackPresent?: boolean;
 	/** Test seam: replaces the diff computation. */
 	diff?: PrDiff | { error: string };
-}): SecurityOutcome {
+	/** Test seams for the completer legs of the AI pass's hierarchy. */
+	providers?: HierarchyProviderSeams;
+	/** Sticky hierarchy session shared across rounds of one run. */
+	session?: HierarchySession;
+	/** Configured `ship.openrouterModel`; the env selection still overrides it. */
+	openrouterModel?: string;
+}): Promise<SecurityOutcome> {
 	const env = input.env ?? process.env;
 	const stageRuns: StageRun[] = [];
 	const raws: RawFinding[] = [];
@@ -238,7 +247,7 @@ export function runSecurityStages(input: {
 	} else {
 		// The AI pass runs last, over the deterministic stages' findings
 		// collected so far; it only adds findings, never edits theirs.
-		const ai = runAiSecurityStage({
+		const ai = await runAiSecurityStage({
 			run: input.run,
 			cwd: input.cwd,
 			diff,
@@ -246,6 +255,9 @@ export function runSecurityStages(input: {
 			kbPackPresent: input.kbPackPresent ?? false,
 			env,
 			timeoutMs: input.timeoutMs,
+			...(input.providers ? { providers: input.providers } : {}),
+			...(input.session ? { session: input.session } : {}),
+			...(input.openrouterModel ? { openrouterModel: input.openrouterModel } : {}),
 		});
 		stageRuns.push(ai.run);
 		raws.push(...ai.raws);

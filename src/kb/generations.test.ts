@@ -5,7 +5,6 @@ import { Database } from "bun:sqlite";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	constants,
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
@@ -17,7 +16,7 @@ import {
 	utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
 import {
@@ -193,7 +192,7 @@ describe("bootstrapGenerations", () => {
 		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
 	});
 
-	test("zero-chunk file: kb_files row and filesAfter count it; docCount counts chunk-bearing docs only", async () => {
+	test("zero-chunk file: kb_files row, filesAfter and docCount all count it (F-31)", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
@@ -201,7 +200,7 @@ describe("bootstrapGenerations", () => {
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
@@ -699,6 +698,33 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		mismatched.generations[0].headSha = "f".repeat(40);
 		writeFileSync(pointerFile, JSON.stringify(mismatched));
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		// F-16: currentGeneration naming a non-newest entry is corrupt
+		// even when its headSha matches the pointer headSha.
+		const notNewest = structuredClone(good);
+		notNewest.generations.push({
+			generation: 1,
+			headSha: "a".repeat(40),
+			bundleFile: "gen-1.db",
+			sha256: "b".repeat(64),
+			manifestFile: "gen-1.manifest.json",
+		});
+		writeFileSync(pointerFile, JSON.stringify(notNewest));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		// F-16: mixed 40/64-hex headSha lengths are corrupt (a repo has one
+		// object format), even on a pruned historical entry.
+		const mixedLength = structuredClone(good);
+		mixedLength.generations[0].pruned = true;
+		mixedLength.generations.push({
+			generation: 1,
+			headSha: "a".repeat(64),
+			bundleFile: "gen-1.db",
+			sha256: "b".repeat(64),
+			manifestFile: "gen-1.manifest.json",
+		});
+		mixedLength.currentGeneration = 1;
+		mixedLength.headSha = "a".repeat(64);
+		writeFileSync(pointerFile, JSON.stringify(mixedLength));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		writeFileSync(pointerFile, "{not json");
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		const bootError = await bootstrapGenerations(dir, root, {
@@ -725,6 +751,40 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		});
 		expect(code).toBe(1);
 		expect(errOut).toContain("corrupt");
+	});
+
+	test("gen status collapses newline/control injection in pointer repo/updatedAt; non-string updatedAt is corrupt", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const pointerFile = join(dir, "generations.json");
+		const crafted = JSON.parse(readFileSync(pointerFile, "utf8"));
+		crafted.repo = "org/evil\ninjected: pwned\r\nsecond\u0007line";
+		crafted.updatedAt = "2026-01-01T00:00:00Z\ninjected: pwned\u0000x";
+		writeFileSync(pointerFile, JSON.stringify(crafted));
+		let out = "";
+		const code = await runKbCli(["gen", "status", "--dir", dir], {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(code).toBe(0);
+		expect(out).not.toContain("\ninjected");
+		expect(out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f]/);
+		expect(out).toContain("repo: org/evil injected: pwned second line");
+		expect(out).toContain("updatedAt: 2026-01-01T00:00:00Z injected: pwned x");
+		expect(out.trim().split("\n")).toHaveLength(5);
+		crafted.updatedAt = 123;
+		writeFileSync(pointerFile, JSON.stringify(crafted));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 	});
 
 	test("symlink out of tree is not indexed; zero-chunk file keeps its kb_files row through apply; uppercase/short SHAs resolve", async () => {
@@ -779,6 +839,26 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(manifest.lockEvents.some((e) => e.type === "stale-lock-reclaimed")).toBe(true);
 		expect(existsSync(lockPath)).toBe(false);
 		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("F-17: pid-less lock with a fresh pid file is not stale by dir mtime alone", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const lockPath = join(dir, "generations.lock");
+		mkdirSync(lockPath, { recursive: true });
+		writeFileSync(join(lockPath, "pid"), "");
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lockPath, old, old);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		await expect(
+			applyGeneration(
+				dir,
+				{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toThrow(GenerationLockError);
 	});
 
 	test("F-17: chained rename A->B plus B->C applies without rollback", async () => {
@@ -892,23 +972,38 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		symlinkSync(join(root, "assets/pic.png"), join(root, "src/pic.ts"));
 		symlinkSync(join(root, "package-lock.json"), join(root, "src/lock.ts"));
 		symlinkSync(join(root, "kb/secret.ts"), join(root, "src/kb.ts"));
-		// F-17: reader is containment-only; walk applies exclusions.
-		expect(readContainedRepoFile(root, "src/nm.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/pic.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/lock.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/kb.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).not.toBeNull();
+		// F-18: reader re-rejects exclusions on the canonical target.
+		expect(readContainedRepoFile(root, "src/nm.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/pic.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/lock.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/kb.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).toBeNull();
 		expect(walkRepoSource(root).map((f) => f.path)).not.toContain("src/nm.ts");
 		expect(readContainedRepoFile(root, "src/app.ts")).toContain("alpha");
 	});
 
 	test("F-18: symlink named package-lock.json/foo.png to a text file is excluded by link name", () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({
+			"src/app.ts": APP_V1,
+			"kb/keep.ts": APP_V1,
+			"node_modules/pkg/keep.ts": APP_V1,
+		});
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/package-lock.json"));
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/foo.png"));
-		// F-17: reader does not reject by link basename; walk excludes.
-		expect(readContainedRepoFile(root, "src/package-lock.json")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/foo.png")).not.toBeNull();
+		symlinkSync(join(root, "src/app.ts"), join(root, "kb/link.ts"));
+		symlinkSync(join(root, "src/app.ts"), join(root, "node_modules/pkg/link.ts"));
+		symlinkSync(join(root, "src/app.ts"), join(root, ".git/link.ts"));
+		// F-18: reader rejects by link basename/dir segment as well as canonical target.
+		expect(readContainedRepoFile(root, "src/package-lock.json")).toBeNull();
+		expect(readContainedRepoFile(root, "src/foo.png")).toBeNull();
+		expect(readContainedRepoFile(root, "kb/link.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/link.ts")).toBeNull();
+		expect(readContainedRepoFile(root, ".git/link.ts")).toBeNull();
+		expect(
+			readContainedRepoFile(root, "src/package-lock.json", 1_000_000, {
+				allowNoFollowFallback: true,
+			}),
+		).toBeNull();
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");
@@ -943,23 +1038,41 @@ PRAGMA user_version = 1;
 		expect(readContainedRepoFile(root, "src/link.ts")).toContain("alpha");
 	});
 
-	test("F-16/F-19: contained reader fails closed when O_NOFOLLOW is unavailable", () => {
+	test("F-18r: contained reader fails closed when O_NOFOLLOW is unavailable (isolated child process)", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
-		const original = constants.O_NOFOLLOW;
+		symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
+		const outside = join(dirname(root), "kb-f18-outside.ts");
+		writeFileSync(outside, "outside-secret\n");
+		symlinkSync(outside, join(root, "src", "escape.ts"));
+		const probeDir = mkdtempSync(join(tmpdir(), "kb-nofollow-probe-"));
 		try {
-			// Simulate a platform without O_NOFOLLOW on any host (incl. Linux
-			// CI where the constant exists): strict callers must fail closed,
-			// while the explicit fallback still reads a contained file.
-			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = undefined;
-			expect(constants.O_NOFOLLOW).toBeUndefined();
-			expect(readContainedRepoFile(root, "src/app.ts")).toBeNull();
-			expect(
-				readContainedRepoFile(root, "src/app.ts", 1_000_000, {
-					allowNoFollowFallback: true,
-				}),
-			).toBe(APP_V1);
+			// Mutate constants.O_NOFOLLOW only in this child process: the
+			// parent suite never observes a fake no-O_NOFOLLOW platform.
+			const script = [
+				`import { constants } from "node:fs";`,
+				`import { readContainedRepoFile } from ${JSON.stringify(new URL("./code-index.ts", import.meta.url).href)};`,
+				`(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = undefined;`,
+				`const root = process.env.KB_TEST_ROOT as string;`,
+				`const expected = process.env.KB_TEST_EXPECTED as string;`,
+				`const fb = { allowNoFollowFallback: true } as const;`,
+				`if (readContainedRepoFile(root, "src/app.ts") !== null) process.exit(2);`,
+				`if (readContainedRepoFile(root, "src/app.ts", 1000000, fb) !== expected) process.exit(3);`,
+				`if (readContainedRepoFile(root, "src/link.ts", 1000000, fb) !== expected) process.exit(4);`,
+				`if (readContainedRepoFile(root, "src/escape.ts", 1000000, fb) !== null) process.exit(5);`,
+				`console.log("ok");`,
+			].join("\n");
+			const probePath = join(probeDir, "probe.ts");
+			writeFileSync(probePath, script);
+			const result = spawnSync(process.execPath, [probePath], {
+				encoding: "utf8",
+				env: { ...process.env, KB_TEST_ROOT: root, KB_TEST_EXPECTED: APP_V1 },
+			});
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain("ok");
+			expect(result.status).toBe(0);
 		} finally {
-			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = original;
+			rmSync(probeDir, { recursive: true, force: true });
+			rmSync(outside, { force: true });
 		}
 	});
 
@@ -1045,8 +1158,13 @@ PRAGMA user_version = 1;
 		});
 		git(root, "config", "filter.kbtest.smudge", "sed 's/^/X:/'");
 		git(root, "config", "filter.kbtest.clean", "sed 's/^X://'");
-		// Re-commit so the blob is the clean form, then present smudged worktree bytes.
-		commitAll(root, "plain after filter config");
+		// Re-commit so the blob is the clean form, then present smudged worktree
+		// bytes. A plain `add -A` trusts the index stat cache when mtime/size
+		// are unchanged and silently skips re-running the clean filter, so the
+		// re-commit then fails "nothing to commit" (CI flake); --renormalize
+		// forces a fresh clean pass over every tracked path regardless.
+		git(root, "add", "--renormalize", "-A");
+		git(root, "commit", "-q", "-m", "plain after filter config");
 		writeFiles(root, { "src/data.txt": "X:hello\n" });
 		// Sanitized status drops repo-defined filter drivers (they would run
 		// checkout-supplied commands during index refresh), so smudged bytes
@@ -1206,6 +1324,66 @@ PRAGMA user_version = 1;
 		expect(manifest.generation).toBe(0);
 	});
 
+	test("round2: root kb symlink alias does not hide the canonical tree from the walk", () => {
+		const root = mkdtempSync(join(tmpdir(), "kb-gen-kbsym-"));
+		mkdirSync(join(root, "knowledge"), { recursive: true });
+		writeFileSync(join(root, "knowledge", "a.ts"), "export const a = 1;\n");
+		symlinkSync(join(root, "knowledge"), join(root, "kb"));
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("knowledge/a.ts");
+		expect(walked.some((p) => p.startsWith("kb/"))).toBe(false);
+	});
+
+	test("round2: absent uninitialized submodule placeholder does not refuse bootstrap", async () => {
+		const { root } = makeSubmoduleRepo();
+		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
+		rmSync(join(root, "vendor", "sub"), { recursive: true, force: true });
+		const manifest = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.generation).toBe(0);
+	});
+
+	test("round2: credentialed origin never leaks into the recorded repo slug", async () => {
+		const first = makeRepo({ "src/app.ts": APP_V1 });
+		git(first.root, "remote", "add", "origin", "https://user:passw0rd@git.example.com:8443/org/repo.git");
+		const manifest = await bootstrapGenerations(kbDir(), first.root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.repo).toBe("org/repo");
+		expect(JSON.stringify(manifest)).not.toContain("passw0rd");
+		const second = makeRepo({ "src/app.ts": APP_V1 });
+		git(second.root, "remote", "add", "origin", "https://TOKEN@git.example.com/repo.git");
+		const manifest2 = await bootstrapGenerations(kbDir(), second.root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest2.repo).toBe(basename(second.root));
+		expect(JSON.stringify(manifest2)).not.toContain("TOKEN");
+	});
+
+	test("round2: oversize pinned blob swapped to a directory refuses as over-budget", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		mkdirSync(join(root, "src", "blob.ts"), { recursive: true });
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath: join(kbDir(), "index.db"),
+			embed: fakeEmbed(),
+			pinnedHeadPaths: new Set(["src/app.ts", "src/blob.ts"]),
+			pinnedHeadText: (p) => (p === "src/blob.ts" ? null : APP_V1),
+			pinnedGitlinkPaths: new Set(),
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("file-too-large");
+	});
+
 	test("F-16: gitlink rename does not delete a regular file reusing the old path", async () => {
 		const sub = makeRepo({ "src/sub.ts": "export const sub = 1;\n" });
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
@@ -1243,6 +1421,92 @@ PRAGMA user_version = 1;
 		expect(moved.chunks.map((c) => c.text).join("\n")).toContain("sub = 1");
 	});
 
+	test("F-19/F-22: unchanged rows advance head_sha; explicit LF changed set is rejected", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app only");
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile?.head_sha).toBe(head);
+		writeFiles(root, { "src/app.ts": APP_V1 });
+		const head2 = commitAll(root, "revert app");
+		await expect(
+			applyGeneration(
+				dir,
+				{
+					repoRoot: root,
+					baseSha: head,
+					headSha: head2,
+					oversizeFraction: 1,
+					changedSet: [{ path: "src/bad\nname.ts", status: "M" }],
+				},
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toThrow(/invalid changed-set/);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+	});
+
+	test("F-20: embed model change escalates apply to a full rebuild", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed("mini-2"), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("embed model changed");
+		expect(metaValue(bundlePath(dir), "model")).toBe("mini-2");
+	});
+
+	test("F-21: short embed token echoed bare is scrubbed from the error line", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: { ULTRATHINK_EMBED_TOKEN: "zk9xQ" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("embed failed zk9xQ tail");
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("zk9xQ");
+	});
+
+	test("F-23: stale lock carrying a reused own pid is reclaimed", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const lockDir = join(dir, "generations.lock");
+		mkdirSync(lockDir, { recursive: true });
+		const pidPath = join(lockDir, "pid");
+		writeFileSync(pidPath, `pid=${process.pid} token=stale-token startedAt=old\n`);
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(pidPath, old, old);
+		utimesSync(lockDir, old, old);
+		await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+	});
+
 	test("F-17: tab-containing filename applies through validateChangedSet", async () => {
 		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
@@ -1256,6 +1520,42 @@ PRAGMA user_version = 1;
 		);
 		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
 		expect(fileRows(bundlePath(dir), "src/with\ttab.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("F-19: LF-containing filename in a derived set escalates apply to a full build", async () => {
+		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
+		const head = commitAll(root, "change lf file");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		// F-32: LF-bearing paths are not indexed by the full builder, and the manifest records the path escaped.
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").chunks).toHaveLength(0);
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").kbFile).toBeNull();
+		expect(manifest.changedSet[0]?.path).toContain("\\u000a");
+	});
+
+	test("F-19: backslash-containing filename in a derived set escalates apply to a full build", async () => {
+		if (sep !== "/") return;
+		const { root, head: base } = makeRepo({ "src/with\\back.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\\back.ts": APP_V2 });
+		const head = commitAll(root, "change backslash file");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		expect(fileRows(bundlePath(dir), "src/with\\back.ts").chunks[0]?.text).toContain("return 2");
 	});
 
 	test("F-16: changing only a symlink target re-indexes the link path", async () => {
@@ -1280,6 +1580,66 @@ PRAGMA user_version = 1;
 		);
 	});
 
+	test("F-16r: retargeting an intermediate symlink re-indexes links through it", async () => {
+		const { root } = makeRepo({
+			"src/real1.ts": APP_V1,
+			"src/real2.ts": APP_V2,
+			"src/util.ts": UTIL_V1,
+		});
+		symlinkSync(join(root, "src", "real1.ts"), join(root, "src", "mid.ts"));
+		symlinkSync(join(root, "src", "mid.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add chained links");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(
+			fileRows(bundlePath(dir), "src/link.ts")
+				.chunks.map((c) => c.text)
+				.join("\n"),
+		).toContain("return 1");
+		rmSync(join(root, "src", "mid.ts"));
+		symlinkSync(join(root, "src", "real2.ts"), join(root, "src", "mid.ts"));
+		const head = commitAll(root, "retarget intermediate link only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(link.kbFile?.head_sha).toBe(head);
+		expect(link.kbFile?.content_hash).toBe(
+			fileRows(bundlePath(dir), "src/real2.ts").kbFile?.content_hash,
+		);
+	});
+
+	test("F-16r: retargeting an intermediate directory symlink re-indexes links through it", async () => {
+		const { root } = makeRepo({
+			"src/dir1/file.ts": APP_V1,
+			"src/dir2/file.ts": APP_V2,
+			"src/util.ts": UTIL_V1,
+		});
+		symlinkSync(join(root, "src", "dir1"), join(root, "src", "alias"), "dir");
+		symlinkSync(join(root, "src", "alias", "file.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add directory link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		rmSync(join(root, "src", "alias"));
+		symlinkSync(join(root, "src", "dir2"), join(root, "src", "alias"), "dir");
+		const head = commitAll(root, "retarget directory link only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(link.kbFile?.content_hash).toBe(
+			fileRows(bundlePath(dir), "src/dir2/file.ts").kbFile?.content_hash,
+		);
+	});
+
 	test("F-16: deleting a symlink target drops the link rows (dangling at HEAD)", async () => {
 		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));
@@ -1299,6 +1659,17 @@ PRAGMA user_version = 1;
 		expect(link.chunks).toHaveLength(0);
 		expect(link.kbFile).toBeNull();
 		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile).not.toBeNull();
+	});
+
+	test("F-28: symlink through a nonexistent component (`missing/../real.ts`) is dangling, not the lexical target", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync("missing/../real.ts", join(root, "src", "link.ts"));
+		commitAll(root, "add dangling missing/../ link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
+		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
+		expect(fileRows(bundlePath(dir), "src/real.ts").kbFile).not.toBeNull();
 	});
 
 	test("F-19: initializing a submodule between generations indexes it on unrelated apply", async () => {
@@ -1348,22 +1719,38 @@ PRAGMA user_version = 1;
 		expect(manifest.escalationReason).toContain("exceeds");
 	});
 
-	test("F-20: LF-containing filename fails closed in apply instead of mis-recording", async () => {
+	test("F-20: LF-containing filename in a derived set escalates instead of mis-recording", async () => {
 		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
 		await bootstrap(root, dir);
 		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
 		const head = commitAll(root, "change lf file");
-		const error = await applyGeneration(
+		const manifest = await applyGeneration(
 			dir,
 			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{ embed: fakeEmbed(), now: () => NOW },
-		).then(
-			() => undefined,
-			(e: unknown) => e,
 		);
-		expect(error).toBeInstanceOf(GenerationError);
-		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("derived changed set");
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+	});
+
+	test("F-20/F-21: non-gen trailing `--` is a usage error; short --base/--head rejected", async () => {
+		let errOut = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => { errOut += t; },
+			stderr: (t: string) => { errOut += t; },
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["status", "--"], deps)).toBe(2);
+		expect(errOut).toContain("unknown argument --");
+		errOut = "";
+		expect(await runKbCli(["gen", "apply", "--base", "abc1234", "--head", "a".repeat(40)], deps)).toBe(2);
+		expect(errOut).toContain("--base needs a full commit sha (40 or 64 hex)");
 	});
 
 	test("F-18: unknown --flag=value after gen action reports unknown argument", async () => {
@@ -1386,7 +1773,7 @@ PRAGMA user_version = 1;
 		expect(errOut).not.toContain("--bogus needs a value");
 	});
 
-	test("F-19: version>=1 DB with empty kb_files but chunks is repaired", () => {
+	test("F-16: version>=1 stamped DB with empty kb_files is left empty (no fabricated '' rows)", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1395,21 +1782,49 @@ CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NO
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
 INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO meta VALUES ('kb.generation', '3');
 PRAGMA user_version = 1;
 `);
+			// F-16: no empty-hash backfill on repeated migrate; the empty
+			// inventory stays visible as a mismatch for generations to escalate.
+			migrateIndexDb(db);
 			migrateIndexDb(db);
 			const rows = db
 				.query<{ path: string; chunk_count: number }, []>(
 					"SELECT path, chunk_count FROM kb_files ORDER BY path",
 				)
 				.all();
-			expect(rows).toEqual([{ path: "src/a.ts", chunk_count: 1 }]);
+			expect(rows).toEqual([]);
 		} finally {
 			db.close();
 		}
 	});
 
-	test("F-17: version>=1 missing-paths probe repairs a partial kb_files only with {repair:true}, not on normal open", () => {
+	test("F-16: migrateIndexDb is inert on a read-only connection", () => {
+		const dbPath = join(kbDir(), "readonly.db");
+		const setup = new Database(dbPath, { create: true });
+		setup.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO meta VALUES ('kb.generation', '3');
+PRAGMA user_version = 1;
+`);
+		setup.close();
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			expect(() => migrateIndexDb(db)).not.toThrow();
+			expect(
+				db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM kb_files").get()?.n,
+			).toBe(0);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-20: version>=1 partial kb_files is repaired on a normal migrate", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1422,14 +1837,13 @@ INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL
 INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
+			// F-20: a normal open repairs a non-empty-but-truncated
+			// kb_files; a second run is a no-op.
 			migrateIndexDb(db);
-			// F-17: normal open must not scan all chunks to detect a partial
-			// kb_files; repair runs only when explicitly requested, via a
-			// LIMIT 1 missing-paths probe.
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
-			migrateIndexDb(db, { repair: true });
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
+			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
 			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
@@ -1448,11 +1862,176 @@ PRAGMA user_version = 1;
 				dbPath,
 				embed: fakeEmbed(),
 				gitHead: "",
+				pinnedHeadPaths: new Set(["src/app.ts"]),
 				pinnedHeadText: () => APP_V1,
 				now: () => NOW,
 			}),
 		).rejects.toThrow(/buildSha/);
 		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-16: partial HEAD pin (paths only) fails closed without stamping", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dbPath = join(kbDir(), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				pinnedHeadPaths: new Set(["src/app.ts"]),
+				now: () => NOW,
+			}),
+		).rejects.toThrow(/must be supplied together/);
+		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-18: pinned build fails closed when an indexable pinned path was not walked", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dbPath = join(kbDir(), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				pinnedHeadPaths: new Set(["src/app.ts", "src/ghost.ts"]),
+				pinnedHeadText: (p) => (p === "src/ghost.ts" ? "export const ghost = 1;\n" : APP_V1),
+				now: () => NOW,
+			}),
+		).rejects.toThrow(/was not walked\/read/);
+		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-17: errorLine keeps SHAs under AUTH_ENABLED=1 and scrubs longest secret first", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTH_ENABLED: "1",
+				SHORT_TOKEN: "secretval",
+				LONG_TOKEN: "secretvalTAILVALUE",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("embed failed secretvalTAILVALUE sha 1110123");
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("TAILVALUE");
+		expect(out).not.toContain("secretval");
+		expect(out).toContain("1110123");
+	});
+
+	test("F-16: errorLine keeps AUTH_MODE/AUTH_METHOD words but scrubs AUTH-only and TOKEN secrets", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTH_MODE: "required",
+				AUTH_METHOD: "basic",
+				OAUTH: "oauthsecretvalue123",
+				AUTH_TOKEN: "tokval123",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error(
+						"auth required via basic scheme; leaked oauthsecretvalue123 and tokval123; required basic",
+					);
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("required");
+		expect(out).toContain("basic");
+		expect(out).not.toContain("oauthsecretvalue123");
+		expect(out).not.toContain("tokval123");
+	});
+
+	test("F-16r: errorLine does not exact-scrub short BEARER/AUTHORIZATION env values but scrubs long ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTHORIZATION: "x",
+				BEARER: "ab",
+				REFRESH_BEARER: "bearerlongsecret123",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("example x covalent ab bearerlongsecret123 done");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("example");
+		expect(out).toContain("covalent");
+		expect(out).toContain("ab");
+		expect(out).not.toContain("bearerlongsecret123");
+	});
+
+	test("F-17r2: errorLine keeps long author-keyed client values but scrubs credential-keyed ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "clientsecretvalue123" },
+				author: "authorlongvalue123",
+				authorName: "camelAuthorValue123",
+				embedBatch: async () => {
+					throw new Error("by authorlongvalue123 camelAuthorValue123 key clientsecretvalue123");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("authorlongvalue123");
+		expect(out).toContain("camelAuthorValue123");
+		expect(out).not.toContain("clientsecretvalue123");
 	});
 
 	test("F-20: gen error line fully scrubs a Bearer token containing ':' and '$'", async () => {
@@ -1495,6 +2074,157 @@ PRAGMA user_version = 1;
 		expect(walked).not.toContain("alias/a.ts");
 	});
 
+	test("F-17r: symlink file inside kb/ reached via an alias to kb/ is not walked", () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "kb/secret.ts": "export const k = 1;\n" });
+		symlinkSync(join(root, "src", "app.ts"), join(root, "kb", "link.ts"));
+		symlinkSync(join(root, "kb"), join(root, "kb-alias"), "dir");
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("src/app.ts");
+		expect(walked).not.toContain("kb/link.ts");
+		expect(walked).not.toContain("kb-alias/link.ts");
+	});
+
+	// F-35: still-linked branch only: a live file whose name ends in
+	// " (deleted)" must stay readable (fd suffix alone is not unlink
+	// proof). The truly-unlinked fd branch cannot be exercised without
+	// racing unlink against the reader's internal open, so it is not
+	// claimed covered here.
+	test("F-18r/F-35: still-linked file named 'notes (deleted)' is readable and walked", () => {
+		const { root } = makeRepo({ "src/notes (deleted)": APP_V1, "src/app.ts": APP_V1 });
+		expect(readContainedRepoFile(root, "src/notes (deleted)")).toBe(APP_V1);
+		expect(walkRepoSource(root).map((f) => f.path)).toContain("src/notes (deleted)");
+	});
+
+	test("F-18: still-linked files under a ' (deleted)' directory component are readable", () => {
+		const { root } = makeRepo({
+			"src/dir (deleted)/app.ts": APP_V1,
+			"src/dir (deleted)/notes (deleted)": APP_V2,
+			"src/notes (deleted)/app.ts": APP_V1,
+		});
+		expect(readContainedRepoFile(root, "src/dir (deleted)/app.ts")).toBe(APP_V1);
+		expect(readContainedRepoFile(root, "src/dir (deleted)/notes (deleted)")).toBe(APP_V2);
+		expect(readContainedRepoFile(root, "src/notes (deleted)/app.ts")).toBe(APP_V1);
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("src/dir (deleted)/app.ts");
+		expect(walked).toContain("src/dir (deleted)/notes (deleted)");
+		expect(walked).toContain("src/notes (deleted)/app.ts");
+	});
+
+	test("F-17: errorLine scrubs short config/client and KB-token secrets echoed bare", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { ULTRATHINK_KB_TOKEN: "k7q" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "z9x" },
+				embedBatch: async () => {
+					throw new Error("failed k7q and z9x bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("k7q");
+		expect(out).not.toContain("z9x");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-17r: short strong/KB/harvested secrets boundary-scrub, embedded substrings survive", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { ULTRATHINK_KB_TOKEN: "abc", ULTRATHINK_EMBED_TOKEN: "q7z" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "m3n" },
+				embedBatch: async () => {
+					throw new Error("failed abc q7z m3n xabcx aq7zb am3nb end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain(" abc ");
+		expect(out).not.toContain(" q7z ");
+		expect(out).not.toContain(" m3n ");
+		expect(out).toContain("xabcx");
+		expect(out).toContain("aq7zb");
+		expect(out).toContain("am3nb");
+	});
+
+	test("F-16: errorLine boundary-scrubs short AUTH-only env secrets echoed bare", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { OAUTH: "abc123" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed abc123 xabc123y bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain(" abc123 ");
+		// F-31: embedded echoes (compound word / URL path) of a >=4-char short secret must not leak.
+		expect(out).not.toContain("xabc123y");
+		expect(out).not.toContain("abc123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-17: gen pre-action --json=value is a does-not-take-a-value usage error", async () => {
+		let errOut = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "--json=true", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--json does not take a value");
+		expect(errOut).not.toContain("--json only applies to `gen status`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--json=1", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--json does not take a value");
+		errOut = "";
+		expect(await runKbCli(["gen", "--json", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--json only applies to `gen status`");
+	});
+
 	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
 		let errOut = "";
 		const deps = {
@@ -1516,8 +2246,308 @@ PRAGMA user_version = 1;
 		expect(await runKbCli(["gen", "--all", "status"], deps)).toBe(2);
 		expect(errOut).toContain("--all does not apply to `gen`");
 		errOut = "";
+		expect(await runKbCli(["gen", "status", "--all=true"], deps)).toBe(2);
+		expect(errOut).toContain("--all does not apply to `gen`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--all=true", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--all does not apply to `gen`");
+		errOut = "";
 		expect(await runKbCli(["gen", "--dir=--json", "status"], deps)).toBe(2);
 		expect(errOut).toContain("--dir needs a value");
+		errOut = "";
+		expect(await runKbCli(["gen", "--=x", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("unknown argument --=x");
+		errOut = "";
+		expect(await runKbCli(["gen", "--repo-root", "/tmp", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--repo-root only applies to `gen bootstrap` and `gen apply`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--base", "abc1234", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--base and --head only apply to `gen apply`");
+	});
+
+	test("F-18: gen pre-action --dir named like an action is a value, as post-action", async () => {
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "--dir", "bootstrap", "status"], deps)).toBe(0);
+		expect(out).toContain("generations: none in");
+		expect(out).toContain("bootstrap");
+	});
+
+	test("F-19: errorLine keeps TOKEN_COUNT/SECRET_LENGTH numeric diagnostics intact", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {
+				TOKEN_COUNT: "12345",
+				SECRET_LENGTH: "12345",
+				ULTRATHINK_EMBED_TOKEN: "embedsecretvalue1",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error(
+						"failed sha abc12345def count 12345 size 99123450 leaked embedsecretvalue1",
+					);
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("abc12345def");
+		expect(out).toContain("12345");
+		expect(out).not.toContain("embedsecretvalue1");
+	});
+
+	test("F-16: errorLine harvests a shared object first reached non-cred then cred", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const shared = { value: "sharedsecretvalue123" };
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				plain: shared,
+				auth: { nested: shared },
+				embedBatch: async () => {
+					throw new Error("failed sharedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("sharedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-17: errorLine harvests a credential defined only in a blocked oversize config", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const big = `{"apiKey":"blockedsecretvalue123","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": big });
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed blockedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("blockedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-28: retargeting a link to form a symlink cycle drops cycle members and inbound links", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "b.ts"));
+		symlinkSync(join(root, "src", "b.ts"), join(root, "src", "a.ts"));
+		symlinkSync(join(root, "src", "a.ts"), join(root, "src", "c.ts"));
+		const base = commitAll(root, "add chained cycle links");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/a.ts").kbFile).not.toBeNull();
+		expect(fileRows(bundlePath(dir), "src/c.ts").kbFile).not.toBeNull();
+		rmSync(join(root, "src", "b.ts"));
+		symlinkSync(join(root, "src", "a.ts"), join(root, "src", "b.ts"));
+		const head = commitAll(root, "retarget b to close a->b->a cycle");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		for (const p of ["src/a.ts", "src/b.ts", "src/c.ts"]) {
+			expect(fileRows(bundlePath(dir), p).chunks).toHaveLength(0);
+			expect(fileRows(bundlePath(dir), p).kbFile).toBeNull();
+		}
+		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile).not.toBeNull();
+	});
+
+	test("F-30: acquireLock sweeps dead-pid generation scratch bundles but keeps live-pid ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const genDir = join(dir, "generations");
+		mkdirSync(genDir, { recursive: true });
+		const dead = 2147483647;
+		for (const name of [
+			`gen-1.scratch-${dead}-orphan.db`,
+			`gen-1.scratch-${dead}-orphan.db-wal`,
+			`gen-0.scratch-${dead}-orphan.db`,
+			`gen-2.escalated-scratch-${dead}-orphan.db`,
+			`gen-2.escalated-scratch-${dead}-orphan.db.state.json`,
+		])
+			writeFileSync(join(genDir, name), "orphan");
+		const liveName = `gen-1.scratch-${process.pid}-live.db`;
+		writeFileSync(join(genDir, liveName), "live");
+		await bootstrap(root, dir);
+		expect(existsSync(join(genDir, `gen-1.scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-1.scratch-${dead}-orphan.db-wal`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-0.scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, `gen-2.escalated-scratch-${dead}-orphan.db`))).toBe(false);
+		expect(existsSync(join(genDir, liveName))).toBe(true);
+	});
+
+	test("F-29: errorLine still harvests blocked config when readable loadConfig throws", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const home = mkdtempSync(join(tmpdir(), "kb-gen-home-"));
+		writeFiles(home, { ".config/ultrathink/config.json": "{not json" });
+		const big = `{"apiKey":"blockedsecretvalue123","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": big });
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {
+				XDG_CONFIG_HOME: join(home, ".config"),
+				CLAUDE_CONFIG_DIR: join(home, ".claude"),
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed blockedsecretvalue123 bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("blockedsecretvalue123");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-29: unchanged oversize blocked config harvest is cached across error lines; rotation re-harvests", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const cfg = (s: string) => `{"apiKey":"${s}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": cfg("blockedcachevalue1") });
+		const mkDeps = (msg: string) => {
+			let out = "";
+			return { out: () => out, deps: { run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run, stdout: (t: string) => { out += t; }, stderr: (t: string) => { out += t; }, cwd: root, env: {}, embedClient: { config: { url: "http://mini:8080/embed", model: "mini-1" }, embedBatch: async () => { throw new Error(msg); } } as unknown as EmbedClient, now: () => NOW } };
+		};
+		const a = mkDeps("failed blockedcachevalue1 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], a.deps);
+		expect(a.out()).not.toContain("blockedcachevalue1");
+		const b = mkDeps("failed blockedcachevalue1 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], b.deps);
+		expect(b.out()).not.toContain("blockedcachevalue1");
+		expect(b.out()).toContain("bare end");
+		const cfgPath = join(root, ".claude/ultrathink.json");
+		const before = statSync(cfgPath);
+		writeFiles(root, { ".claude/ultrathink.json": cfg("rotatedcachevalue2") });
+		utimesSync(cfgPath, before.atime, before.mtime);
+		const c = mkDeps("failed rotatedcachevalue2 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], c.deps);
+		expect(c.out()).not.toContain("rotatedcachevalue2");
+	});
+
+	test("F-19/F-21: blocked numeric creds mirror string path; oversize identity is cacheable but rotation re-harvests", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const cfg = (secret: string) =>
+			`{"tokenCount":987650001,"authorToken":987650002,"authorizationCount":987650004,"authorization":987650003,"apiKey":"${secret}","pad":"${"x".repeat(17 * 1024 * 1024)}"}`;
+		writeFiles(root, { ".claude/ultrathink.json": cfg("blockedsecretvalue123") });
+		const mkDeps = (msg: string) => {
+			let out = "";
+			return {
+				out: () => out,
+				deps: {
+					run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+					stdout: (t: string) => { out += t; },
+					stderr: (t: string) => { out += t; },
+					cwd: root,
+					env: {},
+					embedClient: {
+						config: { url: "http://mini:8080/embed", model: "mini-1" },
+						embedBatch: async () => { throw new Error(msg); },
+					} as unknown as EmbedClient,
+					now: () => NOW,
+				},
+			};
+		};
+		const first = mkDeps("failed 987650001 987650002 987650004 987650003 blockedsecretvalue123 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], first.deps);
+		expect(first.out()).toContain("987650001");
+		expect(first.out()).not.toContain("987650002");
+		expect(first.out()).toContain("987650004");
+		expect(first.out()).not.toContain("987650003");
+		expect(first.out()).not.toContain("blockedsecretvalue123");
+		// Rotate oversize content (same size, mtime restored; ctime changes):
+		// the cached harvest must not go stale.
+		const cfgPath = join(root, ".claude/ultrathink.json");
+		const before = statSync(cfgPath);
+		writeFiles(root, { ".claude/ultrathink.json": cfg("rotatedsecretvalue99") });
+		utimesSync(cfgPath, before.atime, before.mtime);
+		const second = mkDeps("failed rotatedsecretvalue99 bare end");
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], second.deps);
+		expect(second.out()).not.toContain("rotatedsecretvalue99");
+		expect(second.out()).toContain("bare end");
+	});
+
+	test("F-18: gen status empty line collapses newline in dir", async () => {
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "status", "--dir", "evil\ninjected"], deps)).toBe(0);
+		expect(out).toContain("generations: none in");
+		expect(out).toContain("evil injected");
+		expect(out).not.toContain("evil\ninjected");
 	});
 
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {
