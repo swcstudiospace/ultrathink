@@ -43,17 +43,22 @@ export type SandboxErrorKind =
 	| "bad-command"
 	| "bad-limits"
 	| "bad-clock"
+	| "filter"
 	| "transport";
 
 export class SandboxError extends Error {
 	readonly retryAfterMs?: number;
+	/** Stable machine-readable sub-code (e.g. "filter-driver"); never parse `message`. */
+	readonly code?: string;
 	constructor(
 		readonly kind: SandboxErrorKind,
 		detail: string,
 		retryAfterMs?: number,
+		code?: string,
 	) {
 		super(`sandbox ${kind}: ${detail}`);
 		this.retryAfterMs = retryAfterMs;
+		this.code = code;
 	}
 }
 
