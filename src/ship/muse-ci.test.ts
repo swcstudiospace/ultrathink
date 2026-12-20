@@ -947,6 +947,8 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			"ULTRATHINK_REVIEW_HIERARCHY",
 			"ULTRATHINK_OPENROUTER_KEY",
 			"OPENROUTER_API_KEY",
+			"ANTHROPIC_API_KEY",
+			"DEEPSEEK_API_KEY",
 			"QWEN_API_KEY",
 			"HOME",
 		] as const;
@@ -955,6 +957,8 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 		process.env.HOME = "/nonexistent-ci-home";
 		delete process.env.ULTRATHINK_OPENROUTER_KEY;
 		delete process.env.OPENROUTER_API_KEY;
+		delete process.env.ANTHROPIC_API_KEY;
+		delete process.env.DEEPSEEK_API_KEY;
 		delete process.env.QWEN_API_KEY;
 		if (hierarchy === undefined) delete process.env.ULTRATHINK_REVIEW_HIERARCHY;
 		else process.env.ULTRATHINK_REVIEW_HIERARCHY = hierarchy;
@@ -1448,7 +1452,7 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		expect(parsed?.appliedDispositionCommentIds ?? []).not.toContain(401);
 	});
 
-	test("default gh marker reader: @json lines across pages, author case-insensitive (F-6/F-7/F-10)", async () => {
+	test("default gh marker reader: @json lines across pages, author case-insensitive (F-6/F-7/F-10; #543 permission resolution)", async () => {
 		const prior = createLedger("acme/app", 7);
 		reconcileRound(
 			prior,
@@ -1482,6 +1486,11 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 				return { exitCode: 0, stdout: `${Array(100).fill("x").join("\n")}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[1] === "pr")
 				return { exitCode: 0, stdout: "pr-author\n", stderr: "" };
+			// Issue #543: the marker author ("Acme") is authorised by the
+			// collaborators permission endpoint resolving "admin" - no
+			// longer by matching the repo slug's owner segment.
+			if (argv[0] === "gh" && argv[2]?.includes("/collaborators/"))
+				return { exitCode: 0, stdout: "admin\n", stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/issues/7/comments"))
 				return { exitCode: 0, stdout: `${page1}\n${page2}\n`, stderr: "" };
 			if (argv[0] === "gh" && argv[2]?.includes("/files"))
@@ -1706,5 +1715,177 @@ describe("driver ledger re-adjudication integration (DESIGN §8)", () => {
 		// successful rederive read the prune point and a failed read a
 		// preservation point; both halves are reversed).
 		expect(parsed?.appliedDispositionCommentIds).not.toContain(910);
+	});
+
+	test("issue #543: marker authors are authorised by resolved collaborator permission (admin/maintain only)", async () => {
+		// Owner ruling 2026-12-18: disposition authors are resolved via
+		// the collaborators permission API; only admin/maintain qualify.
+		// The pre-fix derivation allowlisted the repo slug's owner
+		// segment - the org login on org-owned repos, which no human can
+		// author under (the #503 live-proof defect).
+		const mkPriorVerdict = () => {
+			const prior = createLedger("acme/app", 7);
+			reconcileRound(
+				prior,
+				[
+					{
+						body: "cache races",
+						path: "src/c.ts",
+						line: 9,
+						severity: "major",
+						kind: "correctness",
+						provenance: "incumbent",
+					},
+				],
+				{ round: 1, headSha: SHA_A },
+			);
+			return buildVerdictComment({
+				rounds: [result({ score: 4, headSha: SHA_A })],
+				outcome: { status: "blocked", reason: "gate" },
+				ledger: prior,
+			});
+		};
+		const runWith = async (author: string, permission: string | undefined) => {
+			const h = harness({
+				reviews: [pass],
+				priorVerdict: mkPriorVerdict(),
+				statuses: [status({ headSha: SHA_B })],
+			});
+			await runMuseCiReview({
+				...base,
+				run: fixRun().run,
+				...h,
+				readDispositionComments: () => [
+					{
+						id: 401,
+						author,
+						body: "muse-disposition: F-1 waived accepted risk after review",
+					},
+				],
+				markerAuthorPermission: () => permission,
+			});
+			return parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		};
+		// admin and maintain qualify.
+		expect((await runWith("operator", "admin"))?.findings[0]?.disposition.status).toBe("waived");
+		expect((await runWith("maintainer", "maintain"))?.findings[0]?.disposition.status).toBe(
+			"waived",
+		);
+		// An applied marker burns its comment id (idempotence preserved).
+		expect((await runWith("operator", "admin"))?.appliedDispositionCommentIds).toContain(401);
+		// write/triage/read/none do NOT qualify - the ruling's line.
+		for (const permission of ["write", "triage", "read", "none"]) {
+			const parsed = await runWith("contributor", permission);
+			expect(parsed?.findings[0]?.disposition.status).toBe("open");
+			expect(parsed?.appliedDispositionCommentIds ?? []).not.toContain(401);
+		}
+		// The org login itself resolves "none" on an org-owned repo:
+		// the original defect's author shape can never qualify.
+		const org = await runWith("acme", "none");
+		expect(org?.findings[0]?.disposition.status).toBe("open");
+		// Resolution failure (API error / non-collaborator) fails closed,
+		// and the ignored marker does not burn its id.
+		const failed = await runWith("operator", undefined);
+		expect(failed?.findings[0]?.disposition.status).toBe("open");
+		expect(failed?.appliedDispositionCommentIds ?? []).not.toContain(401);
+	});
+
+	test("issue #543: permission resolution is cached per author per run", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		let calls = 0;
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [
+				{
+					id: 401,
+					author: "operator",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+				{ id: 402, author: "Operator", body: "unrelated follow-up" },
+				{ id: 403, author: "operator", body: "another note" },
+			],
+			markerAuthorPermission: () => {
+				calls++;
+				return "admin";
+			},
+		});
+		expect(calls).toBe(1);
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
+	});
+	test("issue #543 / F-13: permission is never resolved for authors without a marker line", async () => {
+		const prior = createLedger("acme/app", 7);
+		reconcileRound(
+			prior,
+			[
+				{
+					body: "cache races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4, headSha: SHA_A })],
+			outcome: { status: "blocked", reason: "gate" },
+			ledger: prior,
+		});
+		const resolved: string[] = [];
+		const h = harness({
+			reviews: [pass],
+			priorVerdict,
+			statuses: [status({ headSha: SHA_B })],
+		});
+		await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			readDispositionComments: () => [
+				{
+					id: 401,
+					author: "operator",
+					body: "muse-disposition: F-1 waived accepted risk after review",
+				},
+				{ id: 402, author: "bystander", body: "drive-by comment with no marker" },
+				{ id: 403, author: "bystander", body: "another markerless note" },
+			],
+			markerAuthorPermission: (author: string) => {
+				resolved.push(author);
+				return "admin";
+			},
+		});
+		expect(resolved).toEqual(["operator"]);
+		const parsed = parseLedgerFromComment(h.verdicts.at(-1)?.body ?? "");
+		expect(parsed?.findings[0]?.disposition.status).toBe("waived");
 	});
 });

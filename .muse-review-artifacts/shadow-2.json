@@ -1,0 +1,385 @@
+{
+  "briefHash": "048d8ab33da4c441d9950ad06fbcca5ee43c2b54e859decb605e98ab9854516e",
+  "verdict": {
+    "briefHash": "048d8ab33da4c441d9950ad06fbcca5ee43c2b54e859decb605e98ab9854516e",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 515,
+    "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+    "round": 2,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 4,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts trustedEstablishedMarkerKey(): returns undefined when productionEstablishedMarkerKeys has no in-process pin (if (!pin) return undefined), so hasEstablishedMarker() is false in every fr",
+        "body": "src/ship/cli.ts trustedEstablishedMarkerKey(): returns undefined when productionEstablishedMarkerKeys has no in-process pin (if (!pin) return undefined), so hasEstablishedMarker() is false in every fresh CLI process even for a production-established key; sessionsPin() matching-anchor path then takes the !hasEstablishedMarker branch, legacyPreMarker is false once marker/marker-key files exist, and writeAnchorWithBootstrapKey(rotate=true) rotates the genuine anchor key on every fresh invocation, invalidating all seals stamped under the prior key and breaking bind/bound/find across processes (in-process tests mask this via the persisted pin).",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts stampRecord() and src/ship/cli.ts writeReviewRound() reseal seal-absent records in key-present dirs: stampRecord strips only when priorVerified!==true AND record.originSeal!==undefin",
+        "body": "src/ship/state.ts stampRecord() and src/ship/cli.ts writeReviewRound() reseal seal-absent records in key-present dirs: stampRecord strips only when priorVerified!==true AND record.originSeal!==undefined, so a seal-stripped prior (originSeal absent) falls through to sealForRecordWithKey over the carried record; writeReviewRound carryPrior = priorVerified || (originSeal===undefined && anchorKey!==undefined) likewise carries and reseals. This contradicts src/host/omp.ts, src/claude/hook.ts and hooks/answers.ts which prune any unverified prior when anchorKey!==null, creating a resealing oracle via updateShip/writeShip/appendAttempts and review-round writes for a stripped record with forged workRepos/plan/ship.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts attemptHeadOk() second branch plus headVerified() legacy fallback: when attemptHead equals entryHead as non-hex strings and headVerified(status, entryHead) passes (any non-empty whites",
+        "body": "src/ship/cli.ts attemptHeadOk() second branch plus headVerified() legacy fallback: when attemptHead equals entryHead as non-hex strings and headVerified(status, entryHead) passes (any non-empty whitespace-free non-hex bound head passes whenever status.headSha is 7-64 hex), attemptHeadOk returns true without the attempt ever naming GitHub's authoritative head, contradicting headVerified's stated find requirement. A forged history entry for an operator-authored PR with head and passed-attempt headSha both set to the same branch-style string therefore passes find verification despite GitHub reporting a different hex head, with absent mergedAt/mergeSha excused.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsDirResetProven(): on the missing-anchor path (allowSidecarShortcut=true) the function returns sidecarNamesCandidate directly, and the guard if ((!deletionOk && !sidecarNamesCan",
+        "body": "src/ship/cli.ts sessionsDirResetProven(): on the missing-anchor path (allowSidecarShortcut=true) the function returns sidecarNamesCandidate directly, and the guard if ((!deletionOk && !sidecarNamesCandidate) || unsealed!==0) permits passing with no deletion proof when the sidecar names the candidate. A replacement dir reusing the genuine dev/ino (so the genuine MACed sidecar automatically names it) holding one copied sealed record and no unsealed records therefore re-anchors on operator reset, despite the adjacent comment requiring deletion proof on every key-present return.",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/state.ts"
+        },
+        "title": "Seal-absent resealing in the ship state writers combines with the legacy non-hex head fallback to forge a GitHub-verified session-to-PR binding in bound/find: stampRecord in src/ship/state.ts only str",
+        "body": "Seal-absent resealing in the ship state writers combines with the legacy non-hex head fallback to forge a GitHub-verified session-to-PR binding in bound/find: stampRecord in src/ship/state.ts only strips when priorVerified!==true AND the record being written still carries originSeal!==undefined, so a planted seal-absent record is sealed over its carried workRepos/plan/ship by appendAttempts/writeShip/archiveShip, and writeReviewRound in src/ship/cli.ts likewise treats seal-absent with anchorKey!==undefined (a present key Buffer) as carryPrior and reseals prior ship rounds. This is the opposite of the omp/hook/answers writers, which now prune/preserve-unsealed any unverified record in a key-present dir. Once resealed, sessionOriginRepos verifies the forged origins, headVerified accepts any non-hex boundHead whenever GitHub's headSha is 7-64 hex, and attemptHeadOk's equality branch accepts attempt==entry for a non-hex head on headVerified alone without the attempt naming GitHub's head; find also excuses absent mergedAt/merge-SHA provenance.\n\nChain: 1) Attacker confined to writing the sessions dir (no state-parent key access needed) plants a seal-absent s.json with workRepos=[victim/repo], ship.pr={number:7,repo:victim/repo,head:\"feature-branch\",author:\"dev\"} (dev is the authenticated gh user; author is public on GitHub), ship.history[0] as merged with a passed merge attempt headSha=\"feature-branch\" and no mergedAt/merge token. 2) Attacker triggers any ship state writer for that session (attempt append during merge polling, archiveShip, or a review writeReviewRound); stampRecord/writeReviewRound classify seal-absent+key-present as legacy migration rather than tampering and stamp a fresh verifying origin seal under the genuine anchor key over the carried forged workRepos/ship/history. 3) bound/find now pass the origin gate because sessionOriginRepos verifies the resealed forged origins. 4) headVerified(status, \"feature-branch\") returns true via the non-hex fallback solely because status.headSha is hex, despite GitHub naming a different full head; attemptHeadOk(attempt=\"feature-branch\", entry=\"feature-branch\") returns true via the equality branch without attempt naming GitHub's head. 5) authorOk passes on the copied dev login and absent merged provenance is excused, so find reports a verified history/current match and bound reports the PR verified at a head GitHub does not report for it - a session-to-PR attribution for a repo/head the session never worked on or reviewed, which neither the reseal alone (head/author gates) nor the head fallback alone (origin-seal gate) achieves.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: src/ship/cli.ts writeReviewRound carryPrior includes seal-absent records when anchorKey!==undefined and reseals carried prior ship, while src/host/omp.ts, src/claude/hook.ts and hooks/answers.ts prune or preserve-unsealed unverified key-present records; and headVerified/attemptHeadOk in src/ship/cli.ts accept non-hex heads without naming GitHub's head.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1091ee154cd9b3010183ecafaf639ab806f6c9d8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "A pre-planted anchor key can be laundered into a production-established trust root through the legacy pre-marker path in sessionsPin: a matching anchor with no marker is not rotated when legacyPreMark",
+        "body": "A pre-planted anchor key can be laundered into a production-established trust root through the legacy pre-marker path in sessionsPin: a matching anchor with no marker is not rotated when legacyPreMarker is true (no marker or marker-key files and hasVerifyingSealedRecord), so writeAnchorWithBootstrapKey reuses the planted key and then writes a genuine establishment marker over it. trustedEstablishedMarkerKey correctly refuses a planted marker key in a fresh process, but that only forces this path; it does not rotate the key when a host writer has already sealed a record under it. The planter knows the planted anchor key, so afterwards they can compute origin seals directly over arbitrary workRepos/ship content that sessionOriginRepos accepts.\n\nChain: 1) Before first genuine anchoring, an attacker able to write the state-parent key/anchor locations plants a well-formed 0600 anchor key, a MACed anchor+sidecar naming the candidate sessions dir, and no marker files. 2) A host writer (omp edit/plan save) seals a session record under that planted key, so hasVerifyingSealedRecord becomes true. 3) First ship process: readTrustedAnchorKey pins the planted key in-process, the anchor matches the candidate, hasEstablishedMarker is false, but legacyPreMarker is true (no marker files + verifying sealed record), so sessionsPin calls writeAnchorWithBootstrapKey with rotatePreexisting=false. 4) That reuses the planted key and writes a fresh production marker (new marker key generated and pinned in-process) over candidate+planted-key hash, permanently establishing the attacker-known key instead of rotating it away; later fresh processes then verify genuine records under it. 5) Attacker computes originSeal HMACs directly (algorithm is public in src/claude/origin-seal.ts) over forged workRepos/ship/pr content, and combined with the non-hex headVerified fallback this yields bound/find-verified bindings for repos the session never worked in - full origin-gate bypass, not merely a wrong-head acceptance.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: trustedEstablishedMarkerKey in src/ship/cli.ts refuses any marker key not generated in-process (planted marker cannot establish), yet the legacyPreMarker branch in sessionsPin treats absence of marker files plus a verifying seal under the first-read key as established-in-place and writeAnchorWithBootstrapKey then creates the marker over that same key; readTrustedAnchorKey in src/claude/origin-seal.ts pins the first-read anchor key in-process.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 15 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 0 confidence 0.9"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797531741242,
+    "signature": "b11924dfa61c625874220fd291a176de3a7011e9d03da73211ecf3c2b4e4258b"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 1,
+    "openMajors": 2,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/cli.ts|security|A pre-planted anchor key can be laundered into a production-established trust root through the legacy pre-marker path in",
+      "src/ship/state.ts|security|Seal-absent resealing in the ship state writers combines with the legacy non-hex head fallback to forge a GitHub-verifie",
+      "|correctness|src/ship/cli.ts attemptHeadOk() second branch plus headVerified() legacy fallback: when attemptHead equals entryHead as ",
+      "|correctness|src/ship/cli.ts sessionsDirResetProven(): on the missing-anchor path (allowSidecarShortcut=true) the function returns si",
+      "|correctness|src/ship/cli.ts trustedEstablishedMarkerKey(): returns undefined when productionEstablishedMarkerKeys has no in-process ",
+      "|correctness|src/ship/state.ts stampRecord() and src/ship/cli.ts writeReviewRound() reseal seal-absent records in key-present dirs: s"
+    ],
+    "incumbentOnly": [
+      "src/ship/cli.ts|correctness|trustedEstablishedMarkerKey() returns undefined unless productionEstablishedMarkerKeys was pinned in this same process (",
+      "src/ship/cli.ts|security|headVerified() accepts any non-empty whitespace-free non-hex boundHead when status.headSha is 7-64 hex (legacy branch-st",
+      "src/ship/cli.ts|security|headVerified() fallback returns true for any non-empty whitespace-free non-hex boundHead whenever status.headSha is 7-64",
+      "src/ship/cli.ts|security|trustedEstablishedMarkerKey() now requires a marker key generated and pinned by this same process (if (!pin) return unde",
+      "src/ship/cli.ts|security|writeReviewRound() sets carryPrior = priorVerified || (originSeal === undefined && anchorKey !== undefined), so a seal-a",
+      "src/ship/state.ts|security|Ship-state writers reseal seal-absent records that host writers now prune: stampRecord in src/ship/state.ts strips only ",
+      "src/ship/state.ts|security|stampRecord() only strips when record.originSeal !== undefined and priorVerified !== true; a seal-absent record (strippe"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-515-1091ee154cd9",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

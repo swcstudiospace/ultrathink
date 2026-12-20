@@ -278,6 +278,122 @@ describe("runMuseFixLoop", () => {
 	});
 });
 
+describe("runMuseFixLoop tree fingerprints", () => {
+	const TREES: Record<string, string> = {
+		h0: "a".repeat(40),
+		h1: "b".repeat(40),
+		h2: "a".repeat(40), // a different commit that restores h0's content
+		h3: "c".repeat(40),
+	};
+	const AUTHORS: Record<string, string> = {
+		h0: "dev",
+		h1: "muse-code-review[bot]",
+		h2: "hygiene-tool",
+		h3: "muse-code-review[bot]",
+	};
+	/** A git seam answering `git show -s --format=%T%n%an <sha>` from the tables, or failing every call. */
+	const gitRun =
+		(answerable: boolean): Run =>
+		(argv) => {
+			const sha = argv[4] ?? "";
+			if (!answerable || argv[1] !== "show" || !TREES[sha])
+				return { exitCode: 128, stdout: "", stderr: "fatal" };
+			return { exitCode: 0, stdout: `${TREES[sha]}\n${AUTHORS[sha]}\n`, stderr: "" };
+		};
+
+	test("alternating actors: a new commit with an already-reviewed tree stops the loop as cycling, naming every actor in it", async () => {
+		const reviewed: string[] = [];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			run: gitRun(true),
+			initial: completed(4, ["src/x.ts: gitignore rule"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => {
+				reviewed.push(headSha);
+				return completed(4, ["src/x.ts: gitignore rule"], headSha);
+			},
+			fix: async (_findings, _headSha, round) => ({
+				ok: true,
+				headSha: round === 1 ? "h1" : "h2",
+				committed: true,
+			}),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toMatch(/cycling/);
+		// Every actor in the cycle is named, including the one between the endpoints.
+		expect(outcome.reason).toContain(
+			"actors in the cycle: dev, muse-code-review[bot], hygiene-tool",
+		);
+		// h2 is never reviewed: its content was already judged at h0.
+		expect(reviewed).toEqual(["h1"]);
+	});
+
+	test("non-Latin author names survive sanitising while markup and control characters do not", async () => {
+		const AUTHORS_BACKUP = { ...AUTHORS };
+		AUTHORS.h1 = "张三 José <b>x</b>\u0007";
+		try {
+			const outcome = await runMuseFixLoop({
+				cwd: "/repo",
+				run: gitRun(true),
+				initial: completed(4, ["a"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				review: async (headSha) => completed(4, ["a"], headSha),
+				fix: async (_f, _h, round) => ({
+					ok: true,
+					headSha: round === 1 ? "h1" : "h2",
+					committed: true,
+				}),
+				passes,
+			});
+			expect(outcome.reason).toContain("张三 José bxb");
+			expect(outcome.reason).not.toContain("<");
+			expect(outcome.reason).not.toContain("\u0007");
+		} finally {
+			Object.assign(AUTHORS, AUTHORS_BACKUP);
+		}
+	});
+
+	test("an honest loop whose every round changes the content keeps going and can pass", async () => {
+		const heads = ["h1", "h3"];
+		let n = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			run: gitRun(true),
+			initial: completed(4, ["a"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) =>
+				headSha === "h3" ? completed(5, [], headSha) : completed(4, ["b"], headSha),
+			fix: async () => ({ ok: true, headSha: heads[n++] ?? "h3", committed: true }),
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.rounds).toHaveLength(3);
+	});
+
+	test("when git cannot fingerprint a head the guard fails open: no false cycle, the SHA check still applies", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			run: gitRun(false),
+			initial: completed(4, ["a"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) =>
+				headSha === "h2" ? completed(5, [], headSha) : completed(4, ["b"], headSha),
+			fix: async (_f, _h, round) => ({
+				ok: true,
+				headSha: round === 1 ? "h1" : "h2",
+				committed: true,
+			}),
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+	});
+});
+
 describe("museFixPrompt", () => {
 	test("names every finding, the head, and forbids committing", () => {
 		const prompt = museFixPrompt([{ body: "src/x.ts: unchecked input\nsecond line" }], "abc123", 2);
@@ -307,6 +423,8 @@ describe("fixMuseFindings", () => {
 		ompExit?: number;
 		qwenExit?: number;
 		commitExit?: number;
+		stagedOut?: string;
+		biomeExit?: number;
 	}) {
 		const calls: string[][] = [];
 		let prompt = "";
@@ -331,6 +449,12 @@ describe("fixMuseFindings", () => {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff") {
+				return { exitCode: 0, stdout: opts.stagedOut ?? "src/x.ts\0", stderr: "" };
+			}
+			if (argv[0] === "node_modules/.bin/biome") {
+				return { exitCode: opts.biomeExit ?? 0, stdout: "", stderr: "lint error" };
+			}
 			if (argv[0] === "git" && argv.includes("commit")) {
 				if (opts.commitExit !== undefined && opts.commitExit !== 0) {
 					return { exitCode: opts.commitExit, stdout: "", stderr: "hook declined" };
@@ -384,6 +508,32 @@ describe("fixMuseFindings", () => {
 		expect(authorOf(commit ?? [], "user.name")).toBe(MUSE_FIX_BOT_AUTHOR.name);
 		expect(authorOf(commit ?? [], "user.email")).toBe(MUSE_FIX_BOT_AUTHOR.email);
 		expect(commit?.at(-1)).toBe("ship: address muse review findings (round 1)");
+	});
+
+	test("formats exactly the staged files with the checkout's biome before committing", async () => {
+		const { run, calls } = fixRun({ statusOut: " M a.ts\n", stagedOut: "a.ts\0dir/b.tsx\0" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toMatchObject({ ok: true, committed: true });
+		const kinds = calls
+			.filter((argv) => argv[0] !== "env")
+			.map((argv) => (argv.includes("commit") ? "commit" : `${argv[0]} ${argv[1]}`));
+		expect(kinds).toEqual([
+			"git status",
+			"git add",
+			"git diff",
+			"node_modules/.bin/biome check",
+			"git add",
+			"commit",
+			"git rev-parse",
+		]);
+		const biome = calls.find((argv) => argv[0] === "node_modules/.bin/biome");
+		expect(biome?.slice(-3)).toEqual(["--", "a.ts", "dir/b.tsx"]);
+	});
+
+	test("unfixable lint errors from biome do not block the fix commit", async () => {
+		const { run } = fixRun({ statusOut: " M a.ts\n", biomeExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toMatchObject({ ok: true, committed: true });
 	});
 
 	test("honors a configured commit identity", async () => {
@@ -523,10 +673,17 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && argv[1] === "rev-parse") {
 				return { exitCode: 0, stdout: `${head}\n`, stderr: "" };
 			}
+			// The loop's tree fingerprint: no repository behind this fake, so the guard fails open.
+			if (argv[0] === "git" && argv[1] === "show")
+				return { exitCode: 128, stdout: "", stderr: "fatal: not a git repository" };
 			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
 			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
+			if (argv[0] === "git" && argv[1] === "diff" && argv.includes("--cached")) {
+				return { exitCode: 0, stdout: "src/x.ts\0", stderr: "" };
+			}
+			if (argv[0] === "node_modules/.bin/biome") return { exitCode: 0, stdout: "", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}

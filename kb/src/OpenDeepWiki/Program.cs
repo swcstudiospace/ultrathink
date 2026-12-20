@@ -294,6 +294,10 @@ try
     // Requirements: 2.1 - 增量更新服务接口
     builder.Services.AddScoped<IIncrementalUpdateService, IncrementalUpdateService>();
 
+    // Phase 192 (KB-42-03): 页面级运行台账 + 确定性影响映射
+    builder.Services.AddScoped<WikiPageGenerationRecordService>();
+    builder.Services.AddSingleton<WikiImpactMapper>();
+
     // 注册订阅者通知服务（空实现）
     // Requirements: 4.1 - 订阅者通知服务接口
     builder.Services.AddScoped<ISubscriberNotificationService, NullSubscriberNotificationService>();

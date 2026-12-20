@@ -372,7 +372,7 @@ describe("tokenOpt gap fixes", () => {
 		expect(await toolCallInChild({ home, path: empty, cwd, command: "git status" })).toBeNull();
 	});
 
-	test("rewrites a bash command through rtk when the extension is absent and rtk is on PATH", async () => {
+	test("an rtk on PATH outside the trusted directories is never spawned, so the command passes through", async () => {
 		const home = tempDir("token-opt-home-");
 		const bin = tempDir("token-opt-bin-");
 		writeFileSync(
@@ -386,7 +386,7 @@ describe("tokenOpt gap fixes", () => {
 		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
 			input: { command: string };
 		} | null;
-		expect(rewritten?.input.command).toBe("rtk fake git status");
+		expect(rewritten).toBeNull();
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.
@@ -507,58 +507,6 @@ describe("tokenOpt failure paths and bounded memory", () => {
 			(call) => (call[1] as { code?: string } | undefined)?.code === code,
 		);
 	}
-
-	// Fake rtk: the first `gain` call fails; later calls report 100, then 110, tokens saved.
-	const RTK_GAIN_SCRIPT = String.raw`#!/bin/sh
-if [ "$1" = gain ]; then
-  n=$(cat "$GAIN_COUNT" 2>/dev/null || echo 0)
-  n=$((n + 1))
-  echo "$n" > "$GAIN_COUNT"
-  if [ "$n" -eq 1 ]; then exit 1; fi
-  echo "{\"summary\":{\"total_saved\":$((100 + 10 * (n - 2)))}}"
-fi
-`;
-
-	test("a failed rtk gain read at session start is retried on the next status call", async () => {
-		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
-		writeFileSync(join(bin, "rtk"), RTK_GAIN_SCRIPT, { mode: 0o755 });
-		const indexPath = new URL("./index.ts", import.meta.url).pathname;
-		// Bun.which reads PATH once at process start, so the child gets its own PATH with the fake rtk first.
-		const script = [
-			`import tokenOpt from ${JSON.stringify(indexPath)};`,
-			"(async () => {",
-			"  const handlers = new Map();",
-			"  const commands = new Map();",
-			"  tokenOpt({",
-			"    setLabel() {}, zod: { object: () => ({}), string: () => ({}) }, registerTool() {},",
-			"    registerCommand(name, options) { commands.set(name, options.handler); },",
-			"    on(event, handler) { handlers.set(event, handler); }, events: { emit() {} },",
-			"  });",
-			'  handlers.get("session_start")({ sessionId: "sess-rtk" }, {});',
-			'  let status = "";',
-			'  await commands.get("token-status")("", { ui: { notify(message) { status = message; } } });',
-			"  console.log(JSON.stringify(status));",
-			"})();",
-		].join("\n");
-		const proc = Bun.spawn([process.execPath, "-e", script], {
-			env: {
-				...process.env,
-				HOME: home,
-				PATH: `${bin}:/usr/bin:/bin`,
-				GAIN_COUNT: join(bin, "gain-count"),
-			},
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const [out, err, code] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		if (code !== 0) throw new Error(`child exited ${code}: ${err}`);
-		expect(JSON.parse(out.trim())).toContain("rtk saved 10");
-	});
 
 	test("a throwing ui.notify on the compact path is logged once and does not escape", async () => {
 		useHome();
