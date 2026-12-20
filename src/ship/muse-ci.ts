@@ -25,6 +25,7 @@ import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
 	applyDispositionMarkers,
+	commentHasVisibleDispositionMarker,
 	computeDriverScore,
 	createLedger,
 	findingMatchKey,
@@ -159,6 +160,14 @@ export interface MuseCiInput {
 	readVerdict?: () => string | undefined;
 	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
 	readDispositionComments?: () => DispositionComment[] | undefined;
+	/**
+	 * Resolves a disposition-marker author's permission on the repo
+	 * (DESIGN §4, issue #543); default shells out to `gh api
+	 * repos/<repo>/collaborators/<author>/permission`. Only the resolved
+	 * permissions "admin" and "maintain" authorise a marker; any other
+	 * value - and undefined, when resolution fails - fails closed.
+	 */
+	markerAuthorPermission?: (author: string) => string | undefined;
 	/** Builds the re-adjudication snapshot (DESIGN §3); default reads the local checkout. */
 	readjudicationSnapshot?: () => ReAdjudicationSnapshot;
 	/**
@@ -447,6 +456,43 @@ async function waitForCiGreen(input: {
 	}
 }
 
+/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. Undefined = resolution failed (non-collaborator 404, API error), which the caller fails closed. */
+function markerAuthorPermissionWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	author: string;
+	timeoutMs?: number;
+}): string | undefined {
+	try {
+		// Validate + encode every path segment: a crafted repo/author
+		// must never redirect this call to a different endpoint
+		// (`../`, `?`, `#`, …). Any doubt resolves to undefined
+		// (fail-closed), like every other failure of this resolver.
+		const segments = input.repo.split("/");
+		const author = input.author.trim();
+		const validSegment = (s: string): boolean =>
+			s.length > 0 && s !== "." && s !== ".." && !/[\s/?#\\\u0000-\u001f\u007f]/.test(s);
+		if (segments.length !== 2 || !segments.every(validSegment) || !validSegment(author))
+			return undefined;
+		const res = input.run(
+			[
+				"gh",
+				"api",
+				`repos/${segments.map(encodeURIComponent).join("/")}/collaborators/${encodeURIComponent(author)}/permission`,
+				"--jq",
+				".permission",
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (res.exitCode !== 0) return undefined;
+		const permission = res.stdout.trim().toLowerCase();
+		return permission.length > 0 ? permission : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** Default disposition-comment reader: PR issue comments via `gh`. Undefined = read failed (distinct from a genuinely empty list), so callers must not prune/replay one-shot history on it (F-4). */
 function readDispositionCommentsWithGh(input: {
 	run: Run;
@@ -682,19 +728,28 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	}
 	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
 	const startRound = (ledger.lastRound ?? 0) + 1;
-	// Human disposition markers (DESIGN §4): honoured ONLY from the repo
-	// owner (derived from the repo slug, verified live: owner of
-	// swcstudiospace/ultrathink is "swcstudiospace"). Bot logins are NOT
-	// allowlisted (F-2): panel dispositions are written in-code by
-	// synthesis, never via comments, so no bot comment surface can mint a
-	// disposition from quoted text. There is no PR-author exclusion: on
-	// this single-operator estate the repo owner is DESIGN §4's designated
-	// disposition author and authors these PRs, so a self-waiver ban would
-	// disable the human disposition path entirely. The remaining controls
-	// are the author allowlist, the mandatory substantive reason, the
-	// verdict-comment exclusion, one-shot semantics and the audit trail.
-	const repoOwner = input.repo.split("/")[0] ?? "";
-	const allowedMarkerAuthors = [repoOwner].filter((a) => a.length > 0);
+	// Human disposition markers (DESIGN §4): honoured only from authors
+	// whose permission on the repo resolves to admin or maintain (issue
+	// #543, owner ruling 2026-12-18: collaborator-permission resolution,
+	// not a configured login and not the repo slug). The previous
+	// derivation - the repo slug's owner segment - is the org login on
+	// org-owned repos, an identity no human can author a comment under,
+	// which made the human disposition path unreachable estate-wide.
+	// Resolution happens per distinct comment author, once the comments
+	// are read below, cached per author for the run, and fails closed:
+	// an author whose permission cannot be resolved (API failure,
+	// missing data, non-collaborator) is not allowlisted. Bot logins
+	// resolve as non-collaborators, so they stay unallowlisted (F-2):
+	// panel dispositions are written in-code by synthesis, never via
+	// comments, so no bot comment surface can mint a disposition from
+	// quoted text. There is no PR-author exclusion: a collaborator with
+	// admin/maintain is DESIGN §4's designated disposition author, and
+	// on this single-operator estate that author also authors these PRs,
+	// so a self-waiver ban would disable the human disposition path
+	// entirely. The remaining controls are the permission gate, the
+	// mandatory substantive reason, the verdict-comment exclusion,
+	// one-shot semantics and the audit trail.
+	let allowedMarkerAuthors: readonly string[] = [];
 	let ignoredMarkers: IgnoredMarker[] = [];
 	// Marker application is deferred to the first reconcile (F-8) so it stamps
 	// that round's reviewed head, not the run-start head.
@@ -721,6 +776,58 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// prunes further. An ignored marker whose id was pruned is
 		// re-scanned by applyDispositionMarkers at the first reconcile
 		// and re-ignored by the same deterministic gates.
+		// Issue #543: authorise marker authors by resolved collaborator
+		// permission (admin/maintain only), once per distinct author.
+		if (comments !== undefined) {
+			const permissionCache = new Map<string, string | undefined>();
+			const resolvePermission = (author: string): string | undefined => {
+				const key = author.trim().toLowerCase();
+				if (!permissionCache.has(key)) {
+					let permission: string | undefined;
+					try {
+						permission = (
+							input.markerAuthorPermission ??
+							((a: string) =>
+								markerAuthorPermissionWithGh({
+									run,
+									cwd: input.cwd,
+									repo: input.repo,
+									author: a,
+									timeoutMs,
+								}))
+						)(author);
+					} catch {
+						permission = undefined;
+					}
+					permissionCache.set(key, permission?.trim().toLowerCase() || undefined);
+				}
+				return permissionCache.get(key);
+			};
+			const authorsByKey = new Map<string, string>();
+			for (const comment of comments) {
+				// F-13: resolve permissions only for authors of comments
+				// carrying a visible marker line - the only authors whose
+				// permission can affect marker application. Resolving every
+				// distinct commenter costs an unbounded sequence of gh
+				// calls on a large thread for no possible effect.
+				// A body that cannot even be read cannot rule a marker
+				// out: treat it as marker-carrying and let the guarded
+				// rederive/apply paths fail closed on it as before.
+				let hasMarker = false;
+				try {
+					hasMarker = commentHasVisibleDispositionMarker(comment.body);
+				} catch {
+					hasMarker = true;
+				}
+				if (!hasMarker) continue;
+				const key = comment.author.trim().toLowerCase();
+				if (key && !authorsByKey.has(key)) authorsByKey.set(key, comment.author);
+			}
+			allowedMarkerAuthors = [...authorsByKey.values()].filter((author) => {
+				const permission = resolvePermission(author);
+				return permission === "admin" || permission === "maintain";
+			});
+		}
 		// F-3: never trust imported closures from the blob verbatim; re-derive
 		// waived/false-positive/disputed against the live marker comments and
 		// reopen superseded for this run's readjudication snapshot.
