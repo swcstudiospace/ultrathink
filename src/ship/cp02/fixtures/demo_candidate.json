@@ -1,0 +1,132 @@
+{
+  "scope": "candidate-demo",
+  "inventory_complete": true,
+  "tasks": [
+    {
+      "task_id": "t",
+      "revision": 2,
+      "artifact": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "rubric": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "b1",
+      "task_id": "t",
+      "revision": 1,
+      "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "principal": "builder",
+      "kind": "build",
+      "state": "completed",
+      "tokens": 100
+    },
+    {
+      "attempt_id": "v1",
+      "task_id": "t",
+      "revision": 1,
+      "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "principal": "checker",
+      "kind": "review",
+      "state": "completed",
+      "tokens": 50
+    },
+    {
+      "attempt_id": "b2",
+      "task_id": "t",
+      "revision": 2,
+      "artifact": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "principal": "builder",
+      "kind": "build",
+      "state": "completed",
+      "tokens": 200
+    },
+    {
+      "attempt_id": "v2",
+      "task_id": "t",
+      "revision": 2,
+      "artifact": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "principal": "checker",
+      "kind": "review",
+      "state": "completed",
+      "tokens": 100
+    },
+    {
+      "attempt_id": "b0",
+      "task_id": "t",
+      "revision": 1,
+      "artifact": null,
+      "principal": "builder",
+      "kind": "build",
+      "state": "failed",
+      "tokens": 10
+    },
+    {
+      "attempt_id": "b3",
+      "task_id": "t",
+      "revision": 2,
+      "artifact": null,
+      "principal": "builder",
+      "kind": "build",
+      "state": "cancelled",
+      "tokens": 5
+    }
+  ],
+  "reviews": [
+    {
+      "review_id": "r1",
+      "build_id": "b1",
+      "review_attempt_id": "v1",
+      "rubric": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "evidence": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "verdict": "pass"
+    },
+    {
+      "review_id": "r2",
+      "build_id": "b2",
+      "review_attempt_id": "v2",
+      "rubric": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "artifact": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "evidence": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "verdict": "pass"
+    }
+  ],
+  "billing": [
+    {
+      "attempt_id": "b1",
+      "billing_id": "c-bill-b1",
+      "usd_micros": 5000,
+      "source": "fixture"
+    },
+    {
+      "attempt_id": "v1",
+      "billing_id": "c-bill-v1",
+      "usd_micros": 5000,
+      "source": "fixture"
+    },
+    {
+      "attempt_id": "b2",
+      "billing_id": "c-bill-b2",
+      "usd_micros": 5000,
+      "source": "fixture"
+    },
+    {
+      "attempt_id": "v2",
+      "billing_id": "c-bill-v2",
+      "usd_micros": 5000,
+      "source": "fixture"
+    },
+    {
+      "attempt_id": "b0",
+      "billing_id": "c-bill-b0",
+      "usd_micros": 5000,
+      "source": "fixture"
+    },
+    {
+      "attempt_id": "b3",
+      "billing_id": "c-bill-b3",
+      "usd_micros": 5000,
+      "source": "fixture"
+    }
+  ]
+}

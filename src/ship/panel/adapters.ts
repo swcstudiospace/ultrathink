@@ -107,7 +107,7 @@ export function securityAdapter(
 		lens: "security",
 		estimatedTokens,
 		async run(ctx: LensContext): Promise<LensRun> {
-			const outcome = runSecurityStages({
+			const outcome = await runSecurityStages({
 				run: seams.run,
 				cwd: ctx.cwd,
 				repo: ctx.brief.repo,

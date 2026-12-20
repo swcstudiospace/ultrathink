@@ -912,13 +912,11 @@ Every 429 has the body `{"error":"rate_limited"}` and a `Retry-After` header in 
 | Cause | Response | Counter |
 |---|---|---|
 | Login window | 429 | `ultrathink_rate_limited_total{scope="login"}` |
-| `POST /ultrathink`: IP, principal or owner window | 429 | `ultrathink_rate_limited_total{scope="run"}` |
-| `/mcp`: IP, principal or owner window | 429 | `ultrathink_rate_limited_total{scope="mcp"}` |
 | IP blocked by a penalty (every route except probes) | 429, `Retry-After` = seconds left in the block | `ultrathink_rate_limited_total{scope="penalty"}` |
 | Pool refusal by class (`/mcp`, `POST /ultrathink`) | 429, `Retry-After: 1` | `ultrathink_fair_share_refused_total{class,reason}` |
 | Global in-flight cap full | 503, body `{"error":"overloaded"}`, `Retry-After: 1` | `ultrathink_overload_total` |
 
-The window names `ip`, `principal` and `owner` are the scopes that `allowRequest` reports. They are not metric labels; on `/mcp` they appear as the `window` field of the `rate_limit_window` log line. The global cap is checked first, so a full process answers 503 to everyone, and a class refusal happens only while the process still has room. `reason` is `capacity`, `reserved` or `principal`; `class` is `owner`, `connector` or `bearer`.
+The global cap is checked first, so a full process answers 503 to everyone, and a class refusal happens only while the process still has room. `reason` is `capacity`, `reserved` or `principal`; `class` is `owner`, `connector` or `bearer`.
 
 ### Busy
 

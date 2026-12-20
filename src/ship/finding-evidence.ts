@@ -8,7 +8,12 @@
  * stops mentioning a finding is not evidence the code was fixed.
  */
 
-/** Per path, the inclusive raised-head line ranges a diff changed. */
+/**
+ * Per path, the inclusive raised-head line ranges a diff removed or rewrote.
+ * A path is present only when at least one raised-head line changed: the
+ * `if (count > 0)` guard in `changedRangesFromDiff` records no range for a
+ * pure insertion, so a file the diff only inserted into is absent.
+ */
 export type ChangedRanges = ReadonlyMap<string, ReadonlyArray<readonly [number, number]>>;
 
 const OLD_FILE = /^--- (?:a\/)?(.+?)\t?$/;
@@ -16,9 +21,12 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/;
 
 /**
  * Parses `git diff -U0 --no-renames` output into the raised-head lines each
- * file's hunks removed or rewrote. A pure insertion (`-N,0`) removes no line,
- * so it contributes nothing: the lines around it are unchanged, and a guard
- * added above a flagged line is not evidence that the flagged line changed. A
+ * file's hunks removed or rewrote. Ranges come from the old (`-`) side only;
+ * the new-side position is ignored, and an omitted old count means one line,
+ * so a deletion `@@ -3 +2,0 @@` records `[3, 3]`, not the new-side line 2. A
+ * pure insertion (`-N,0`) removes no line, so it contributes nothing: the
+ * lines around it are unchanged, and a guard added above a flagged line is
+ * not evidence that the flagged line changed. A
  * `--- ` line counts as a file header only before the file's first hunk: a
  * removed line whose text starts with `-- ` renders the same way and is body.
  * Paths git would quote (quotes, backslashes, control bytes) are not decoded;
@@ -56,10 +64,13 @@ export function changedRangesFromDiff(diff: string): ChangedRanges {
 }
 
 /**
- * True when the finding's line was changed. A finding without a line has no
- * location to check: a change elsewhere in its file is not evidence the
- * flagged construct changed. Absent ranges (no diff available) never count:
- * missing evidence fails closed.
+ * True when the finding's line was changed. Insertions never count, not even
+ * at the seam next to the line, because `changedRangesFromDiff` records no
+ * range for them.
+ *
+ * A finding without a line has no location to check: a change elsewhere in
+ * its file is not evidence the flagged construct changed. Absent ranges (no
+ * diff available) never count: missing evidence fails closed.
  */
 export function locationChanged(
 	ranges: ChangedRanges | undefined,
