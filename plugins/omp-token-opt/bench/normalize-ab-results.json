@@ -1,0 +1,68 @@
+{
+  "method": "estimateTokens, DEFAULT_CAP applied in both arms; median of 200 after 30 warm-up",
+  "rows": [
+    {
+      "fixture": "bash-long-log-b",
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 1.036,
+      "onP50Ms": 0.87,
+      "pass": false
+    },
+    {
+      "fixture": "bash-long-log",
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 0.319,
+      "onP50Ms": 0.425,
+      "pass": false
+    },
+    {
+      "fixture": "empty-grep",
+      "offTokens": 4,
+      "onTokens": 4,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0.003,
+      "pass": false
+    },
+    {
+      "fixture": "read-src-index",
+      "offTokens": 1507,
+      "onTokens": 1507,
+      "cutPct": 0,
+      "offP50Ms": 0.434,
+      "onP50Ms": 1.866,
+      "pass": false
+    },
+    {
+      "fixture": "repeat-first",
+      "offTokens": 94,
+      "onTokens": 94,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0.004,
+      "pass": false
+    },
+    {
+      "fixture": "repeat-second",
+      "offTokens": 94,
+      "onTokens": 94,
+      "cutPct": 0,
+      "offP50Ms": 0,
+      "onP50Ms": 0.003,
+      "pass": false
+    },
+    {
+      "fixture": "test-run-ansi",
+      "offTokens": 1506,
+      "onTokens": 1061,
+      "cutPct": 29.5,
+      "offP50Ms": 0.295,
+      "onP50Ms": 1.604,
+      "pass": false
+    }
+  ]
+}

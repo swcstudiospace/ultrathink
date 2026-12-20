@@ -24,7 +24,7 @@ export const CLAUDE_REVIEW_MODEL = "claude-haiku-5-5";
 export const CLAUDE_REVIEW_TIMEOUT_MS = 600_000;
 
 /** Largest PR diff sent to the model; a bigger diff fails the review instead of being buffered and sent whole. */
-export const MAX_DIFF_BYTES = 512 * 1024;
+export const MAX_DIFF_BYTES = 2 * 1024 * 1024;
 
 /** Delimiter word for the PR diff fence; each call adds its own nonce to the BEGIN and END lines. */
 const DIFF_FENCE = "UNTRUSTED_PR_DIFF";

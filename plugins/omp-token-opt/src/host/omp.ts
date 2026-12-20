@@ -178,6 +178,12 @@ export function ompCoreDeps(): CoreDeps {
  * omp itself supports all of them.
  */
 export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities> = {}): Host {
+	// omp cannot ask by default; an explicit caller override is honoured (spread last).
+	const caps: HostCapabilities = {
+		...FULL_CAPABILITIES,
+		askOnToolInputRewrite: false,
+		...capabilities,
+	};
 	const on: { [K in keyof HostEventMap]: (handler: HostEventMap[K]) => void } = {
 		sessionStart(handler) {
 			const listener = (event: unknown, ctx: unknown) =>
@@ -192,13 +198,21 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 			pi.on("turn_start", () => handler());
 		},
 		toolCall(handler) {
-			pi.on("tool_call", (event) =>
-				handler({
+			pi.on("tool_call", async (event) => {
+				const reply = await handler({
 					toolName: event.toolName,
 					cwd: typeof event.cwd === "string" ? event.cwd : undefined,
 					input: event.input,
-				}),
-			);
+				});
+				// A cannot-ask host blocks requiresApproval replies (dangerous originals; suppressed/missing rewrites return no reply from the core and fall through to omp's own flow). A host declared able to ask has its reply forwarded verbatim.
+				if (reply?.requiresApproval && reply.dangerous && !caps.askOnToolInputRewrite)
+					return {
+						block: true,
+						reason: "token-opt: command requires approval, unavailable on this host",
+					};
+				if (reply?.requiresApproval && !caps.askOnToolInputRewrite) return undefined;
+				return reply;
+			});
 		},
 		toolResult(handler) {
 			pi.on("tool_result", (event) => {
@@ -243,7 +257,7 @@ export function createOmpHost(pi: PiLike, capabilities: Partial<HostCapabilities
 	};
 
 	return {
-		capabilities: { ...FULL_CAPABILITIES, ...capabilities },
+		capabilities: caps,
 		setLabel: (label) => pi.setLabel(label),
 		emitSavings: (snapshot) => {
 			pi.events?.emit(SAVINGS_EVENT, snapshot);

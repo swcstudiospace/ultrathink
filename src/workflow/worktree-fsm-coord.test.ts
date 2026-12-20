@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -16,10 +24,68 @@ import {
 } from "./worktree-fsm-coord.ts";
 import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./worktree-lock.ts";
 
+/**
+ * Live scratch dirs, one ownership record per tracking: `cleanup`/
+ * `cleanupScratch` remove a dir at most once and only for the record that
+ * currently owns the path, so a stale closure can never remove a later
+ * dir tracked at the same path. A record is marked cleaned only after
+ * `rmSync` succeeds; on failure it stays tracked (and its closure stays
+ * retryable) and the error propagates instead of leaking silently. The
+ * `afterEach` sweep below cleans any allocation a failed attempt
+ * allocated but never reached its `finally` for.
+ */
+const liveScratchDirs = new Map<string, { cleaned: boolean; dir: string }>();
+// F-10: every record ever tracked, including superseded ones, so re-tracking
+// a path never orphans the superseded dir from the afterEach sweep. The
+// ownership map above still governs which closure may remove a live dir.
+const allScratchRecords = new Set<{ cleaned: boolean; dir: string }>();
+
+function trackScratch(dir: string): () => void {
+	const record = { cleaned: false, dir };
+	liveScratchDirs.set(dir, record);
+	allScratchRecords.add(record);
+	return () => {
+		if (record.cleaned || liveScratchDirs.get(dir) !== record) return;
+		rmSync(dir, { recursive: true, force: true });
+		record.cleaned = true;
+		allScratchRecords.delete(record);
+		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
+	};
+}
+
+function cleanupScratch(): void {
+	let firstError: unknown;
+	// Two passes: live owners remove their dirs first; only then may a
+	// superseded record (now unowned) remove whatever remains at its path,
+	// so files created before re-tracking are never orphaned (F-4/F-10)
+	// while a superseded record still never removes a live owner's dir
+	// out from under it (F-14).
+	for (let pass = 0; pass < 2; pass++) {
+		for (const record of [...allScratchRecords]) {
+			if (record.cleaned) continue;
+			const { dir } = record;
+			const liveOwner = liveScratchDirs.get(dir);
+			if (liveOwner && liveOwner !== record) continue;
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch (e) {
+				firstError ??= e;
+				continue;
+			}
+			record.cleaned = true;
+			allScratchRecords.delete(record);
+			if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
+		}
+	}
+	if (firstError) throw firstError;
+}
+
+afterEach(cleanupScratch);
+
 /** Fresh scratch worktree; removed after each test. */
 function scratchWorktree(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "wt-coord-"));
-	return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+	return { dir, cleanup: trackScratch(dir) };
 }
 
 /** Fresh scratch registry file; removed after each test. */
@@ -27,7 +93,7 @@ function scratchRegistry(): { path: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "wt-reg-"));
 	return {
 		path: join(dir, "registry.json"),
-		cleanup: () => rmSync(dir, { recursive: true, force: true }),
+		cleanup: trackScratch(dir),
 	};
 }
 
@@ -378,6 +444,49 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		}
 	});
 
+	test("scratch cleanup deduplicates: repeated cleanup is a no-op (F-4)", () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		const dirs = new Set([a.dir, join(reg.path, "..")]);
+		a.cleanup();
+		a.cleanup();
+		reg.cleanup();
+		reg.cleanup();
+		for (const dir of dirs) expect(existsSync(dir)).toBe(false);
+		expect(liveScratchDirs.size).toBe(0);
+	});
+
+	test("scratch cleanup: superseded closure cannot remove a re-tracked dir (F-4)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "wt-retrack-"));
+		const first = trackScratch(dir);
+		const second = trackScratch(dir);
+		first();
+		expect(existsSync(dir)).toBe(true);
+		second();
+		expect(existsSync(dir)).toBe(false);
+		mkdirSync(dir);
+		first();
+		second();
+		expect(existsSync(dir)).toBe(true);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("scratch sweep removes files created before re-tracking the same path (F-4/F-10)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "wt-retrack-sweep-"));
+		const first = trackScratch(dir);
+		writeFileSync(join(dir, "first.txt"), "first tracking\n");
+		// Same path re-tracked with different contents: the superseded
+		// record must not orphan the first tracking's files.
+		const second = trackScratch(dir);
+		writeFileSync(join(dir, "second.txt"), "second tracking\n");
+		first();
+		expect(existsSync(join(dir, "first.txt"))).toBe(true);
+		cleanupScratch();
+		expect(existsSync(dir)).toBe(false);
+		second();
+		expect(existsSync(dir)).toBe(false);
+	});
+
 	test("defaultRegistryPath honors ULTRATHINK_HOME, else HOME", () => {
 		expect(defaultRegistryPath({ ULTRATHINK_HOME: "/x" } as NodeJS.ProcessEnv)).toBe(
 			join("/x", WORKTREE_SESSIONS_FILENAME),
@@ -424,25 +533,32 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
-		let done: Promise<{ status: string }> | undefined;
-		let releaseHold = (): void => undefined; // F-75: deferred hold, released only after the rival probe -- no real-time race window
+		const releaseOwner = Promise.withResolvers<void>();
+		let done: ReturnType<typeof withFsmOwnership> | undefined;
 		try {
-			// F-73: REAL clock and a REAL-TIME hold -- the owner stays busy for a wall-clock duration well past staleMs (no injected frozen/advanced clock and no release promise resolved only after the rival probe), so the ONLY thing keeping the guard fresh is startWorktreeHeartbeat actually beating. If heartbeating stopped, lastBeat would freeze and the rival would reclaim once real elapsed time passes staleMs, failing every assertion below.
-			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50 };
+			// Injected logical clock: staleness is judged against a clock that
+			// only advances when this test advances it, so a CI event-loop stall
+			// cannot make a live guard look stale. The heartbeat interval and
+			// sleeps stay real, so the beat must still land after each advance
+			// or the rival reclaims.
+			let now = 1_000_000;
+			const clock = () => now;
+			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
 			done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
-					await new Promise<void>((resolve) => { releaseHold = resolve; }); // F-75: hold until after the probe, however long CI takes
+					await releaseOwner.promise;
 					return "done";
 				},
 				base,
 			);
-			await sleep(120);
-			const startBeat = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat as number;
 			const attempts: string[] = [];
-			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold, real time).
-			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
-				await sleep(200);
+			// 2_600ms of real rival pressure while the owner is busy; the
+			// logical clock advances 200ms per 100ms sleep, so the hold is
+			// 5_200ms logical: >5x staleMs (960) under repeated rival pressure.
+			for (let elapsed = 0; elapsed < 2_600; elapsed += 100) {
+				now += 200;
+				await sleep(100);
 				attempts.push(
 					registerSession(
 						{
@@ -471,6 +587,12 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);
+			// Retried rival attempts added no node: exactly one registry
+			// session, still owner-a, and the rival worktree holds no guard.
+			const sessionsAfterRetries = JSON.parse(readFileSync(reg.path, "utf8")).sessions;
+			expect(Object.keys(sessionsAfterRetries)).toEqual(["run-1"]);
+			expect(sessionsAfterRetries["run-1"].owner).toBe("owner-a");
+			expect(existsSync(worktreeLockPath(b.dir))).toBe(false);
 			// The guard beat stayed fresh the whole hold: no stale reclaim window
 			// opened. Beats are stamped with the injected logical clock
 			// (`beatWorktreeLock` uses `opts.now`), but each beat lands on a real
@@ -480,14 +602,11 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// a rival elect probe still parks against the live guard.
 			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
 			expect(guard.owner).toBe("owner-a");
-			// F-73: the beat actually advanced in real time during the hold (a stopped heartbeat freezes lastBeat at startBeat and the rival attempts above would have reclaimed) and stays within staleMs of the real clock.
-			expect(guard.lastBeat).toBeGreaterThan(startBeat);
-			expect(Date.now() - guard.lastBeat).toBeLessThan(960);
 			const probe = electFsmOwner("run-1", { ...base, worktreeDir: b.dir, owner: "owner-b" });
 			expect(probe.status).toBe("parked");
 			if (probe.status !== "parked") throw new Error("unreachable");
 			expect(probe.holder.owner).toBe("owner-a");
-			releaseHold(); // F-75: probe complete -- only now release the owner
+			releaseOwner.resolve();
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
@@ -504,7 +623,9 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			).toBe("owner");
 			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base);
 		} finally {
-			releaseHold(); // F-75: never hang cleanup on the unreleased hold
+			// Release before cleanup even on assertion failure, so the held
+			// ownership callback settles instead of leaking its heartbeat.
+			releaseOwner.resolve();
 			await done?.catch(() => undefined);
 			a.cleanup();
 			b.cleanup();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * OpenRouter review transport via the omp CLI: the hierarchy reviewer's third
- * bot (Muse > Qwen > OpenRouter, replacing on any failure). One headless
+ * OpenRouter review transport via the omp CLI: the hierarchy reviewer's fifth
+ * bot (Muse > Claude > DeepSeek > Qwen > OpenRouter, replacing on any failure). One headless
  * `omp -p --mode json` call per completion, behind the shared
  * {@link MuseCompleter} seam.
  *
@@ -35,7 +35,7 @@ import { redactSecrets } from "../redact.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run, RunResult } from "../ship/types.ts";
 
-/** Default OpenRouter model for the omp bot (the hierarchy's third bot). */
+/** Default OpenRouter model for the omp bot (the hierarchy's fifth bot). */
 export const OMP_OPENROUTER_DEFAULT_MODEL = OPENROUTER_REVIEW_MODEL;
 
 export interface OmpOpenRouterCompleterOptions {

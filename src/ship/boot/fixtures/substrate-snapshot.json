@@ -1,0 +1,1 @@
+{"conventions":["Tabs, SPDX header on every source file"],"decisions":["Use bun test for the ship suites"],"generatedAt":"2026-12-11T00:00:00.000Z","priorReviewOutcomes":[{"note":"clean","pr":41,"score":5}],"repo":"acme/widgets"}
