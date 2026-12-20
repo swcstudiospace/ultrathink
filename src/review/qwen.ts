@@ -45,6 +45,26 @@ export const QWEN_REVIEW_MODEL = "qwen4-max";
 /** Pinned reasoning tier for Qwen review calls (`model.reasoningEffort`). */
 export const QWEN_REVIEW_EFFORT = "max";
 
+/** Variable (CI) or env var that overrides the Qwen review model, e.g. `qwen3.8-flash` on a Qwen Chat plan. */
+export const QWEN_REVIEW_MODEL_ENV = "ULTRATHINK_QWEN_REVIEW_MODEL";
+
+const MODEL_ID = /^[A-Za-z0-9._:-]+$/;
+
+/** Resolve the Qwen review model: explicit argument, env override, else the pinned default. A malformed id throws naming the variable. */
+export function resolveQwenReviewModel(
+	env: Record<string, string | undefined> = {},
+	configured?: string,
+): string {
+	const raw = configured?.trim() || env[QWEN_REVIEW_MODEL_ENV]?.trim();
+	if (!raw) return QWEN_REVIEW_MODEL;
+	if (!MODEL_ID.test(raw)) {
+		throw new Error(
+			`qwen review: invalid model id ${JSON.stringify(raw)} (${QWEN_REVIEW_MODEL_ENV}); expected letters, digits, ".", "_", ":" or "-"`,
+		);
+	}
+	return raw;
+}
+
 /** Env prefixes whose values a Qwen child may inherit as its credentials. */
 const QWEN_AUTH_ENV_PREFIXES = ["QWEN_", "OPENAI_"] as const;
 /** Additional single auth variable a Qwen child may inherit (OpenAI-compatible route). */
@@ -117,9 +137,25 @@ function buildQwenChildEnv(
 	return { env, secrets };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The message a failed `result` event carries (`error.message`, a string `error`, or `result`), for the failure's lead. */
+function qwenEventError(event: Record<string, unknown>): string {
+	const error = event.error;
+	if (isRecord(error) && typeof error.message === "string" && error.message.trim())
+		return error.message.trim();
+	if (typeof error === "string" && error.trim()) return error.trim();
+	if (typeof event.result === "string" && event.result.trim()) return event.result.trim();
+	return `result event reported an error (${String(event.subtype ?? "no subtype")})`;
+}
+
 /**
- * Extracts the reply from `qwen -o json` stdout: a `{result}` or `{response}`
- * string, a bare JSON string, or plain text. Anything empty fails closed.
+ * Extracts the reply from `qwen -o json` stdout: the event array current CLIs print (the last
+ * `type: "result"` event carries the answer, or the error - which leads the failure so a capped
+ * log line keeps it), a `{result}` or `{response}` string, a bare JSON string, or plain text.
+ * Anything empty fails closed.
  */
 function parseQwenReply(stdout: string, ...exactSecrets: string[]): string {
 	const text = stdout.trim();
@@ -131,6 +167,23 @@ function parseQwenReply(stdout: string, ...exactSecrets: string[]): string {
 		parsed = JSON.parse(text);
 	} catch {
 		return text;
+	}
+	if (Array.isArray(parsed)) {
+		const done = [...parsed].reverse().find((e) => isRecord(e) && e.type === "result");
+		if (isRecord(done)) {
+			if (done.is_error === true) {
+				throw new Error(
+					redactSecrets(`qwen review failed: ${qwenEventError(done)}`, ...exactSecrets).slice(
+						0,
+						300,
+					),
+				);
+			}
+			if (typeof done.result === "string" && done.result.trim()) return done.result;
+		}
+		throw new Error(
+			`qwen review returned no completion text: no usable result event in ${parsed.length} event(s)`,
+		);
 	}
 	if (typeof parsed === "string") {
 		if (parsed.trim()) return parsed;

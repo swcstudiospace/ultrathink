@@ -33,6 +33,17 @@ describe("changedRangesFromDiff", () => {
 		]);
 	});
 
+	test("a deletion records its old-side line, not the new-side position", () => {
+		const del = [
+			"diff --git a/d.yml b/d.yml",
+			"--- a/d.yml",
+			"+++ b/d.yml",
+			"@@ -3 +2,0 @@",
+			"-x",
+		].join("\n");
+		expect(changedRangesFromDiff(del).get("d.yml")).toEqual([[3, 3]]);
+	});
+
 	test("a pure insertion removes no line, so it marks nothing", () => {
 		expect(ranges.get("src/ins.ts")).toBeUndefined();
 	});
@@ -102,5 +113,44 @@ describe("insertions never clear a finding", () => {
 		);
 		expect(locationChanged(guard, "g.ts", 10)).toBe(false);
 		expect(locationChanged(guard, "g.ts", 11)).toBe(false);
+	});
+
+	test("insertions of any shape add no range; only a file's deletions and rewrites register it", () => {
+		const perms = changedRangesFromDiff(
+			[
+				"diff --git a/ci.yml b/ci.yml",
+				"--- a/ci.yml",
+				"+++ b/ci.yml",
+				"@@ -0,0 +1 @@",
+				"+# header",
+				"@@ -2,0 +4,2 @@",
+				"+permissions:",
+				"+  contents: read",
+				"@@ -9 +11,0 @@",
+				"diff --git a/other.yml b/other.yml",
+				"--- a/other.yml",
+				"+++ b/other.yml",
+				"@@ -3 +3 @@",
+				"-old",
+				"+new",
+			].join("\n"),
+		);
+		// ci.yml's last hunk is a deletion of line 9, so only that line counts.
+		expect(perms.get("ci.yml")).toEqual([[9, 9]]);
+		// A rewrite in the same diff does register its file.
+		expect(perms.get("other.yml")).toEqual([[3, 3]]);
+		const insertOnly = changedRangesFromDiff(
+			[
+				"diff --git a/ci.yml b/ci.yml",
+				"--- a/ci.yml",
+				"+++ b/ci.yml",
+				"@@ -0,0 +1 @@",
+				"+# header",
+				"@@ -2,0 +4,2 @@",
+				"+permissions:",
+				"+  contents: read",
+			].join("\n"),
+		);
+		expect(insertOnly.size).toBe(0);
 	});
 });

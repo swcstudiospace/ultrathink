@@ -20,7 +20,7 @@
  *
  * The pass runs the same five-bot hierarchy as the review via
  * completeWithHierarchy: Muse uses headless `muse exec` with a prompt
- * file, then Claude/DeepSeek APIs, Qwen CLI, and OpenRouter replace it
+ * file, then Claude API, Qwen CLI, DeepSeek API, and OpenRouter replace it
  * on any failure. Each leg's reply must parse as the JSON reply (validate
  * per leg, so a malformed reply falls through to the next leg). The
  * winning leg's signalSource and model stamp the stage detail (`via

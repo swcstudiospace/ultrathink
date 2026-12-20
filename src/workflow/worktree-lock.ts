@@ -276,13 +276,41 @@ export function startWorktreeHeartbeat(
 ): () => void {
 	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
 	const interval = opts.heartbeatMs ?? Math.max(250, Math.floor(staleMs / 5));
-	const timer = setInterval(() => {
+	// F-56: beat immediately (never wait a full first interval, which
+	// under load can exceed the stale window) and tolerate transient
+	// refused beats -- stop only after repeated refusals, which mean
+	// ownership was genuinely lost, not one raced guard read.
+	let refusedBeats = 0;
+	// F-46: a thrown transient IO error is not a refused beat -- retry
+	// indefinitely on the next ticks; only genuine refusals (ownership
+	// lost) count toward stopping, or a brief IO fault would go stale
+	// and let a rival reclaim from a still-live owner. Error beats
+	// never stop the timer (review F-45).
+	const beatOnce = (): "ok" | "refused" | "error" => {
 		try {
-			if (!beatWorktreeLock(worktreeDir, holder, opts)) clearInterval(timer);
+			return beatWorktreeLock(worktreeDir, holder, opts) ? "ok" : "refused";
 		} catch {
-			// reason: transient IO keeps retrying; missed beats degrade freshness
-			// toward reclaimable instead of throwing out of a timer callback
+			return "error";
 		}
+	};
+	// F-62: the synchronous first beat does NOT count toward refusals --
+	// it can race the acquirer's own first flush, and counting it meant
+	// a first-beat race plus two transient raced refusals under load
+	// stopped heartbeating a live owner (double-ownership). Only
+	// interval beats count; 3 consecutive interval refusals still stop
+	// the timer. Thrown IO errors never stop it (F-45): the owner may
+	// still hold the lock in a long critical section, and stopping
+	// would let the guard go stale and a rival reclaim it.
+	beatOnce();
+	const timer = setInterval(() => {
+		const beat = beatOnce();
+		if (beat === "ok") {
+			refusedBeats = 0;
+			return;
+		}
+		if (beat === "error") return;
+		refusedBeats += 1;
+		if (refusedBeats >= 3) clearInterval(timer);
 	}, interval);
 	// reason: Bun and Node timers both expose unref but type it differently; probe it.
 	const timerHandle: unknown = timer;

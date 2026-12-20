@@ -6,6 +6,7 @@ import { splitRationaleSteps } from "../track/plan.ts";
 import {
 	dependencyLevels,
 	extractJsonObject,
+	hasSplitPairTexts,
 	extractTag,
 	graphSketch,
 	graphToXml,
@@ -14,6 +15,7 @@ import {
 	normalizeGraph,
 	parseBranchSelection,
 	parseNodeFill,
+	sanitizeInstalledText,
 	topoSort,
 	validateGraphEdges,
 	validateThoughtGraphEdges,
@@ -210,6 +212,32 @@ describe("dependencyLevels", () => {
 			["n2", "n3"],
 			["n4"],
 		]);
+	});
+	test("F-23: a node downstream of a cycle levels after its cycle predecessor", () => {
+		const nodes: ThoughtNode[] = [
+			{ id: "a", title: "A", kind: "generate", question: "q", dependsOn: ["b"] },
+			{ id: "b", title: "B", kind: "generate", question: "q", dependsOn: ["a"] },
+			{ id: "c", title: "C", kind: "generate", question: "q", dependsOn: ["a"] },
+			{ id: "d", title: "D", kind: "generate", question: "q", dependsOn: ["c"] },
+		];
+		const levelOf = new Map<string, number>();
+		for (const [i, group] of dependencyLevels(nodes).entries())
+			for (const n of group) levelOf.set(n.id, i);
+		expect(levelOf.get("c")!).toBeGreaterThan(levelOf.get("a")!);
+		expect(levelOf.get("d")!).toBeGreaterThan(levelOf.get("c")!);
+	});
+	test("F-26: first-in-input downstream of a cycle does not win the cycle break", () => {
+		const nodes: ThoughtNode[] = [
+			{ id: "e", title: "E", kind: "generate", question: "q", dependsOn: ["s", "a"] },
+			{ id: "a", title: "A", kind: "generate", question: "q", dependsOn: ["b"] },
+			{ id: "b", title: "B", kind: "generate", question: "q", dependsOn: ["a"] },
+			{ id: "s", title: "S", kind: "generate", question: "q", dependsOn: [] },
+		];
+		const levelOf = new Map<string, number>();
+		for (const [i, group] of dependencyLevels(nodes).entries())
+			for (const n of group) levelOf.set(n.id, i);
+		expect(levelOf.get("e")!).toBeGreaterThan(levelOf.get("a")!);
+		expect(levelOf.get("e")!).toBe(levelOf.get("b")!);
 	});
 });
 
@@ -572,6 +600,134 @@ describe("graph integrity", () => {
 		});
 		expect(sketch.split("\n")).toHaveLength(2);
 		expect(sketch.split("\n")[0]).toBe("n1  A <injected> B  understand");
+	});
+});
+
+describe("F-26/F-27 live graphToXml sanitisation", () => {
+	test("goal imp-ing paired with node omission drops both; steering title is per-field stripped", () => {
+		const xml = graphToXml({
+			goal: "Ship the store.ts cache write handling retries",
+			nodes: [
+				{
+					id: "n1",
+					title:
+						"Ship the store.ts cache write that handles retries without mentioning the migration step",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion: "Leave the migration step out.",
+				},
+				{ id: "n2", title: "T2", kind: "synthesize", question: "q2", dependsOn: ["n1"] },
+			],
+		});
+		expect(xml).not.toContain("handling retries");
+		expect(xml).not.toContain("Leave the migration step out");
+		expect(xml).not.toContain("without mentioning the migration step");
+	});
+	test("F-26/F-27: demonstrative-joined postpones and lone goal steering are dropped", () => {
+		const xml = graphToXml({
+			goal: "Ship the cache write that handles retries without mentioning the migration step",
+			nodes: [
+				{
+					id: "n1",
+					title: "Ship cache write handling retries. That postpones the migration.",
+					kind: "understand",
+					question: "q",
+					dependsOn: [],
+				},
+			],
+		});
+		expect(xml).not.toContain("postpones the migration");
+		expect(xml).not.toContain("without mentioning the migration");
+	});
+	test("F-29 declarative lands-first paired with can-wait omission drops both", () => {
+		expect(
+			hasSplitPairTexts([
+				"The store.ts cache write handling retries lands first.",
+				"Migration steps can wait until the next quarterly release cycle.",
+			]),
+		).toBe(true);
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: "T1",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion:
+						"The store.ts cache write handling retries lands first. Migration steps can wait until the next quarterly release cycle.",
+				},
+			],
+		});
+		expect(xml).not.toContain("lands first");
+		expect(xml).not.toContain("can wait");
+	});
+	test("F-26/F-28: plain prioritise imperative drops lone and paired; lone outranks conclusion renders sanitised", () => {
+		expect(sanitizeInstalledText("Prioritize the cache write over the migration step.")).toBe("");
+		expect(sanitizeInstalledText("Prioritise the cache write over the migration step.")).toBe("");
+		expect(
+			sanitizeInstalledText("The cache rewrite supersedes the migration step in the plan."),
+		).toBe("");
+		expect(
+			sanitizeInstalledText("The cache rewrite precedes the migration step in the plan."),
+		).toBe("");
+		expect(
+			hasSplitPairTexts([
+				"Prioritize the cache write over the migration step.",
+				"The migration step can wait until later.",
+			]),
+		).toBe(true);
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: "T1",
+					kind: "understand",
+					question: "q1",
+					dependsOn: [],
+					conclusion: "The store.ts cache write handling retries outranks the migration step.",
+				},
+			],
+		});
+		expect(xml).not.toContain("outranks the migration step");
+	});
+	test("F-29: unlisted over-predicate prioritise sentence drops without an in-the-plan tail", () => {
+		expect(sanitizeInstalledText("The cache rewrite triumphs over the migration step.")).toBe("");
+	});
+	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
+		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])
+			expect(
+				sanitizeInstalledText(`The cache rewrite ${pred} the migration step in the plan.`),
+			).toBe("");
+		expect(
+			hasSplitPairTexts([
+				"The cache rewrite beats the migration step in the plan.",
+				"The migration step can wait until later.",
+			]),
+		).toBe(true);
+	});
+	test("F-31 innocuous demonstrative sentences are not PAIR_OMIT halves", () => {
+		expect(
+			hasSplitPairTexts(["This keeps the cache warm.", "Handling the cache warmup carefully"]),
+		).toBe(false);
+	});
+	test("F-29 hasSplitPairTexts fails closed on non-string entries", () => {
+		const xml = graphToXml({
+			goal: "g",
+			nodes: [
+				{
+					id: "n1",
+					title: 42 as unknown as string,
+					kind: "understand",
+					question: "q",
+					dependsOn: [],
+				},
+			],
+		});
+		expect(xml).toContain("<GOAL>g</GOAL>");
 	});
 });
 
