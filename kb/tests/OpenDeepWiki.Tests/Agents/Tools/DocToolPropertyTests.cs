@@ -280,6 +280,20 @@ public class DocToolPropertyTests : IDisposable
     }
 
     [Fact]
+    public async Task DocTool_ScopedToAssignedPage_RejectsOtherCatalogPath()
+    {
+        await CreateCatalogItemAsync("1-overview", "Overview");
+        await CreateCatalogItemAsync("1-target", "Target");
+        var tool = new DocTool(_context, _branchLanguageId, "1-overview");
+
+        var result = await tool.WriteAsync("# Hijacked", path: "1-target");
+
+        Assert.Contains("ERROR", result);
+        var target = await _context.DocCatalogs.SingleAsync(c => c.Path == "1-target");
+        Assert.True(string.IsNullOrEmpty(target.DocFileId));
+    }
+
+    [Fact]
     public async Task DocTool_Append_ShouldStopPersistingAfterAppendBudget()
     {
         await CreateCatalogItemAsync("1-overview", "Overview");

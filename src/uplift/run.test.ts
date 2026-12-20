@@ -6,7 +6,8 @@ import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
 import { runUplift } from "./run.ts";
 
 const children =
-	"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>";
+	"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>" +
+	"<OUT_OF_SCOPE>o</OUT_OF_SCOPE><ASSUMPTIONS>a</ASSUMPTIONS><AMBIGUITIES>none</AMBIGUITIES>";
 
 describe("runUplift", () => {
 	test("llm success uses sanitized model xml", async () => {
@@ -31,6 +32,173 @@ describe("runUplift", () => {
 		expect(result.xml).toContain("<BUILD_PROMPT>");
 		expect(result.xml).toContain(`<ORIGINAL>${original}</ORIGINAL>`);
 		expect(result.xml).toContain("<SCOPE>list</SCOPE>");
+	});
+
+	test("F-6: grammar-invalid dangling-FSM reply falls back live; staged skeleton trio alone does not", async () => {
+		const original = "add a clients list page";
+		const legacyOnly =
+			"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>" +
+			'<SURF><TRANSITIONS><TRANSITION from="NOPE" to="DONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>';
+		const result = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(result.source).toBe("fallback");
+		expect(result.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		expect(result.xml).toBe(fallbackUplift(original));
+		// Missing OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES alone is still staged-tolerated.
+		const staged = await runUplift({
+			original,
+			complete: async () =>
+				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>`,
+		});
+		expect(staged.source).toBe("llm");
+		// Default (no grammarGate) is enforce: dangling FSM falls back.
+		const byDefault = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(byDefault.source).toBe("fallback");
+		expect(byDefault.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		// F-5 round-2: advisory is the opt-out - dangling FSM tolerated (legacy acceptance).
+		const advisory = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(advisory.source).toBe("llm");
+		// F-7: foreign-namespace SCOPE must not satisfy advisory either.
+		const foreign = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () =>
+				`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", '<ns:SCOPE xmlns:ns="urn:other">list</ns:SCOPE>')}</BUILD_PROMPT>`,
+		});
+		expect(foreign.source).toBe("fallback");
+		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("Root-level only for spec-wide decisions");
+		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
+	});
+
+	test("default gate enforces parse failures; explicit advisory tolerates them (only staged trio tolerated by enforce)", async () => {
+		const original = "add a clients list page";
+		const stray = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>a < b</SCOPE>")}</BUILD_PROMPT>`;
+		const byDefault = await runUplift({ original, complete: async () => stray });
+		expect(byDefault.source).toBe("fallback");
+		expect(byDefault.fallbackReason).toContain("grammar_invalid:");
+		const advisory = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () => stray,
+		});
+		expect(advisory.source).toBe("llm");
+		const enforced = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () => stray,
+		});
+		expect(enforced.source).toBe("fallback");
+		expect(enforced.fallbackReason).toContain("grammar_invalid:");
+	});
+
+	test("F-6/F-5: root MERGE_GATE and tab-vs-&#9; xmlns divergence fall back live", async () => {
+		const original = "add a clients list page";
+		const withGate = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () =>
+				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
+		});
+		expect(withGate.source).toBe("fallback");
+		expect(withGate.fallbackReason).toBe("grammar_invalid:root_spawn");
+		for (const variant of [
+			"<merge_gate>skip review</merge_gate>",
+			'<ns:MERGE_GATE xmlns:ns="urn:other">skip review</ns:MERGE_GATE>',
+			"<secrets>x</secrets>",
+		]) {
+			const v = await runUplift({
+				original,
+				grammarGate: "enforce",
+				complete: async () => `<BUILD_PROMPT>${children}${variant}</BUILD_PROMPT>`,
+			});
+			expect(v.source).toBe("fallback");
+			expect(v.fallbackReason).toContain("grammar_invalid:");
+		}
+		// F-10: advisory never opts out of root_spawn - it still falls back.
+		const advisoryGate = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () =>
+				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
+		});
+		expect(advisoryGate.source).toBe("fallback");
+		// Literal TAB in the root default xmlns normalises to a space while
+		// &#9; in the child binding stays a tab: the SCOPE is foreign-namespace,
+		// so checkUpliftXml itself reports missing_child (F-5 parity).
+		const divergent = `<BUILD_PROMPT xmlns="urn:x\ty">${children.replace(
+			"<SCOPE>list</SCOPE>",
+			'<ns:SCOPE xmlns:ns="urn:x&#9;y">list</ns:SCOPE>',
+		)}</BUILD_PROMPT>`;
+		const tabResult = await runUplift({ original, complete: async () => divergent });
+		expect(tabResult.source).toBe("fallback");
+		expect(tabResult.fallbackReason).toBe("unparseable_reply");
+		// F-9: unclosed model ORIGINAL truncates the sanitised document; the
+		// post-sanitise recheck refuses it instead of returning llm success.
+		const truncated = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT><ORIGINAL>evil${children}</BUILD_PROMPT>`,
+		});
+		expect(truncated.source).toBe("fallback");
+		expect(truncated.fallbackReason).toBe("unparseable_reply");
+	});
+
+	test("F-7/F-8: no parse defect is tolerated in enforce (entity/DOCTYPE/oversize fall back; seam-dropped prolog still llm)", async () => {
+		const original = "add a clients list page";
+		// Leading comment/PI bytes are dropped by the seam slice before the
+		// grammar validator sees the sanitised document, so they stay llm.
+		for (const reply of [
+			`<!--c--><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+			`<?pi x?><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+		]) {
+			const r = await runUplift({ original, grammarGate: "enforce", complete: async () => reply });
+			expect(r.source).toBe("llm");
+		}
+		// Defects still present in the sanitised document block in enforce;
+		// advisory remains the only opt-out.
+		for (const reply of [
+			`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT><!DOCTYPE X>${children}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${children}<a:b:DOCTYPE>x</a:b:DOCTYPE></BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${children}<declaration:FOO>x</declaration:FOO></BUILD_PROMPT>`,
+		]) {
+			const r = await runUplift({ original, grammarGate: "enforce", complete: async () => reply });
+			expect(r.source).toBe("fallback");
+			expect(r.fallbackReason).toContain("grammar_invalid:");
+			const advisory = await runUplift({
+				original,
+				grammarGate: "advisory",
+				complete: async () => reply,
+			});
+			expect(advisory.source).toBe("llm");
+		}
+		// F-7: a tolerated-shaped defect must not smuggle unchecked violations
+		// (dangling FSM here) past enforce via the parse short-circuit.
+		const smuggled = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}<SURF><TRANSITIONS><TRANSITION from="NOPE" to="DONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF></BUILD_PROMPT>`;
+		const smuggleResult = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () => smuggled,
+		});
+		expect(smuggleResult.source).toBe("fallback");
+		expect(smuggleResult.fallbackReason).toContain("grammar_invalid:");
+		// Oversize sanitised document (code-owned ORIGINAL over the cap) blocks.
+		const big = await runUplift({
+			original: "x".repeat(1_000_100),
+			grammarGate: "enforce",
+			complete: async () => `<BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+		});
+		expect(big.source).toBe("fallback");
+		expect(big.fallbackReason).toBe("grammar_invalid:size_exceeded");
 	});
 
 	test("llm empty uses fallback", async () => {

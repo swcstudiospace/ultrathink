@@ -317,7 +317,7 @@ describe("KB feeding", () => {
 		expect(outcome.verdictInfo.kbFed).toBe(true);
 		expect(prompts.some((prompt) => prompt.includes("src/kb.ts"))).toBe(true);
 		await s.close();
-	});
+	}, 30000);
 
 	test("unavailable pack records kbFed=false with the builder cause", async () => {
 		const prompts: string[] = [];

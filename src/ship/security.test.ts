@@ -53,8 +53,8 @@ describe("securityStageEnabled", () => {
 });
 
 describe("runSecurityStages", () => {
-	test("disabled stages record skipped with the switches named, and compute no diff", () => {
-		const outcome = runSecurityStages({
+	test("disabled stages record skipped with the switches named, and compute no diff", async () => {
+		const outcome = await runSecurityStages({
 			cwd: "/tmp",
 			repo: "owner/repo",
 			prNumber: 1,
@@ -74,8 +74,8 @@ describe("runSecurityStages", () => {
 		expect(outcome.raws).toEqual([]);
 	});
 
-	test("a diff failure fails the enabled stages with the reason", () => {
-		const outcome = runSecurityStages({
+	test("a diff failure fails the enabled stages with the reason", async () => {
+		const outcome = await runSecurityStages({
 			cwd: "/tmp",
 			repo: "owner/repo",
 			prNumber: 1,
@@ -91,15 +91,15 @@ describe("runSecurityStages", () => {
 		]);
 	});
 
-	test("a diff with no dependency changes runs SCA clean", () => {
-		const outcome = runSecurityStages({
+	test("a diff with no dependency changes runs SCA clean", async () => {
+		const outcome = await runSecurityStages({
 			run: () => ({ exitCode: 127, stdout: "", stderr: "no git calls expected" }),
 			cwd: "/tmp",
 			repo: "owner/repo",
 			prNumber: 1,
 			headSha: "abc",
 			timeoutMs: 1000,
-			env: {},
+			env: { HOME: "/nonexistent-security-home" },
 			diff: {
 				base: "main",
 				diff: DIFF,
@@ -111,8 +111,8 @@ describe("runSecurityStages", () => {
 		expect(outcome.raws).toEqual([]);
 	});
 
-	test("config disables a stage naming ship.stages, beating env on", () => {
-		const outcome = runSecurityStages({
+	test("config disables a stage naming ship.stages, beating env on", async () => {
+		const outcome = await runSecurityStages({
 			run: () => ({ exitCode: 127, stdout: "", stderr: "boom" }),
 			cwd: "/tmp",
 			repo: "owner/repo",
@@ -134,15 +134,20 @@ describe("runSecurityStages", () => {
 			{ stage: "ai-security", status: "skipped", detail: "disabled by MUSE_SECURITY_AI" },
 		]);
 	});
-	test("config true beats env off and the stage runs", () => {
-		const outcome = runSecurityStages({
+	test("config true beats env off and the stage runs", async () => {
+		const outcome = await runSecurityStages({
 			run: () => ({ exitCode: 127, stdout: "", stderr: "boom" }),
 			cwd: "/tmp",
 			repo: "owner/repo",
 			prNumber: 1,
 			headSha: "abc",
 			timeoutMs: 1000,
-			env: { MUSE_SECURITY_SCA: "off", MUSE_SECURITY_OPENGREP: "off", MUSE_SECURITY_AI: "off" },
+			env: {
+				HOME: "/nonexistent-security-home",
+				MUSE_SECURITY_SCA: "off",
+				MUSE_SECURITY_OPENGREP: "off",
+				MUSE_SECURITY_AI: "off",
+			},
 			stages: { sca: true },
 			diff: {
 				base: "main",
@@ -153,8 +158,8 @@ describe("runSecurityStages", () => {
 		});
 		expect(outcome.stageRuns[0]).toMatchObject({ stage: "sca", status: "ran" });
 	});
-	test("malformed env fails closed and computes no diff", () => {
-		const outcome = runSecurityStages({
+	test("malformed env fails closed and computes no diff", async () => {
+		const outcome = await runSecurityStages({
 			run: () => {
 				throw new Error("run must not be called");
 			},

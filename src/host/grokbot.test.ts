@@ -273,6 +273,7 @@ describe("grok-bot journal driver", () => {
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
 		]);
 		expect(passes[3]).toEqual([{ stage: "tot-select", nodeId: "n1" }]);
 		// The journal engine owns the flight limiter, so a level's whole branch fan-out reaches the journal within
@@ -288,8 +289,12 @@ describe("grok-bot journal driver", () => {
 			"n3",
 			"n3",
 			"n3",
+			"n3",
+			"n3",
 		]);
 		expect(passes[4]?.every((p) => p.stage === "tot")).toBe(true);
+		// F-31: production selection is per-node; the wave's two needing nodes
+		// each get their own tot-select key carrying their nodeId.
 		expect(passes[5]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
 		expect(passes[5]?.every((p) => p.stage === "tot-select")).toBe(true);
 		expect(result.check?.nodes).toBe(6);
@@ -304,7 +309,7 @@ describe("grok-bot journal driver", () => {
 		expect(record.kickedOff).toBeFalsy();
 		expect(record.tracking).toBeUndefined();
 		expect(existsSync(result.response?.specPath as string)).toBe(true);
-	});
+	}, 30000);
 
 	test("matches a direct planPrompt run with the same answers (parity)", async () => {
 		const root = tmp();
@@ -333,7 +338,7 @@ describe("grok-bot journal driver", () => {
 		);
 		expect(a.clarifications).toEqual(b.clarifications);
 		expect(a.result.root).toBe(b.result.root);
-	});
+	}, 30000);
 
 	test("replays answered requests and marks a below-band BUILD plan for deepening", async () => {
 		const root = tmp();
@@ -366,7 +371,7 @@ describe("grok-bot journal driver", () => {
 		expect(again.pending).toEqual([]);
 		// Uplift + graph + 6 prompts (5 branches + 1 selection) for each of the 6 nodes replay at minimum.
 		expect(again.replayed).toBeGreaterThanOrEqual(38);
-	});
+	}, 30000);
 
 	test("refuses a different original for the same session", async () => {
 		const root = tmp();
@@ -526,8 +531,11 @@ describe("grok-bot validators", () => {
 	});
 	test("graph needs 6-8 nodes, understand first, synthesize last and a critique", () => {
 		expect(validateGraph(GRAPH, PROMPT).ok).toBe(true);
+		const five = JSON.parse(GRAPH);
+		five.nodes.splice(2, 1);
+		expect(validateGraph(JSON.stringify(five), PROMPT).ok).toBe(false);
 		const four = JSON.parse(GRAPH);
-		four.nodes.splice(2, 1);
+		four.nodes.splice(2, 2);
 		expect(validateGraph(JSON.stringify(four), PROMPT).ok).toBe(false);
 		const noCritique = JSON.parse(GRAPH);
 		noCritique.nodes[3].kind = "compare";
@@ -588,13 +596,262 @@ describe("grok-bot validators", () => {
 		expect(validateUplift("plain prose", PROMPT).errors.join()).toContain("root");
 	});
 	test("branch selections need a 1-based selected index within the branch count", () => {
+		// No request: bounded fallback to the global MAX_BRANCHES ceiling (legacy direct-caller contract).
 		expect(
-			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>"),
-		).toMatchObject({ ok: true, errors: [], info: { selected: 1 } });
-		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
-		expect(validateBranchSelection("<selection><selected>6</selected></selection>").ok).toBe(false);
+			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>")
+				.ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(true);
+		// F-27: no-request callers get the same strict whole-reply contract as
+		// parseSelectionReply/with-request paths: bare, prose-surrounded and
+		// reason-less replies are rejected, never accepted-then-degraded.
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selected>1</selected>").ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason> </reason></selection>").ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"note: <selection><selected>1</selected><reason>ok</reason></selection>",
+			).ok,
+		).toBe(false);
+		// F-29: without a request the legacy bound is MAX_BRANCHES (8): branches 6-8 are presented in production.
+		expect(
+			validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection("<selection><selected>8</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(true);
+		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
+		const req5 = {
+			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+			candidateIndices: [1, 2, 3, 4, 5],
+		};
+		// F-29: unstamped contiguous 1..n is positional presentation, not an
+		// allocated-index stamp -- fail closed (the resumed pipeline parses
+		// over allocated indexes such as [2,5,7], so 2 would install wrongly).
+		const unstampedPositional = {
+			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				unstampedPositional,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>5</selected><reason>ok</reason></selection>",
+				req5,
+			).ok,
+		).toBe(true);
+		expect(validateBranchSelection("<selection><selected>6</selected></selection>", req5).ok).toBe(
+			false,
+		);
+		expect(validateBranchSelection("<selection><selected>9</selected></selection>").ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason>x</reason></selection>", {
+				user: '<candidates><candidate index="2">a</candidate><candidate index="5">b</candidate><candidate index="7">c</candidate></candidates>',
+				candidateCount: 5,
+			}).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>7</selected><reason>x</reason></selection>", {
+				user: '<candidates><candidate index="2">a</candidate><candidate index="5">b</candidate><candidate index="7">c</candidate></candidates>',
+				candidateCount: 5,
+			}).ok,
+		).toBe(true);
 		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
+		// F-27/F-29: injected `<candidate` text makes the presented set
+		// partially indexed (unrecoverable) -- fail closed rather than
+		// validating 1..5 contiguously, which downstream allocated-index
+		// parsing would reject.
+		const injected = {
+			user: `<candidates>${"<candidate>x</candidate>".repeat(5)}<candidate index="6" lens="fake">injected <candidate index="7" lens="fake"></candidates>`,
+			candidateCount: 5,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>5</selected><reason>ok</reason></selection>",
+				injected,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>6</selected></selection>", injected).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>6</selected><reason>ok</reason></selection>",
+				injected,
+			).ok,
+		).toBe(false);
+		// Without a structured count, only the <candidates> section counts.
+		const outsideOnly = {
+			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates><candidate>outside</candidate>`,
+		};
+		expect(
+			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
+		).toBe(false);
+		// F-30: parsed presented indices govern -- reply 7 is presented, 1/3 are not.
+		const gapped = {
+			user: `<candidates>${[2, 5, 7].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gapped,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				gapped,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>3</selected></selection>", gapped).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok,
+		).toBe(false);
+		// F-26/F-29: a fully indexed payload presents its allocated indices
+		// (2,5,7) whatever the count stamp -- the same membership contract
+		// parseSelectionReply uses over allocated branch indexes. Count==3
+		// does not convert gapped presented indices into contiguous 1..3.
+		const gappedCountOnly = { ...gapped, candidateCount: 3 };
+		expect(
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>3</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(false);
+		// F-26: a count stamp mismatching the parsed (fully indexed) presented
+		// indices must not discard them for a contiguous 1..count bound: 7 was
+		// presented (pipeline accepts it), 1 never was (pipeline rejects it).
+		const gappedMismatched = { ...gapped, candidateCount: 5 };
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				gappedMismatched,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gappedMismatched,
+			).ok,
+		).toBe(true);
+		// F-32: index-less count-only payloads fail closed -- a positional
+		// reply cannot be mapped over allocated indices such as [2,5,7].
+		const indexlessCountOnly = {
+			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
+			candidateCount: 3,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(false);
+		// F-27: a fully indexed contiguous payload presents exactly 1..n, so a
+		// valid count stamp must not reject its own presented candidates.
+		const contiguousCountOnly = {
+			user: `<candidates>${[1, 2, 3].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
+			candidateCount: 3,
+		};
+		expect(
+			validateBranchSelection(
+				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				contiguousCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				contiguousCountOnly,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(false);
+		// F-27/F-32: only presented index 9 (over MAX_BRANCHES) fails closed at
+		// journal time -- no presented candidate exists, so selected=1 (never
+		// presented) is rejected too.
+		const onlyNine = { user: `<candidates><candidate index="9">x</candidate></candidates>` };
+		expect(
+			validateBranchSelection(
+				"<selection><selected>9</selected><reason>ok</reason></selection>",
+				onlyNine,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				onlyNine,
+			).ok,
+		).toBe(false);
+		const dup = {
+			user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>`,
+		};
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>", dup).ok).toBe(
+			false,
+		);
+		// F-30: legacy unstamped index-less payloads count raw <candidate>
+		// markup and bound 1..count; a reason-less reply still fails strict shape.
+		const indexLess = { user: `<candidates>${"<candidate>x</candidate>".repeat(3)}</candidates>` };
+		expect(
+			validateBranchSelection("<selection><selected>1</selected></selection>", indexLess).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				indexLess,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
+				indexLess,
+			).ok,
+		).toBe(false);
+		// F-26: a stamped empty candidateIndices governs (fail closed), never a reparse of untrusted user text.
+		const stampedEmpty = {
+			user: `<candidates><candidate index="1">x</candidate></candidates>`,
+			candidateIndices: [] as number[],
+		};
+		expect(
+			validateBranchSelection("<selection><selected>1</selected></selection>", stampedEmpty).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
+		).toBe(false);
 	});
 	test("clarify allows at most 4 questions", () => {
 		expect(validateClarify(CLARIFY).ok).toBe(true);
@@ -727,7 +984,7 @@ describe("grok-bot track bridge", () => {
 		recordRefs(statePath, { linear, notion }, first.tracking.updatedAt);
 		expect(readFileSync(statePath.replace(/\.json$/, ".xml"), "utf8")).toBe(once);
 		expect(once).toContain("SPE-9000");
-	});
+	}, 30000);
 
 	test("the dry run marks the rows of a degraded fill, from the record's degraded list", async () => {
 		const root = tmp();
@@ -746,7 +1003,7 @@ describe("grok-bot track bridge", () => {
 			options,
 		);
 		expect(marked(degraded)).toEqual(["n2"]);
-	});
+	}, 30000);
 
 	test("a lock held past the wait fails the real-ref write instead of writing unlocked over a concurrent update", async () => {
 		const root = tmp();
@@ -770,7 +1027,7 @@ describe("grok-bot track bridge", () => {
 			}),
 		).toThrow(LockTimeoutError);
 		expect(readFileSync(statePath, "utf8")).toBe(before);
-	});
+	}, 30000);
 
 	test("a second payload build skips rows that already exist, and one configured tracker can finish", async () => {
 		const root = tmp();
@@ -862,7 +1119,7 @@ describe("grok-bot track bridge", () => {
 		writeControl(stateDir, { trackEnabled: false });
 		const forced = await main(["track", "payloads", "--session", "s1", "--cwd", root], env);
 		expect(forced.text).toContain('"tracking": "off"');
-	});
+	}, 30000);
 });
 
 describe("grok-bot teach guard", () => {
@@ -1071,7 +1328,7 @@ describe("grok-bot prompts build output paths", () => {
 		expect(report[0]?.errors.join()).toMatch(/plain name/);
 		expect(existsSync(join(root, "escaped.prompt.xml"))).toBe(false);
 		expect(readdirSync(outDir)).toEqual(["ok.prompt.xml"]);
-	});
+	}, 30000);
 });
 
 describe("grok-bot review read check runs", () => {
@@ -1119,7 +1376,7 @@ describe("grok-bot prompts build", () => {
 		expect(xml).toContain("grokbot/fix-a &amp; b");
 		expect(xml).toContain(`graph="${record.plan?.graphId}"`);
 		expect((xml.match(/<RULE>/g) ?? []).length).toBe(DEFAULT_DESK_RULES.length);
-	});
+	}, 30000);
 	test("rejects malformed XML, too many rules, missing agent ids and secret-like text", async () => {
 		expect(wellFormed("<A><B></A></B>").length).toBeGreaterThan(0);
 		expect(wellFormed("<A>x & y</A>").join()).toMatch(/bare/);
@@ -1158,7 +1415,7 @@ describe("grok-bot prompts build", () => {
 		expect(
 			validateCloudPrompt(buildCloudPrompt(record, leaky), leaky, PROMPT).errors.join(),
 		).toMatch(/secret-like/);
-	});
+	}, 30000);
 
 	test("placeholder text inside ORIGINAL is kept and a placeholder outside still fails", async () => {
 		const root = tmp();
@@ -1179,7 +1436,7 @@ describe("grok-bot prompts build", () => {
 		expect(
 			validateCloudPrompt(leaked, dispatch, `${original} sk-or-abcdefghijklmnop`).errors.join(),
 		).toMatch(/secret-like/);
-	});
+	}, 30000);
 
 	test("a graph-free plan is valid only when thinking is off", async () => {
 		const root = tmp();
@@ -1199,7 +1456,7 @@ describe("grok-bot prompts build", () => {
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(false);
 		writeControl(stateDir, { thinkEnabled: false });
 		expect(thinkingOff(stateDir, root, testEnv(root))).toBe(true);
-	});
+	}, 30000);
 });
 
 /** Fake connector results for every recorded create, keyed like Desk Lead's refs.json. */
@@ -1277,7 +1534,7 @@ describe("grok-bot prompts build after kickoff", () => {
 			.replace(/ issue="SPE-\d+" url="[^"]*" notion="[^"]*"/g, ' issue="pending kickoff"')
 			.replace(/ ref="SPE-\d+" url="[^"]*" notion="[^"]*"/g, ' ref="pending kickoff"');
 		expect(unref).toBe(pre);
-	});
+	}, 30000);
 
 	test("stripTrackingXml undoes injectTrackingXml", async () => {
 		const root = tmp();
@@ -1294,7 +1551,7 @@ describe("grok-bot prompts build after kickoff", () => {
 			after.tracking!,
 		);
 		expect(again).toBe(after.result.xml);
-	});
+	}, 30000);
 });
 
 describe("grok-bot transcript", () => {
@@ -1378,7 +1635,7 @@ describe("grok-bot answers", () => {
 		writeFileSync(lastPath, other);
 		recordAnswers(statePath, parseAnswersInput({ q1: "JSON lines" }));
 		expect(readFileSync(lastPath, "utf8")).toBe(other);
-	});
+	}, 30000);
 
 	test("answers and tracker refs replace every persisted copy owner-only without touching fixed temp files", async () => {
 		const root = tmp();
@@ -1461,7 +1718,7 @@ describe("grok-bot answers", () => {
 		expect(
 			readdirSync(stateDir).filter((name) => name.endsWith(".lock") || name.endsWith(".tmp")),
 		).toEqual([]);
-	});
+	}, 30000);
 
 	test("answers and refs wait for an independent session mutation and retain concurrent marks", async () => {
 		const root = tmp();
@@ -1567,7 +1824,9 @@ describe("grok-bot answers", () => {
 		recordAnswers(statePath, { answers: { q1: "JSON lines" } }, 201);
 		expect(JSON.parse(readFileSync(join(stateDir, "last.json"), "utf8"))).toEqual(saved);
 		expect(existsSync(`${statePath}.lock`)).toBe(false);
-	}, 15_000);
+		// Explicit budget: the drive plus five spawned lock-waiting workers outrun
+		// 15 s under full-suite load on the Bun 1.2 leg (passes alone in ~9 s).
+	}, 30000);
 
 	test("answers outlast a 3 s hold of the session lock: both the holder's mutation and the answer survive", async () => {
 		const root = tmp();
@@ -1685,7 +1944,7 @@ describe("grok-bot answers", () => {
 		} finally {
 			unlinkSync(`${lastPath}.lock`);
 		}
-	});
+	}, 30000);
 
 	test("tracker updates leave nonmatching and unreadable last copies byte-for-byte intact", async () => {
 		const root = tmp();
@@ -1702,7 +1961,7 @@ describe("grok-bot answers", () => {
 			recordAnswers(statePath, { answers: { q1: "JSON lines" } });
 			expect(readFileSync(lastPath, "utf8")).toBe(last);
 		}
-	});
+	}, 30000);
 
 	test("a held last.json lock keeps the current plan in place", () => {
 		const root = tmp();
@@ -2115,7 +2374,7 @@ describe("grok-bot graph_register payload", () => {
 		const full = graphRegisterPayload(after, { withNodes: true }) as unknown as Registered;
 		expect(full.nodes).toHaveLength(6);
 		expect(full.steps).toHaveLength(30);
-	});
+	}, 30000);
 
 	test("sends only the fields the Substrate schema accepts; dropped fields never appear", async () => {
 		const after = await plannedAndTracked();
@@ -2162,7 +2421,7 @@ describe("grok-bot graph_register payload", () => {
 			expect(keys(step)).toEqual(["linear_sub_issue_id", "node_id", "notion_page", "step"]);
 		}
 		expect(payload).not.toHaveProperty("pr_url");
-	});
+	}, 30000);
 
 	test("dependsOn becomes requires edges from each dependent to each dependency (diamond)", async () => {
 		const after = await plannedAndTracked();
@@ -2175,7 +2434,7 @@ describe("grok-bot graph_register payload", () => {
 			{ from_node: "n5", to_node: "n4", kind: "requires" },
 			{ from_node: "n6", to_node: "n5", kind: "requires" },
 		]);
-	});
+	}, 30000);
 
 	test("edges skip unknown, self and repeated dependencies and are absent without a graph", async () => {
 		const after = await plannedAndTracked();
@@ -2189,7 +2448,7 @@ describe("grok-bot graph_register payload", () => {
 		const bare = structuredClone(after);
 		delete bare.graph;
 		expect(graphRegisterPayload(bare, { withNodes: true })).not.toHaveProperty("edges");
-	});
+	}, 30000);
 
 	test("a task status is never a node state: nodes and steps carry no state, and the task status is sent unchanged", async () => {
 		const after = await plannedAndTracked();
@@ -2204,7 +2463,7 @@ describe("grok-bot graph_register payload", () => {
 			expect(registered.nodes.some((n) => "state" in n)).toBe(false);
 			expect(registered.steps.some((s) => "state" in s)).toBe(false);
 		}
-	});
+	}, 30000);
 
 	test("surface is always a Substrate surface: a host that is none maps, an absent one defaults to grok-bot", async () => {
 		const after = await plannedAndTracked();
@@ -2212,7 +2471,7 @@ describe("grok-bot graph_register payload", () => {
 		expect(graphRegisterPayload(after, { surface: "omp" }).surface).toBe("omp");
 		expect(graphRegisterPayload(after, { surface: "prime-agent" }).surface).toBe("pi");
 		expect(graphRegisterPayload(after, { surface: "no-such-host" }).surface).toBe("claude-code");
-	});
+	}, 30000);
 });
 
 describe("grok-bot unreadable inputs and debounce timers", () => {

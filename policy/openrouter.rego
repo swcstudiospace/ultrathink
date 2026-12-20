@@ -20,6 +20,14 @@
 # has no OpenRouter path, so any services/ hit is a violation. Tests (*.test.ts), docs and *.md are never scanned.
 #
 #   file                         kinds             why it references OpenRouter
+#
+# F-16 note: src/ship/boot/pipeline.ts and src/ship/boot/variants.ts name the
+# openrouter BOOT LEG only as unquoted bare words (identifiers/comments), which
+# collect.ts deliberately does NOT count as references (only host, the key
+# variable, the quoted provider id, or the symbols do). Verified by running
+# policy/collect.ts --root . : the only boot-tree files with refs are the two
+# allow-listed below, so no entries are missing for pipeline/variants.
+#
 #   scripts/render-env-docs.ts   symbol            env reference renderer: its head text names the Jev key variable ULTRATHINK_OPENROUTER_KEY
 #   src/decisions/cli.ts         provider, symbol  `decisions check` no-key message, provider branch, ULTRATHINK_OPENROUTER_KEY
 #   src/decisions/client.ts      host              URL guard: ULTRATHINK_DECISIONS_URL must be openrouter.ai or loopback
@@ -65,10 +73,40 @@ openrouter_allowed := {
 	"src/review/omp-openrouter.ts": "Three-bot hierarchy OpenRouter leg via omp CLI: OPENROUTER_API_KEY env and completer symbols (owner decision 2026-12-10)",
 	"src/review/qwen.ts": "Qwen completer: OPENROUTER_API_KEY passthrough for OpenAI-compatible routes (owner decision 2026-12-10)",
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
+	"src/ship/boot/config.ts": "Boot config schema: openrouter leg of the three-bot hierarchy named as a boot leg, no key handling (owner decision 2026-12-10)",
+	"src/ship/boot/fixtures/boot-config.json": "Boot config fixture: names the openrouter boot leg for resolver tests (owner decision 2026-12-10)",
 	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",
 	".github/workflows/muse-review.yml": "Three-bot hierarchy caller env: OPENROUTER_API_KEY secret and ULTRATHINK_OPENROUTER_MODEL variable for the omp OpenRouter leg (owner decision 2026-12-10)",
+}
+
+# F-29: these boot files are exempt only for the quoted provider id naming
+# the openrouter leg; any env/host/symbol reference there is a violation, so
+# a future key-handling edit cannot ride the standing exemption.
+openrouter_provider_only := {
+	"src/ship/boot/config.ts",
+	"src/ship/boot/fixtures/boot-config.json",
+}
+
+# F-26: pipeline.ts/variants.ts carry no quoted provider ref in the tree, so
+# they need (and get) no provider-only exemption; if they ever gain one the
+# generic rule flags them for explicit listing (fail-closed).
+
+violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: boot files may reference OpenRouter only as the quoted provider id (provider), found (%s)", [source.file, concat(", ", source.refs)])} if {
+	some source in input.sources
+	source.file in openrouter_provider_only
+	some ref in source.refs
+	ref != "provider"
+}
+
+# F-24/F-26: provider-only boot files are exempt from the generic rule only
+# when every reference is the quoted provider id (provider_only_ok); the
+# provider-only rule above flags any other kind there.
+provider_only_ok(source) if {
+	source.file in openrouter_provider_only
+	count(source.refs) > 0
+	every ref in source.refs { ref == "provider" }
 }
 
 # O-R1: a file that references OpenRouter and is not on the allow-list.
@@ -76,6 +114,21 @@ violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s:
 	some source in input.sources
 	count(source.refs) > 0
 	not openrouter_allowed[source.file]
+	# F-26: exemption is conditioned on provider_only_ok, not set membership.
+	not provider_only_ok(source)
+}
+
+# F-26, stale provider-only entry: a provider-only file must actually be
+# present with only provider refs; zero/absent/mixed refs fail closed (the
+# mixed case is also flagged by the provider-only rule above).
+provider_only_files := {source.file | some source in input.sources; provider_only_ok(source)}
+
+violations contains {"rule": "O-R1", "file": file, "detail": sprintf("%s is provider-only for OpenRouter but carries no sole provider reference: remove it from openrouter_provider_only or restore its provider ref", [file])} if {
+	some file in openrouter_provider_only
+	not file in provider_only_files
+	# F-32: suppress when present with any refs (mixed refs already flagged
+	# by the provider-only rule above); stale applies only absent/zero-ref.
+	not file in referencing_files
 }
 
 # O-R1, stale entry: an allow-listed file that no longer references OpenRouter (or is gone) must leave the list, so
@@ -86,4 +139,8 @@ referencing_files := {source.file | some source in input.sources; count(source.r
 violations contains {"rule": "O-R1", "file": file, "detail": sprintf("%s is on the OpenRouter allow-list but no longer references OpenRouter: remove it from openrouter_allowed", [file])} if {
 	some file in object.keys(openrouter_allowed)
 	not file in referencing_files
+	# F-27: provider-only files are reported once by the provider-only stale
+	# rule above; excluding them here avoids a second raw O-R1 for the same
+	# absent/zero-ref file.
+	not file in openrouter_provider_only
 }

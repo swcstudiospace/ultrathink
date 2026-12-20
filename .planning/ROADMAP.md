@@ -29,7 +29,7 @@
 - Completed **v1.28 OpenCode plugin packaging** - Phases 131-133 (PKG-01..08: plugin scaffold with native tools and skill, MCP setup story remote plus local, allowlist zip plus install verification gate) - PRs #296, #297, #301, audit tech_debt (8/8 requirements; stub-based install verification, no live OpenCode session proof), 2026-12-01 - [audit](milestones/v1.28-MILESTONE-AUDIT.md). PKG-09 (npm publish) approved as @swcstudio/ultrathink@1.0.0, in progress; PKG-10/11 deferred to v2.
 - Completed **v1.29 FSM graph-engineering hardening** - 8 improvements (budget HTIL enforcement, correlation minting, evidence-presence gates, reconciler live views and filing, worktree heartbeat wiring, stable refusal codes, store validator hardening, mutation survivors and floor ratchet) - PRs #311-316, audit tech_debt (8/8; workflow suite 400/400, coverage floors OK), 2026-12-02 - [audit](milestones/v1.29-MILESTONE-AUDIT.md). PKG-09 npm publish remains blocked on host npm login.
 - In progress **v1.30 Session-model review and uplift** - Phase 168 (no default review/uplift model: the session answers; explicit OpenRouter option `meta/muse-ember-1.1:free` via `openrouter:` selection; Muse Spark 1.3 Contributor remains only the legacy inference-route/tier source; Omp native path proven provider-agnostic for the new Qwen provider - live `qwen-subscription/qwen4-max` selected as-is) - implemented and APPLIED on host 2026-12-10 via `node .planning/evidence/phase168-run3-apply.js` (3 applied, 1 already done, 0 failed): live config unpinned (engine auto, muse.model blank; backup config.json.bak-20261210-pre-unpin), config.test/actions-fix/.env.example patches landed and cmp-verified; node real-module harness 19/19 green post-apply; bun suite/CI + PR/merge + Linear/Notion sync pending host tooling; see [v1.30-phase168-summary.md](v1.30-phase168-summary.md), [v1.30-phase168-run3.md](v1.30-phase168-run3.md), [v1.30-phase168-run4.md](v1.30-phase168-run4.md). v1.15 stays open.
-- In progress **v1.42 KB incremental upgrade and Greptile-parity review** - Phases 187-195 (land in-flight review/KB stack at strict 5/5, then merge-triggered incremental KB, incremental wiki, review parity hardening, security stage, hosted Swarm/Core spike) - [requirements](milestones/v1.42-REQUIREMENTS.md). Tracking graph `ut-5d94986cd5-9ea86f32` (Linear SPE-48512 to SPE-48568).
+- In progress **v1.42 KB incremental upgrade and Greptile-parity review** - Phases 187-195 (land in-flight review/KB stack at strict 5/5, then merge-triggered incremental KB, incremental wiki, review parity hardening, security stage, hosted Swarm/Core spike) - [requirements](milestones/v1.42-REQUIREMENTS.md). Tracking graph `ut-5d94986cd5-9ea86f32` (Linear SPE-48512 to SPE-48568). Phase 187 landed (PR #511, merged at driver 5/5; close recorded by PR #514). Phase 188 in progress: PR #503 stopped at the review gate (see Phases list below).
 # 4 Tab6a todo items (n2 Omp gate, n6 GSD 18 adapters+graph assoc) MARKED DONE 2026-11-17 (verification: targeted phase-loop/inventory/omp green 10/30/9p; GSD18 confirmed 18, graph threaded).
 Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims above are superseded. Tab6a is implemented in the working tree, uncommitted and unshipped, with the review findings fixed and the Omp host suites at 235 of 235. See STATE.md (Tab6a close) for the open decisions.
 ## Current Milestone: v1.42 KB incremental upgrade and Greptile-parity review
@@ -43,7 +43,7 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 ### Phases
 
 - [x] **Phase 187: GSD drift repair and v1.42 scaffolding** - Parseable current-milestone roadmap, STATE at v1.42, requirements mapped to phases
-- [ ] **Phase 188: Stack landing A (uplift PRs)** - PR #503 and PR #505 merged at 5/5 with all-green CI
+- [ ] **Phase 188: Stack landing A (uplift PRs)** - PR #503 and PR #505 merged at 5/5 with all-green CI. IN PROGRESS, stopped at the review gate (2026-12-17): PR #503 open at head b5b69c5d, MERGEABLE/BLOCKED, 17 checks SUCCESS, only the Muse Review checks FAILURE, driver-computed 0/5 (reviewer 3/5, 30 ledger-open findings). F-13 fixed in 8cd3d137 (multiplicity-bounded dedupe in cappedList; grammar 121/121); F-21/F-22 fixed in 89934359 (suites 275/275, tsc/biome exit 0; reviewer 5/5 on that head and both findings flipped to addressed); b5b69c5d deleted the stale tracked .muse-review-artifacts/shadow-1.json (literal resolution of F-4..F-9). Proven driver pathology: fixes at the exact site in the push under review are credited, but incumbent ledger findings are never re-adjudicated against the current diff and each run raises fresh findings (22 -> 20 -> 30), so the loop is non-convergent by construction; on executable-probe evidence 0 unfixed defects remain from the original 22. PR #503 NOT merged; no owner exception given or used. Adjudication: PR #503 comment 7783964839; stop record: comment 7784408663. Closing the gap needs a driver/ledger re-adjudication fix or an owner ruling. PR #505: conflict analysis done - exactly one conflict (.muse-review-artifacts/shadow-1.json); worktree move deferred (three candidate 505 surfaces carry other sessions' work; canonical surface is the owner's call); merge blocked behind #503 in the landing order.
 - [ ] **Phase 189: Stack landing B (boot pipeline and TREX loop)** - PR #506 and PR #507 merged at 5/5 with all-green CI
 - [ ] **Phase 190: Stack landing C (KB generations stack plus dispositions)** - PR #508 then PR #509 merged at 5/5; PR #498 and the two local KB commits dispositioned with evidence
 - [ ] **Phase 191: KB merge trigger** - Signed thin ping per adopted repo, host daemon consumer, atomic changed-only generation publish with provenance
@@ -51,6 +51,11 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 - [ ] **Phase 193: Review parity hardening** - KB pack default review path, five-suite boot manifest, certificate-only promotion to gating, Omp fix-loop primacy
 - [ ] **Phase 194: Security stage and red-team spike** - Internal security stage named in CI; external candidates scored and returned to HITL
 - [ ] **Phase 195: Hosted Swarm/Core evaluation spike** - Recorded go/no-go on a hosted service CI can call
+- [ ] **Phase 196: Verdict integrity** - Hardening from PR #558 landed as small scoreable PRs; one machine-readable verdict artifact per run; "no verdict" is a first-class outcome
+- [ ] **Phase 197: Self-review bootstrap** - Lawful candidate-driver channel so ultrathink's own driver PRs are graded by the driver they carry without satisfying the merge gate early
+- [ ] **Phase 198: Fix-loop trust** - Oscillation guard with cycle report; closure re-verification for findings whose cited code changed
+- [ ] **Phase 199: Committable suggestions** - Per-finding suggestion blocks on line comments with adoption recorded as ledger evidence
+- [ ] **Phase 200: Calibration gate for driver changes** - Golden corpus run on every driver PR; regression beyond tolerance blocks the pin bump
 
 ### Phase Details
 
@@ -65,6 +70,8 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 3. No phase directories are moved or archived by this repair (archive hygiene stays out of scope and is recorded as a deliberate deviation from the stock new-milestone cleanup).
 
 ### Phase 188: Stack landing A (uplift PRs)
+
+**Status (2026-12-17)**: In progress, stopped at the review gate. PR #503 (wave2/u-tag) open at head b5b69c5d: F-13, F-21 and F-22 fixed and probe-verified; driver-computed 0/5 with 30 ledger-open findings because incumbent ledger findings are not re-adjudicated against the current diff (non-convergent loop, evidence on PR #503 comments 7783964839 and 7784408663). Not merged; no owner exception. PR #505 merge blocked behind #503; its only merge conflict is .muse-review-artifacts/shadow-1.json.
 
 **Goal**: Merge PR #503 (wave2/u-tag, SPE-47655/SPE-47656) and PR #505 (wave2/u-shape, SPE-47652/SPE-47653/SPE-47654), whose only red check was the quota-era Muse Review failure.
 **Requirements**: LAND-42-01
@@ -131,6 +138,56 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 **Success Criteria**:
 1. Spike record compares soft-steering status quo against a hosted service on fidelity, latency, cost, secrets posture and operability.
 2. Go/no-go recorded with the HITL answer; a no-go closes the phase as success.
+
+### Phase 196: Verdict integrity
+
+**Goal**: Land the built hardening from open PR #558 (DeepSeek finish-reason retry, gate-check provenance, reviewer self-declaration, base-governed caller pattern) as small, individually scoreable PRs, then add one machine-readable verdict artifact per run and a first-class "no verdict" outcome so cancelled, uncredentialed and all-legs-down runs are never read as a failure or a score.
+**Requirements**: REV-42-04
+**Success Criteria**:
+1. A seeded DeepSeek empty-content response retries once at a 4x output cap (ceiling 16384) and a second failure names the finish reason.
+2. A historical degraded ACTION_REQUIRED verdict check on a head cannot classify as failing CI; the gate check is identified by exact name, bare details URL and born-completed provenance, pinned by tests.
+3. Every run posts a JSON verdict artifact (repo, PR, head, reviewer SHA, leg, reviewer and driver scores, finding counts by disposition, stages, run conclusion) and a no-verdict outcome renders distinctly in the verdict comment and check.
+4. PR #558 is closed with a disposition record naming each PR that replaced it.
+
+### Phase 197: Self-review bootstrap
+
+**Goal**: A driver PR on ultrathink is graded by the driver it carries under a candidate check that cannot satisfy the merge gate until the change lands and the merged driver re-scores it. The channel is chosen by ADR between a review-app sandbox host and a candidate-pin check name.
+**Requirements**: REV-42-05
+**Success Criteria**:
+1. A probe driver PR receives a candidate verdict computed by its own head.
+2. The candidate check name cannot satisfy the required Ultrathink Muse Review check.
+3. After merge the merged driver re-scores the same change and the re-score is recorded.
+
+### Phase 198: Fix-loop trust
+
+**Goal**: The fix loop stops and escalates when it revisits a prior state or two automated actors alternate the same hunk, naming the actors in a cycle report, and every open finding whose cited code changed is re-adjudicated with evidence (generalising PR #549).
+**Requirements**: REV-42-06
+**Success Criteria**:
+1. A seeded alternating-hunk fixture stops the loop with a cycle report and an escalation, not a failure.
+2. A finding whose cited line was removed or rewritten closes with evidence or re-anchors with a stated reason; none stays open silently.
+3. A slow honest loop with new findings each round is not stopped.
+
+### Phase 199: Committable suggestions
+
+**Goal**: Findings carry an optional suggested patch rendered as a GitHub suggestion block where the range is valid; adoption is recorded as disposition evidence and a suggestion never softens a finding.
+**Requirements**: REV-42-07
+**Success Criteria**:
+1. A finding with a valid range renders a committable suggestion block; an invalid range falls back to plain text without a gate event.
+2. Committing the suggestion closes the finding with adoption evidence in the ledger.
+3. Unverified major-or-higher suggestions are labelled as such.
+
+### Phase 200: Calibration gate for driver changes
+
+**Goal**: A small estate-real golden corpus runs on every driver PR and publishes reviewer-versus-driver divergence, per-leg score distribution, stale-finding rate and oscillation rate on the PR; a regression beyond tolerance blocks the pin bump.
+**Requirements**: REV-42-08
+**Success Criteria**:
+1. The corpus runs in driver CI and posts its deltas on the PR.
+2. A seeded regression beyond tolerance blocks the pin bump.
+
+## Review upgrade backlog (forensic report 2026-12-20)
+
+Phase 193 owns U5 (KB pack in the incumbent prompt) and U7 (certificate-gated panel promotion); Phase 194 owns the security stage. Fast-follows, programmed as Linear issues only and not scheduled: U8 estate analytics, U9 owner verbs, U10 Linear ticket validation (advisory), U11 model-inversion shadow trial, U12 chunked oversize diffs, U13 base-branch reviewer instructions, U14 quota-aware scheduling.
+
 ## Completed Milestone: v1.22 CIMD and MCP stateless revision
 
 Phases 101-108 (107 verified; 108 closed as accepted tech debt), 30 requirements (CIMD withdrawn; MCP-01-11 satisfied; MCP-12/13 accepted as tech debt), 2026-11-12 - [roadmap](milestones/v1.22-ROADMAP.md), [requirements](milestones/v1.22-REQUIREMENTS.md), [audit](milestones/v1.22-MILESTONE-AUDIT.md).
