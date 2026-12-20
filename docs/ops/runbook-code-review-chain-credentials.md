@@ -104,6 +104,17 @@ Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict 
 - **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then DeepSeek, then Qwen, then OpenRouter; the winning leg's stamp is recorded on the verdict.
 - **Full chain failure:** the review fails closed (no score, no merge). The failure message enumerates each leg's redacted error so an `auth_failed` or `model_not_found` leg is distinguishable from a quota-exhausted leg. Fix the configuration-class failure (`ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` or the model variable) and re-run; do not waive the gate.
 
+### Refreshing the Qwen credentials (`QWEN_AUTH_JSON`)
+
+The Qwen leg runs on a Qwen Chat subscription login, not an API key. `QWEN_AUTH_JSON` is a snapshot of that login (`{"settings": ..., "credentials": ...}`), and the subscription's access and refresh tokens rotate: the snapshot goes stale whenever the login it was copied from refreshes, including from ordinary local use of the `qwen` CLI. A stale snapshot shows up as a Qwen failure that ends immediately (`duration_ms: 0`, `num_turns: 0`, `is_error: true`); the failure message now leads with the CLI's own error. To refresh, on a host where `qwen` is logged in, run `qwen` once so the login is current, then upload only what the runner needs (nothing from `settings.json` such as hooks or env):
+
+```sh
+python3 -c "import json,os; print(json.dumps({'settings': {}, 'credentials': json.load(open(os.path.expanduser('~/.qwen/subscription_credentials.json')))}))" \
+  | gh secret set QWEN_AUTH_JSON --org swcstudiospace --visibility all
+```
+
+Prefer a login used only for CI so local use does not rotate the tokens out from under the secret. The command prints nothing; never paste the bundle into a PR, issue or chat.
+
 ## Troubleshooting matrix
 
 | Symptom in review error | Meaning | Action |
@@ -115,3 +126,4 @@ Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict 
 | `HTTP 429 (rate_limited_or_quota_exhausted)` | Provider quota/rate limit (normal Muse lapse) | Chain advances to the next leg; no action unless every leg is exhausted |
 | `HTTP 5xx (transient)` | Provider outage | Re-run; chain advances if another leg is credentialed |
 | `returned no completion text` | Empty or malformed provider reply | Leg fails and chain advances; inspect the provider status |
+| `qwen review failed: ...` | The Qwen CLI itself reported an error (the message leads) | Stale `QWEN_AUTH_JSON` is the usual cause: refresh it (see above) |
