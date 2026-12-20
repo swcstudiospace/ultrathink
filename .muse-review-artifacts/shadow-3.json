@@ -1,0 +1,367 @@
+{
+  "briefHash": "1d309f5977f97dd391e4b7e7b2d651d19631719d2a705baa8ecbf2c9f55524e5",
+  "verdict": {
+    "briefHash": "1d309f5977f97dd391e4b7e7b2d651d19631719d2a705baa8ecbf2c9f55524e5",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 515,
+    "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+    "round": 3,
+    "score": {
+      "score": 1,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts sessionsPin() matching-anchor default path: legacyPreMarker (no marker files + hasVerifyingSealedRecord) calls writeAnchorWithBootstrapKey(rotate=false), reusing and then production-ma",
+        "body": "src/ship/cli.ts sessionsPin() matching-anchor default path: legacyPreMarker (no marker files + hasVerifyingSealedRecord) calls writeAnchorWithBootstrapKey(rotate=false), reusing and then production-marking a pre-planted anchor key whenever any record verifies under it. Host writers seal under any first-read key without consulting the marker (src/host/omp.ts, src/claude/hook.ts, hooks/answers.ts, src/ship/state.ts stamp paths), and the planter knows a planted key, so a key+anchor+sidecar planted before first genuine anchoring plus one verifying (planted or host-written) record is permanently established by the first normal ship run instead of rotated away; the planter can then forge origin seals over arbitrary workRepos/ship content that sessionOriginRepos accepts.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts trustedEstablishedMarkerKey(): on first read in a fresh process it pins and trusts any bound-valid marker key (productionEstablishedMarkerKeys.set when unpinned), and hasEstablishedMar",
+        "body": "src/ship/cli.ts trustedEstablishedMarkerKey(): on first read in a fresh process it pins and trusts any bound-valid marker key (productionEstablishedMarkerKeys.set when unpinned), and hasEstablishedMarker() then accepts a marker MACed under that key over candidate+anchor keyHash+key dev/ino. A coherently pre-planted marker key+marker therefore verifies on first genuine use, so sessionsPin skips anchor-key rotation on both the default and operator-reset paths (!hasEstablishedMarker gates), contradicting ensureEstablishedMarkerKey's rule to never adopt a pre-existing marker key and leaving the planter-known anchor key as the permanent trust root.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts attemptHeadOk() second branch: an attempt head equal (case-insensitively) to a non-hex entry head returns true solely via headVerified(status, entryHead), which accepts any non-empty w",
+        "body": "src/ship/cli.ts attemptHeadOk() second branch: an attempt head equal (case-insensitively) to a non-hex entry head returns true solely via headVerified(status, entryHead), which accepts any non-empty whitespace-free non-hex boundHead whenever status.headSha is 7-64 hex. That is exact-string corroboration naming no GitHub head, contradicting the function's F-7/F-12 comments and its third branch, which correctly require headsCompatible(attemptHead, status.headSha) for legacy branch-style entry heads.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Planted anchor key is laundered into the production-established trust root: a key+anchor+sidecar planted before first genuine anchoring is reused and marker-established instead of rotated, after which",
+        "body": "Planted anchor key is laundered into the production-established trust root: a key+anchor+sidecar planted before first genuine anchoring is reused and marker-established instead of rotated, after which the planter can forge origin seals that sessionOriginRepos accepts.\n\nChain: 1) Before first genuine anchoring, an attacker able to write the state-parent plants a well-formed 0600 anchor key at the hashed predictable path plus anchor+sidecar MACed under it naming the candidate sessions dir (variant: also plant marker key+marker MACed over the candidate core and planted-key hash). 2) Ordinary host-writer activity seals a genuine record under that key (readTrustedAnchorKey pins the first-read key; writers never create/rotate it), so hasVerifyingSealedRecord() becomes true. 3) First ship process in sessionsPin(): matching-anchor path sees no established marker, but legacyPreMarker (no marker/marker-key files + a verifying sealed record) calls writeAnchorWithBootstrapKey(rotatePreexisting=false) — or, with a correctly planted marker, trustedEstablishedMarkerKey() pins it on first bound read, hasEstablishedMarker() is true, and rotation is skipped even on the operator-reset path. 4) The planted key is reused and a genuine production marker is written over it, permanently establishing an attacker-known trust root. 5) The planter computes HMAC origin seals with the public algorithm in src/claude/origin-seal.ts over forged workRepos/ship content; combined with public GitHub author/head fields (or the non-hex headVerified fallback plus an attempt naming GitHub's head and absent merged provenance excused in find), bound/find report a GitHub-verified session-to-PR binding for a repo the session never worked in.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: ensureEstablishedMarkerKey() states a pre-existing marker key is never adopted and writeAnchorWithBootstrapKey's F-4 comment states unestablished keys rotate, while sessionsPin's legacyPreMarker branch establishes the pre-existing key on the circular proof of a seal verifying under that key, and trustedEstablishedMarkerKey() pins any bound-valid marker key on first read in a fresh process.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "1110d55871a246d8f612116301b0e9ad5e847df8",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/cli.ts"
+        },
+        "title": "Operator-reset re-anchoring trusts a replacement sessions dir holding one copied genuine sealed record: freshRecreated (sidecar names the old anchored dir, candidate at a new inode) substitutes for an",
+        "body": "Operator-reset re-anchoring trusts a replacement sessions dir holding one copied genuine sealed record: freshRecreated (sidecar names the old anchored dir, candidate at a new inode) substitutes for any deletion proof in a fresh process, so a mirror dir is re-anchored under the genuine key with no key access.\n\nChain: 1) An attacker confined to the state/sessions dirs copies one genuine sealed record (e.g. s.json), deletes the genuine sessions dir, and recreates a mirror at the same pathname with a new inode containing only that copied record, leaving the genuine anchor and MACed sidecar intact (sidecar names the old anchored identity). 2) The next ship run fails closed and surfaces ANCHOR_RECOVERY instructing ULTRATHINK_SESSIONS_ANCHOR_RESET=1; the operator/agent arms the one-shot reset. 3) On the mismatched-anchor path sessionsDirResetProven() verifies the copied seal (seals bind stem+content, not dir dev/ino), finds proven>0 and unsealed===0, and computes deletionReplace/deletionOk from freshRecreated alone — no boundary deletion proof exists or is required in a fresh process. 4) writeAnchorWithBootstrapKey (no rotation) rewrites anchor+sidecar over the mirror under the genuine key and establishes the marker for it. 5) The mirror becomes the pinned trusted sessions dir: bound/find accept its records and host writers seal new records there under the genuine key, displacing the genuine sessions history — a trusted-dir substitution achieved with only a copied record and an induced recovery run, no state-parent/key access.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the adjacent F-7/F-8 comment in sessionsDirResetProven() states every key-present return requires recreated deletion proof, yet deletionOk includes freshRecreated and the missing-anchor path returns sidecarNamesCandidate directly; sessionsDirIdentityProven's own comment acknowledges seals bind stem+content, not candidate dev/ino/real.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 15 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797532044848,
+    "signature": "bcb079927d7dfc625bbaab9c101650d60e772b8c501961a45bb35edc018284d4"
+  },
+  "panelScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (16 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/cli.ts|security|Operator-reset re-anchoring trusts a replacement sessions dir holding one copied genuine sealed record: freshRecreated (",
+      "src/ship/cli.ts|security|Planted anchor key is laundered into the production-established trust root: a key+anchor+sidecar planted before first ge",
+      "|correctness|src/ship/cli.ts attemptHeadOk() second branch: an attempt head equal (case-insensitively) to a non-hex entry head return",
+      "|correctness|src/ship/cli.ts sessionsPin() matching-anchor default path: legacyPreMarker (no marker files + hasVerifyingSealedRecord)",
+      "|correctness|src/ship/cli.ts trustedEstablishedMarkerKey(): on first read in a fresh process it pins and trusts any bound-valid marke"
+    ],
+    "incumbentOnly": [
+      "src/ship/cli.ts|correctness|attemptHeadOk's second branch returns true when attemptHead equals entryHead as non-hex strings and headVerified passes ",
+      "src/ship/cli.ts|security|First-read pinning of a planted marker key defeats the establishment-marker rotation: trustedEstablishedMarkerKey() adop",
+      "src/ship/cli.ts|security|Planted anchor key is laundered into a production-established trust root through the legacy pre-marker path: host writer",
+      "src/ship/cli.ts|security|sessionsDirResetProven exempts a sidecar-naming candidate from deletion proof on the missing-anchor path: the guard pass",
+      "src/ship/cli.ts|security|sessionsDirResetProven() missing-anchor sidecar shortcut collapses directory-identity proof to inode reuse plus a copied",
+      "src/ship/cli.ts|security|sessionsPin's matching-anchor default path computes legacyPreMarker from the absence of marker files plus hasVerifyingSe",
+      "src/ship/cli.ts|security|trustedEstablishedMarkerKey pins and trusts any bound-valid marker key on first read in a fresh process, contradicting e"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-515-1110d55871a2",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

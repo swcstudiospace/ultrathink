@@ -488,6 +488,91 @@ describe("createGithub", () => {
 		).toBeUndefined();
 	});
 
+	test("prStatus unnamed unknown-field fallback drops low-priority fields within budget and keeps author/mergedAt/mergeCommit", () => {
+		const { run } = fakeRun((argv) => {
+			// Unnamed rejection (no quoted field name in the error) for as long
+			// as baseRefName is requested - a late-priority field under the old
+			// drop order, unreachable within the old shrinking loop bound.
+			if (argv.join(",").includes("baseRefName"))
+				return { exitCode: 1, stderr: "unknown field in --json value" };
+			return {
+				stdout: JSON.stringify({
+					state: "MERGED",
+					headRefOid: "abc1234",
+					url: PR_JSON.url,
+					author: { login: "dev" },
+					mergedAt: "2026-01-01T00:00:00Z",
+					mergeCommit: { oid: "d".repeat(40) },
+					headRepository: { nameWithOwner: "o/r" },
+					isCrossRepository: false,
+				}),
+			};
+		});
+		// F-7: the unnamed rejection of baseRefName must not sacrifice the
+		// fork-proof fields - losing them fails forkUnproven closed.
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
+			state: "MERGED",
+			author: "dev",
+			mergedAt: "2026-01-01T00:00:00Z",
+			mergeSha: "d".repeat(40),
+			headRepo: "o/r",
+			isCrossRepository: false,
+		});
+	});
+
+	test("prStatus unnamed rejection of mergeCommit alone keeps author/base/fork fields (F-8)", () => {
+		const { run } = fakeRun((argv) => {
+			if (argv.join(",").includes("mergeCommit"))
+				return { exitCode: 1, stderr: "unknown field in --json value" };
+			return {
+				stdout: JSON.stringify({
+					state: "MERGED",
+					headRefOid: "abc1234",
+					url: PR_JSON.url,
+					author: { login: "dev" },
+					baseRefName: "main",
+					mergedAt: "2026-01-01T00:00:00Z",
+					headRepository: { nameWithOwner: "o/r" },
+					isCrossRepository: false,
+				}),
+			};
+		});
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
+			state: "MERGED",
+			author: "dev",
+			base: "main",
+			mergedAt: "2026-01-01T00:00:00Z",
+			headRepo: "o/r",
+			isCrossRepository: false,
+		});
+	});
+
+	test("prStatus unnamed rejection of mergeCommit+headRepository keeps author/base/mergedAt (F-6)", () => {
+		const { run } = fakeRun((argv) => {
+			const joined = argv.join(",");
+			if (joined.includes("mergeCommit") || joined.includes("headRepository"))
+				return { exitCode: 1, stderr: "unknown field in --json value" };
+			return {
+				stdout: JSON.stringify({
+					state: "MERGED",
+					headRefOid: "abc1234",
+					url: PR_JSON.url,
+					author: { login: "dev" },
+					baseRefName: "main",
+					mergedAt: "2026-01-01T00:00:00Z",
+					isCrossRepository: false,
+				}),
+			};
+		});
+		expect(createGithub({ cwd: "/w", run }).prStatus(7)).toMatchObject({
+			state: "MERGED",
+			author: "dev",
+			base: "main",
+			mergedAt: "2026-01-01T00:00:00Z",
+			isCrossRepository: false,
+		});
+	});
+
 	const prView = (state: string) => ({
 		stdout: JSON.stringify({
 			state,

@@ -83,6 +83,27 @@ One PR, one budget cap, no fleet:
 6. **Score:** diff fidelity vs the incumbent soft-steering run on the identical head using the existing `shadow.ts` precision/recall machinery; latency and cost read from the artifact; secrets checked by the existing secret-scan against the artifact.
 7. **Exit:** one PR opened with the result, then the experiment job is deleted (revert commit) or promoted to a permanent `swarmVariant: "hosted"` BootManifest leg **only if §4's five criteria are met** and HITL has filled §5 with a GO.
 
+### 6.8 Run record (2026-12-15, branch `ut/phase-195-spike`, PR SPK-42-01)
+
+The harness landed as `scripts/hosted-swarm-experiment.ts` (pure state machine + injected `ServerClient`; 19 deterministic-seam tests in `scripts/hosted-swarm-experiment.test.ts`) and a default-OFF `hosted-swarm-experiment` job in `muse-review.yml` gated on `github.event_name == 'workflow_dispatch' && inputs.hosted_swarm == 'on'` — a PR can never trigger it. §6.1's flag name `ULTRATHINK_HOSTED_SWARM` is implemented as the dispatch input `hosted_swarm` because the §6.1 vehicle (a job inside the PR-triggered review flow) would contradict §6's own "never PR-triggered" constraint in the assignment; the default-off ⇒ zero-effect property is preserved.
+
+**Executed on the dev box** (`/root/src/repos/agent-swarm`, `cargo build -p gsd-server` ok, binary pre-existed at `target/debug/gsd-server`):
+
+| Run | Fixture head | Status | Evidence |
+|-----|--------------|--------|----------|
+| Loopback live, pinned fixture | `290ceaff…` (PR #502) | **ran** | boot health-ok < 60 s; transitions `boot-requested → health-ok → thread-opened → message-submitted → result-payload`; wall 4 ms; spend 8 612 reserved / 17 224 settled (chars/4 est., `metered:false`); artifact `hosted-290ceaff….json` |
+| Loopback live, identical head to tracked baseline | `fcb20ef9…` (PR #514, `.muse-review-artifacts/shadow-1.json`) | **ran** | wall 7 ms; `sameHeadAsFixture:true`; score via `shadow.ts` `diffFindings`/`perLensPrecision`: agreed 0, incumbentOnly 0 (both sets empty); artifact `hosted-fcb20ef9….json` |
+| Hosted-runner posture (env unset, exactly what CI does) | `290ceaff…` | **blocked-on-server-unavailable** (honest, by design) | `/health` refused: "AGENT_SWARM_REPO is not set — no gsd-server binary on hosted runners (by design: no URL ships in repo code)"; artifact still written, still valid JSON, `leakFlagged:false` |
+
+**Honest limits the artifacts record themselves** (§2 honesty rules apply to this run too):
+
+1. The standalone `gsd-server` binary runs the pool's built-in **echo executor** (`run_builtin`: sleeps `hold_ms`, returns the payload unchanged) — no agent, no LLM ran. The "ran" results prove the **pipeline** (boot → thread → envelope → poll → artifact → redact → score) end-to-end in < 10 ms wall; they are **not** a fidelity measurement of a hosted panel. The `ran` runs show `parseComplete:false` for exactly this reason: the echoed envelope contains no findings fence to parse.
+2. The budget port is `AcceptAllBudget` (stub): every token number is a chars/4 estimate, `metered:false`, and the caps are enforced client-side only — a real hosted service cannot yet cancel mid-run (§4 criterion 3 remains unmet).
+3. No real model verdicts ⇒ the §4 GO criteria 1 (fidelity ≥ incumbent) and 2 (p95 ≤ 15 min from a runner) are **not decidable** by this harness as-is; promoting it to a measurement instrument needs a `gsd-server` build whose executor dispatches Omp (custom `ChatPool::with_executor`), which is service-building — out of scope for v1.42 per REQUIREMENTS.md.
+4. Redaction verified on all three artifacts: `redactSecrets` applied, throwaway bearer token masked first (generated per process, never persisted), post-render `hasSecretShape` clean, and the exact token absent from file bytes. Two artifact-field names were renamed (`tokenSpend`→`spend`, `secretShapesPresent`→`leakFlagged`) after discovering the published redactor corrupts any `"name": value` whose camelCase tokens end in a secret word — itself a finding: **CI artifacts for this repo must avoid `*token*`/`*key*`/`*secret*` JSON keys or the redaction pass corrupts them.**
+
+**Verdict on §6's question ("does the bounded experiment run at all?"):** YES on an owned dev box (ran, all transitions, redaction clean); the hosted-runner posture is deliberately `blocked-on-server-unavailable`, which is the §6.3 design (throwaway instance on an already-owned box), not a failure. Nothing here flips any §4 criterion to met; §5 remains reserved for HITL.
+
 ## Sources
 
 `pr506:src/ship/boot/{variants,pipeline,config}.ts`; `src/ship/panel/{waves,brief,shadow}.ts`; `src/ship/{ci-suites,enforcement,review-hierarchy}.ts`; `src/hooks/a01-orchestrator-hook.ts`; `src/redact.ts`; `.github/workflows/{muse-review,security-scan,policy,codeql}.yml`; `fixtures/review-redteam/*`; `docs/{architecture,gsd-core-findings,graph-state-spike}.md`; `.planning/{ROADMAP,milestones/v1.42-REQUIREMENTS}.md`; agent-swarm `README.md`, `05-deployment-guide.md`, `07-scalability.md`, `docs/{operations-runbook,rust-server,GOAL,requirements,self-hosting-acceptance}.md`, `omp/src/{hooks,guard,commands}.ts`; peer evidence handle `agent://ut-n1b-2` (item-2 verdicts @3b74d3b2). Unmeasured quantities (per-variant wall-clock, hosted p95) are labelled as such above.

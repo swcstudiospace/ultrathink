@@ -174,7 +174,15 @@ function createReplies(seed: number, range: [number, number]): Reply {
 				{ length: count },
 				(_, i) => `${i + 1}. Step ${i + 1} of ${node}: a discrete, self-contained action.`,
 			).join("\n");
-			return `<node><rationale>\n${steps}\n</rationale><conclusion>Answer for ${node} ${key}</conclusion></node>`;
+			// F-26 (round 5): the conclusion must survive the product's fail-closed
+			// steering sanitizers (selectorCandidateText / sanitizeInstalledText) exactly
+			// like a clean real-model reply does. "Answer for <node> <nonce>" reads as a
+			// reply/output directive naming an index once the normaliser splits the nonce
+			// ("answer ... 7 ..."), the sentence was dropped, the installed conclusion came
+			// back empty, and applyFill degraded every cleanly-filled node. A declarative
+			// verdict sentence is steering-clean by construction and still carries the node
+			// id and the nonce verbatim for the oracle's isolation invariant.
+			return `<node><rationale>\n${steps}\n</rationale><conclusion>Findings for ${node} under ${key}</conclusion></node>`;
 		},
 		selection: () => `<selection><selected>1</selected><reason>mock</reason></selection>`,
 		clarify: (key) =>

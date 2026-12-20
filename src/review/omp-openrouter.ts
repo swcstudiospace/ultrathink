@@ -130,6 +130,57 @@ function replyText(parsed: unknown): string | undefined {
 	return undefined;
 }
 
+/** The JSON values of `omp --mode json` stdout: the whole value, or one per JSONL line (non-JSON lines carry nothing). */
+function ompValues(text: string): unknown[] {
+	try {
+		return [JSON.parse(text)];
+	} catch {
+		// Not one JSON value: read it as JSONL.
+	}
+	const values: unknown[] = [];
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			values.push(JSON.parse(trimmed));
+		} catch {
+			// A non-JSON line carries no event.
+		}
+	}
+	return values;
+}
+
+/**
+ * Why an omp stream ended without a reply: the last assistant message's
+ * `errorMessage` (led by its `stopReason`), else a fallback event's `reason`,
+ * else the event types seen. Never the head of the stream, which is the
+ * prompt echo and says nothing about the failure.
+ */
+function describeOmpFailure(text: string): string {
+	let failure: string | undefined;
+	const types: string[] = [];
+	for (const value of ompValues(text)) {
+		if (value === null || typeof value !== "object") continue;
+		const record = value as Record<string, unknown>;
+		if (typeof record.type === "string" && !types.includes(record.type)) types.push(record.type);
+		const messages = Array.isArray(record.messages) ? record.messages : [];
+		for (const candidate of [record, record.message, ...messages]) {
+			if (candidate === null || typeof candidate !== "object") continue;
+			const message = candidate as Record<string, unknown>;
+			if (message.role !== "assistant") continue;
+			if (typeof message.errorMessage === "string" && message.errorMessage.trim()) {
+				const stop = typeof message.stopReason === "string" ? message.stopReason : "error";
+				failure = `${stop}: ${message.errorMessage.trim()}`;
+			}
+		}
+		if (record.type === "retry_fallback_applied" && typeof record.reason === "string") {
+			failure = failure ?? `fallback: ${record.reason}`;
+		}
+	}
+	if (failure !== undefined) return failure.slice(0, 300);
+	return `no assistant reply in the event stream (events: ${types.slice(0, 8).join(", ") || "none"})`;
+}
+
 /**
  * Extracts the reply from `omp --mode json` stdout: one JSON value carrying
  * `text`/`result`/`message`, or a JSONL stream whose last such value wins.
@@ -160,7 +211,7 @@ function parseOmpReply(stdout: string, ...exactSecrets: string[]): string {
 	if (last !== undefined) return last;
 	throw new Error(
 		redactSecrets(
-			`omp openrouter review returned no completion text: ${text.slice(0, 300)}`,
+			`omp openrouter review returned no completion text: ${describeOmpFailure(text)}`,
 			...exactSecrets,
 		),
 	);
@@ -238,7 +289,8 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 			}
 			if (signal?.aborted) throw abortError();
 			if (result.exitCode !== 0) {
-				const detail = (result.stderr || result.stdout).trim().slice(0, 300);
+				const detail =
+					result.stderr.trim().slice(0, 300) || describeOmpFailure(result.stdout.trim());
 				throw new Error(
 					redactSecrets(`omp openrouter review failed: exit ${result.exitCode} ${detail}`, key),
 				);
