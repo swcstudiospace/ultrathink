@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { main, runMuseCiReview } from "./muse-ci.ts";
+import { failedCheckNamesWithGh, main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
@@ -2181,5 +2181,61 @@ describe("runMuseCiReview review-in-flight guard (fix-loop-overtake DESIGN ยง1/ย
 		expect(pushAttempts).toHaveLength(1);
 		expect(pushAttempts[0]?.join(" ")).toContain(`--force-with-lease=refs/heads/feat/x:${SHA_A}`);
 		expect(h.verdicts[0]?.body).toContain("git push of fix round 1 failed");
+	});
+});
+
+describe("failedCheckNamesWithGh (PR #558 F-6)", () => {
+	// The merge-held evidence list derives from the statusCheckRollup via
+	// the same classification the gate uses - pinned here at the command
+	// level: gate checks excluded by provenance, cancelled/timed-out
+	// counted as failures, gh failure yields [].
+	const rollup = [
+		{
+			__typename: "CheckRun",
+			name: "Ultrathink Muse Review",
+			workflowName: "ci",
+			status: "COMPLETED",
+			conclusion: "ACTION_REQUIRED",
+			detailsUrl: "https://github.com/swcstudiospace/Omega-Prime/runs/154802940254",
+			startedAt: "2026-12-18T00:46:35Z",
+			completedAt: "2026-12-18T00:46:35Z",
+		},
+		{
+			__typename: "CheckRun",
+			name: "slow suite",
+			workflowName: "ci",
+			status: "COMPLETED",
+			conclusion: "TIMED_OUT",
+			detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+		},
+		{
+			__typename: "CheckRun",
+			name: "green suite",
+			workflowName: "ci",
+			status: "COMPLETED",
+			conclusion: "SUCCESS",
+			detailsUrl: "https://github.com/o/r/actions/runs/1/job/3",
+		},
+	];
+	const runReturning =
+		(stdout: string, exitCode = 0): Run =>
+		() => ({ exitCode, stdout, stderr: "" });
+
+	test("names come from the rollup classification, gate check excluded", () => {
+		const names = failedCheckNamesWithGh({
+			run: runReturning(JSON.stringify({ statusCheckRollup: rollup })),
+			cwd: "/unused",
+			prNumber: 147,
+		});
+		expect(names).toEqual(["slow suite"]);
+	});
+
+	test("a failed gh call yields no names", () => {
+		const names = failedCheckNamesWithGh({
+			run: runReturning("", 1),
+			cwd: "/unused",
+			prNumber: 147,
+		});
+		expect(names).toEqual([]);
 	});
 });
