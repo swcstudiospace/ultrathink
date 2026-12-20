@@ -51,7 +51,7 @@ export interface ShipConfig {
 	 * deprecated once the App gate is promoted). "claude": a headless `claude -p` review of the PR diff (see
 	 * claude-review.ts). "muse": a headless Muse review of the PR diff via the Muse subscription transport
 	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the five-bot chain Muse > Claude >
-	 * DeepSeek > Qwen > OpenRouter, each bot replacing the previous on ANY transport failure, sticky
+	 * Qwen > DeepSeek > OpenRouter, each bot replacing the previous on ANY transport failure, sticky
 	 * for the run (see review/api-providers.ts + review/qwen.ts + review/omp-openrouter.ts). "coderabbit": CodeRabbit's native verdict from its open PR
 	 * review threads (see coderabbit-review.ts); it has no 0..5 score. "app": the GitHub App's canonical
 	 * confidence-score artifact for this head (see app-review.ts); ship scores nothing itself. "none": no review
@@ -102,7 +102,7 @@ export type DriverScoreGateMode = "gate" | "shadow";
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
 
-/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the five-bot chain: Muse (primary) > Claude > DeepSeek > Qwen > OpenRouter (via omp), each replacing the previous on any failure. */
+/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the five-bot chain: Muse (primary) > Claude > Qwen > DeepSeek > OpenRouter (via omp), each replacing the previous on any failure. */
 export type Reviewer = "greptile" | "claude" | "muse" | "hierarchy" | "coderabbit" | "app" | "none";
 
 export const REVIEWERS: readonly Reviewer[] = [

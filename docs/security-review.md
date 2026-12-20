@@ -99,7 +99,7 @@ deterministic stages' findings, numbered D1..Dn. By default it runs on
 Muse only: headless `muse exec` (empty preset, tools off, same model
 route and step cap). With `MUSE_SECURITY_AI_HIERARCHY=on` it runs
 through the same five-bot replacement chain as the review - Muse
-first, then Claude API, DeepSeek API, Qwen CLI, OpenRouter via omp; the
+first, then Claude API, Qwen CLI, DeepSeek API, OpenRouter via omp; the
 first leg whose reply passes `parseAiReply` wins and stamps the stage
 detail `via <signalSource> <model>`. Every leg failing or skipping
 records the stage failed naming each leg's reason. Its one job is
@@ -128,7 +128,7 @@ exploitable chains: impacts no single finding shows.
   `MUSE_SECURITY_AI_HIERARCHY=on` opts into the hierarchy: a Muse
   failure then sends the full PR diff plus every D-ref finding (SCA
   advisories and Opengrep matches: provenance, severity, path and
-  body) to Claude API, DeepSeek API, Qwen CLI and OpenRouter in turn,
+  body) to Claude API, Qwen CLI, DeepSeek API and OpenRouter in turn,
   each under its own provider's retention and training terms, so an
   exhausted Muse does not fail the stage. `ULTRATHINK_REVIEW_HIERARCHY=off`
   still pins Muse for both the review and this pass, and

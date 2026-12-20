@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * OpenRouter review transport via the omp CLI: the hierarchy reviewer's fifth
- * bot (Muse > Claude > DeepSeek > Qwen > OpenRouter, replacing on any failure). One headless
+ * bot (Muse > Claude > Qwen > DeepSeek > OpenRouter, replacing on any failure). One headless
  * `omp -p --mode json` call per completion, behind the shared
  * {@link MuseCompleter} seam.
  *
