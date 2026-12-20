@@ -14,7 +14,13 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_FLAGS_OFF, readFlags } from "./flags.ts";
-import { type FixtureReplay, GOLDEN_DIR, listFixtureFiles, replayFixtures, serializeGolden } from "../bench/record-flags-off.ts";
+import {
+	type FixtureReplay,
+	GOLDEN_DIR,
+	listFixtureFiles,
+	replayFixtures,
+	serializeGolden,
+} from "../bench/record-flags-off.ts";
 
 const fixtures = listFixtureFiles();
 const replays = new Map<string, FixtureReplay>();

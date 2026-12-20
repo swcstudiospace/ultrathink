@@ -18,21 +18,35 @@
  * host, both via `bun src/ship/muse-ci.ts` with REPO / PR_NUMBER / HEAD_REF
  * in the env.
  */
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
+	applyDispositionMarkers,
+	commentHasVisibleDispositionMarker,
 	computeDriverScore,
 	createLedger,
 	findingMatchKey,
 	INCUMBENT_PROVENANCE,
+	normaliseFindingPath,
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
+	readjudicateLedger,
+	rederiveImportedDispositions,
 	reconcileRound,
+	type DispositionComment,
+	type Finding,
 	type FindingLedger,
+	type IgnoredMarker,
 	type RawFinding,
+	type ReAdjudicationSnapshot,
 	type StageRun,
 } from "./findings.ts";
+import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
+import { hasSecretShape } from "../redact.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
@@ -52,7 +66,7 @@ import {
 	resolveMuseBotConfig,
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
-import { postMuseCheck } from "./muse-check.ts";
+import { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	runMuseFixLoop,
@@ -66,6 +80,25 @@ import {
 	type CiSuitesSession,
 	type CiSuitesVerdictInfo,
 } from "./ci-suites.ts";
+import {
+	killSurvivingTrexFixerProcesses,
+	readFileNoFollow,
+	trexFinishDigestUnavailableFor,
+	writeFileNoFollow,
+	trexFinishTreeDigestFor,
+	trexFixerWindowSeenFor,
+	trexGitSurfaceDigest,
+	trexPersistentLayerIntactFor,
+	trexEnsurePersistentLayerFor,
+	trexGitConfigOverrideArgs,
+	trexHostSecretValues,
+	trexDriverThreadsClean,
+	trexValidatedRemoteUrls,
+	trexExpectedRemoteUrl,
+	trexRemoteUrlMatchesRepo,
+	trexTreeDigest,
+	isForbiddenFixerFile,
+} from "./trex/loop/loop.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -81,12 +114,13 @@ import {
 } from "./muse-work-order.ts";
 import {
 	buildVerdictComment,
+	MUSE_VERDICT_MARKER,
 	readVerdictCommentBody,
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
 import { applyScaWaivers } from "./sca.ts";
-import { runSecurityStages } from "./security.ts";
+import { runSecurityStages, type SecurityOutcome } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
 	type PrStatus,
@@ -124,6 +158,18 @@ export interface MuseCiInput {
 	 * Returning undefined starts a fresh ledger.
 	 */
 	readVerdict?: () => string | undefined;
+	/** Reads PR issue comments for `muse-disposition:` markers (DESIGN §4); default shells out to `gh`. */
+	readDispositionComments?: () => DispositionComment[] | undefined;
+	/**
+	 * Resolves a disposition-marker author's permission on the repo
+	 * (DESIGN §4, issue #543); default shells out to `gh api
+	 * repos/<repo>/collaborators/<author>/permission`. Only the resolved
+	 * permissions "admin" and "maintain" authorise a marker; any other
+	 * value - and undefined, when resolution fails - fails closed.
+	 */
+	markerAuthorPermission?: (author: string) => string | undefined;
+	/** Builds the re-adjudication snapshot (DESIGN §3); default reads the local checkout. */
+	readjudicationSnapshot?: () => ReAdjudicationSnapshot;
 	/**
 	 * Reads the KB context pack header on record for the PR (Greptile-Parity
 	 * Phase 3), to record in the verdict and stamp onto findings raised this
@@ -135,10 +181,13 @@ export interface MuseCiInput {
 	postLineComments?: typeof postFindingLineComments;
 	/**
 	 * Runs the security stages for a round (Greptile-Parity Phase 4); the
-	 * default is the real stage fan-out. Tests inject a stub so the
-	 * incumbent pipeline's fixtures stay deterministic.
+	 * default is the real stage fan-out (async: the AI pass runs the
+	 * review hierarchy). Tests inject a stub so the incumbent pipeline's
+	 * fixtures stay deterministic; a sync stub stays valid.
 	 */
-	securityStages?: typeof runSecurityStages;
+	securityStages?: (
+		input: Parameters<typeof runSecurityStages>[0],
+	) => SecurityOutcome | Promise<SecurityOutcome>;
 	/** Env for the security stages' off-switches; defaults to process.env. */
 	env?: Record<string, string | undefined>;
 	/**
@@ -163,9 +212,130 @@ export type MuseCiOutcome =
 	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
 	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
 
+/** PR label that suspends the automated fix loop for that PR; review and merge gate are unchanged. */
+const FIX_LOOP_SUSPEND_LABEL = "muse:no-fix";
+
+function fixLoopSuspended(
+	run: Run,
+	cwd: string,
+	repo: string,
+	prNumber: number,
+	timeoutMs: number,
+): boolean {
+	const labels = run(
+		[
+			"gh",
+			"pr",
+			"view",
+			String(prNumber),
+			"-R",
+			repo,
+			"--json",
+			"labels",
+			"--jq",
+			".labels[].name",
+		],
+		{ cwd, timeoutMs },
+	);
+	return (
+		labels.exitCode === 0 &&
+		labels.stdout.split("\n").some((name) => name.trim() === FIX_LOOP_SUSPEND_LABEL)
+	);
+}
+
 /** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
 function short(text: string): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
+}
+
+/**
+ * One credential-refusal reason per gate shape. A dependabot-authored PR is
+ * named explicitly: Dependabot-triggered `pull_request` runs receive no
+ * org/repo or inherited org secrets (GitHub resolves `secrets.*` from the
+ * Dependabot actor, which holds none - verified on runs 49351757778 and
+ * 49351858719, where every credential was empty while all other steps were
+ * green), so every hierarchy leg is uncredentialable by construction: an
+ * origin property, not a broken secret. Other authors get the login appended
+ * so the log names the origin.
+ */
+function uncredentialedReason(base: string, login: string | undefined): string {
+	// A GitHub login is [A-Za-z0-9-] plus the `[bot]` suffix; the env value is
+	// still attacker-influenced text, so anything else is dropped before it can
+	// reach the annotation or the check summary.
+	const origin = login?.replace(/[^A-Za-z0-9[\]-]/g, "").slice(0, 60);
+	if (!origin) return base;
+	if (origin.toLowerCase() === "dependabot[bot]") {
+		return `${base}; Dependabot-triggered runs receive no org/repo secrets, so no leg can be credentialed for this PR origin (dependabot[bot]) - manual review required`;
+	}
+	return `${base} (PR author: ${origin})`;
+}
+
+/** Escape a workflow-command message body (actions/toolkit `escapeData`): `%`, CR and LF only. */
+function workflowCommandData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+/**
+ * Degraded exit when no reviewer leg is credentialed. Fail-closed contract is
+ * kept (REQ-MR-04): the run never fakes a score and never exits 0 without a
+ * merge or armed auto-merge. What changes is the SURFACE: before returning 2,
+ * the driver emits a labeled check annotation (works on every token,
+ * including Dependabot's read-only one) and posts the clearly labeled
+ * `action_required` verdict check (muse-check.ts) on the live PR head SHA
+ * when the token may write checks, so the PR page itself says
+ * "review skipped ... manual review required" instead of a bare red X.
+ */
+function exitDegradedUncredentialed(input: {
+	env: Record<string, string | undefined>;
+	repo: string;
+	prNumber: number;
+	reason: string;
+	run?: Run;
+	postSkipped?: typeof postMuseSkippedCheck;
+}): number {
+	const run = input.run ?? defaultRun;
+	const cwd = process.cwd();
+	console.error(`muse-ci: ${input.reason}; refusing to review`);
+	// The labeled line that survives every origin: Actions turns this workflow
+	// command into a titled check annotation on the PR even when the check-run
+	// POST below is refused (Dependabot-triggered tokens are API-restricted on
+	// some surfaces, and gh may be missing entirely on self-hosted runners).
+	console.log(
+		`::error title=Ultrathink Muse Review skipped - manual review required::${workflowCommandData(input.reason)}`,
+	);
+	const view = run(["gh", "pr", "view", String(input.prNumber), "--json", "headRefOid"], {
+		cwd,
+	});
+	let headSha = "";
+	if (view.exitCode === 0) {
+		try {
+			const parsed = JSON.parse(view.stdout) as { headRefOid?: unknown };
+			headSha = typeof parsed.headRefOid === "string" ? parsed.headRefOid : "";
+		} catch {
+			headSha = "";
+		}
+	}
+	if (!headSha) {
+		console.error(
+			"muse-ci: could not resolve the PR head SHA (gh unavailable or PR unreadable); no degraded verdict check posted",
+		);
+		return 2;
+	}
+	const posted = (input.postSkipped ?? postMuseSkippedCheck)({
+		...(input.run ? { run: input.run } : {}),
+		cwd,
+		repo: input.repo,
+		headSha,
+		reason: input.reason,
+	});
+	if (posted.ok) {
+		console.log(
+			`muse-ci: posted the degraded "action_required" verdict check on ${headSha.slice(0, 12)}`,
+		);
+	} else {
+		console.error(`muse-ci: degraded verdict check could not be posted: ${posted.error}`);
+	}
+	return 2;
 }
 
 /** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
@@ -286,14 +456,134 @@ async function waitForCiGreen(input: {
 	}
 }
 
+/** Default marker-author permission resolver (issue #543): the collaborators permission endpoint via `gh`. Undefined = resolution failed (non-collaborator 404, API error), which the caller fails closed. */
+function markerAuthorPermissionWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	author: string;
+	timeoutMs?: number;
+}): string | undefined {
+	try {
+		// Validate + encode every path segment: a crafted repo/author
+		// must never redirect this call to a different endpoint
+		// (`../`, `?`, `#`, …). Any doubt resolves to undefined
+		// (fail-closed), like every other failure of this resolver.
+		const segments = input.repo.split("/");
+		const author = input.author.trim();
+		const validSegment = (s: string): boolean =>
+			s.length > 0 && s !== "." && s !== ".." && !/[\s/?#\\\u0000-\u001f\u007f]/.test(s);
+		if (segments.length !== 2 || !segments.every(validSegment) || !validSegment(author))
+			return undefined;
+		const res = input.run(
+			[
+				"gh",
+				"api",
+				`repos/${segments.map(encodeURIComponent).join("/")}/collaborators/${encodeURIComponent(author)}/permission`,
+				"--jq",
+				".permission",
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (res.exitCode !== 0) return undefined;
+		const permission = res.stdout.trim().toLowerCase();
+		return permission.length > 0 ? permission : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Default disposition-comment reader: PR issue comments via `gh`. Undefined = read failed (distinct from a genuinely empty list), so callers must not prune/replay one-shot history on it (F-4). */
+function readDispositionCommentsWithGh(input: {
+	run: Run;
+	cwd: string;
+	repo: string;
+	prNumber: number;
+	timeoutMs?: number;
+}): DispositionComment[] | undefined {
+	try {
+		const found = input.run(
+			[
+				"gh",
+				"api",
+				`repos/${input.repo}/issues/${input.prNumber}/comments`,
+				"--paginate",
+				"--jq",
+				".[] | {id, author: .user.login, body} | @json",
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (found.exitCode !== 0) return undefined;
+		const comments: DispositionComment[] = [];
+		for (const line of found.stdout.split("\n")) {
+			if (!line.trim()) continue;
+			// F-24: a partial or corrupt page is a FAILED read (undefined),
+			// never a successful-but-incomplete comment list: rederive
+			// treats a successful read as complete and prunes one-shot
+			// history against it, so silently skipping a truncated line
+			// would prune/reopen against evidence never actually seen.
+			let parsed: { id?: unknown; author?: unknown; body?: unknown };
+			try {
+				parsed = JSON.parse(line) as { id?: unknown; author?: unknown; body?: unknown };
+			} catch {
+				return undefined;
+			}
+			if (
+				typeof parsed.id !== "number" ||
+				typeof parsed.author !== "string" ||
+				typeof parsed.body !== "string"
+			)
+				return undefined;
+			comments.push({ id: parsed.id, author: parsed.author, body: parsed.body });
+		}
+		return comments;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Reviews the PR and drives it to a terminal outcome. The verdict check run is
  * posted before any merge step; when posting fails the outcome is `failed`
  * and nothing is armed (REQ-MR-05).
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
+	// F-69 (round 3): capture the driver thread baseline at entry, BEFORE any review/TREX round can create a dormant same-pid native thread via captured FFI -- a baseline first taken at a later pre-fix check would adopt that thread as trusted.
+	const driverThreadBaselineEarly = ((): number | undefined => { try { const n = readdirSync("/proc/self/task").length; return n > 0 ? n : undefined; } catch { return undefined; } })();
 	const baseRun = input.run ?? defaultRun;
-	const run = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	const botOrBase = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	// F-76: every git argv through this driver carries safe -c overrides, even bare calls that predate the validated paths.
+	const run: Run = (argv, opts) => {
+		// F-69: injection is unconditional and per-key idempotent -- never keyed on absence of a single marker pair (a caller-supplied -c core.askPass= used to skip every other safe override). Existing -c pairs for overridden keys are dropped so the full safe set wins (last-wins), then the complete set is inserted once.
+		if (argv[0] === "git") {
+			// F-70 (round 2): strip caller -c/--config in ALL forms (-c k=v, --config k=v, -ck=v, --config=k=v, --config-env) before the subcommand, for override keys AND any dangerous key -- a non-exact form must never survive beside the safe set.
+			const overrides = trexGitConfigOverrideArgs(input.cwd);
+			const overrideKeys = new Set<string>();
+			for (let i = 0; i + 1 < overrides.length; i += 1) {
+				if ((overrides[i] === "-c" || overrides[i] === "--config") && overrides[i + 1]) overrideKeys.add((overrides[i + 1] as string).split("=")[0]?.toLowerCase() ?? "");
+			}
+			const dangerousKey = (k: string): boolean => /^(credential(\..*)?\.helper|core\.(sshcommand|askpass|gitproxy|editor|fsmonitor|pager|hookspath|alternaterefscommand|attributesfile)|gpg(\..*)?\.program|alias\..+|sequence\.editor|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command|binary)|merge\..*\.driver|mergetool\..*\.cmd|merge\.tool|protocol\..*(\.allow)?|pager\..+|include(\..*)?\.path|includeif\..*\.path|url\..+\.(insteadof|pushinsteadof)|(http|https)(\..+)?\.(proxy|sslverify|proxysslverify)|remote\..+\.(uploadpack|receivepack|proxy)|uploadpack\.packobjectshook|receive\.packobjectshook|gc\..*|core\.compression)/i.test(k.trim());
+			const dropKv = (kv: string): boolean => { const k = kv.split("=")[0]?.toLowerCase() ?? ""; return overrideKeys.has(k) || dangerousKey(k); };
+			const rest: string[] = [];
+			const valueGlobals = new Set(["-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "-p", "--paginate", "--no-pager", "--no-replace-objects", "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--html-path", "--man-path", "--info-path"]);
+			let preSubcommand = true; // F-71: -c/--config is a git-global only BEFORE the subcommand; after it -c means other things (e.g. log/show combined-diff) and pathspec-position tokens are not config -- pass them through verbatim.
+			for (let i = 1; i < argv.length; i += 1) {
+				const a = argv[i] as string;
+				if (a === "--") { rest.push(a); for (let j = i + 1; j < argv.length; j += 1) rest.push(argv[j] as string); break; }
+				// F-74 (round 3): strip dangerous/override -c/--config/--config-env in EVERY position before `--`, not only pre-subcommand -- a subcommand-position -c carrying a dangerous git-config kv (or a bare token misread as the subcommand) must never survive beside the safe overrides; a non-dangerous kv (e.g. `git log -c`, `git commit -c <sha>`) passes through verbatim.
+				if (a === "-c" || a === "--config" || a === "--config-env") { if (argv[i + 1] !== undefined && (a === "--config-env" || dropKv(argv[i + 1] as string))) { i += 1; } else if (argv[i + 1] !== undefined) { rest.push(a, argv[i + 1] as string); i += 1; } continue; }
+				if (a.startsWith("--config=")) { if (!dropKv(a.slice("--config=".length))) rest.push(a); continue; }
+				if (a.startsWith("--config-env=")) continue;
+				if (a.startsWith("-c") && a.length > 2 && !a.startsWith("--")) { if (!dropKv(a.slice(2))) rest.push(a); continue; }
+				rest.push(a);
+				if (preSubcommand && valueGlobals.has(a) && (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "--namespace" || a === "--exec-path" || a === "--super-prefix" || a === "--html-path" || a === "--man-path" || a === "--info-path") && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-70: --html-path/--man-path/--info-path also take a separate-operand value; consuming it keeps preSubcommand true so a following attacker -c is still stripped
+				if (preSubcommand && /^-[A-Za-z]*C$/.test(a) && a !== "-C" && argv[i + 1] !== undefined) { rest.push(argv[i + 1] as string); i += 1; continue; } // F-74 (round 3): combined short globals ending in -C (e.g. -pC) take the next token as the -C value -- consuming it keeps preSubcommand true (attached -C<path>/-pC<path> need no consumption and already keep it true)
+				if (preSubcommand && !a.startsWith("-")) preSubcommand = false; // first bare token is the subcommand
+			}
+			return botOrBase(["git", ...overrides, ...rest], opts);
+		}
+		return botOrBase(argv, opts);
+	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	const now = input.now ?? Date.now;
@@ -309,10 +599,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
-	// Hierarchy default (owner decision): Muse > Qwen > OpenRouter, sticky
+	// Hierarchy default (owner decision): Muse > Claude > DeepSeek > Qwen > OpenRouter, sticky
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
+	// The ai-security pass keeps its own sticky session, so a review-leg
+	// failure never changes which provider the security pass tries first.
+	const securityHierarchySession = createHierarchySession();
 	// Five-suite session (assigned below, after the PR status read and
 	// before the first review): the review closure forwards its
 	// per-spawn uplift prefix when ULTRATHINK_CI_UPLIFT is on. Absent
@@ -368,6 +661,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// feed + uplift/substrate seams): created once per run, fail-open
 	// throughout. Its per-round outcome is recorded on the verdict;
 	// it never gates, blocks, or throws into this driver.
+	// F-63: capture the git-surface baseline BEFORE the ci-suites/TREX window runs, chained to before the untrusted window -- never adopted at the pre-fix check after it.
+	try { trexEnsurePersistentLayerFor(input.cwd); } catch { /* collection re-checks intactness and fails closed */ } // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
+	let earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window. F-72: let, re-captured after session seed below
+	// F-69: origin is validated against the independent driver-supplied repo slug, never adopted from on-disk config alone -- a poisoned remote.origin.url/url.insteadOf present at process start mismatches the expected slug, so the validated map carries the EXPECTED origin and the push-time re-check (curRemotes vs validated) fails closed instead of comparing poisoned against poisoned. No configured origin keeps the legacy empty-map behaviour.
+	const expectedOriginUrl = trexExpectedRemoteUrl(input.repo);
+	const configuredRemoteUrls = trexValidatedRemoteUrls(input.cwd);
+	const validatedRemoteUrls = new Map<string, string>();
+	if (expectedOriginUrl && configuredRemoteUrls.has("origin")) validatedRemoteUrls.set("origin", trexRemoteUrlMatchesRepo(configuredRemoteUrls.get("origin") as string, input.repo) ? (configuredRemoteUrls.get("origin") as string) : expectedOriginUrl);
+	for (const [n69, u69] of configuredRemoteUrls) if (n69 !== "origin" || !validatedRemoteUrls.has("origin")) validatedRemoteUrls.set(n69, u69);
 	ciSuites = await createCiSuitesSession({
 		cwd: input.cwd,
 		repo: input.repo,
@@ -380,12 +682,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		run,
 		seams: input.ciSuites,
 	});
+	// F-79: do NOT re-capture after session creation -- driver's own quarantine clears rewrite .git/config, but trexTreeDigest/surface now normalize driver-owned sections, so the pre-window baseline stays valid and a plant during session setup correctly mismatches instead of being adopted.
 	// Findings ledger (Greptile-Parity Phase 2): seeded from the ledger the
 	// previous run embedded in the verdict comment, so finding ids stay
 	// stable across runs of this PR. Fail-open like the workflow-file
 	// pre-check: no readable prior verdict means a fresh ledger, and the run
 	// proceeds exactly as before apart from the records it now keeps.
-	let ledger: FindingLedger = createLedger(input.repo, input.prNumber);
+	const ledger: FindingLedger = createLedger(input.repo, input.prNumber);
 	const readVerdict =
 		input.readVerdict ??
 		(() =>
@@ -399,8 +702,173 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const priorVerdict = readVerdict();
 	if (priorVerdict) {
 		const prior = parseLedgerFromComment(priorVerdict);
-		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
+		// Owner trust-model re-ruling (2026-12-18, PR #538,
+		// GATE-538-LANDING6): BLOB ADOPTION IS DROPPED. The parsed blob
+		// is never assigned as this run's ledger and its empty-blob
+		// harvest is gone with it; what follows is a CLAIM IMPORT into
+		// the fresh ledger. parseLedgerFromComment has already recomputed
+		// nextId/lastRound from the records, pruned the applied ids to
+		// cited ones, and dropped imported priorPaths. The imported
+		// findings enter as claims: no closure is carried on the blob's
+		// authority - rederiveImportedDispositions below reopens every
+		// machine closure unconditionally and verifies marker closures
+		// against live comments plus the applied-id record, and this
+		// run's reconcile/readjudicate re-earn anything that closes.
+		// A forged blob can therefore at worst re-open findings (the
+		// score-safe direction); it cannot close, alias or suppress
+		// anything. The blob itself is only ever read from the bot's
+		// own verdict comment (readVerdictCommentBody filters the gh
+		// query to the two bot logins).
+		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) {
+			ledger.findings = prior.findings;
+			ledger.nextId = prior.nextId;
+			ledger.lastRound = prior.lastRound ?? 0;
+			ledger.appliedDispositionCommentIds = [...(prior.appliedDispositionCommentIds ?? [])];
+		}
 	}
+	// Round persistence (DESIGN §5): this run continues the ledger's global sequence.
+	const startRound = (ledger.lastRound ?? 0) + 1;
+	// Human disposition markers (DESIGN §4): honoured only from authors
+	// whose permission on the repo resolves to admin or maintain (issue
+	// #543, owner ruling 2026-12-18: collaborator-permission resolution,
+	// not a configured login and not the repo slug). The previous
+	// derivation - the repo slug's owner segment - is the org login on
+	// org-owned repos, an identity no human can author a comment under,
+	// which made the human disposition path unreachable estate-wide.
+	// Resolution happens per distinct comment author, once the comments
+	// are read below, cached per author for the run, and fails closed:
+	// an author whose permission cannot be resolved (API failure,
+	// missing data, non-collaborator) is not allowlisted. Bot logins
+	// resolve as non-collaborators, so they stay unallowlisted (F-2):
+	// panel dispositions are written in-code by synthesis, never via
+	// comments, so no bot comment surface can mint a disposition from
+	// quoted text. There is no PR-author exclusion: a collaborator with
+	// admin/maintain is DESIGN §4's designated disposition author, and
+	// on this single-operator estate that author also authors these PRs,
+	// so a self-waiver ban would disable the human disposition path
+	// entirely. The remaining controls are the permission gate, the
+	// mandatory substantive reason, the verdict-comment exclusion,
+	// one-shot semantics and the audit trail.
+	let allowedMarkerAuthors: readonly string[] = [];
+	let ignoredMarkers: IgnoredMarker[] = [];
+	// Marker application is deferred to the first reconcile (F-8) so it stamps
+	// that round's reviewed head, not the run-start head.
+	let pendingDispositionComments: DispositionComment[] | undefined;
+	try {
+		let comments: DispositionComment[] | undefined;
+		try {
+			comments = (
+				input.readDispositionComments ??
+				(() =>
+					readDispositionCommentsWithGh({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						timeoutMs,
+					}))
+			)();
+		} catch {
+			comments = undefined;
+		}
+		// One-shot history was pruned at parse (owner re-ruling
+		// 2026-12-18: prune at parse, to cited ids only); nothing here
+		// prunes further. An ignored marker whose id was pruned is
+		// re-scanned by applyDispositionMarkers at the first reconcile
+		// and re-ignored by the same deterministic gates.
+		// Issue #543: authorise marker authors by resolved collaborator
+		// permission (admin/maintain only), once per distinct author.
+		if (comments !== undefined) {
+			const permissionCache = new Map<string, string | undefined>();
+			const resolvePermission = (author: string): string | undefined => {
+				const key = author.trim().toLowerCase();
+				if (!permissionCache.has(key)) {
+					let permission: string | undefined;
+					try {
+						permission = (
+							input.markerAuthorPermission ??
+							((a: string) =>
+								markerAuthorPermissionWithGh({
+									run,
+									cwd: input.cwd,
+									repo: input.repo,
+									author: a,
+									timeoutMs,
+								}))
+						)(author);
+					} catch {
+						permission = undefined;
+					}
+					permissionCache.set(key, permission?.trim().toLowerCase() || undefined);
+				}
+				return permissionCache.get(key);
+			};
+			const authorsByKey = new Map<string, string>();
+			for (const comment of comments) {
+				// F-13: resolve permissions only for authors of comments
+				// carrying a visible marker line - the only authors whose
+				// permission can affect marker application. Resolving every
+				// distinct commenter costs an unbounded sequence of gh
+				// calls on a large thread for no possible effect.
+				// A body that cannot even be read cannot rule a marker
+				// out: treat it as marker-carrying and let the guarded
+				// rederive/apply paths fail closed on it as before.
+				let hasMarker = false;
+				try {
+					hasMarker = commentHasVisibleDispositionMarker(comment.body);
+				} catch {
+					hasMarker = true;
+				}
+				if (!hasMarker) continue;
+				const key = comment.author.trim().toLowerCase();
+				if (key && !authorsByKey.has(key)) authorsByKey.set(key, comment.author);
+			}
+			allowedMarkerAuthors = [...authorsByKey.values()].filter((author) => {
+				const permission = resolvePermission(author);
+				return permission === "admin" || permission === "maintain";
+			});
+		}
+		// F-3: never trust imported closures from the blob verbatim; re-derive
+		// waived/false-positive/disputed against the live marker comments and
+		// reopen superseded for this run's readjudication snapshot.
+		try {
+			rederiveImportedDispositions(ledger, { comments, allowedAuthors: allowedMarkerAuthors });
+		} catch {
+			// F-3/F-6 fail-closed: never score or re-emit imported closures
+			// or applied ids that could not be re-derived.
+			// F-10: a reopened closure's cited comment id drops with it
+			// (the same rule rederive's own reopen() applies), so the
+			// genuine marker can re-apply on the next successful read
+			// instead of being suppressed forever by its one-shot id.
+			// Every id in the imported set is cited by some finding
+			// (parse pruned the rest, owner re-ruling 2026-12-18), so the
+			// filter below drops exactly the reopened closures' ids.
+			const citedIds = new Set<number>();
+			for (const finding of ledger.findings) {
+				if (finding.disposition.status !== "open") {
+					const cited = /^disposition marker in comment (\d+) by /.exec(
+						finding.disposition.evidence ?? "",
+					);
+					if (cited) citedIds.add(Number(cited[1]));
+					const round = finding.disposition.round;
+					finding.disposition = { status: "open", ...(round !== undefined ? { round } : {}) };
+					delete finding.roundResolved;
+				}
+			}
+			if (citedIds.size > 0 && ledger.appliedDispositionCommentIds)
+				ledger.appliedDispositionCommentIds = ledger.appliedDispositionCommentIds.filter(
+					(id) => !citedIds.has(id),
+				);
+		}
+		// F-8: defer application to first reconcile, where reviewedHead is
+		// known; stamping run-start `head` here mis-provenances markers when
+		// the reviewed head differs per round.
+		pendingDispositionComments = comments;
+	} catch {
+		// Fail-open: marker reading never blocks a review.
+	}
+	// Re-adjudication closures this run, for the verdict (DESIGN §3.3).
+	const readjudicatedThisRun: Finding[] = [];
 	// KB context pack (Greptile-Parity Phase 3): the pack the review host
 	// assembled from Substrate for an earlier head of this PR, read back
 	// from its living comment. Record-only in this phase: the pack is never
@@ -450,12 +918,235 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		return prFilesCache;
 	};
+	// Heads fetchable on a listing/diff miss: every head this PR's ledger
+	// was raised on (seeded before the first round, so startRound
+	// re-adjudication can fetch a prior run's head) plus the current head.
+	const FULL_SHA = /^[0-9a-f]{40}$/i;
+	const canonicalSha = (s: string): string => (FULL_SHA.test(s) ? s.toLowerCase() : s);
+	// Seed only well-formed full SHAs (lowercased): a forged ledger's
+	// arbitrary head strings must never reach git/fetch as a revision.
+	const priorHeads = new Set<string>(
+		[
+			...ledger.findings
+				.map((f) => f.headSha)
+				.filter((s) => typeof s === "string" && FULL_SHA.test(s)),
+			head,
+		].map(canonicalSha),
+	);
+	// Confirmed deletions/renames from the PR file list (status +
+	// previous_filename), so §3.1 closes only on a confirmed deletion and
+	// renames retarget. Any failure yields empty sets: no §3.1 closures.
+	let prDiffCache:
+		| { deletedFiles: string[]; renames: Map<string, string>; addedFiles: string[] }
+		| undefined;
+	const getPrDiffDetails = (): {
+		deletedFiles: string[];
+		renames: Map<string, string>;
+		addedFiles: string[];
+	} => {
+		if (prDiffCache) return prDiffCache;
+		const empty = {
+			deletedFiles: [] as string[],
+			renames: new Map<string, string>(),
+			addedFiles: [] as string[],
+		};
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[] | {status, filename, previous_filename} | @json",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) {
+				// F-8: do not cache the empty failure result; a later call
+				// this run retries instead of disabling retargeting forever.
+				return empty;
+			}
+			const deletedFiles: string[] = [];
+			const renames = new Map<string, string>();
+			const addedFiles: string[] = [];
+			// Publish the partial result up front so an exception mid-parse
+			// keeps the complete rows already read instead of discarding all.
+			prDiffCache = { deletedFiles, renames, addedFiles };
+			for (const line of listed.stdout.split("\n")) {
+				if (!line.trim()) continue;
+				let row: { status?: unknown; filename?: unknown; previous_filename?: unknown };
+				try {
+					const parsed: unknown = JSON.parse(line);
+					if (typeof parsed !== "object" || parsed === null) continue;
+					row = parsed as typeof row;
+				} catch {
+					/* skip unparseable line: one bad line must not discard the rest */
+					continue;
+				}
+				if (typeof row.filename !== "string") continue;
+				if (row.status === "removed") deletedFiles.push(row.filename);
+				else if (row.status === "added") addedFiles.push(row.filename);
+				else if (
+					row.status === "renamed" &&
+					typeof row.previous_filename === "string" &&
+					row.previous_filename.length > 0
+				)
+					renames.set(row.previous_filename, row.filename);
+			}
+		} catch {
+			// F-8: keep any partial rows published above; never cache empty.
+			return prDiffCache ?? empty;
+		}
+		return prDiffCache;
+	};
+	const treeCache = new Map<string, Set<string> | undefined>();
+	// Re-adjudication snapshot (DESIGN §3): built from the REVIEWED head commit
+	// (git ls-tree/git show <headSha>), never the ambient cwd HEAD/worktree -
+	// in hosted CI the local checkout is the base tree. Fail-open only on a
+	// failed listing (exit != 0): an empty-but-successful listing is an empty
+	// tree (all-deleted PR) and must still fire §3.1.
+	const buildSnapshot = (headSha: string): ReAdjudicationSnapshot => {
+		if (input.readjudicationSnapshot) {
+			try {
+				return input.readjudicationSnapshot();
+			} catch {
+				return { changedFiles: getPrFiles() };
+			}
+		}
+		const sha = canonicalSha(headSha);
+		const listTree = (): Set<string> | undefined => {
+			if (!FULL_SHA.test(sha)) return undefined;
+			if (treeCache.has(sha)) return treeCache.get(sha);
+			let result: Set<string> | undefined;
+			try {
+				// -z: NUL-terminated, never C-quoted (non-ASCII/control names stay literal).
+				let listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				if (listed.exitCode !== 0 && priorHeads.has(sha)) {
+					run(["git", "fetch", "--no-tags", "origin", sha], { cwd: input.cwd, timeoutMs });
+					listed = run(["git", "ls-tree", "-r", "--name-only", "-z", sha], {
+						cwd: input.cwd,
+						timeoutMs,
+					});
+				}
+				if (listed.exitCode === 0) {
+					// -z output is NUL-terminated and never C-quoted: split on NUL
+					// only, never trim (filenames may carry significant spaces).
+					// Non-empty output without NUL is a malformed listing: fail
+					// open (undefined) rather than guess at newline parsing.
+					if (listed.stdout.length === 0) result = new Set<string>();
+					else if (listed.stdout.includes("\0"))
+						result = new Set(listed.stdout.split("\0").filter((l) => l.length > 0));
+				}
+			} catch {
+				result = undefined;
+			}
+			treeCache.set(sha, result);
+			return result;
+		};
+		const treeFiles = listTree();
+		const diffDetails = getPrDiffDetails();
+		return {
+			changedFiles: getPrFiles(),
+			deletedFiles: diffDetails.deletedFiles,
+			renames: diffDetails.renames,
+			addedFiles: diffDetails.addedFiles,
+			...(treeFiles ? { treeFiles } : {}),
+			fileContent: (path: string) => {
+				const normalised = normaliseFindingPath(path);
+				if (
+					!FULL_SHA.test(sha) ||
+					normalised.length === 0 ||
+					normalised.split("/")[0] === ".." ||
+					/[\0-\x1f\x7f]/.test(normalised)
+				)
+					return undefined;
+				try {
+					const spec = `${sha}:${normalised}`;
+					let shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					if (shown.exitCode !== 0 && priorHeads.has(sha)) {
+						run(["git", "fetch", "--no-tags", "origin", sha], {
+							cwd: input.cwd,
+							timeoutMs,
+						});
+						shown = run(["git", "show", spec], { cwd: input.cwd, timeoutMs });
+					}
+					return shown.exitCode === 0 ? shown.stdout : undefined;
+				} catch {
+					return undefined;
+				}
+			},
+		};
+	};
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
 	let lastStageRuns: StageRun[] = [];
 	// The most recent round's five-suite record, for the verdict's
 	// shadow section. Empty until a round reconciles.
 	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
+	// F-51: quarantine block consumed here -- a blocked round must never arm/merge or collect a patch.
+	let ciSuitesBlocked = false;
+	// Raised-head line ranges a later head changed (finding-evidence.ts), one
+	// local `git diff` per pair. A raised head missing locally gets one fetch;
+	// a head that is not a full SHA, a missing commit or a failed diff yields no
+	// evidence, so findings raised on that head stay open rather than clear.
+	// Whitespace-only edits produce no hunk (-w); comment-only edits do count.
+	// The evidence is necessary, not sufficient: a clear also needs the review to
+	// drop the finding on the new head. (muse-review.yml checks out full history.)
+	const changedCache = new Map<string, ChangedRanges | undefined>();
+	const changedSince = (
+		rawRaisedHead: string,
+		rawReviewedHead: string,
+	): ChangedRanges | undefined => {
+		const raisedHead = canonicalSha(rawRaisedHead);
+		const reviewedHead = canonicalSha(rawReviewedHead);
+		if (raisedHead === reviewedHead) return new Map();
+		// Failures are cached per pair only: a later reviewed head from the
+		// same raised head gets its own diff attempt, so one failed pair
+		// (unavailable head, timeout) cannot poison every later pair.
+		const key = `${raisedHead}..${reviewedHead}`;
+		if (changedCache.has(key)) return changedCache.get(key);
+		// Heads come from model output and a persisted ledger: never let one reach
+		// git as anything but a full SHA, and end the revision list explicitly.
+		const diffArgv = [
+			"git",
+			...trexGitConfigOverrideArgs(input.cwd),
+			"-c",
+			"core.quotePath=false",
+			"diff",
+			"--no-ext-diff",
+			"--no-textconv",
+			"-U0",
+			// Whitespace-only edits produce no hunk; without -w they would count as evidence.
+			"-w",
+			"--ignore-blank-lines",
+			"--no-renames",
+			raisedHead,
+			reviewedHead,
+			"--",
+		];
+		let diff: ReturnType<Run> | undefined;
+		if (FULL_SHA.test(raisedHead) && FULL_SHA.test(reviewedHead)) {
+			diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			// Fetch only a head this run has already reviewed (a raised head is a head
+			// of this PR's history), never an arbitrary SHA from a seeded ledger.
+			if (diff.exitCode !== 0 && priorHeads.has(raisedHead)) {
+				run(["git", ...trexGitConfigOverrideArgs(input.cwd), "fetch", "--no-tags", "origin", raisedHead], { cwd: input.cwd, timeoutMs }); // F-68: no bare git -- planted drivers must not execute on fetch either
+				diff = run(diffArgv, { cwd: input.cwd, timeoutMs });
+			}
+		}
+		const ranges = diff?.exitCode === 0 ? changedRangesFromDiff(diff.stdout) : undefined;
+		if (!ranges) {
+			console.error(
+				`muse-ci: no diff ${raisedHead.slice(0, 12)}..${reviewedHead.slice(0, 12)}; findings raised on ${raisedHead.slice(0, 12)} stay open`,
+			);
+		}
+		changedCache.set(key, ranges);
+		return ranges;
+	};
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -479,7 +1170,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// incumbent's, so one round's identity and disposition rules govern
 		// every producer. A stage failure never fails the round - it
 		// records a failed run and contributes no findings.
-		const security = (input.securityStages ?? runSecurityStages)({
+		const security = await (input.securityStages ?? runSecurityStages)({
 			run,
 			cwd: input.cwd,
 			repo: input.repo,
@@ -489,6 +1180,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			env: input.env ?? process.env,
 			stages: config.stages,
 			kbPackPresent: kbPack !== undefined,
+			session: securityHierarchySession,
+			openrouterModel: config.openrouterModel,
 		});
 		raws.push(...security.raws);
 		// Incumbent + security raws, captured for the panel shadow's
@@ -496,9 +1189,45 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// reconcile inputs; it never re-runs them).
 		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
+		const reviewedHead = result.headSha ?? head;
+		if (FULL_SHA.test(reviewedHead)) priorHeads.add(reviewedHead.toLowerCase());
+		// F-8: apply deferred disposition markers against this round's
+		// reviewed head (the same head readjudicate/reconcile use below).
+		if (pendingDispositionComments !== undefined) {
+			const markerComments = pendingDispositionComments;
+			pendingDispositionComments = undefined;
+			try {
+				const applied = applyDispositionMarkers(ledger, markerComments, {
+					round,
+					headSha: reviewedHead,
+					allowedAuthors: allowedMarkerAuthors,
+					verdictMarker: MUSE_VERDICT_MARKER,
+				});
+				ignoredMarkers = applied.ignored;
+				for (const marker of ignoredMarkers)
+					console.error(
+						`muse-ci: disposition marker ignored: ${marker.findingId}: ${marker.reason}`,
+					);
+			} catch {
+				// Fail-open: marker application never blocks a round.
+			}
+		}
+		// Re-adjudication (DESIGN §3): before reconcile/score, on every round.
+		try {
+			const reAdj = readjudicateLedger(ledger, buildSnapshot(reviewedHead), {
+				round,
+				headSha: reviewedHead,
+			});
+			for (const f of reAdj.closed)
+				if (!readjudicatedThisRun.includes(f)) readjudicatedThisRun.push(f);
+		} catch {
+			// Fail-open: re-adjudication never blocks a round.
+		}
+		ledger.lastRound = Math.max(ledger.lastRound ?? 0, round);
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
-			headSha: result.headSha ?? head,
+			headSha: reviewedHead,
+			changedSince: (raisedHead) => changedSince(raisedHead, reviewedHead),
 		});
 		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
 		// records before scoring, so a waived introduction is on the ledger
@@ -553,6 +1282,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				confidence: result.confidence,
 			});
 			lastCiSuitesInfo = suites.verdictInfo;
+			if (suites.blocked === true || suites.verdictInfo.blocked === true) ciSuitesBlocked = true;
 		} catch {
 			// Recorded inside the session where possible; never fatal here.
 		}
@@ -567,7 +1297,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let kbRequestedParts: string[] = [];
 	const initial = await review(head);
 	rounds.push(initial);
-	await reconcile(initial, 1);
+	await reconcile(initial, startRound);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -631,6 +1361,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				headSha: finalHead,
 				rounds,
 				reason: `could not re-read PR #${input.prNumber} status before merge`,
+			};
+		}
+		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) {
+			return {
+				status: "blocked",
+				headSha: finalHead,
+				rounds,
+				reason:
+					"trex quarantine: abandoned-live loop or unrestored paths in shared cwd; refusing patch collection/merge",
 			};
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
@@ -764,6 +1503,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
+					...(readjudicatedThisRun.length > 0 ? { readjudicated: readjudicatedThisRun } : {}),
+					...(ignoredMarkers.length > 0 ? { ignoredMarkers } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -848,6 +1589,175 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		});
 		return finish(initial);
 	}
+	// F-48: fresh digest at patch collection -- a surviving helper writing
+	// between ci-suites' late digest check and this collection must differ
+	// from the finish-time baseline and refuse collection, not be committed
+	// as a legitimate change. Unavailable baseline + blocked flag fail closed.
+	// F-57: .git/config + .git/hooks are invisible to porcelain and HEAD, so
+	// a plant during the fix window would be trusted by `git push`. Digest
+	// that surface at the pre-fix check (which verifies the tree against the
+	// TREX finish baseline) and re-verify it post-fix; also pin the first
+	// post-fix tree digest so later post checks must match it exactly.
+	const gitSurfaceDigest = (cwd: string): string | null => trexGitSurfaceDigest(cwd); // F-76: shared resolver only; legacy unreachable hashSurface body removed
+	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
+	let postFixTreeDigest: string | undefined;
+	let finishBaselineVerifiedAtPre = false;
+	// F-69: driver-pid thread count at the verified pre-fix point. A native thread created via captured FFI during the fix window runs under this pid with no JS handle and survives every pid sweep -- its presence at post time (count above the pre-fix baseline) means committed content can still be rewritten after the fix commit, so pinning its tree digest as trusted is refused.
+	let driverThreadBaseline: number | undefined = driverThreadBaselineEarly; // F-69 (round 3): entry-captured baseline, never first taken at a post-round-1 pre-check
+	const selfThreadCount = (): number => { try { return readdirSync("/proc/self/task").length; } catch { return -1; } };
+	// F-71: ci-suites writes .muse-review-artifacts/trex-loop-<round>.json AFTER finish() captures its baseline, and trexTreeDigest fingerprints it -- so a plain digest here always differs from the finish baseline whenever the trexLoop seam ran. Restore that artefact to its HEAD (prior) state around the digest (mirroring the ci-suites late audit), then put the driver's written bytes back.
+	const trexDigestWithArtefactRestoredToHead = async (): Promise<string> => {
+		// F-70: only the CURRENT round's artefact is restored to its HEAD/pre-write state -- the finish baseline fingerprinted prior rounds' artefacts as they existed at finish, so restoring/deleting every trex-loop-*.json could never match from round 2 onward (prior untracked artefacts were deleted around the digest). Current = highest round number present (rounds increase monotonically; ci-suites writes trex-loop-<round>.json after finish()). Plain digest first when it already matches the baseline (artefact not yet written).
+		const plain = await trexTreeDigest(input.cwd);
+		const baseline = trexFinishTreeDigestFor(input.cwd);
+		if (plain && baseline !== undefined && plain === baseline) return plain;
+		const dir = join(input.cwd, ".muse-review-artifacts");
+		let names: string[] = [];
+		try { names = readdirSync(dir).filter((n) => /^trex-loop-\d+\.json$/.test(n)); } catch { names = []; }
+		if (names.length === 0) return plain;
+		names.sort((a, b) => Number(/^trex-loop-(\d+)\.json$/.exec(a)?.[1] ?? 0) - Number(/^trex-loop-(\d+)\.json$/.exec(b)?.[1] ?? 0));
+		const n = names[names.length - 1] as string;
+		const p = join(dir, n);
+		let savedBuf: Buffer | undefined;
+		try { const st = lstatSync(p); if (st.isSymbolicLink() || !st.isFile()) return plain; savedBuf = readFileNoFollow(p); } catch { return plain; }
+		try {
+			const atHead = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false", "show", `HEAD:.muse-review-artifacts/${n}`], { cwd: input.cwd, timeoutMs });
+			try { if (atHead.exitCode === 0) writeFileNoFollow(p, Buffer.from(atHead.stdout)); else { const st = lstatSync(p); if (st.isFile() && !st.isSymbolicLink()) rmSync(p, { force: true }); } } catch { /* best-effort restore; digest still compares */ }
+			return await trexTreeDigest(input.cwd);
+		} finally {
+			// F-72 (round 4): when the artefact was absent from HEAD the restore deleted it, so lstat throws here -- rewrite the saved bytes in that case too (only a live symlink/non-file is refused), otherwise the evidence file ci-suites wrote is silently lost while the digest passes.
+			if (savedBuf !== undefined) { try { const st = lstatSync(p); if (!st.isSymbolicLink() && st.isFile()) writeFileNoFollow(p, savedBuf); } catch { try { writeFileNoFollow(p, savedBuf); } catch { /* best-effort */ } } }
+		}
+	};
+	const trexSafeToCollectPatch = async (
+		phase: "pre" | "post" = "pre",
+		expectedHeadSha?: string,
+		baseSha?: string,
+	): Promise<boolean> => {
+		if (ciSuitesBlocked || lastCiSuitesInfo?.blocked === true) return false;
+		try {
+			if (killSurvivingTrexFixerProcesses()) return false;
+		} catch {
+			return false;
+		}
+		// F-56: do NOT adopt the pre-check surface as baseline -- adoption happens only after the TREX finish baseline verifies (below).
+		if (phase === "post") {
+			// F-56: never adopt the first post-fix observation as a trusted
+			// baseline -- a helper writing (or committing) during the long
+			// fixMuseFindings await would become the baseline. The trusted
+			// reference is the fix commit itself: HEAD must still be exactly
+			// the commit fixMuseFindings produced and the tree must be clean
+			// against it before any digest is taken as the pre-push baseline.
+			try {
+				if (!expectedHeadSha) return false;
+				// F-56: hash/compare the git surface BEFORE any driver git invocation, and run git with safe -c overrides so a planted core.fsmonitor/hooksPath/pager/helper in commondir or included config is never executed during validation.
+				const safeGit = ["git", ...trexGitConfigOverrideArgs(input.cwd)]; // F-70: generic + per-driver (credential.<url>.helper/core.sshCommand/filter/diff/merge) overrides from the resolved surface
+				const preDigest = gitSurfaceDigest(input.cwd);
+				if (!preDigest) return false;
+				if (gitSurfaceBaseline !== undefined && preDigest !== gitSurfaceBaseline) return false;
+				const headNow = run([...safeGit, "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== expectedHeadSha) return false;
+				const status = run([...safeGit, "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+				if (status.exitCode !== 0 || status.stdout.trim()) return false;
+				// F-68: never pin the fix commit's own digest as trusted without auditing the commit range itself -- a helper rename/commit of a forbidden file during fixMuseFindings would otherwise become the trusted reference. Verify base..expectedHeadSha touches no forbidden path (renames checked via --find-renames destinations) BEFORE any pinning.
+				if (!baseSha || !/^[0-9a-f]{40}$/.test(baseSha) || !/^[0-9a-f]{40}$/.test(expectedHeadSha)) return false;
+				const range = run([...safeGit, "diff", "--name-status", "--find-renames", `${baseSha}..${expectedHeadSha}`], { cwd: input.cwd, timeoutMs });
+				if (range.exitCode !== 0) return false;
+				for (const line of range.stdout.split("\n")) {
+					if (!line.trim()) continue;
+					const fields = line.split("\t").slice(1);
+					if (fields.some((p) => isForbiddenFixerFile(p.trim()))) return false;
+				}
+				// F-69: re-compare the committed content with the TREX finish baseline instead of only pinning the first observed post-fix digest -- (a) no surviving native thread in this pid beyond the verified pre-fix thread baseline (a pthread_create survivor from captured FFI has no JS handle/pid row and kills no sweep), and (b) every path in base..tip byte-equals its blob in the validated HEAD commit and differs from its base blob exactly as the range diff states, so content written during the fix window that rode into the commit -- or written after it -- cannot pass on a clean-porcelain technicality (ignored/assume-unchanged paths).
+				if (driverThreadBaseline !== undefined) { const tc = selfThreadCount(); if (tc < 0 || tc > driverThreadBaseline) return false; }
+				if (!trexDriverThreadsClean()) return false; // F-71 (round 4): thread-count alone misses a pending timer armed via captured FFI/JS during the fix window -- the shared clean check (native tasks vs entry baseline + non-baseline Timeout/Immediate handles) must also pass before any post-fix digest is pinned/trusted
+				{
+					const tipTree = run([...safeGit, "ls-tree", "-r", expectedHeadSha], { cwd: input.cwd, timeoutMs });
+					if (tipTree.exitCode !== 0) return false;
+					const tipPaths = new Set<string>();
+					const tipModes = new Map<string, string>();
+					for (const l of tipTree.stdout.split("\n")) { const m = /^(100(?:644|755|120000)) blob [0-9a-f]{40}\t(.+)$/.exec(l.trim()); if (m) { tipPaths.add(m[2] as string); tipModes.set(m[2] as string, m[1] as string); } }
+					for (const line of range.stdout.split("\n")) {
+						if (!line.trim()) continue;
+						const fields = line.split("\t").slice(1).map((p) => p.trim());
+						for (const p of fields) {
+							if (!p || p === "/dev/null") continue;
+							const atTip = run([...safeGit, "show", `${expectedHeadSha}:${p}`], { cwd: input.cwd, timeoutMs });
+							const atBase2 = run([...safeGit, "show", `${baseSha}:${p}`], { cwd: input.cwd, timeoutMs });
+							if (fields.length >= 2 && p === fields[0]) continue; // rename/copy source: tip content is judged at its destination below
+							if (atTip.exitCode === 0) {
+								// F-73: mode-only changes (100644<->100755) have identical blob stdout and are legitimate range entries -- never refuse on base==tip content. Symlinks (120000): git show yields link-target text while readFileSync follows the link, so compare by mode/tree instead (tree digest below covers the link target).
+								if (tipModes.get(p) !== "120000") {
+									void tipPaths;
+									let onDisk = "";
+									try { onDisk = readFileSync(join(input.cwd, p), "utf8"); } catch { return false; }
+									if (onDisk !== atTip.stdout) return false;
+								}
+								void atBase2;
+							} else if (atBase2.exitCode === 0) {
+								try { readFileSync(join(input.cwd, p), "utf8"); return false; } catch { /* deleted in tip: absent on disk is correct */ }
+							}
+						}
+					}
+				}
+				const d = await trexTreeDigest(input.cwd);
+				if (!d) return false;
+				// F-57: pin the first post-fix digest; every later post call
+				// (incl. the pre-push re-check) must match it, and the
+				// .git/config+hooks surface must match the pre-fix capture
+				// (the pre call verified the tree against the TREX finish
+				// baseline via trexFinishTreeDigestFor, so the capture is
+				// chained to that trusted baseline, never adopted here).
+				if (postFixTreeDigest !== undefined && postFixTreeDigest !== d) return false;
+				postFixTreeDigest = d;
+				const finishBaseline = trexFinishTreeDigestFor(input.cwd);
+				if (finishBaseline !== undefined && !finishBaselineVerifiedAtPre) return false;
+				const gitNow = gitSurfaceDigest(input.cwd);
+				if (!gitNow) return false;
+				// F-58: fail closed when no pre-fix baseline was captured -- never adopt the first post-fix observation.
+				if (gitSurfaceBaseline === undefined) return false;
+				if (gitNow !== gitSurfaceBaseline) return false;
+				return true;
+			} catch {
+				return false;
+			}
+		}
+		const baseline = trexFinishTreeDigestFor(input.cwd);
+		if (baseline !== undefined) {
+			try {
+				const ok = (await trexDigestWithArtefactRestoredToHead()) === baseline; // F-71: prior-state restore around the digest, as in the ci-suites late audit
+				if (ok) { finishBaselineVerifiedAtPre = true; // F-69: record the thread baseline ONCE at the first verified pre-fix point (before any fixer window runs) and verify against it thereafter -- re-recording it at a round-2 pre-check silently adopted a dormant FFI pthread created in round 1 into the baseline
+ if (driverThreadBaseline === undefined) { driverThreadBaseline = selfThreadCount(); if (driverThreadBaseline < 0) return false; } else { const tcNow = selfThreadCount(); if (tcNow < 0 || tcNow > driverThreadBaseline) return false; } if (gitSurfaceBaseline === undefined) return false; if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; } // F-69: surface must still match the pre-window baseline, chained to the verified finish digest; F-69: record driver thread baseline here so the post phase can refuse a surviving FFI thread
+				return ok;
+			} catch {
+				return false;
+			}
+		}
+		// F-47/F-50: a TREX finish that recorded its digest as unavailable (in-memory or persistent) fails closed. Absence is safe only when no fixer window ever ran (also persistent-aware).
+		try {
+			if (trexFinishDigestUnavailableFor(input.cwd)) return false;
+		} catch {
+			return false;
+		}
+		try {
+			if (trexFixerWindowSeenFor(input.cwd)) return false;
+		} catch {
+			return false;
+		}
+		// F-60/F-63: baseline absence is safe only with the pre-window baseline captured and the persistent layer intact (no record deleted/invalid, secret copies corroborated); never adopt the current surface here.
+		if (gitSurfaceBaseline === undefined) return false;
+		if (gitSurfaceDigest(input.cwd) !== gitSurfaceBaseline) return false; // F-69: never trust absence alone -- current surface must equal the pre-window baseline
+		// F-68: on the genuinely never-ran path (window/digest-unavailable already excluded above) create the corroborated secret first, then verify intact -- absence alone must not refuse every normal fix collection.
+		if (!trexPersistentLayerIntactFor(input.cwd)) return false; // F-69: never mint at collection -- total absence/deletion fails closed; layer was minted pre-window above
+		return true;
+	};
+	// Human kill switch: a PR carrying the suspend label keeps its review and
+	// merge gate but gets no automated fixes (the operator is fixing it by hand
+	// or the fix loop is misbehaving on it). Lookup failure leaves the loop on.
+	if (fixLoopSuspended(run, input.cwd, input.repo, input.prNumber, timeoutMs)) {
+		stopNote = `The PR carries the \`${FIX_LOOP_SUSPEND_LABEL}\` label: the fix loop was not entered. The review stands as the verdict; fix by hand and push.`;
+		return finish(initial);
+	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -857,10 +1767,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		review: async (headSha) => {
 			const result = await review(headSha);
 			rounds.push(result);
-			await reconcile(result, rounds.length);
+			await reconcile(result, startRound + rounds.length - 1);
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
+			// F-56: a new fix invocation legitimately produces a new commit/tree; re-pin per invocation (the two post calls within this invocation must still match).
+			postFixTreeDigest = undefined;
+			if (!(await trexSafeToCollectPatch())) {
+				ciSuitesBlocked = true;
+				return {
+					ok: false,
+					error:
+						"trex quarantine: tree changed or fixer survivors present at patch collection; refusing to collect/push",
+				};
+			}
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
 			const fixed = await fixMuseFindings({
 				run,
@@ -879,12 +1799,443 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// botRun installs, so remove it before pushing as the Bot.
 				// Best effort: a checkout without the header has nothing
 				// to remove.
-				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
+				// F-57: unset BEFORE the first post check pins the tree
+				// digest -- trexTreeDigest fingerprints .git/config, so
+				// unsetting between post calls mismatched every pin.
+				run(["git", ...trexGitConfigOverrideArgs(input.cwd), "config", "--local", "--unset", "http.https://github.com/.extraheader"], { // F-68: safe -c overrides on the config mutation too
 					cwd: input.cwd,
 					timeoutMs,
 				});
 			}
-			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+			// F-49: re-check after the long fix await -- a helper spawned
+			// during the fix window may have written after the pre-fix
+			// digest/survivor check; refuse to collect/push its writes.
+			if (!(await trexSafeToCollectPatch("post", fixed.headSha, headSha))) {
+				ciSuitesBlocked = true;
+				return {
+					ok: false,
+					error:
+						"trex quarantine: tree changed or fixer survivors present after fix window; refusing to collect/push",
+				};
+			}
+			// F-48: re-validate immediately before push -- HEAD must still be the commit fixMuseFindings produced (a helper committing in the post-check gap moves HEAD and would be pushed).
+			{
+				const headNow = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs }); // F-70: no bare git on the validated surface
+				if (
+					headNow.exitCode !== 0 ||
+					headNow.stdout.trim() !== fixed.headSha ||
+					!(await trexSafeToCollectPatch("post", fixed.headSha, headSha))
+				) {
+					ciSuitesBlocked = true;
+					return {
+						ok: false,
+						error: "trex quarantine: HEAD/tree changed after fix window; refusing to push",
+					};
+				}
+			}
+			{
+				// F-70: secret-content audit of the exact fix commit before push -- a fixer/host-agent plant of credential-shaped or host-secret content in an allowed path must not be pushed uninspected. Added lines only (removing a secret is not a leak); drivers disabled and safe -c overrides applied so the audit itself cannot execute a planted driver.
+				// F-67 (round 2): audit EVERY commit in base..tip (not tip only), collecting destinations from +++ b/, --- a/, and rename/copy from/to headers -- a 100% rename emits no +++ line and intermediate commits must not escape.
+				const safeAuditGit = ["git", ...trexGitConfigOverrideArgs(input.cwd), "-c", "core.quotePath=false"];
+				const baseShaOk = /^[0-9a-f]{40}$/.test(headSha);
+				const revList = baseShaOk ? run([...safeAuditGit, "rev-list", "--reverse", `${headSha}..${fixed.headSha}`], { cwd: input.cwd, timeoutMs }) : null;
+				const auditCommits = revList && revList.exitCode === 0 ? revList.stdout.split("\n").map((s) => s.trim()).filter((s) => /^[0-9a-f]{40}$/.test(s)) : [];
+				if (baseShaOk && (!revList || revList.exitCode !== 0 || auditCommits.length === 0)) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+				}
+				let patchTextAll = "";
+				const commitObjectTexts: string[] = [];
+				const changedPathsAll = new Set<string>();
+				for (const sha of auditCommits.length ? auditCommits : [fixed.headSha]) {
+					const show = run([...safeAuditGit, "show", "-m", "--format=", "--patch", "--no-ext-diff", "--no-textconv", "--find-renames", sha], { cwd: input.cwd, timeoutMs });
+					if (show.exitCode !== 0) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+					}
+					// F-68 (round 2): binary patches carry no auditable text lines -- fail closed, never vacuously pass, on any binary blob in the pushed range.
+					if (/^Binary files .* differ$/m.test(show.stdout) || /^GIT binary patch$/m.test(show.stdout)) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: fix commit contains a binary patch; refusing to push unaudited content" };
+					}
+					patchTextAll += `${show.stdout}\n`;
+					// F-67: raw commit object (message + all headers) is published by the exact-SHA push -- audit it too, not only the patch.
+					const catFile = run([...safeAuditGit, "cat-file", "commit", sha], { cwd: input.cwd, timeoutMs });
+					if (catFile.exitCode !== 0) {
+						ciSuitesBlocked = true;
+						return { ok: false, error: "trex quarantine: secret-content audit of fix commit failed; refusing to push" };
+					}
+					commitObjectTexts.push(catFile.stdout);
+					// F-69: git C-quotes paths containing '"', '\\' or control chars even with core.quotePath=false (header becomes +++ "b/...") -- unquote before collecting, or such destinations never reach isForbiddenFixerFile.
+					const unquoteGitPath = (raw: string): string => {
+						const t = raw.trim();
+						if (!t.startsWith('"')) return t;
+						let out = "";
+						for (let i = 1; i < t.length; i += 1) {
+							const c = t[i] as string;
+							if (c === '"') break;
+							if (c === "\\") {
+								const n = t[++i] ?? "";
+								if (n === "n") out += "\n";
+								else if (n === "t") out += "\t";
+								else if (n === '"' || n === "\\") out += n;
+								else if (n >= "0" && n <= "7") { let oct = n; while (oct.length < 3 && (t[i + 1] ?? "") >= "0" && (t[i + 1] ?? "") <= "7") oct += t[++i]; out += String.fromCharCode(Number.parseInt(oct, 8)); }
+								else out += n;
+							} else out += c;
+						}
+						return out;
+					};
+					// F-73 (round 3): collect paths only from pre-hunk headers (before the first @@ of each file, reset at diff --git) -- added/removed hunk-body lines beginning '++ '/'-- ' are content, not paths.
+					{
+						let inHunk = false;
+						for (const l of show.stdout.split("\n")) {
+							if (l.startsWith("diff --git ")) { inHunk = false; continue; }
+							if (l.startsWith("@@")) { inHunk = true; continue; }
+							if (inHunk) continue;
+							const plus = /^\+\+\+ (.+)$/.exec(l);
+							if (plus) { const p = unquoteGitPath(plus[1] as string); changedPathsAll.add(p.startsWith("b/") ? p.slice(2) : p); continue; }
+							const minus = /^--- (.+)$/.exec(l);
+							if (minus) { const p = unquoteGitPath(minus[1] as string); changedPathsAll.add(p.startsWith("a/") ? p.slice(2) : p); continue; }
+							const ren = /^(?:rename|copy) (?:from|to) (.+)$/.exec(l);
+							if (ren) changedPathsAll.add(unquoteGitPath(ren[1] as string));
+						}
+					}
+				}
+				const changedPaths = [...changedPathsAll].filter((p) => p !== "/dev/null");
+				if (changedPaths.some((p) => isForbiddenFixerFile(p))) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: fix commit touches a forbidden fixer file; refusing to push" };
+				}
+				// F-67: drop only the pre-hunk file headers (before the first @@ of each file, reset at each diff --git) -- never body lines: an added line whose content starts with '++'/'--' (patch line '+++<secret>') is auditable content, not a header.
+				const patchLines: string[] = [];
+				{
+					let inBody = false;
+					for (const l of patchTextAll.split("\n")) {
+						if (l.startsWith("diff --git ")) { inBody = false; continue; }
+						if (l.startsWith("@@")) { inBody = true; continue; }
+						if (!inBody) continue;
+						patchLines.push(l);
+					}
+				}
+				const added = patchLines.filter((l) => l.startsWith("+")).join("\n");
+				// F-71: audit added AND context content (a secret smuggled onto a modified/context line must not ride uninspected); removed ('-') lines are pre-existing content being deleted, not published by this commit.
+				const audited = [patchLines.filter((l) => l.startsWith("+") || l.startsWith(" ")).map((l) => l.slice(1)).join("\n"), ...commitObjectTexts, ...changedPathsAll].join("\n");
+				const hostSecrets = trexHostSecretValues(input.cwd).filter((s) => s.trim().length >= 1); // F-73 (round 3): audit host values down to length 1 like loop.ts -- a 1-3 char credential (exact/encoded/fragmented/XOR) must not be excluded from this last-gate audit
+				// F-75: also audit decoded/reversed/fragmented forms, not only added lines verbatim.
+				// F-71: decode over the audited (added+context) text, including rot13, base32, and single-byte-xor decimal sequences -- forms the previous added-only list missed.
+				const rot13 = (x: string): string => x.replace(/[a-zA-Z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
+				// F-73: decode base32 runs of any length (>=2 chars = >=1 byte fragments), canonical re-encode + printable gate.
+				const b32dec = (x: string): string => x.replace(/[A-Za-z2-7]{2,}={0,6}/g, (m) => { try { const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const clean = m.replace(/=+$/, "").toUpperCase(); if (![0, 2, 4, 5, 7].includes(clean.length % 8)) return m; let bits = ""; for (const ch of clean) bits += alpha.indexOf(ch).toString(2).padStart(5, "0"); let out = ""; for (let i = 0; i + 8 <= bits.length; i += 8) out += String.fromCharCode(Number.parseInt(bits.slice(i, i + 8), 2)); if (out.length < 1 || !/^[\x20-\x7e]*$/.test(out)) return m; let rb = ""; for (const b of Buffer.from(out, "utf8")) rb += b.toString(2).padStart(8, "0"); let re = ""; for (let i = 0; i < rb.length; i += 5) re += alpha[Number.parseInt(rb.slice(i, i + 5).padEnd(5, "0"), 2)]; return re === clean ? out : m; } catch { return m; } });
+				const xorDec = (x: string): string => x.replace(/(?:\b\d{1,3}\b[,\s]+){0,}\b\d{1,3}\b/g, (m) => { const nums = m.trim().split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; /* F-73 (round 3): 1-3 byte XOR sequences for short host secrets decode too */ const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } // F-68: repeating multi-byte XOR -- derive kl key bytes from each host secret at this sequence and emit the secret itself when the whole sequence verifies (every single-byte decode garbles it); F-68(round4): kl<=sb.length incl. one-time-pad kl==sb.length
+ for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }).replace(/0[xX][0-9a-fA-F]{1,2}(?:[,\s;]+0[xX][0-9a-fA-F]{1,2}){0,}/gi, (m) => { const nums = m.trim().split(/[,\s;]+/).map((tok) => Number.parseInt(tok, 16)) /* F-68: 0XNN too */.filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < 1) return m; const outs: string[] = []; for (let k = 0; k < 256 && nums.length >= 4; k += 1) { const d = String.fromCharCode(...nums.map((n) => n ^ k)); if (/^[\x20-\x7e]+$/.test(d)) outs.push(d); } for (const s of hostSecrets) { const sb = Buffer.from(s.trim(), "utf8"); if (sb.length < 1 || nums.length < sb.length) continue; for (let kl = 1; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (sb[i] as number)); if (nums.slice(0, sb.length).every((n, i) => (n ^ mk[i % kl]) === sb[i])) { outs.push(s.trim()); break; } } } return outs.length ? `${m}\n${outs.join("\n")}` : m; }); // F-67/F-68(round4): repeating-key lengths 1..secret.length incl. kl==secret.length (one-time-pad) -- groups shorter than the secret are covered by xorHasSecret's token-stream kl<=L pass below
+				// F-68: decode \xNN, \uXXXX/\u{...}, fullwidth and hex HTML entities too -- forms the TREX loop audit decodes but this pre-push audit previously missed. F-69: keep forms as a list; tiling is checked per single form, never over the concatenation.
+				const chainDec = (y: string): string => y.replace(/&#(\d+);/g, (_m, n) => { try { return String.fromCodePoint(Number(n)); } catch { return _m; } })
+						.replace(/&#x([0-9a-fA-F]+);/gi, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
+						.replace(/[\uFF01-\uFF5E\u3000]/g, (ch) => ch === "\u3000" ? " " : String.fromCodePoint((ch.codePointAt(0) as number) - 0xfee0))
+						.replace(/\\x([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
+						.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, h) => { try { return String.fromCodePoint(Number.parseInt(h, 16)); } catch { return _m; } })
+						.replace(/\\u([0-9a-fA-F]{4})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)))
+						.replace(/%([0-9a-fA-F]{2})/g, (_m, h) => String.fromCharCode(Number.parseInt(h, 16)));
+				const hexDec = (y: string): string => y.replace(/[0-9a-fA-F]{4,}/g, (m) => (m.length % 2 ? m : Buffer.from(m, "hex").toString("utf8")));
+				const b64Dec = (y: string): string => y.replace(/[A-Za-z0-9+/=_-]{4,}/g, (m) => { try { const d = Buffer.from(m, "base64").toString("utf8"); return /^[\x20-\x7e]*$/.test(d) ? d : m; } catch { return m; } });
+				// F-69: composed decodings (hex-of-percent, base64-of-entity, chain-of-hex/b64 and second-order mixes) are separate forms, so a secret encoded in two layers is decoded fully, never left as an intermediate encoded form.
+				// F-69 (round 2): iterate decoding to a bounded fixpoint (like TREX decodeAuditText) so triple-nested hex/base64/percent/entity wrapping fully decodes instead of stopping at an intermediate encoded form; every intermediate is a checked form.
+				const revLines = (x: string): string => x.split("\n").map((l) => [...l].reverse().join("")).join("\n");
+				const revLineOrder = (x: string): string => x.split("\n").reverse().join("\n"); // F-67 (round 3): reversed LINE order (suffix fragment first) -- distinct from revLines (chars within lines)
+				// F-74: async chunked decode on ONE shared deadline (passed in), yielding every chunk so heartbeat timers run; never three sequential sync deadlines.
+				const decodeForms = async (x: string, decodeDeadline: number): Promise<{ forms: string[]; complete: boolean }> => {
+					const CHUNK = 100_000;
+					const STEP = 90_000;
+					const chunks: string[] = [];
+					if (x.length === 0) chunks.push("");
+					else for (let off = 0; off < x.length; off += STEP) { chunks.push(x.slice(off, off + CHUNK)); if (off + CHUNK >= x.length) break; }
+					const seen = new Set<string>([x]);
+					const canonicalByChunk: string[][] = []; // F-72: per-chunk canonical decodes, concatenated below across chunks
+					const representativeByChunk: string[][] = []; // F-70(round4): per-chunk composed-frontier representatives, mega-joined below across chunks
+					const forms: string[] = [x];
+					let complete = true;
+					for (const chunk of chunks) {
+						await new Promise<void>((r) => setImmediate(r)); // F-74: yield per chunk
+						if (Date.now() > decodeDeadline) { complete = false; break; }
+						const chunkSeen = new Set<string>([chunk]);
+						const chunkForms: string[] = [chunk];
+						let frontier: string[] = [chunk];
+						for (let i = 0; i < 6; i += 1) {
+							await new Promise<void>((r) => setImmediate(r)); // F-74: yield per decode round
+							if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+							const next: string[] = [];
+							for (const cur of frontier) {
+								if (Date.now() > decodeDeadline || chunkForms.length > 96) { complete = false; break; }
+								for (const f of [
+									b64Dec(hexDec(chainDec(cur))),
+									chainDec(b64Dec(hexDec(cur))),
+									rot13(cur),
+									revLines(cur),
+									revLines(hexDec(cur)),
+									revLines(b64Dec(cur)),
+									revLines(rot13(cur)),
+									hexDec(revLines(cur)),
+									b64Dec(revLines(cur)),
+									rot13(revLines(cur)),
+									revLineOrder(cur), // F-67 (round 3): line-order-reversed form so suffix-first fragment publication decodes to forward order
+									rot13(hexDec(cur)),
+									rot13(b64Dec(cur)),
+									hexDec(rot13(cur)),
+									b64Dec(rot13(cur)),
+									b32dec(cur),
+									rot13(b32dec(cur)),
+								]) {
+									if (!chunkSeen.has(f)) { chunkSeen.add(f); chunkForms.push(f); next.push(f); }
+								}
+							}
+							if (next.length === 0) break;
+							frontier = next;
+						}
+						chunkForms.push(chunk.split("\n").map((l) => [...l].reverse().join("")).join("\n"), chainDec(chunk));
+						if (Date.now() > decodeDeadline) complete = false;
+						else chunkForms.push(xorDec(chunk));
+						for (const f of [...chunkForms].slice(0, 8)) { if (Date.now() > decodeDeadline) { complete = false; break; } chunkForms.push(xorDec(f)); }
+						canonicalByChunk.push([chunk, hexDec(chunk), b64Dec(chunk), chainDec(chunk), xorDec(chunk), rot13(chunk), b32dec(chunk), revLines(chunk), revLineOrder(chunk)]); // F-72/F-67 (round 3): fixed-order canonical forms per chunk (aligned), incl. reversed-line-order form
+						representativeByChunk.push(chunkForms.slice(0, 24)); // F-70(round4): raw + round-1 composed frontier (hex-of-rot13, b64-of-chain/percent, rot13-of-hex/b64, ...) per chunk
+						for (const f of chunkForms) if (!seen.has(f)) { seen.add(f); forms.push(f); }
+						if (forms.length > 4096) { complete = false; break; }
+					}
+					if (complete && canonicalByChunk.length > 1 && Date.now() <= decodeDeadline) { for (let ci = 0; ci < 9; ci += 1) { const joinedNl = canonicalByChunk.map((c) => c[ci] ?? "").join("\n"); if (joinedNl && !seen.has(joinedNl)) { seen.add(joinedNl); forms.push(joinedNl); } const joined = canonicalByChunk.map((c) => c[ci] ?? "").join(""); if (joined && !seen.has(joined)) { seen.add(joined); forms.push(joined); } } } // F-70: cross-chunk concatenation with NO separator too -- a decoded secret spanning a chunk/file/commit boundary is contiguous only in the unseparated join (the "\n"-joined form splits it and per-form tiling never sees it whole) // F-72: cross-chunk concatenated decoded forms so fragments >100k apart in different files/commits tile together
+					if (complete && representativeByChunk.length > 1 && Date.now() <= decodeDeadline) { const mega = representativeByChunk.map((fs) => fs.join("\n")).join("\n"); if (mega && !seen.has(mega)) { seen.add(mega); forms.push(mega); } const megaFlat = representativeByChunk.map((fs) => fs.join("")).join(""); if (megaFlat && !seen.has(megaFlat)) { seen.add(megaFlat); forms.push(megaFlat); } } // F-70(round4): cross-chunk MEGA forms -- fragments >1 chunk apart published in DIFFERENT composed encodings (hex-of-rot13 chunk 1, base64-of-percent chunk 2) are in no single per-chunk form and no aligned canonical join; in the mega form (chunk-major order) they tile across lines/chunks
+					return { forms: [...new Set(forms)], complete };
+				};
+				const auditSharedDeadline = Date.now() + 10_000; // F-74: single shared deadline for decode + tiling
+				const decodedAddedObj = await decodeForms(audited, auditSharedDeadline);
+				const decodedFormsAdded = decodedAddedObj.forms;
+				const decodedAdded = [audited, added, ...decodedFormsAdded].join("\n");
+				const normAlnum = (x: string): string => x.replace(/[^A-Za-z0-9]/g, "");
+				// F-70: before-text = removed + context lines (already in the tree before this commit). A tiling already present there is not a leak introduced by this patch, so tilings are suppressed when they also tile the before-text.
+				// F-67: before-text must be the BASE tree (headSha), never removed+context from the concatenated base..tip patch -- tip context replays ancestor fragments introduced inside the pushed range, which would suppress (tilesBefore) a leak this very push introduces. Reconstruct from the base commit's version of each changed path; paths absent at base contribute nothing.
+				const beforeText = (() => { const parts: string[] = []; if (/^[0-9a-f]{40}$/.test(headSha)) for (const p of changedPaths) { if (p === "/dev/null") continue; const atBase = run([...safeAuditGit, "show", `${headSha}:${p}`], { cwd: input.cwd, timeoutMs }); if (atBase.exitCode === 0) parts.push(atBase.stdout); } return parts.join("\n"); })();
+				const decodedBeforeObj = await decodeForms(beforeText, auditSharedDeadline);
+				const decodedFormsBefore = decodedBeforeObj.forms;
+				const decodedBefore = decodedFormsBefore.join("\n");
+				// F-70: fragments are >=4 contiguous alnum chars (a final <4 tail only closes a tiling built from >=4-char pieces); never a 1-char ordered-subsequence over the whole patch.
+				// F-69: exact tiling DP -- for each secret prefix keep only the earliest haystack end (dominance: any later fragment occurrence after a larger end also occurs after the smaller end); try every fragment length 4..16 (plus a final <4 tail), never a greedy longest-first choice.
+				// F-71 (round 3): bounded audit -- deadline fail-closed (return true = treat as leak) instead of unbounded synchronous tiling over attacker-controlled patch/haystack/secret sizes.
+				const auditDeadline = auditSharedDeadline; // F-74
+				let tilingDeadlineHit = false; // F-72: deadline expiry during tiling fails closed below, never reads as not-a-leak
+				const tilesMin4 = async (hayNorm: string, sn: string): Promise<boolean> => {
+					if (sn.length === 0) return true;
+					if (sn.length > 8192 || hayNorm.length > 4_000_000) return true;
+					const bestEnd = new Map<number, number>([[0, 0]]);
+					let changed = true;
+					while (changed) {
+						await new Promise<void>((r) => setImmediate(r)); // F-74: yield between tiling passes
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: tiling deadline fails closed (treated as a leak), as the incomplete-decode path already does
+						changed = false;
+						for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
+							if (i >= sn.length) continue;
+							const remaining = sn.length - i;
+							// F-71: fragments are >=4 chars in ORDER (search from the previous fragment's end `pos`), with only a <4 final tail closing a tiling already built from >=4-char pieces. 1-char order-insensitive tiling matched whenever every secret char appeared anywhere, so the before-text check suppressed real 1-char publications in modified files while incidentally blocking new files containing all secret chars.
+							for (let len = 4; len <= remaining; len += 1) {
+								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
+								const at = hayNorm.indexOf(sn.slice(i, i + len), pos);
+								if (at < 0) continue;
+								const end = at + len;
+								const cur = bestEnd.get(i + len);
+								if (cur === undefined || end < cur) { bestEnd.set(i + len, end); changed = true; }
+							}
+							if (i > 0 && remaining < 4) { const atTail = hayNorm.indexOf(sn.slice(i), pos); if (atTail >= 0) { const curTail = bestEnd.get(sn.length); if (curTail === undefined || atTail + remaining < curTail) { bestEnd.set(sn.length, atTail + remaining); changed = true; } } } // F-71: a <4 fragment may only close a tiling as the final tail
+						}
+						if (bestEnd.has(sn.length)) return true;
+					}
+					return bestEnd.has(sn.length);
+				};
+				// F-69: exact per-line DP (min lines used per secret prefix; one fragment per line via snapshot), replacing the greedy shortest-match walk.
+				const tilesWithinLine = async (text: string, sn: string): Promise<boolean> => { // F-68: multiple >=2-char fragments from ONE long filler line, in order with filler between -- tilesMin4 (>=4) and one-fragment-per-line both miss this
+					if (sn.length < 2) return false; // F-69: fragmentation tiling applies at >=4 (caller gate); a 1-char tail may still close a >=2-char tiling
+					for (const line of text.toLowerCase().split("\n")) {
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+						const ln = normAlnum(line);
+						// F-67: position-aware fixpoint DP -- per secret prefix keep the earliest haystack end (dominance like tilesMin4); a single pass over fragment lengths never revisited shorter later fragments, and uniform 2-3 char fragments never chained past the first step, so offsets 6, 9, ... were unreachable.
+						const bestEnd = new Map<number, number>([[0, 0]]);
+						let changed = true;
+						while (changed) {
+							await new Promise<void>((r) => setImmediate(r));
+							if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+							changed = false;
+							for (const [i, pos] of [...bestEnd.entries()].sort((a, b) => a[0] - b[0])) {
+								if (i >= sn.length) continue;
+								const remaining = sn.length - i;
+								for (let len = 2; len <= remaining; len += 1) {
+									if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; }
+									const at = ln.indexOf(sn.slice(i, i + len), pos);
+									if (at < 0) continue;
+									const end = at + len;
+									const cur = bestEnd.get(i + len);
+									if (cur === undefined || end < cur) { bestEnd.set(i + len, end); changed = true; }
+								}
+								if (i > 0 && remaining === 1) { const atTail = ln.indexOf(sn.slice(i), pos); if (atTail >= 0) { const curTail = bestEnd.get(sn.length); if (curTail === undefined || atTail + 1 < curTail) { bestEnd.set(sn.length, atTail + 1); changed = true; } } } // a 1-char final tail closes a tiling built from >=2-char pieces
+							}
+							if (bestEnd.has(sn.length)) return true;
+						}
+					}
+					return false;
+				};
+				const tilesDistinctLines = async (text: string, sn: string, strictShort = false): Promise<boolean> => { // F-67: strictShort (before-text) counts <4 fragments only from labelled/pure lines, so incidental 1-char subsequences in base text cannot suppress a real leak
+					if (sn.length > 8192) return true; // F-71: secret-length bound, fail-closed
+					// F-67 (round 3): try both line orders -- fragments in reverse file/line order (suffix first) tile in the reversed order; each attempt still uses distinct lines
+					for (const orderedText of [text, revLineOrder(text)]) {
+					let dp = new Map<number, number>([[0, 0]]);
+					let lineIdx = 0;
+					for (const line of orderedText.split("\n")) {
+						if ((lineIdx++ & 63) === 0) await new Promise<void>((r) => setImmediate(r)); // F-74: yield periodically
+						if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
+						const ln = normAlnum(line);
+						// F-67: <4-char fragments count only from a labelled/pure-fragment line, so incidental
+						// 1-char characters spread across ordinary base lines cannot tile (and thus suppress).
+						const trimmed = line.trim();
+						const labelledLine = ln.length <= 3 || trimmed.length <= 3 || /^[^\s:=]{1,24}\s*[:=]\s*\S{1,3}$/.test(trimmed) || /^[^\s:=]{1,24}\s*[:=]\s*["'][^"']{1,3}["']$/.test(trimmed);
+						const next = new Map(dp);
+						for (const [i2, used] of dp) {
+							for (let len = 1; len <= sn.length - i2; len += 1) {
+								if (strictShort && len < 4 && !labelledLine) continue; // F-67: before-text suppression requires a labelled/pure short fragment (or >=4 chars); added-text detection stays sensitive to mid-line fragments
+								if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } // F-72: deadline fails closed
+								if (!ln.includes(sn.slice(i2, i2 + len))) continue;
+								const cur = next.get(i2 + len);
+								if (cur === undefined || used + 1 < cur) next.set(i2 + len, used + 1);
+							}
+						}
+						dp = next;
+						if (dp.has(sn.length)) break;
+					}
+					const used = dp.get(sn.length);
+					if (used !== undefined && used >= 2) return true;
+					} // F-67 (round 3): end of line-order attempts
+					return false;
+				};
+				// F-72: 1-3 char fragments in filenames tile a host secret in path order -- assemble from path tokens (each piece within one token, >=2 tokens, diff or sorted order).
+				// F-70: budget/deadline expiry is INCONCLUSIVE, never a proven leak -- a legitimate many-file fix must not be refused as a filename-fragment leak when no tiling was found. Skip transitions pass the same seen-set guard as fragment transitions (unguarded skips blew up the BFS), the queue is consumed by index (no O(n) shift), and expiry abandons only this secret's unproven check.
+				const pathFragLeak = ((): boolean => {
+					const paths = [...changedPathsAll].filter((p) => p !== "/dev/null");
+					const orders = [paths, [...paths].sort(), [...paths].reverse(), [...paths].sort().reverse()]; // F-69: reverse file order too (numeric-prefix names sort fragments backwards; DP then sees secret order)
+					for (const s of hostSecrets) {
+						const sn = normAlnum(s.trim()).toLowerCase(); // F-71: tokens below are lowercased into `low`; compare in the same case or mixed-case fragments never match
+						if (sn.length < 1) continue; // F-71: short (<8) host secrets split into filename fragments tile too
+						for (const ps of orders) {
+							const toks = ps.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean));
+							// F-71: polynomial token-order DP (states = secret-offset x tokens-used capped at 2, one fragment per token in path order) replaces the exponential BFS whose 200k-step/deadline abandonment reported inconclusive as no-leak -- a fixer blowing the old budget with many paths while splitting the secret into 1-3 char filename fragments now still tiles. Deadline expiry during the DP is inconclusive and fails CLOSED (return true), never as no-leak.
+							let states = new Set<string>(["0:0"]);
+							for (const tok of toks) {
+								if (Date.now() > auditDeadline) return true;
+								const low = tok.toLowerCase();
+								const next = new Set(states);
+								for (const st of states) {
+									const [posRaw, usedRaw] = st.split(":"); const pos = Number(posRaw); const used = Number(usedRaw);
+									for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
+										if (low.includes(sn.slice(pos, pos + len))) next.add(`${pos + len}:${Math.min(used + 1, 2)}`);
+									}
+								}
+								states = next;
+								if (states.has(`${sn.length}:2`)) return true;
+							}
+							if (states.has(`${sn.length}:2`)) return true;
+						}
+						// F-71: order-independent filename tiling -- fragments published in ANY directory/token permutation (not only diff/sorted/reverse orders above) must tile: fixpoint over all tokens, state = (secret pos, distinct tokens used capped at 2, last token idx); a fragment from a new token increments the distinct count, same-token fragments do not.
+						{
+							const allToks = [...changedPathsAll].filter((p) => p !== "/dev/null").flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean)).map((t) => t.toLowerCase());
+							let ostates = new Set<string>(["0:0:-1"]);
+							for (let pass = 0; pass <= allToks.length + sn.length; pass += 1) {
+								if (Date.now() > auditDeadline) return true;
+								const beforePass = ostates.size;
+								for (let ti = 0; ti < allToks.length; ti += 1) {
+									const low = allToks[ti] as string;
+									for (const st of [...ostates]) {
+										const parts = st.split(":"); const pos = Number(parts[0]); const used = Number(parts[1]); const last = Number(parts[2]);
+										for (let len = 1; len <= Math.min(low.length, sn.length - pos); len += 1) {
+											if (low.includes(sn.slice(pos, pos + len))) { const nu = Math.min(used + (ti === last ? 0 : 1), 2); if (pos + len === sn.length && nu >= 2) return true; ostates.add(`${pos + len}:${nu}:${ti}`); }
+										}
+									}
+									if (ostates.size > 200_000) return true; // F-71: inconclusive state explosion fails closed
+								}
+								if (ostates.size === beforePass) break;
+							}
+						}
+					}
+					return false;
+				})();
+				const xorTokenNums = (x: string): number[] => { const out: number[] = []; for (const m of x.matchAll(/0[xX][0-9a-fA-F]{1,2}\b|\b\d{1,3}\b/g)) { const tok = m[0]; const n = tok[1] === "x" || tok[1] === "X" ? parseInt(tok, 16) : Number(tok); if (Number.isInteger(n) && n >= 0 && n <= 255) out.push(n); if (out.length >= 200_000) break; } return out; };
+				const xorHasSecret = async (nums: readonly number[], sb: Buffer): Promise<boolean> => { // F-72: async + deadline-checked/yielding like the tiling audits (was unbounded sync over the whole token stream, starving heartbeat timers past the 10s budget); deadline expiry sets tilingDeadlineHit and fails closed (returns true)
+					if (sb.length < 2 || nums.length < sb.length) return false;
+					const L = sb.length;
+					for (let s0 = 0; s0 + L <= nums.length; s0 += 1) {
+						if ((s0 & 4095) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } }
+						const k = (nums[s0] as number) ^ (sb[0] as number); let ok = true;
+						for (let i = 1; i < L; i += 1) { if (((nums[s0 + i] as number) ^ k) !== (sb[i] as number)) { ok = false; break; } }
+						if (ok) return true;
+						for (let kl = 2; kl <= L; kl += 1) { const mk = Array.from({ length: kl }, (_: unknown, i: number) => (nums[s0 + i] as number) ^ (sb[i] as number)); let ok2 = true; /* F-68(round4): kl<=L incl. OTP kl==L (vacuous verify, fail-closed) */ for (let i = kl; i < L; i += 1) { if (((nums[s0 + i] as number) ^ (mk[i % kl] as number)) !== (sb[i] as number)) { ok2 = false; break; } } if (ok2) return true; }
+					}
+					// F-69: decoy-interleaved ciphertext -- consecutive windows miss ct tokens separated by decoy numeric tokens (chunks of at most 3 contiguous tokens). Bounded-gap (<=4 decoys between consecutive ct tokens) subsequence DFS for key lengths 1..8 (kl<L, non-trivial); the consecutive pass above covers longer keys contiguously. Long secrets keep the consecutive pass only (recursion bound).
+					if (L <= 512) for (let kl = 1; kl <= L; kl += 1) { // F-67/F-68(round4): no cap -- keys to L with decoy gaps must audit too, incl. one-time-pad kl==L split into sub-secret groups with decoys between (fail-closed)
+						for (let s0 = 0; s0 + L <= nums.length; s0 += 1) {
+							if ((s0 & 255) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > auditDeadline) { tilingDeadlineHit = true; return true; } }
+							const key = new Array<number>(kl).fill(-1);
+							const failed = new Set<string>();
+							let nodes = 0;
+							const dfs = async (idx: number, pos: number): Promise<boolean> => {
+								if (idx === L) return true;
+								if ((++nodes & 1023) === 0) { await new Promise<void>((r) => setImmediate(r)); if (Date.now() > auditDeadline) tilingDeadlineHit = true; }
+								if (tilingDeadlineHit) return true;
+								const memo = `${idx}:${pos}:${key.join(",")}`; if (failed.has(memo)) return false;
+								let found = false;
+								const lo = idx === 0 ? pos : pos + 1;
+								const hi = idx === 0 ? pos : nums.length - 1; // F-67: unbounded decoy gap between ciphertext tokens
+								for (let p = lo; p <= hi && !found; p += 1) {
+									const r = idx % kl;
+									if ((key[r] as number) === -1) { key[r] = (nums[p] as number) ^ (sb[idx] as number); if (await dfs(idx + 1, p)) found = true; key[r] = -1; }
+									else if ((nums[p] as number) === ((sb[idx] as number) ^ (key[r] as number))) { if (await dfs(idx + 1, p)) found = true; }
+								}
+								if (!found && !tilingDeadlineHit) failed.add(memo);
+								return found;
+							};
+							if (await dfs(0, s0)) return true;
+						}
+					}
+					return false;
+				};
+				const addedXorNums = xorTokenNums(audited);
+				const beforeXorNums = xorTokenNums(beforeText);
+				let fragLeak75 = hostSecrets.length > 0 && !decodedAddedObj.complete; // F-69: partial decode fails closed
+				if (!fragLeak75) {
+					for (const s of hostSecrets) {
+						const t = s.trim();
+						if (t.length < 1) continue; // F-73 (round 3): 1-3 char host secrets are audited too (exact match below; tiling gates keep their own bounds)
+						const sn = normAlnum(t).toLowerCase(); // F-70: case-folded -- an upper/lower-transformed publication is still a leak of a case-recoverable secret
+						if (sn.length < 1 || t.startsWith("/")) continue;
+						const exactIn = (forms: string[]): boolean => forms.some((f) => f.toLowerCase().includes(t.toLowerCase()) || (sn.length >= 8 && normAlnum(f).toLowerCase().includes(sn))); // F-70
+						if (exactIn(decodedFormsAdded) && !(decodedBeforeObj.complete && exactIn(decodedFormsBefore))) { fragLeak75 = true; break; }
+						{ const sbF67 = Buffer.from(t, "utf8"); const xAdded = await xorHasSecret(addedXorNums, sbF67); if (tilingDeadlineHit) { fragLeak75 = true; break; } if (xAdded) { fragLeak75 = true; break; } } // F-67/F-72: fragmented/decoy XOR, deadline fail-closed. F-69: no before-tiling suppression -- a base blob that already tiles (findable offline) must not suppress a genuinely added publication; only contiguous pre-existing exact forms suppress (above)
+						let tilesAdded = false;
+						if (sn.length >= 4) for (const f of decodedFormsAdded) if ((await tilesMin4(normAlnum(f).toLowerCase(), sn)) || (await tilesDistinctLines(f.toLowerCase(), sn)) || (await tilesWithinLine(f, sn))) { tilesAdded = true; break; } // F-68/F-70; F-69: 4-7 char harvested values split into 2-3 char fragments must tile too (admitted at >=4), not exact-only
+						if (tilingDeadlineHit) { fragLeak75 = true; break; } // F-72: an inconclusive tiling never reads as clean
+						if (tilesAdded) { fragLeak75 = true; break; } // F-69: no tilesBefore suppression (see xor note)
+					}
+				}
+				if (hasSecretShape(added) || hasSecretShape(decodedAdded) || fragLeak75 || pathFragLeak) { // F-72
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: fix commit contains secret-shaped/host-secret content; refusing to push" };
+				}
+			}
+			// F-58: push the exact validated commit, never the moving HEAD
+			// refspec (a concurrent commit between check and spawn must not ride along).
+			// F-67 (round 3): re-validate HEAD/tree/git-surface AFTER the long secret audit, and pin remote.origin.url (validated at baseline) on the push -- a rewrite during the audit fails closed instead of redirecting the push.
+			{
+				const headNow = run(["git", ...trexGitConfigOverrideArgs(input.cwd), "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
+				const curRemotes = trexValidatedRemoteUrls(input.cwd);
+				const remotesOk = [...validatedRemoteUrls].every(([n, u]) => curRemotes.get(n) === u);
+				if (headNow.exitCode !== 0 || headNow.stdout.trim() !== fixed.headSha || !remotesOk || !(await trexSafeToCollectPatch("post", fixed.headSha, headSha))) {
+					ciSuitesBlocked = true;
+					return { ok: false, error: "trex quarantine: HEAD/tree/git surface changed after secret audit; refusing to push" };
+				}
+			}
+			const pinArgs = [...validatedRemoteUrls].flatMap(([n, u]) => ["-c", `remote.${n}.url=${u}`, "-c", `url.${u}.insteadof=${u}`, "-c", `url.${u}.pushinsteadof=${u}`, "-c", `url.${u}/.insteadof=${u}/`, "-c", `url.${u}/.pushinsteadof=${u}/`, "-c", `remote.${n}.url=${u}/`]); // F-69: pin the independently expected origin (not the on-disk value) plus identity insteadOf counters, so a planted rewrite cannot rewire the push even if the pre-push check is bypassed
+			const push = run(["git", ...trexGitConfigOverrideArgs(input.cwd), ...pinArgs, "push", "origin", `${fixed.headSha}:${headRef}`], { // F-70: same safe overrides as validation (incl. per-driver keys), so a planted helper/hook/sshCommand/filter cannot execute on push
 				cwd: input.cwd,
 				timeoutMs,
 			});
@@ -929,8 +2280,15 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	return finish(loop.rounds.at(-1) ?? initial);
 }
 
-/** Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live). Exit 0 on merge/armed. */
-export async function main(env: Record<string, string | undefined>): Promise<number> {
+/**
+ * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
+ * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
+ * otherwise shell out to the real `gh` for the degraded verdict.
+ */
+export async function main(
+	env: Record<string, string | undefined>,
+	seams?: { run?: Run; postSkipped?: typeof postMuseSkippedCheck },
+): Promise<number> {
 	const repo = env.REPO ?? "";
 	const prNumber = Number(env.PR_NUMBER ?? "");
 	const headRef = env.HEAD_REF ?? "";
@@ -941,21 +2299,36 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	// Decoupled auth (W1c): with no shared secret in the env, adopt the PR
 	// author's own enrolled Muse token from the host store. Fail closed when
 	// no leg of the active reviewer can run: with the hierarchy on (the
-	// default) that means NO leg credentialed (Muse token, qwen auth, or an
-	// OpenRouter key); with it off, the Muse token alone decides, as before.
+	// default) that means NO leg credentialed (Muse token, Anthropic API key,
+	// DeepSeek API key, qwen auth, or an OpenRouter key); with it off, the
+	// Muse token alone decides, as before.
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
-			console.error(
-				"muse-ci: no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key); refusing to review",
-			);
-			return 2;
+			return exitDegradedUncredentialed({
+				env,
+				repo,
+				prNumber,
+				reason: uncredentialedReason(
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no ANTHROPIC_API_KEY, no DEEPSEEK_API_KEY, no qwen auth, and no OpenRouter key)",
+					env.PR_AUTHOR_LOGIN,
+				),
+				...(seams?.run ? { run: seams.run } : {}),
+				...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+			});
 		}
 	} else if (!env.MUSE_OAUTH_TOKEN) {
-		console.error(
-			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
-		);
-		return 2;
+		return exitDegradedUncredentialed({
+			env,
+			repo,
+			prNumber,
+			reason: uncredentialedReason(
+				"no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled)",
+				env.PR_AUTHOR_LOGIN,
+			),
+			...(seams?.run ? { run: seams.run } : {}),
+			...(seams?.postSkipped ? { postSkipped: seams.postSkipped } : {}),
+		});
 	}
 	if (env.MUSE_OAUTH_TOKEN) {
 		console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
@@ -994,7 +2367,11 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
 			round.score === null || round.score === undefined ? "no score" : `${round.score}/5`;
-		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})`);
+		const via =
+			round.signalSource || round.model
+				? ` via ${[round.signalSource, round.model].filter(Boolean).join(" ")}`
+				: "";
+		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})${via}`);
 	}
 	const last = outcome.rounds.at(-1);
 	const score = last?.score === null || last?.score === undefined ? "no score" : `${last.score}/5`;

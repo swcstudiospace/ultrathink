@@ -1,0 +1,154 @@
+#!/bin/sh
+# Muse PreToolUse hook. Bun is resolved from canonical trusted absolute
+# locations only (never inherited PATH). Loader/interpreter injection vars
+# are stripped and bun spawns from a neutral cwd. On any failure this
+# fails closed: ask on the original call, never silent allow.
+ask='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}'
+# The manifest launches /bin/sh directly (no `env -u` wrapper: the loader
+# would consume LD_PRELOAD/DYLD_* for env itself and run preload
+# constructors before env could unset them for its child). The check below
+# therefore only fails closed -- ask, no bun spawn, no trusted output --
+# when loader vars survived into this script; it cannot retroactively undo
+# preload execution in /bin/sh itself, only host-side env scrubbing by the
+# spawner can. Vars are also unset below before any child (bun) is spawned.
+if [ -n "${LD_PRELOAD:-}" ] || [ -n "${LD_LIBRARY_PATH:-}" ] || [ -n "${LD_AUDIT:-}" ] || [ -n "${DYLD_INSERT_LIBRARIES:-}" ] || [ -n "${DYLD_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_LIBRARY_PATH:-}" ] || [ -n "${DYLD_FALLBACK_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_FRAMEWORK_PATH:-}" ] || [ -n "${DYLD_IMAGE_SUFFIX:-}" ]; then printf '%s' "$ask"; exit 0; fi
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH DYLD_FRAMEWORK_PATH DYLD_IMAGE_SUFFIX BUN_OPTIONS BUN_INSTALL NODE_OPTIONS NODE_PATH ENV HOME XDG_CONFIG_HOME
+PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
+export PATH
+root=$(CDPATH= cd -- "${0%/*}/.." && pwd) || { printf '%s' "$ask"; exit 0; }
+payload=$(/bin/cat)
+cd / 2>/dev/null || { printf '%s' "$ask"; exit 0; }
+realpath=""
+for c in /usr/bin/realpath /bin/realpath; do
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then realpath="$c"; break; fi
+done
+# stat is resolved by absolute non-symlink path only (like realpath above): a bare PATH lookup would find a planted stat in a user-writable prefix earlier on PATH, which could always print root ownership / mode 755 and spoof trusted_meta for a planted bun.
+statbin=""
+for c in /usr/bin/stat /bin/stat; do
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then statbin="$c"; break; fi
+done
+# Current uid (absolute id only, like stat above); empty when unavailable, in which case only root ownership is trusted.
+idbin=""
+for c in /usr/bin/id /bin/id; do
+	if [ -f "$c" ] && [ -x "$c" ] && [ ! -L "$c" ]; then idbin="$c"; break; fi
+done
+me_uid=""
+[ -n "$idbin" ] && me_uid=$("$idbin" -u 2>/dev/null)
+case "$me_uid" in ''|*[!0-9]*) me_uid="" ;; esac
+# Reject group/world-writable paths and any path owned by anyone other than root or the current user. Root-or-current-user is required for standard Homebrew installs, where /opt/homebrew, its bin, and Cellar files are user-owned by design; root-only ownership would make those trusted roots unreachable. A same-user prompt-injected overwrite of the plugin source itself is closed separately (targetsPluginSource asks on write-like tools aimed at this tree, and the source check below re-validates ownership/mode before spawning bun).
+trusted_one() {
+	[ -n "$statbin" ] || return 1
+	_m=$("$statbin" -c %a "$1" 2>/dev/null)
+	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
+	[ -n "$_m" ] || return 1
+	while [ ${#_m} -gt 3 ]; do case "$_m" in 0?*) _m=${_m#?} ;; *) return 1 ;; esac; done
+	while [ ${#_m} -lt 3 ]; do _m="0$_m"; done
+	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
+	case "$_g" in [2367]) return 1 ;; esac
+	case "$_w" in [2367]) return 1 ;; esac
+	_u=$("$statbin" -c %u "$1" 2>/dev/null)
+	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
+	if [ "$_u" != 0 ]; then [ -n "$me_uid" ] && [ "$_u" = "$me_uid" ] || return 1; fi
+}
+# Like core.ts hasTrustedOwnershipAndMode: every ancestor up to the trusted-bin or Cellar root must also pass trusted_one, so a bun reached through a group/world-writable or other-owned ancestor (e.g. a writable /opt/homebrew or Cellar parent) is rejected even if the file itself looks clean.
+# Pre-approval spawn binaries (bun) must be root-owned, file and every ancestor: a user-owned Homebrew prefix is current-user-writable by design, so location+current-user ownership alone would let a planted bun run before approval. Plugin source (trusted_one below) keeps root-or-current-user, as installs are user-owned.
+trusted_root_one() {
+	[ -n "$statbin" ] || return 1
+	_u=$("$statbin" -c %u "$1" 2>/dev/null)
+	case "$_u" in ''|*[!0-9]*) _u=$("$statbin" -f %u "$1" 2>/dev/null) ;; esac
+	[ "$_u" = 0 ] || return 1
+	_m=$("$statbin" -c %a "$1" 2>/dev/null)
+	case "$_m" in ''|*[!0-9]*) _m=$("$statbin" -f %Lp "$1" 2>/dev/null) ;; esac
+	[ -n "$_m" ] || return 1
+	while [ ${#_m} -gt 3 ]; do case "$_m" in 0?*) _m=${_m#?} ;; *) return 1 ;; esac; done
+	while [ ${#_m} -lt 3 ]; do _m="0$_m"; done
+	_rest=${_m#?}; _g=${_rest%?}; _w=${_m#??}
+	case "$_g" in [2367]) return 1 ;; esac
+	case "$_w" in [2367]) return 1 ;; esac
+}
+trusted_meta() {
+	trusted_root_one "$1" || return 1
+	_d=${1%/*}; case "$_d" in '') _d=/ ;; esac; [ "$_d" = "$1" ] && _d=/
+	while :; do
+		trusted_root_one "$_d" || return 1
+		case "$_d" in /usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin) return 0 ;; esac
+		[ "${_d##*/}" = Cellar ] && return 0
+		[ "$_d" = / ] && return 1
+		_p=${_d%/*}; case "$_p" in '') _p=/ ;; esac; _d=$_p
+	done
+}
+checked=""
+check_bun() {
+	checked=""
+	[ -n "$1" ] || return
+	case "$1" in /*) ;; *) return ;; esac
+	if [ -n "$realpath" ]; then
+		canon=$("$realpath" "$1" 2>/dev/null) || return
+		[ -n "$canon" ] || return
+		[ "${canon##*/}" = bun ] || return
+		dir=${canon%/*}
+		[ -n "$dir" ] || dir=/
+		case "$dir" in
+		/usr/local/bin|/opt/homebrew/bin|/usr/bin|/bin)
+			[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
+		*/Cellar/*/bin)
+			# Cellar trust anchors on BOTH the exact trusted bin entry AND a Cellar
+			# root under a trusted prefix; a Cellar-shaped path under a
+			# user-writable prefix (e.g. /tmp/.../Cellar/...) is never trusted.
+			case "$1" in
+			/usr/local/bin/bun|/opt/homebrew/bin/bun|/usr/bin/bun|/bin/bun)
+				case "$canon" in
+				/usr/local/Cellar/*/bin/bun|/opt/homebrew/Cellar/*/bin/bun)
+					[ -f "$canon" ] && [ -x "$canon" ] && trusted_meta "$canon" && checked="$canon" ;;
+				esac ;;
+			esac ;;
+		esac
+	else
+		case "$1" in
+		/usr/local/bin/*) rest=${1#/usr/local/bin/} ;;
+		/opt/homebrew/bin/*) rest=${1#/opt/homebrew/bin/} ;;
+		/usr/bin/*) rest=${1#/usr/bin/} ;;
+		/bin/*) rest=${1#/bin/} ;;
+		*) return ;;
+		esac
+		case "$rest" in ''|.*|*/*) return ;; esac
+		[ "$rest" = bun ] || return
+		[ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] && trusted_meta "$1" && checked="$1"
+	fi
+}
+# TOKEN_OPT_BUN/TOKEN_OPT_RTK are never honoured here: inherited from the
+# hook session, they are attacker-controllable, and TOKEN_OPT_RTK would
+# otherwise nominate the binary muse-cli spawns pre-approval.
+unset TOKEN_OPT_BUN TOKEN_OPT_RTK
+bun=""
+if [ -z "$bun" ]; then
+	for c in /usr/local/bin/bun /opt/homebrew/bin/bun /usr/bin/bun /bin/bun; do
+		check_bun "$c"
+		if [ -n "$checked" ]; then bun="$checked"; break; fi
+	done
+fi
+if [ -z "$bun" ]; then printf '%s' "$ask"; exit 0; fi
+# The bun binary alone is not the trust boundary: validate the plugin source
+# it is about to execute (entry, host binding, core, their directories, these
+# hook scripts, and the plugin manifest) with the same ownership/mode rule,
+# or a planted overwrite in a user-writable install would run before the
+# core's approval logic and could forge permissionDecision/updatedInput or
+# suppress the ask fallback.
+for f in "$root/src"/*.ts "$root/src/host"/*.ts "$root/src/host" "$root/src" "$root/hooks" "$root/hooks/muse-pre-tool" "$root/hooks/muse-prompt" "$root/.muse-plugin/plugin.json"; do
+	case "$f" in *.test.ts|*index-test-helpers.ts) continue ;; esac
+	trusted_one "$f" || { printf '%s' "$ask"; exit 0; }
+done
+# No in-tree hash manifest is consulted: hooks/integrity.sha256 and the
+# sources share one writable tree, so a same-user overwrite that replaces
+# the source can rewrite the manifest to match (a manifest also cannot
+# attest to itself), and a shipped all-zero placeholder manifest made this
+# verification fail on every event, leaving the integration dead. A
+# same-user overwrite of this tree is instead gated before execution in
+# the core: targetsPluginSource asks/blocks write-like tools aimed at the
+# tree and shell/script commands that merely mention it, and the
+# ownership/mode check above is defence in depth.
+out=$(printf '%s' "$payload" | "$bun" "$root/src/host/muse-cli.ts" 2>/dev/null) || { printf '%s' "$ask"; exit 0; }
+# Never forward arbitrary bun stdout verbatim: only an empty pass-through or a hookSpecificOutput object is protocol output; anything else asks on the original.
+case "$out" in ''|'{"hookSpecificOutput":'*) ;; *) printf '%s' "$ask"; exit 0 ;; esac
+printf '%s' "$out"
+exit 0

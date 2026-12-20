@@ -2,10 +2,18 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { setGraphifyBinForTests } from "./graph.ts";
-import { cleanups, drainCleanups, liveOf, mount, statusOf, tempDir, useHome, type TextOut } from "./index-test-helpers.ts";
+import {
+	cleanups,
+	drainCleanups,
+	liveOf,
+	mount,
+	statusOf,
+	tempDir,
+	useHome,
+	type TextOut,
+} from "./index-test-helpers.ts";
 
 afterEach(drainCleanups);
-
 
 describe("tokenOpt", () => {
 	test("does not register before_agent_start, dedupes long results once, and skips rtk when the extension exists", async () => {
@@ -21,11 +29,20 @@ describe("tokenOpt", () => {
 		const second = toolResult?.({ toolName: "read", content: [{ type: "text", text }] }) as TextOut;
 		expect(second?.content?.[0]?.text).toBe("token-opt: repeated read result omitted (201 chars)");
 		const short = "y".repeat(200);
-		expect(toolResult?.({ toolName: "read", content: [{ type: "text", text: short }] })).toBeUndefined();
-		const empty = toolResult?.({ toolName: "grep", content: [{ type: "text", text: "No matches found" }] }) as TextOut;
+		expect(
+			toolResult?.({ toolName: "read", content: [{ type: "text", text: short }] }),
+		).toBeUndefined();
+		const empty = toolResult?.({
+			toolName: "grep",
+			content: [{ type: "text", text: "No matches found" }],
+		}) as TextOut;
 		expect(empty?.content?.[0]?.text).toBe("token-opt: grep empty");
-		expect(toolResult?.({ toolName: "grep", content: [{ type: "text", text: "abc" }] })).toBeUndefined();
-		expect(toolResult?.({ toolName: "read", content: [{ type: "text", text: short }] })).toBeUndefined();
+		expect(
+			toolResult?.({ toolName: "grep", content: [{ type: "text", text: "abc" }] }),
+		).toBeUndefined();
+		expect(
+			toolResult?.({ toolName: "read", content: [{ type: "text", text: short }] }),
+		).toBeUndefined();
 		const toolCall = handlers.get("tool_call");
 		expect(toolCall).toBeDefined();
 		const proj = tempDir("token-opt-proj-");
@@ -42,7 +59,11 @@ describe("tokenOpt", () => {
 		mkdirSync(homeExt, { recursive: true });
 		writeFileSync(join(homeExt, "rtk.ts"), "export {};\n");
 		const bare = tempDir("token-opt-bare-");
-		const skippedHome = await toolCall?.({ toolName: "bash", cwd: bare, input: { command: "ls -la" } });
+		const skippedHome = await toolCall?.({
+			toolName: "bash",
+			cwd: bare,
+			input: { command: "ls -la" },
+		});
 		expect(skippedHome).toBeUndefined();
 
 		handlers.get("turn_start")?.({});
@@ -73,11 +94,20 @@ describe("tokenOpt", () => {
 		start?.({ sessionId: "sess-b" }, {});
 		expect(toolResult?.({ toolName: "read", content: [{ type: "text", text }] })).toBeUndefined();
 		const longer = "q".repeat(201);
-		expect(toolResult?.({ toolName: "read", content: [{ type: "text", text: longer }] })).toBeUndefined();
-		const repeated = toolResult?.({ toolName: "read", content: [{ type: "text", text: longer }] }) as TextOut;
-		expect(repeated?.content?.[0]?.text).toBe("token-opt: repeated read result omitted (201 chars)");
+		expect(
+			toolResult?.({ toolName: "read", content: [{ type: "text", text: longer }] }),
+		).toBeUndefined();
+		const repeated = toolResult?.({
+			toolName: "read",
+			content: [{ type: "text", text: longer }],
+		}) as TextOut;
+		expect(repeated?.content?.[0]?.text).toBe(
+			"token-opt: repeated read result omitted (201 chars)",
+		);
 		start?.({ sessionId: "sess-c" }, {});
-		expect(toolResult?.({ toolName: "read", content: [{ type: "text", text: longer }] })).toBeUndefined();
+		expect(
+			toolResult?.({ toolName: "read", content: [{ type: "text", text: longer }] }),
+		).toBeUndefined();
 	});
 
 	test("a repeat pointer names the call, and compaction resets the dedupe so the content can be read again", () => {
@@ -86,10 +116,16 @@ describe("tokenOpt", () => {
 		handlers.get("session_start")?.({ sessionId: "sess-compact" }, {});
 		const toolResult = handlers.get("tool_result");
 		const text = "w".repeat(300);
-		const event = { toolName: "grep", input: { command: "find the thing" }, content: [{ type: "text", text }] };
+		const event = {
+			toolName: "grep",
+			input: { command: "find the thing" },
+			content: [{ type: "text", text }],
+		};
 		expect(toolResult?.(event)).toBeUndefined();
 		const repeated = toolResult?.(event) as TextOut;
-		expect(repeated?.content?.[0]?.text).toBe("token-opt: repeated grep result omitted (300 chars) for find the thing");
+		expect(repeated?.content?.[0]?.text).toBe(
+			"token-opt: repeated grep result omitted (300 chars) for find the thing",
+		);
 		expect(handlers.has("session_compact")).toBe(true);
 		handlers.get("session_compact")?.({});
 		expect(toolResult?.(event)).toBeUndefined();
@@ -106,8 +142,13 @@ describe("tokenOpt", () => {
 		}) as { content: unknown[] };
 		expect(empty.content).toEqual([{ type: "text", text: "token-opt: screenshot empty" }, image]);
 		const text = "v".repeat(300);
-		expect(toolResult?.({ toolName: "screenshot", content: [{ type: "text", text }, image] })).toBeUndefined();
-		const repeated = toolResult?.({ toolName: "screenshot", content: [{ type: "text", text }, image] }) as { content: unknown[] };
+		expect(
+			toolResult?.({ toolName: "screenshot", content: [{ type: "text", text }, image] }),
+		).toBeUndefined();
+		const repeated = toolResult?.({
+			toolName: "screenshot",
+			content: [{ type: "text", text }, image],
+		}) as { content: unknown[] };
 		expect(repeated.content).toHaveLength(2);
 		expect(repeated.content[1]).toEqual(image);
 	});
@@ -133,16 +174,30 @@ describe("tokenOpt", () => {
 		handlers.get("session_start")?.({ sessionId: "sess-cost" }, {});
 		const end = handlers.get("message_end");
 		for (let i = 0; i < 3; i++) {
-			end?.({ message: { role: "assistant", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.004 } } } });
+			end?.({
+				message: {
+					role: "assistant",
+					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.004 } },
+				},
+			});
 		}
 		// 3 x $0.004 = 1.2 cents; per-message rounding would have published 0.
 		expect(liveOf(home).costCents).toBe(1);
 		for (let i = 0; i < 2; i++) {
-			end?.({ message: { role: "assistant", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.004 } } } });
+			end?.({
+				message: {
+					role: "assistant",
+					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.004 } },
+				},
+			});
 		}
 		expect(liveOf(home).costCents).toBe(2);
 		// The same response reported twice is billed once.
-		const dup = { role: "assistant", responseId: "resp-dup", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } } };
+		const dup = {
+			role: "assistant",
+			responseId: "resp-dup",
+			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } },
+		};
 		end?.({ message: dup });
 		end?.({ message: dup });
 		expect(liveOf(home).costCents).toBe(12);
@@ -152,7 +207,12 @@ describe("tokenOpt", () => {
 		const home = useHome();
 		const { handlers } = mount();
 		const end = handlers.get("message_end");
-		const message = () => ({ message: { role: "assistant", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0049 } } } });
+		const message = () => ({
+			message: {
+				role: "assistant",
+				usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0049 } },
+			},
+		});
 		handlers.get("session_start")?.({ sessionId: "sess-a" }, {});
 		end?.(message());
 		handlers.get("session_switch")?.({ sessionId: "sess-b" }, {});
@@ -198,8 +258,20 @@ describe("tokenOpt", () => {
 		handlers.get("session_start")?.({ sessionId: "sess-usage" }, {});
 		const end = handlers.get("message_end");
 		end?.({ message: { role: "assistant", responseId: "m-late", duration: 4 } });
-		end?.({ message: { role: "assistant", responseId: "m-late", usage: { input: 7, output: 1, cacheRead: 0, cacheWrite: 0 } } });
-		end?.({ message: { role: "assistant", responseId: "m-late", usage: { input: 7, output: 1, cacheRead: 0, cacheWrite: 0 } } });
+		end?.({
+			message: {
+				role: "assistant",
+				responseId: "m-late",
+				usage: { input: 7, output: 1, cacheRead: 0, cacheWrite: 0 },
+			},
+		});
+		end?.({
+			message: {
+				role: "assistant",
+				responseId: "m-late",
+				usage: { input: 7, output: 1, cacheRead: 0, cacheWrite: 0 },
+			},
+		});
 		const live = liveOf(home);
 		expect(live.providerInput).toBe(7);
 		expect(live.lastTurnMs).toBe(4);
@@ -215,13 +287,17 @@ describe("tokenOpt", () => {
 			input: { path: "src/kept.ts" },
 			content: [{ type: "text", text: body }],
 		});
-		const span = await tools.get("read_span")?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
+		const span = await tools
+			.get("read_span")
+			?.execute("1", { path: "src/kept.ts", start: 1, end: 1 });
 		expect(span?.content[0]?.text).toContain("export function kept()");
 		expect(span?.content[0]?.text).not.toContain("x".repeat(100));
 		const root = tempDir("token-opt-span-");
 		const secret = "SECRET_FILE_BODY_SHOULD_NOT_LEAK";
 		writeFileSync(join(root, "kept.ts"), `${secret}\n`);
-		const miss = await tools.get("read_span")?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
+		const miss = await tools
+			.get("read_span")
+			?.execute("2", { path: join(root, "kept.ts"), start: 1, end: 1 });
 		expect(miss?.content[0]?.text).not.toContain(secret);
 	});
 });
@@ -237,7 +313,11 @@ describe("tokenOpt compact command", () => {
 					messages.push(message);
 				},
 			},
-			compact: async (options: { mode: string; onComplete?: (result: unknown) => void; onError?: (error: Error) => void }) => {
+			compact: async (options: {
+				mode: string;
+				onComplete?: (result: unknown) => void;
+				onError?: (error: Error) => void;
+			}) => {
 				expect(options.mode).toBe("snapcompact");
 				options.onComplete?.({});
 			},
@@ -273,7 +353,10 @@ describe("tokenOpt gap fixes", () => {
 	test("bills an assistant message without an id once per message object", async () => {
 		const home = useHome();
 		const { handlers, commands } = mount();
-		const message = { role: "assistant", usage: { input: 1, output: 0, cacheRead: 3, cacheWrite: 0 } };
+		const message = {
+			role: "assistant",
+			usage: { input: 1, output: 0, cacheRead: 3, cacheWrite: 0 },
+		};
 		handlers.get("message_end")?.({ message });
 		handlers.get("message_end")?.({ message });
 		await statusOf(commands);
@@ -289,23 +372,30 @@ describe("tokenOpt gap fixes", () => {
 		expect(await toolCallInChild({ home, path: empty, cwd, command: "git status" })).toBeNull();
 	});
 
-	test("rewrites a bash command through rtk when the extension is absent and rtk is on PATH", async () => {
+	test("an rtk on PATH outside the trusted directories is never spawned, so the command passes through", async () => {
 		const home = tempDir("token-opt-home-");
 		const bin = tempDir("token-opt-bin-");
 		writeFileSync(
 			join(bin, "rtk"),
-			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join("\n"),
+			["#!/bin/sh", 'if [ "$1" = rewrite ]; then', '  printf "rtk fake %s\\n" "$2"', "fi", ""].join(
+				"\n",
+			),
 			{ mode: 0o755 },
 		);
 		const cwd = tempDir("token-opt-bare-");
 		const rewritten = (await toolCallInChild({ home, path: bin, cwd, command: "git status" })) as {
 			input: { command: string };
 		} | null;
-		expect(rewritten?.input.command).toBe("rtk fake git status");
+		expect(rewritten).toBeNull();
 	});
 
 	// Bun.which reads PATH once at process start, so the rtk lookup is exercised in a child process with its own PATH.
-	async function toolCallInChild(opts: { home: string; path: string; cwd: string; command: string }): Promise<unknown> {
+	async function toolCallInChild(opts: {
+		home: string;
+		path: string;
+		cwd: string;
+		command: string;
+	}): Promise<unknown> {
 		const indexPath = new URL("./index.ts", import.meta.url).pathname;
 		const script = [
 			`import tokenOpt from ${JSON.stringify(indexPath)};`,
@@ -339,7 +429,9 @@ describe("tokenOpt graph tools", () => {
 		useHome();
 		const root = tempDir("token-opt-graph-");
 		const bin = join(root, "graphify");
-		writeFileSync(bin, "#!/bin/sh\nprintf 'graphify-tokens: 100 40\\nanswer\\n'\n", { mode: 0o755 });
+		writeFileSync(bin, "#!/bin/sh\nprintf 'graphify-tokens: 100 40\\nanswer\\n'\n", {
+			mode: 0o755,
+		});
 		setGraphifyBinForTests(bin);
 		cleanups.push(() => setGraphifyBinForTests(null));
 		const { tools, commands } = mount();
@@ -356,10 +448,17 @@ describe("tokenOpt graph tools", () => {
 		// Either "no graph.json" (exit 2) or "command not found" (exit 127): both are failures, never an answer.
 		const root = tempDir("token-opt-nograph-");
 		const { tools } = mount();
-		const result = await tools.get("graph_query")?.execute("1", { question: "what" }, undefined, undefined, { cwd: root });
+		const result = await tools
+			.get("graph_query")
+			?.execute("1", { question: "what" }, undefined, undefined, { cwd: root });
 		expect(result?.isError).toBe(true);
 		expect(result?.content[0]?.text).toContain("graphify:");
-		const live = liveOf(home) as { points: unknown[]; baselineTokens: number; currentTokens: number; lastQueryMs?: number };
+		const live = liveOf(home) as {
+			points: unknown[];
+			baselineTokens: number;
+			currentTokens: number;
+			lastQueryMs?: number;
+		};
 		expect(live.points).toEqual([]);
 		expect(live.baselineTokens).toBe(0);
 		expect(live.currentTokens).toBe(0);
@@ -373,11 +472,15 @@ describe("tokenOpt graph tools", () => {
 		writeFileSync(join(home, ".omp", "agent", "token-opt"), "not a directory");
 		const root = tempDir("token-opt-graph-");
 		const bin = join(root, "graphify");
-		writeFileSync(bin, "#!/bin/sh\nprintf 'graphify-tokens: 100 40\\nanswer\\n'\n", { mode: 0o755 });
+		writeFileSync(bin, "#!/bin/sh\nprintf 'graphify-tokens: 100 40\\nanswer\\n'\n", {
+			mode: 0o755,
+		});
 		setGraphifyBinForTests(bin);
 		cleanups.push(() => setGraphifyBinForTests(null));
 		const { tools } = mount();
-		const result = await tools.get("graph_query")?.execute("1", { question: "what" }, undefined, undefined, { cwd: root });
+		const result = await tools
+			.get("graph_query")
+			?.execute("1", { question: "what" }, undefined, undefined, { cwd: root });
 		expect(result?.isError).toBeUndefined();
 		expect(result?.content[0]?.text).toContain("answer");
 	});
@@ -400,55 +503,10 @@ describe("tokenOpt failure paths and bounded memory", () => {
 	}
 
 	function loggedWith(spy: { mock: { calls: unknown[][] } }, code: string): unknown[][] {
-		return spy.mock.calls.filter((call) => (call[1] as { code?: string } | undefined)?.code === code);
+		return spy.mock.calls.filter(
+			(call) => (call[1] as { code?: string } | undefined)?.code === code,
+		);
 	}
-
-	// Fake rtk: the first `gain` call fails; later calls report 100, then 110, tokens saved.
-	const RTK_GAIN_SCRIPT = String.raw`#!/bin/sh
-if [ "$1" = gain ]; then
-  n=$(cat "$GAIN_COUNT" 2>/dev/null || echo 0)
-  n=$((n + 1))
-  echo "$n" > "$GAIN_COUNT"
-  if [ "$n" -eq 1 ]; then exit 1; fi
-  echo "{\"summary\":{\"total_saved\":$((100 + 10 * (n - 2)))}}"
-fi
-`;
-
-	test("a failed rtk gain read at session start is retried on the next status call", async () => {
-		const home = tempDir("token-opt-home-");
-		const bin = tempDir("token-opt-bin-");
-		writeFileSync(join(bin, "rtk"), RTK_GAIN_SCRIPT, { mode: 0o755 });
-		const indexPath = new URL("./index.ts", import.meta.url).pathname;
-		// Bun.which reads PATH once at process start, so the child gets its own PATH with the fake rtk first.
-		const script = [
-			`import tokenOpt from ${JSON.stringify(indexPath)};`,
-			"(async () => {",
-			"  const handlers = new Map();",
-			"  const commands = new Map();",
-			"  tokenOpt({",
-			"    setLabel() {}, zod: { object: () => ({}), string: () => ({}) }, registerTool() {},",
-			"    registerCommand(name, options) { commands.set(name, options.handler); },",
-			"    on(event, handler) { handlers.set(event, handler); }, events: { emit() {} },",
-			"  });",
-			'  handlers.get("session_start")({ sessionId: "sess-rtk" }, {});',
-			'  let status = "";',
-			'  await commands.get("token-status")("", { ui: { notify(message) { status = message; } } });',
-			"  console.log(JSON.stringify(status));",
-			"})();",
-		].join("\n");
-		const proc = Bun.spawn([process.execPath, "-e", script], {
-			env: { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin`, GAIN_COUNT: join(bin, "gain-count") },
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const [out, err, code] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		if (code !== 0) throw new Error(`child exited ${code}: ${err}`);
-		expect(JSON.parse(out.trim())).toContain("rtk saved 10");
-	});
 
 	test("a throwing ui.notify on the compact path is logged once and does not escape", async () => {
 		useHome();
@@ -493,7 +551,11 @@ fi
 		handlers.get("session_start")?.({ sessionId: "sess-seen" }, {});
 		const end = handlers.get("message_end");
 		const message = (responseId: string) => ({
-			message: { role: "assistant", responseId, usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 } },
+			message: {
+				role: "assistant",
+				responseId,
+				usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+			},
 		});
 		// The bound is 4,096 entries, so 4,097 distinct responses evict the first one.
 		for (let i = 0; i < 4_097; i++) end?.(message(`resp-${i}`));
@@ -511,12 +573,15 @@ fi
 		const toolResult = handlers.get("tool_result");
 		// Each text is over the dedupe minimum and under the shrink threshold, so only the dedupe decides its output.
 		const sized = (i: number) => `r${i}-`.padEnd(250, "x");
-		const send = (text: string) => toolResult?.({ toolName: "grep", content: [{ type: "text", text }] });
+		const send = (text: string) =>
+			toolResult?.({ toolName: "grep", content: [{ type: "text", text }] });
 		expect(send(sized(0))).toBeUndefined();
 		// 4,096 more distinct results push the first one out of the 4,096-entry bound.
 		for (let i = 1; i <= 4_096; i++) expect(send(sized(i))).toBeUndefined();
 		expect(send(sized(0))).toBeUndefined();
 		const repeated = send(sized(4_096)) as TextOut;
-		expect(repeated?.content?.[0]?.text).toBe("token-opt: repeated grep result omitted (250 chars)");
+		expect(repeated?.content?.[0]?.text).toBe(
+			"token-opt: repeated grep result omitted (250 chars)",
+		);
 	});
 });

@@ -1,8 +1,19 @@
-import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	linkSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-export type SavingsSource = "provider" | "compress" | "graph";
+export type SavingsSource = "provider" | "compress" | "graph" | "normalize";
 
 export interface SavingsPoint {
 	at: number;
@@ -48,7 +59,12 @@ export class LedgerReject extends Error {
 	}
 }
 
-const SOURCES: Record<string, true> = { provider: true, compress: true, graph: true };
+const SOURCES: Record<string, true> = {
+	provider: true,
+	compress: true,
+	graph: true,
+	normalize: true,
+};
 const MAX_POINTS = 200;
 
 export function defaultTokenOptDir(): string {
@@ -81,7 +97,13 @@ function optionalField(value: unknown, present: boolean, max?: number): boolean 
 
 export function isValidPoint(point: unknown): point is SavingsPoint {
 	if (typeof point !== "object" || point === null) return false;
-	if (!("at" in point) || !("source" in point) || !("baseline" in point) || !("current" in point) || !("saved" in point)) {
+	if (
+		!("at" in point) ||
+		!("source" in point) ||
+		!("baseline" in point) ||
+		!("current" in point) ||
+		!("saved" in point)
+	) {
 		return false;
 	}
 	const at = point.at;
@@ -89,7 +111,8 @@ export function isValidPoint(point: unknown): point is SavingsPoint {
 	const baseline = point.baseline;
 	const current = point.current;
 	const saved = point.saved;
-	if (!isNonNegInt(at) || !isNonNegInt(baseline) || !isNonNegInt(current) || !isNonNegInt(saved)) return false;
+	if (!isNonNegInt(at) || !isNonNegInt(baseline) || !isNonNegInt(current) || !isNonNegInt(saved))
+		return false;
 	if (typeof source !== "string" || !SOURCES[source]) return false;
 	return saved === baseline - current;
 }
@@ -97,15 +120,29 @@ export function isValidPoint(point: unknown): point is SavingsPoint {
 export function isValidSnapshot(value: unknown, sessionId?: string): value is TokenSavingsSnapshot {
 	if (typeof value !== "object" || value === null) return false;
 	if (!("v" in value) || !("sessionId" in value) || !("updatedAt" in value)) return false;
-	if (!("baselineTokens" in value) || !("currentTokens" in value) || !("savedTokens" in value) || !("points" in value)) {
+	if (
+		!("baselineTokens" in value) ||
+		!("currentTokens" in value) ||
+		!("savedTokens" in value) ||
+		!("points" in value)
+	) {
 		return false;
 	}
-	if (value.v !== 1 || typeof value.sessionId !== "string" || !isValidSessionId(value.sessionId)) return false;
+	if (value.v !== 1 || typeof value.sessionId !== "string" || !isValidSessionId(value.sessionId))
+		return false;
 	if (sessionId !== undefined && value.sessionId !== sessionId) return false;
-	if (!isNonNegInt(value.updatedAt) || !isNonNegInt(value.baselineTokens) || !isNonNegInt(value.currentTokens)) {
+	if (
+		!isNonNegInt(value.updatedAt) ||
+		!isNonNegInt(value.baselineTokens) ||
+		!isNonNegInt(value.currentTokens)
+	) {
 		return false;
 	}
-	if (!isNonNegInt(value.savedTokens) || value.savedTokens !== value.baselineTokens - value.currentTokens) return false;
+	if (
+		!isNonNegInt(value.savedTokens) ||
+		value.savedTokens !== value.baselineTokens - value.currentTokens
+	)
+		return false;
 	const lastTurnMs = "lastTurnMs" in value ? value.lastTurnMs : undefined;
 	const cacheHitPct = "cacheHitPct" in value ? value.cacheHitPct : undefined;
 	const lastQueryMs = "lastQueryMs" in value ? value.lastQueryMs : undefined;
@@ -166,7 +203,9 @@ function quarantine(file: string, errorClass: string): undefined {
 		moved = false;
 	}
 	const outcome = moved ? `moved aside as ${basename(aside)}` : "could not be moved aside";
-	process.emitWarning(`ledger snapshot ${basename(file)} is corrupt (${errorClass}); ${outcome}`, { code: LEDGER_WARNING_CODE });
+	process.emitWarning(`ledger snapshot ${basename(file)} is corrupt (${errorClass}); ${outcome}`, {
+		code: LEDGER_WARNING_CODE,
+	});
 	return undefined;
 }
 
@@ -393,7 +432,12 @@ export interface Ledger {
 	record(point: SavingsPoint): TokenSavingsSnapshot;
 	snapshot(): TokenSavingsSnapshot | null;
 	notePerf(fields: PerfFields): TokenSavingsSnapshot;
-	addProviderUsage(input: number, cacheRead: number, cacheWrite: number, output?: number): TokenSavingsSnapshot;
+	addProviderUsage(
+		input: number,
+		cacheRead: number,
+		cacheWrite: number,
+		output?: number,
+	): TokenSavingsSnapshot;
 	/** Forces pending snapshot writes to disk. Resolves at once when asyncWrites is off. Never rejects. */
 	flush(): Promise<void>;
 	/** Failed flush writes plus dirty markers dropped past maxPendingSessions. */
@@ -595,27 +639,39 @@ export function createLedger(options?: {
 	}
 
 	function notePerf(fields: PerfFields): TokenSavingsSnapshot {
-		if (!optionalField(fields.lastTurnMs, fields.lastTurnMs !== undefined)) throw new LedgerReject("invalid lastTurnMs");
-		if (!optionalField(fields.cacheHitPct, fields.cacheHitPct !== undefined, 100)) throw new LedgerReject("invalid cacheHitPct");
-		if (!optionalField(fields.lastQueryMs, fields.lastQueryMs !== undefined)) throw new LedgerReject("invalid lastQueryMs");
-		if (!optionalField(fields.rtkSavedTokens, fields.rtkSavedTokens !== undefined)) throw new LedgerReject("invalid rtkSavedTokens");
+		if (!optionalField(fields.lastTurnMs, fields.lastTurnMs !== undefined))
+			throw new LedgerReject("invalid lastTurnMs");
+		if (!optionalField(fields.cacheHitPct, fields.cacheHitPct !== undefined, 100))
+			throw new LedgerReject("invalid cacheHitPct");
+		if (!optionalField(fields.lastQueryMs, fields.lastQueryMs !== undefined))
+			throw new LedgerReject("invalid lastQueryMs");
+		if (!optionalField(fields.rtkSavedTokens, fields.rtkSavedTokens !== undefined))
+			throw new LedgerReject("invalid rtkSavedTokens");
 		if (!optionalField(fields.lastPayloadChars, fields.lastPayloadChars !== undefined)) {
 			throw new LedgerReject("invalid lastPayloadChars");
 		}
-		if (!optionalField(fields.ttftMs, fields.ttftMs !== undefined)) throw new LedgerReject("invalid ttftMs");
-		if (!optionalField(fields.lastIdleMs, fields.lastIdleMs !== undefined)) throw new LedgerReject("invalid lastIdleMs");
-		if (!optionalField(fields.costCents, fields.costCents !== undefined)) throw new LedgerReject("invalid costCents");
-		if (!optionalField(fields.providerInput, fields.providerInput !== undefined)) throw new LedgerReject("invalid providerInput");
-		if (!optionalField(fields.providerOutput, fields.providerOutput !== undefined)) throw new LedgerReject("invalid providerOutput");
+		if (!optionalField(fields.ttftMs, fields.ttftMs !== undefined))
+			throw new LedgerReject("invalid ttftMs");
+		if (!optionalField(fields.lastIdleMs, fields.lastIdleMs !== undefined))
+			throw new LedgerReject("invalid lastIdleMs");
+		if (!optionalField(fields.costCents, fields.costCents !== undefined))
+			throw new LedgerReject("invalid costCents");
+		if (!optionalField(fields.providerInput, fields.providerInput !== undefined))
+			throw new LedgerReject("invalid providerInput");
+		if (!optionalField(fields.providerOutput, fields.providerOutput !== undefined))
+			throw new LedgerReject("invalid providerOutput");
 		if (!optionalField(fields.providerCacheRead, fields.providerCacheRead !== undefined)) {
 			throw new LedgerReject("invalid providerCacheRead");
 		}
 		if (!optionalField(fields.providerCacheWrite, fields.providerCacheWrite !== undefined)) {
 			throw new LedgerReject("invalid providerCacheWrite");
 		}
-		if (!optionalField(fields.prefixChanged, fields.prefixChanged !== undefined, 1)) throw new LedgerReject("invalid prefixChanged");
-		if (!optionalField(fields.toolsChanged, fields.toolsChanged !== undefined, 1)) throw new LedgerReject("invalid toolsChanged");
-		if (!optionalField(fields.graphReady, fields.graphReady !== undefined, 1)) throw new LedgerReject("invalid graphReady");
+		if (!optionalField(fields.prefixChanged, fields.prefixChanged !== undefined, 1))
+			throw new LedgerReject("invalid prefixChanged");
+		if (!optionalField(fields.toolsChanged, fields.toolsChanged !== undefined, 1))
+			throw new LedgerReject("invalid toolsChanged");
+		if (!optionalField(fields.graphReady, fields.graphReady !== undefined, 1))
+			throw new LedgerReject("invalid graphReady");
 		const { id, previous } = requireActive();
 		const next: TokenSavingsSnapshot = {
 			v: 1,
@@ -638,15 +694,26 @@ export function createLedger(options?: {
 		if (fields.providerInput !== undefined) next.providerInput = fields.providerInput;
 		if (fields.providerOutput !== undefined) next.providerOutput = fields.providerOutput;
 		if (fields.providerCacheRead !== undefined) next.providerCacheRead = fields.providerCacheRead;
-		if (fields.providerCacheWrite !== undefined) next.providerCacheWrite = fields.providerCacheWrite;
+		if (fields.providerCacheWrite !== undefined)
+			next.providerCacheWrite = fields.providerCacheWrite;
 		if (fields.prefixChanged !== undefined) next.prefixChanged = fields.prefixChanged;
 		if (fields.toolsChanged !== undefined) next.toolsChanged = fields.toolsChanged;
 		if (fields.graphReady !== undefined) next.graphReady = fields.graphReady;
 		return commit(next, id);
 	}
 
-	function addProviderUsage(input: number, cacheRead: number, cacheWrite: number, output = 0): TokenSavingsSnapshot {
-		if (!isNonNegInt(input) || !isNonNegInt(cacheRead) || !isNonNegInt(cacheWrite) || !isNonNegInt(output)) {
+	function addProviderUsage(
+		input: number,
+		cacheRead: number,
+		cacheWrite: number,
+		output = 0,
+	): TokenSavingsSnapshot {
+		if (
+			!isNonNegInt(input) ||
+			!isNonNegInt(cacheRead) ||
+			!isNonNegInt(cacheWrite) ||
+			!isNonNegInt(output)
+		) {
 			throw new LedgerReject("invalid provider usage");
 		}
 		const { id } = requireActive();
@@ -670,7 +737,13 @@ export function createLedger(options?: {
 		usage.set(id, row);
 		const denom = providerInput + providerCacheRead + providerCacheWrite;
 		const cacheHitPct = denom === 0 ? 0 : Math.round((providerCacheRead * 100) / denom);
-		return notePerf({ cacheHitPct, providerInput, providerOutput, providerCacheRead, providerCacheWrite });
+		return notePerf({
+			cacheHitPct,
+			providerInput,
+			providerOutput,
+			providerCacheRead,
+			providerCacheWrite,
+		});
 	}
 
 	return {

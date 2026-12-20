@@ -92,7 +92,12 @@ describe("option validation", () => {
 });
 
 describe("scopedKey", () => {
-	const base = { tenant: "acme", repo: "/home/alice/secret-repo", stamp: "abc123", args: ["graph", "--json"] };
+	const base = {
+		tenant: "acme",
+		repo: "/home/alice/secret-repo",
+		stamp: "abc123",
+		args: ["graph", "--json"],
+	};
 
 	test("same input yields the same key with the versioned prefix and a sha256 hex digest", () => {
 		const first = scopedKey(base);
@@ -263,8 +268,12 @@ describe("failure logging", () => {
 		const cache = createSharedCache({ url: "://not a valid url" });
 		try {
 			expect(await cache.get("k")).toBeNull();
-			const logged = warnings.mock.calls.filter((call) => (call[1] as { code?: string } | undefined)?.code === "TOKEN_OPT_SHARED_CACHE");
-			expect(logged).toEqual([["shared cache unavailable (TypeError); falling back", { code: "TOKEN_OPT_SHARED_CACHE" }]]);
+			const logged = warnings.mock.calls.filter(
+				(call) => (call[1] as { code?: string } | undefined)?.code === "TOKEN_OPT_SHARED_CACHE",
+			);
+			expect(logged).toEqual([
+				["shared cache unavailable (TypeError); falling back", { code: "TOKEN_OPT_SHARED_CACHE" }],
+			]);
 		} finally {
 			warnings.mockRestore();
 			await cache.close();
@@ -320,7 +329,11 @@ describe("acquire fails open", () => {
 		});
 		const address = silent.address();
 		if (typeof address === "string" || address === null) throw new Error("no TCP address");
-		const cache = createSharedCache({ url: `redis://127.0.0.1:${address.port}`, timeoutMs: 150, breakerThreshold: 5 });
+		const cache = createSharedCache({
+			url: `redis://127.0.0.1:${address.port}`,
+			timeoutMs: 150,
+			breakerThreshold: 5,
+		});
 		try {
 			const started = performance.now();
 			await expect(cache.acquire("tokopt:v1:k", 1000)).resolves.toBe("unavailable");
@@ -334,7 +347,11 @@ describe("acquire fails open", () => {
 	});
 
 	test("an out-of-range ttl is unavailable with no I/O, so the breaker does not move", async () => {
-		const cache = createSharedCache({ url: REFUSED_URL, breakerThreshold: 1, breakerCooldownMs: 60_000 });
+		const cache = createSharedCache({
+			url: REFUSED_URL,
+			breakerThreshold: 1,
+			breakerCooldownMs: 60_000,
+		});
 		try {
 			for (const ttl of [0, 60_001, Number.NaN]) {
 				await expect(cache.acquire("tokopt:v1:k", ttl)).resolves.toBe("unavailable");
@@ -392,7 +409,9 @@ describe.skipIf(!Bun.which("redis-server"))("acquire lease on live redis", () =>
 		expect(await cache.acquire(key, 5000)).toBe("granted");
 		const raw = new Bun.RedisClient(url);
 		try {
-			expect(await raw.get(key)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+			expect(await raw.get(key)).toMatch(
+				/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+			);
 			const ttl = await raw.ttl(key);
 			expect(ttl).toBeGreaterThan(0);
 			expect(ttl).toBeLessThanOrEqual(5);

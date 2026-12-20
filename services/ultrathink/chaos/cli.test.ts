@@ -603,7 +603,9 @@ describe("pipeline run and score", () => {
 		};
 		expect(recorded.details.watchdogMs).toBe(45000);
 		expect(recorded.details.stallMs).toBe(9000);
-	});
+		// Explicit budget: two real pipeline runs are wall-clock work that outrun
+		// the 5 s default on the Bun 1.2 leg (passes alone in ~9 s there).
+	}, 30000);
 
 	test("--watchdog-ms and --stall-ms out of range or malformed exit 2", async () => {
 		for (const flag of ["--watchdog-ms", "--stall-ms"]) {
@@ -653,7 +655,9 @@ describe("pipeline run and score", () => {
 		expect(asked).toHaveLength(1);
 		expect(asked[0]?.duty).toBe(1);
 		expect(h.stdout()).toContain("  pass pressure");
-	});
+		// Explicit budget: a real pipeline run that outruns the 5 s default under
+		// load on the Bun 1.2 leg (passes alone in ~2.5 s there).
+	}, 30000);
 
 	test("--pressure that the host did not deliver fails the run with pressure-not-applied", async () => {
 		const h = harness({ startPressure: stubPressure(0.01) });
@@ -663,7 +667,7 @@ describe("pipeline run and score", () => {
 		expect(code).toBe(1);
 		expect(h.stdout()).toContain("fail pressure (pressure-not-applied");
 		expect(h.stdout()).toContain("FAILED");
-	});
+	}, 30000);
 
 	test("usage errors exit 2 and run nothing", async () => {
 		const bad: string[][] = [

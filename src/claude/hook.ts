@@ -158,6 +158,12 @@ import {
 	type TodoSnapshotItem,
 	updateRecall,
 } from "./state.ts";
+import {
+	anchorKeyForStateDir,
+	sealForRecordWithKey,
+	stemOfPath,
+	verifyOriginSealWithKey,
+} from "./origin-seal.ts";
 
 export interface PromptSubmitInput {
 	session_id?: string;
@@ -671,8 +677,50 @@ export function savePlanRecord(
 			const late = (prior?.clarifications ?? []).filter(
 				(c) => c.answer && c.source !== "knowledge",
 			);
-			let merged = carryRepoAttribution(prior, record);
-			if (late.length > 0) {
+			// F-5/F-6: do not carry (and then seal-stamp) repo attribution or ship
+			// from a prior record whose seal does not verify - deleting the seal
+			// must not downgrade a tampered prior to trusted legacy. A seal-absent
+			// prior in a key-less dir keeps carry behaviour (nothing is stamped).
+			// F-5: capture the anchor key ONCE; the unverified checks and the
+			// final stamp below all use this single read, so a key created or
+			// rotated by another process between them cannot seal carried
+			// unverified provenance the checks meant to drop.
+			const stem = stemOfPath(statePath);
+			const anchorKey = anchorKeyForStateDir(stateDir);
+			// F-5: uniform strip-detection - in a key-present dir (captured key
+			// is a Buffer) ANY unverified prior prunes, seal present or stripped.
+			// F-6: key-less legacy carry (src/host/omp.ts parity): with no
+			// anchor key (null) and no seal on the prior, !sealable — the
+			// prior carries and nothing is stamped (sealForRecordWithKey
+			// is undefined without a key), so pruning would only lose
+			// workRepos/repoMismatch/late answers for no sealing benefit.
+			// A present-but-invalid seal, or any unverified prior in a
+			// key-present/corrupt-key dir, still prunes.
+			// F-10 (uniform with omp/answers/state): a seal-absent prior in a
+			// key-present/corrupt-key dir (anchorKey !== null) prunes like a
+			// present-but-invalid seal - indistinguishable from a stripped
+			// seal, so carrying it would reseal planted provenance. Only a
+			// seal-absent prior with no key (null) carries honestly unsealed.
+			// F-7: seal-absent in a key-present/corrupt-key dir prunes too.
+			const priorUnverified =
+				prior !== undefined &&
+				anchorKey !== null &&
+				!verifyOriginSealWithKey(anchorKey, prior, stem);
+			let merged = priorUnverified ? record : carryRepoAttribution(prior, record);
+			if (priorUnverified) {
+				// F-5: merged is the FRESH record, not the prior - keep its own
+				// observed workRepos, plan label and clarifications. Only fields
+				// a fresh plan record never legitimately carries from the prior
+				// (ship provenance, a prior-computed repoMismatch) are dropped;
+				// prior workRepos/plan/decisions/result are absent from merged
+				// already because no carry ran above.
+				const { ship: _dropped, repoMismatch: _mismatch, ...rest } = merged;
+				merged = rest;
+			}
+			// F-4: never overlay an unverified prior's late answers onto the
+			// record that is about to be seal-stamped; they drop with the
+			// other carried provenance.
+			if (!priorUnverified && late.length > 0) {
 				const byQuestion = new Map<string, Clarification>(
 					late.map((c) => [normalizeQuestion(c.question), c]),
 				);
@@ -692,6 +740,23 @@ export function savePlanRecord(
 					};
 				}
 			}
+			// F-1 (V2-3 / V3-4): stamp the origin seal over the FINAL object
+			// actually written - after carryRepoAttribution and the clarifications
+			// overlay - on every save, so plan-only records (labelled repo only)
+			// stay bindable and a replan re-stamps. carryRepoAttribution is a
+			// CARRY, not an observation: post-replan the seal attests "edited
+			// under some earlier plan of this session", the intended weaker claim.
+			// F-9: the former stamp-time recheck was dead code (a subset of
+			// priorUnverified under the same captured anchorKey); the live
+			// priorUnverified prune above under that single key read is the gate.
+			const stamp = sealForRecordWithKey(anchorKey, merged, stem);
+			merged =
+				stamp === undefined
+					? (() => {
+							const { originSeal: _seal, ...rest } = merged;
+							return rest;
+						})()
+					: { ...merged, originSeal: stamp };
 			writeFileAtomic(specPath, `${merged.result.xml}\n`);
 			lastNote = writeSession(stateDir, merged);
 			if (lastNote) log(lastNote);
@@ -1985,6 +2050,10 @@ export async function runPromptSubmit(
 		}
 
 		let graph: ThoughtGraph | undefined;
+		// F-23: runThink's measured accounting line (ctx.branchCalls/selectionCalls,
+		// graph-failure skips included as zero) -- persisted verbatim instead of a
+		// node derivation that counts allocated branches never actually called.
+		let measuredPromptAccounting: string | undefined;
 		let thinkDegraded: string[] = [];
 		/** Redacted, bounded cause per degraded token ("graph", "fill:<id>", "clarify", "think", "state"); shown in the notice and stage details. */
 		const degradedCauses: Record<string, string> = {};
@@ -2034,6 +2103,7 @@ export async function runPromptSubmit(
 				throwIfCancelled(cancellation);
 				result = thought;
 				graph = thought.graph;
+				measuredPromptAccounting = thought.promptAccounting;
 				thinkDegraded = [
 					...(thought.degraded.graph ? ["graph"] : []),
 					...thought.degraded.fills.map((id) => `fill:${id}`),
@@ -2508,7 +2578,10 @@ export async function runPromptSubmit(
 							secondUpliftXml: second.xml,
 							finalXml: result.xml,
 						}),
-						promptAccounting: doubleUpliftAccounting(graph.nodes.length),
+						// F-23: persist runThink's measured totals when present (zero-spend
+						// graph-failure skips included); derive from nodes only for seams
+						// that hand back no measured line.
+						promptAccounting: measuredPromptAccounting ?? doubleUpliftAccounting(graph.nodes),
 						dispatchGate: {
 							specialistsBeforeFinal: gate.specialists_before_final,
 							finalPromptLanded: gate.final_prompt_landed,
@@ -2526,7 +2599,7 @@ export async function runPromptSubmit(
 				record = {
 					...record,
 					stageMetrics: buildStageMetrics({ graph, upliftXml: result.xml, finalXml: result.xml }),
-					promptAccounting: doubleUpliftAccounting(graph.nodes.length),
+					promptAccounting: measuredPromptAccounting ?? doubleUpliftAccounting(graph.nodes),
 					dispatchGate: {
 						specialistsBeforeFinal: gate.specialists_before_final,
 						finalPromptLanded: gate.final_prompt_landed,

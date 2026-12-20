@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, shrinkToolText } from "./compress.ts";
 
 describe("shrinkToolText", () => {
 	test("no-op under 4000 chars", () => {
@@ -39,7 +39,9 @@ describe("shrinkToolText", () => {
 			expect(text.length).toBeGreaterThan(4000);
 			const out = shrinkToolText(text, 500);
 			const omitted = text.length - 500;
-			expect(out.text).toBe(`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`);
+			expect(out.text).toBe(
+				`${text.slice(0, 300)}\n… omitted ${omitted} chars …\n${text.slice(-200)}`,
+			);
 			expect(out.saved).toBe(out.baseline - out.current);
 			expect(out.saved).toBeGreaterThan(0);
 		});
@@ -65,8 +67,52 @@ describe("shrinkToolText", () => {
 		);
 	});
 
+	test("isolate-heavy text stays within cap at head and tail cuts (F-1)", () => {
+		const text = "\u2066".repeat(10_000) + "\n" + "filler line\n".repeat(100);
+		const out = shrinkToolText(text, 500).text;
+		expect(out.length).toBeLessThan(600);
+		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted).toBeGreaterThanOrEqual(0);
+		const head = out.split("\n… omitted")[0] ?? "";
+		const tail = out.slice(out.lastIndexOf("\n") + 1);
+		const bal = (s: string) =>
+			(s.match(/[\u2066\u2067\u2068]/g) ?? []).length === (s.match(/\u2069/g) ?? []).length;
+		expect(bal(head)).toBe(true);
+		expect(bal(tail)).toBe(true);
+	});
+
+	test("balanceDirectionalIsolates records stray-PDI boundaries under maxLen (F-5)", () => {
+		expect(balanceDirectionalIsolates("\u2066a\u2069\u2069\u2066b", 4)).toBe("\u2066a\u2069");
+		const text = "\u2069" + "\u2066x\u2069".repeat(200) + "\n" + "filler line\n".repeat(100);
+		const out = shrinkToolText(text, 500).text;
+		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted).toBeGreaterThanOrEqual(0);
+		expect(out.length).toBeLessThan(600);
+	});
+	test("headTail omitted does not count stray PDIs dropped by balance in retained slices (F-3)", () => {
+		// Head slice (300 of cap 500) is all stray PDIs: balance drops them, but they were
+		// retained-range chars, not cut chars - omitted is only the 300 a's between cuts.
+		const text = "\u2069".repeat(300) + "a".repeat(300) + "b".repeat(300);
+		const out = shrinkToolText(text, 500).text;
+		const omitted = Number(out.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted).toBe(400);
+		// One stray PDI inside the retained head after 299 copied chars is likewise not omitted.
+		const text2 = "a".repeat(299) + "\u2069".repeat(50) + "c".repeat(451);
+		const out2 = shrinkToolText(text2, 500).text;
+		const omitted2 = Number(out2.match(/omitted (\d+) chars/)?.[1] ?? -1);
+		expect(omitted2).toBe(300);
+	});
+
+	test("balanceDirectionalIsolates stays within maxLen when a trailing PDI is trimmed (F-5)", () => {
+		const out = balanceDirectionalIsolates("\u2066\u2066a\u2069", 3);
+		expect(out).toBe("\u2066\u2069");
+		expect(out.length).toBeLessThanOrEqual(3);
+	});
+
 	test("a cap below 4000 applies to results shorter than 4000 chars", () => {
-		const text = Array.from({ length: 150 }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join("\n");
+		const text = Array.from({ length: 150 }, (_, i) => `row ${i} value ${(i * 7919) % 10007}`).join(
+			"\n",
+		);
 		expect(text.length).toBeGreaterThan(1200);
 		expect(text.length).toBeLessThan(4000);
 		expect(shrinkToolText(text).saved).toBe(0);
