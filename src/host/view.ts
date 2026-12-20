@@ -392,7 +392,9 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 	// F-26: the record's own nodes claiming >48 branches in sum (raw
 	// branches.length / totEvidence counts, not only stamped allocations)
 	// exceed the ceiling even when shape/accounting lines claim otherwise.
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+	const rawNodes: readonly unknown[] = (
+		Array.isArray(record.graph?.nodes) ? record.graph.nodes : []
+	).slice(0, 256);
 	let claimed = 0;
 	for (const raw of rawNodes) {
 		if (!isRecord(raw)) continue;
@@ -530,6 +532,28 @@ const decodeXmlEntities = (s: string): string =>
 // F-28: quote-aware tag-end scan in linear time: a '>' inside a quoted
 // attribute value does not end the tag, and a missing '>' scans to
 // end-of-input exactly once (callers stop) instead of once per '<' start.
+/** True when needle occurs as a contiguous run in haystack (F-34: bigrams seeded across separate fields must not validate a sentence no rendered field contains). */
+function tokensContainContiguous(haystack: readonly string[], needle: readonly string[]): boolean {
+	if (needle.length === 0) return true;
+	if (needle.length > haystack.length) return false;
+	for (let i = 0; i + needle.length <= haystack.length; i++) {
+		if (haystack[i] !== needle[0]) continue;
+		let ok = true;
+		for (let j = 1; j < needle.length; j++)
+			if (haystack[i + j] !== needle[j]) {
+				ok = false;
+				break;
+			}
+		if (ok) return true;
+	}
+	return false;
+}
+function tokensContainContiguousAny(
+	lists: readonly (readonly string[])[],
+	needle: readonly string[],
+): boolean {
+	return lists.some((l) => tokensContainContiguous(l, needle));
+}
 function xmlTagEnd(xml: string, start: number): number {
 	let quote = "";
 	for (let i = start + 1; i < xml.length; i++) {
@@ -996,7 +1020,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		)
 			return false;
 		const xml = safeXml;
-		const sections: string[][] = xmlNamedSections(xml, "NODE").map((s) => [s.full, s.body]);
+		const sections: string[][] = xmlNamedSections(xml, "NODE").map((s) => [
+			s.full,
+			s.body,
+			s.opening,
+		]);
 		if (sections.length !== xmlNodeIds.length) return true;
 		const decode = (s: string): string =>
 			s
@@ -1027,7 +1055,19 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			const renderedField = (v: unknown): string =>
 				sanitizeInstalledText(selectorCandidateText(typeof v === "string" ? v : ""));
 			// F-27/F-28: build the oracle in nodeXml (graphToXml) order -- NODE attrs id/corr/kind/title/degraded, then QUESTION/DEPENDS_ON/RATIONALE/CONCLUSION bodies -- so legitimate graphToXml sections match contiguously instead of failing on interleaved id/kind/deps text.
-			const tagSlice = m[0]!.slice(0, m[0]!.indexOf(">") === -1 ? m[0]!.length : undefined);
+			const tagEnd = ((): number => {
+				let quote = "";
+				for (let i = 0; i < m[0]!.length; i++) {
+					const ch = m[0]![i]!;
+					if (quote) {
+						if (ch === quote) quote = "";
+					} else if (ch === '"' || ch === "'") quote = ch;
+					else if (ch === ">") return i + 1;
+				}
+				return m[0]!.length;
+			})();
+			// F-34: read attributes from the section's own quote-aware opening tag (xmlTagEnd), never a slice cut at the first '>' -- a title containing '>' must not truncate later attributes.
+			const tagSlice = m[2] ?? m[0]!.slice(0, tagEnd);
 			const attrVal = (name: string): string => {
 				const a = tagSlice.match(
 					new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'/>]+))`),
@@ -1077,45 +1117,34 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			);
 			// F-26: judge the NODE opening tag too (title/other attributes decoded via norm), not only the body.
 			// F-35: opening tag ends at the first '>' outside quotes, not the first '>' overall.
-			const tagEnd = ((): number => {
-				let quote = "";
-				for (let i = 0; i < m[0]!.length; i++) {
-					const ch = m[0]![i]!;
-					if (quote) {
-						if (ch === quote) quote = "";
-					} else if (ch === '"' || ch === "'") quote = ch;
-					else if (ch === ">") return i + 1;
-				}
-				return m[0]!.length;
-			})();
 			const text = norm(`${m[0]!.slice(0, tagEnd)} ${m[1] ?? ""}`);
 			if (text === "") return false;
 			// F-29: tokenise the oracle once per node, not per token.
 			// F-31: adjacent-token bigrams give O(1) membership instead of a full fields.includes scan per sentence (quadratic on forged records).
 			const fieldTokenList = fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+			const fieldTokenLists = [node.id, corrOracle, renderedField(isNodeKind(node.kind) ? node.kind : "critique"), renderedField(cleanNode.title), node.degraded ? "true" : "", questionOracle, (Array.isArray(node.dependsOn) ? node.dependsOn : []).filter((d): d is string => typeof d === "string").join(","), renderedField(cleanNode.thinking), renderedField(cleanNode.conclusion), ...(nodes[nodeIndex]?.steps ?? []).map((s) => s.title)].map((f) => norm(typeof f === "string" ? f : "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			const openingTokenList = [0, 1, 2, 3, 4, 6].flatMap((i) => fieldTokenLists[i] ?? []);
+			const openingMismatch = !tokensContainContiguous(openingTokenList, norm(m[0]!.slice(0, tagEnd)).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			const subTexts = ["QUESTION", "DEPENDS_ON", "RATIONALE", "CONCLUSION"].flatMap((t) => xmlNamedSections(m[1] ?? "", t).map((s) => norm(s.body)));
+			subTexts.push(norm((m[1] ?? "").replace(/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")));
 			const fieldTokens = new Set(fieldTokenList);
-			const fieldBigrams = new Set(
-				fieldTokenList.slice(0, -1).map((tok, i) => `${tok} ${fieldTokenList[i + 1]}`),
-			);
+			// F-34: require the whole sentence as a contiguous run in the rendered fields (in NODE xml order); per-token/per-bigram membership let bigrams seeded in separate fields validate a forged sentence no field contains.
 			const sentenceMismatch = (sent: string): boolean => {
 				const toks = sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-				for (let i = 0; i + 1 < toks.length; i++)
-					if (!fieldBigrams.has(`${toks[i]} ${toks[i + 1]}`)) return true;
-				return false;
+				return toks.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, toks);
 			};
-			const sentences = text
+			const sentences = subTexts.join(". ")
 				.split(/(?<=[.!?])\s+/)
 				.map((sent) => sent.trim())
 				.filter(Boolean);
 			// F-28: consecutive one-word fragments ("Cache. Rewrite. Ship. …") carry no in-sentence bigram and pass token-set membership when each token is seeded in some rendered field -- judge adjacent cross-fragment token pairs against the oracle bigrams so reassembled fragments cannot validate.
 			const sentToks = sentences.map((sent) => sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 			const fragSeq = sentToks.filter((t) => t.length >= 1 && t.length <= 2);
-			const crossFragmentMismatch = fragSeq.some((toks, i) => {
-				const nextF = fragSeq[i + 1];
-				return nextF !== undefined && !fieldBigrams.has(`${toks[toks.length - 1]} ${nextF[0]}`);
-			});
+			const fragFlat = fragSeq.flat();
+			const crossFragmentMismatch =
+				fragFlat.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, fragFlat);
 			return (
-				sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
+				openingMismatch || sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
 				crossFragmentMismatch ||
 				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok))
 			);
@@ -1142,8 +1171,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				? sanitizeInstalledText(selectorCandidateText(graph.goal.slice(0, 262144)))
 				: "";
 		const goalOracle = norm2(renderedGoal);
-		const globalOracle = norm2(
-			[
+		const globalFields = [
 				renderedGoal,
 				// F-28: genuine injectGraphXml outside-NODE text repeats the
 				// original request (ORIGINAL/SCOPE) and workflow wave ids.
@@ -1156,8 +1184,16 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				...levels.flatMap((l, i) => [String(i + 1), ...l.map((n) => n.id)]),
 				...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
 				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
-			].join(" "),
+			];
+		const globalOracle = norm2(globalFields.join(" "));
+		// F-34: keep each rendered field's token list separate -- outside sentences/fragment sequences must occur contiguously within ONE field, not as bigrams assembled across fields.
+		const oracleFieldTokenLists = globalFields.map(
+			(f) => norm2(f).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [],
 		);
+		const oracleFieldBigrams = new Set<string>();
+		for (const list of oracleFieldTokenLists)
+			for (let i = 0; i + 1 < list.length; i++)
+				oracleFieldBigrams.add(`${list[i]} ${list[i + 1]}`);
 		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
 		// F-29: tokenise oracle (and goal oracle) once, not per token/segment.
 		let cachedOracle = "";
@@ -1187,7 +1223,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				.map((s) => s.trim())
 				.filter(Boolean);
 			// F-30/F-31: judge token order via oracle bigrams (O(1)), not substring scans -- rearranged seeded words and split directives fail, genuine substrings pass.
-			const bigrams = oracleBigrams(oracle);
+			const bigrams = oracleFieldBigrams;
+			oracleBigrams(oracle);
 			return frags.some((t, idx, arr) => {
 				if (!/[\p{L}]/u.test(t)) return false;
 				const ft = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -1213,9 +1250,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					if (prev.length >= 1 && !bigrams.has(`${prev[prev.length - 1]} ${ft[0]}`)) return true;
 					return false;
 				}
-				for (let i = 0; i + 1 < ft.length; i++)
-					if (!bigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
-				return false;
+				return !tokensContainContiguousAny(oracleFieldTokenLists, ft);
 			});
 		};
 		const outsideParts: string[] = [];
@@ -1340,7 +1375,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		const assembled = norm2(
 			xmlDecodedText(outside.replace(/<WORKFLOW\b[^>]*>[\s\S]*?<\/WORKFLOW\s*>/gi, " ")),
 		);
-		const assembledBigrams = oracleBigrams(oracle);
+		const assembledBigrams = oracleFieldBigrams;
 		return assembled
 			.split(/(?<=[.!?])\s+/)
 			.map((s) => s.trim())
@@ -1370,9 +1405,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 						return true;
 					return false;
 				}
-				for (let i = 0; i + 1 < ft.length; i++)
-					if (!assembledBigrams.has(`${ft[i]} ${ft[i + 1]}`)) return true;
-				return false;
+				return !tokensContainContiguousAny(oracleFieldTokenLists, ft);
 			});
 	})();
 	// F-27: benign bare-index fragments ("One.", "Two three", "four") are dropped
