@@ -125,6 +125,22 @@ describe("reviewWithHierarchy", () => {
 		expect(openrouter.calls).toHaveLength(0);
 	});
 
+	test("ULTRATHINK_QWEN_REVIEW_MODEL selects the qwen leg's model and stamps it on the result", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ULTRATHINK_QWEN_REVIEW_MODEL: "qwen3.8-flash" },
+				museReview: failedMuse(),
+				providers: { qwen: qwen.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.model).toBe("qwen3.8-flash");
+		expect(result.signalSource).toBe("qwen-code");
+	});
+
 	test("muse failure falls through to qwen, which wins with its stamp", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter('{"score": 4, "comments": [{"body": "bug in x"}]}');

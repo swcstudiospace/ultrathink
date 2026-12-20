@@ -9,7 +9,7 @@ The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) 
 | 1 | Muse | `muse exec` CLI | `muse-ember-1.1` (pinned) |: | `MUSE_OAUTH_TOKEN` + `MUSE_AUTH_JSON` | `muse-ember` |
 | 2 | Claude | Anthropic Messages API (`api.anthropic.com`) | `claude-haiku-5-5` | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | `ANTHROPIC_API_KEY` | `claude-api` |
 | 3 | DeepSeek | DeepSeek API (`api.deepseek.com`, text diff only) | `deepseek-v4-flash-vision-exp` | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | `DEEPSEEK_API_KEY` | `deepseek-api` |
-| 4 | Qwen | `qwen` CLI | `qwen4-max` |: | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
+| 4 | Qwen | `qwen` CLI | `qwen4-max` | `ULTRATHINK_QWEN_REVIEW_MODEL` | `QWEN_AUTH_JSON` (legacy `QWEN_*`/`OPENAI_*`) | `qwen-code` |
 | 5 | OpenRouter | `omp -p` CLI | `meta/muse-ember-1.1:free` | `ULTRATHINK_REVIEW_MODEL` / `ULTRATHINK_OPENROUTER_MODEL` | `OPENROUTER_API_KEY` | `omp-openrouter` |
 
 Semantics:
@@ -31,6 +31,7 @@ Semantics:
 | Secret | `DEEPSEEK_API_KEY` | DeepSeek review leg | leg skipped |
 | Variable | `ULTRATHINK_CLAUDE_REVIEW_MODEL` | Claude leg model | `claude-haiku-5-5` |
 | Variable | `ULTRATHINK_DEEPSEEK_REVIEW_MODEL` | DeepSeek leg model | `deepseek-v4-flash-vision-exp` |
+| Variable | `ULTRATHINK_QWEN_REVIEW_MODEL` | Qwen leg model; set to `qwen3.8-flash` to use the Flash model on a Qwen Chat plan | `qwen4-max` |
 | Existing secrets | `MUSE_OAUTH_TOKEN`, `MUSE_AUTH_JSON`, `MUSE_BOT_APP_ID`, `MUSE_BOT_PRIVATE_KEY`, `MUSE_PANEL_SECRET`, `QWEN_AUTH_JSON`, `OPENROUTER_API_KEY` | Muse / Qwen / OpenRouter legs and verdict identity | existing behavior |
 | Existing variable | `ULTRATHINK_OPENROUTER_MODEL` | OpenRouter model | `meta/muse-ember-1.1:free` |
 
@@ -59,6 +60,7 @@ gh secret set DEEPSEEK_API_KEY  --org swcstudiospace --visibility all < /path/to
 # Model-id variables (optional; these are the defaults).
 gh variable set ULTRATHINK_CLAUDE_REVIEW_MODEL   --org swcstudiospace --visibility all --body "claude-haiku-5-5"
 gh variable set ULTRATHINK_DEEPSEEK_REVIEW_MODEL --org swcstudiospace --visibility all --body "deepseek-v4-flash-vision-exp"
+gh variable set ULTRATHINK_QWEN_REVIEW_MODEL     --org swcstudiospace --visibility all --body "qwen4-max"   # or "qwen3.8-flash"
 ```
 
 Repo-scoped alternative: replace `--org swcstudiospace --visibility all` with `--repo swcstudiospace/ultrathink`.

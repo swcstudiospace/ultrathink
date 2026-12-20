@@ -36,7 +36,7 @@ import {
 	resolveClaudeReviewModel,
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
-import { QWEN_REVIEW_EFFORT, QWEN_REVIEW_MODEL, createQwenCompleter } from "../review/qwen.ts";
+import { QWEN_REVIEW_EFFORT, createQwenCompleter, resolveQwenReviewModel } from "../review/qwen.ts";
 import {
 	baseBranch,
 	claudeReviewPrompt,
@@ -337,7 +337,7 @@ export function extractJsonObjectReply(text: string): string {
 	return extractFirstJsonObject(stripCodeFence(text));
 }
 
-/** The model one completer leg pins: Claude and DeepSeek resolve from env+default, Qwen pins, OpenRouter follows its selection chain. */
+/** The model one completer leg runs: Claude, DeepSeek and Qwen resolve from env+default, OpenRouter follows its selection chain. */
 function modelForLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
 	input: CompleterLegContext,
@@ -345,7 +345,7 @@ function modelForLeg(
 ): string {
 	if (leg === "claude") return resolveClaudeReviewModel(env);
 	if (leg === "deepseek") return resolveDeepseekReviewModel(env);
-	if (leg === "qwen") return QWEN_REVIEW_MODEL;
+	if (leg === "qwen") return resolveQwenReviewModel(env);
 	return resolveHierarchyOpenRouterModel(env, input.openrouterModel);
 }
 
