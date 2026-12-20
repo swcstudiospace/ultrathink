@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
+import { normaliseFindingPath } from "./findings.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -49,8 +50,93 @@ export interface MuseFixAuthor {
 type MuseFixer = "muse" | "omp" | "qwen";
 
 export type MuseFixResult =
-	| { ok: true; headSha: string; committed: boolean; fixer?: MuseFixer }
+	| {
+			ok: true;
+			headSha: string;
+			committed: boolean;
+			fixer?: MuseFixer;
+			/**
+			 * Paths the fixer changed outside the round's findings that the
+			 * verified-code freeze reverted before commit (fix-loop-overtake
+			 * DESIGN §2.2); present only when non-empty.
+			 */
+			revertedPaths?: string[];
+	  }
 	| { ok: false; error: string };
+
+/** Directory the review driver writes its own artifacts to; never part of a fix round's edit surface. */
+const REVIEW_ARTIFACT_DIR = ".muse-review-artifacts";
+
+/**
+ * True when a path names a driver-generated review artifact (fix-loop-
+ * overtake DESIGN §2.3, FM-3): such paths are excluded from the fixer's
+ * edit surface, the reviewer's finding surface, and scoring. The check is
+ * anchored at the repo root - the driver writes its artifacts only to the
+ * root `.muse-review-artifacts/` - after lexical normalisation (`.`/`..`
+ * resolved, `./` and backslashes collapsed by normaliseFindingPath), so
+ * traversal and prefix variants of the real artifact tree are caught
+ * while a nested same-named directory holding real code is not
+ * suppressed (PR #546 findings F-1/F-21).
+ */
+export function isReviewArtifactPath(path: string | undefined): boolean {
+	if (!path) return false;
+	const normalised = normaliseFindingPath(path);
+	return normalised === REVIEW_ARTIFACT_DIR || normalised.startsWith(`${REVIEW_ARTIFACT_DIR}/`);
+}
+
+/**
+ * Canonical form of a repo-relative path as git emits it: empty and `.`
+ * segments collapsed, nothing else touched (no trim, no backslash or
+ * `..` handling - git paths never carry those). Applied to porcelain
+ * paths so the freeze compares both sides in the same form (PR #546
+ * finding F-10).
+ */
+function canonicalRepoPath(path: string): string {
+	return path
+		.split("/")
+		.filter((segment) => segment !== "" && segment !== ".")
+		.join("/");
+}
+
+/**
+ * A porcelain path is safe to restore/clean only as a plain repo-relative
+ * target: never empty, `.`/`..`, absolute, or containing a `..` segment
+ * (PR #546 finding F-12). An unsafe path is left untouched; the freeze's
+ * re-read then fails the round closed.
+ */
+function isSafeRevertTarget(path: string): boolean {
+	if (!path || path === "." || path === "..") return false;
+	if (path.startsWith("/") || path.startsWith("../") || path.endsWith("/..")) return false;
+	return !path.split("/").includes("..");
+}
+
+/**
+ * Repo-relative paths from `git status --porcelain=v1 -z` output. The -z
+ * form is verbatim: NUL-separated, unquoted, unescaped, so a path with
+ * spaces or a literal ` -> ` in its name survives intact (porcelain v1
+ * text parsing desynchronised the freeze from the files git actually
+ * stages - PR #546 findings F-2/F-8/F-9). Rename/copy entries carry the
+ * destination first and the source as the following field; BOTH are
+ * reported, because renaming a verified file into an allowed path is an
+ * edit of the verified file (F-7).
+ */
+function porcelainZPaths(stdout: string): string[] {
+	const paths: string[] = [];
+	const fields = stdout.split("\0");
+	for (let i = 0; i < fields.length; i++) {
+		const field = fields[i];
+		if (!field || field.length < 4) continue;
+		const path = field.slice(3);
+		if (path) paths.push(canonicalRepoPath(path));
+		const status = field.slice(0, 2);
+		if ((status.includes("R") || status.includes("C")) && i + 1 < fields.length) {
+			const source = fields[i + 1];
+			if (source) paths.push(canonicalRepoPath(source));
+			i++;
+		}
+	}
+	return paths;
+}
 
 /** Applies findings and commits; the loop's default is the headless `muse exec` fixer. */
 type MuseFix = (
@@ -94,7 +180,11 @@ export function museFixPrompt(findings: ReviewComment[], headSha: string, round:
 /**
  * Applies the findings with the Omp-backed fixer and commits them. Exit non-zero, or a
  * git failure, is `{ ok: false }`; no workspace change is `{ ok: true, committed: false }`
- * and the loop stops (there is nothing to re-review).
+ * and the loop stops (there is nothing to re-review). Batching invariant
+ * (fix-loop-overtake DESIGN §2.1): the transport chain produces exactly ONE
+ * commit per round - a fallback transport's edits fold into the same pending
+ * commit, never a second one - and this function never pushes; the driver's
+ * guarded fix callback is the only push site.
  */
 export async function fixMuseFindings(input: {
 	run?: Run;
@@ -110,6 +200,15 @@ export async function fixMuseFindings(input: {
 	now?: () => number;
 	/** CI uplift prefix (trusted, our own text) prepended to the fix prompt; absent = unchanged. */
 	promptPrefix?: string;
+	/**
+	 * Editable set for a round whose findings are ALL unlocated: the files
+	 * the caller already holds in scope for this change (the CI driver
+	 * passes the PR's changed files). When provided (even empty), the
+	 * verified-code freeze fences the round to it - an unlocated round
+	 * with an empty fence fails closed. When omitted (the local ship CLI,
+	 * whose review format is body-only), the round stays prompt-governed.
+	 */
+	fallbackEditablePaths?: readonly string[];
 }): Promise<MuseFixResult> {
 	const run = input.run ?? defaultRun;
 	const timeoutMs = input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS;
@@ -200,12 +299,84 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+	const status = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
+	// Verified-code freeze (fix-loop-overtake DESIGN §2.2, FM-2): the round's
+	// editable file set is the set of files its findings name. Any other path
+	// the fixer touched is reverted before commit, so code a completed round
+	// already verified cannot be rewritten by a later round's fixer. Review
+	// artifacts are outside the set even when a finding names them (§2.3).
+	// A round whose findings are ALL unlocated fences to the caller's
+	// fallback set instead (PR #546 findings F-18/F-22: prompt instruction
+	// alone is not a fence) - the CI driver passes the PR's changed files,
+	// so an unlocated round can edit the change's own files and nothing
+	// else; an empty fallback fails the round closed. Without a fallback
+	// (the local ship CLI's body-only review format) the freeze stays off
+	// for such rounds, as before.
+	const allowed = new Set<string>();
+	for (const finding of input.findings) {
+		if (finding.path && !isReviewArtifactPath(finding.path)) {
+			allowed.add(canonicalRepoPath(normaliseFindingPath(finding.path)));
+		}
+	}
+	if (allowed.size === 0 && input.fallbackEditablePaths !== undefined) {
+		for (const path of input.fallbackEditablePaths) {
+			if (!isReviewArtifactPath(path)) {
+				allowed.add(canonicalRepoPath(normaliseFindingPath(path)));
+			}
+		}
+	}
+	const freezeActive =
+		input.findings.length > 0 && (allowed.size > 0 || input.fallbackEditablePaths !== undefined);
+	let revertedPaths: string[] | undefined;
+	if (freezeActive) {
+		const outOfSet = porcelainZPaths(status.stdout).filter((path) => !allowed.has(path));
+		if (outOfSet.length > 0) {
+			for (const path of outOfSet) {
+				if (!isSafeRevertTarget(path)) continue;
+				// Restore tracked state (staged + worktree, including renames
+				// and deletions) from HEAD, then remove whatever is left
+				// untracked (a formerly staged-new file becomes untracked
+				// once restored out of the index). The re-read below is the
+				// guarantee, not any single command (PR #546 finding F-3).
+				run(["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", path], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				run(["git", "clean", "-fd", "--", path], { cwd: input.cwd, timeoutMs });
+			}
+			revertedPaths = outOfSet;
+			const after = run(["git", "status", "--porcelain=v1", "-z"], { cwd: input.cwd, timeoutMs });
+			if (after.exitCode !== 0) return failed(`git status failed: ${after.stderr}`);
+			const remaining = porcelainZPaths(after.stdout);
+			const survivors = remaining.filter((path) => !allowed.has(path));
+			if (survivors.length > 0) {
+				return failed(
+					`fixer edits outside the round's findings could not be reverted: ${survivors.join(", ")}`,
+				);
+			}
+			if (remaining.length === 0) {
+				return {
+					ok: true,
+					headSha: input.headSha,
+					committed: false,
+					fixer,
+					...(revertedPaths ? { revertedPaths } : {}),
+				};
+			}
+		}
+	}
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
-	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
+	// With the freeze active, stage exactly the round's editable set
+	// (PR #546 finding F-19); the legacy whole-tree add remains only for
+	// the no-findings direct-caller path.
+	const add = freezeActive
+		? run(["git", "add", "-A", "--", ...allowed], { cwd: input.cwd, timeoutMs })
+		: run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
+	const restaged = formatStagedFiles(run, input.cwd, timeoutMs);
+	if (restaged) return failed(restaged);
 	const commit = run(
 		[
 			"git",
@@ -224,7 +395,43 @@ export async function fixMuseFindings(input: {
 	if (head.exitCode !== 0 || !head.stdout.trim()) {
 		return failed(`git rev-parse HEAD failed: ${head.stderr}`);
 	}
-	return { ok: true, headSha: head.stdout.trim(), committed: true, fixer };
+	return {
+		ok: true,
+		headSha: head.stdout.trim(),
+		committed: true,
+		fixer,
+		...(revertedPaths ? { revertedPaths } : {}),
+	};
+}
+
+/**
+ * Formats the fixer's staged files with the checkout's own Biome so a bot commit
+ * never turns the format gate red, then re-stages them. Best effort by design:
+ * a missing binary or lint errors Biome cannot auto-fix leave the files as the
+ * fixer wrote them (CI reports them); only a git failure is returned.
+ */
+function formatStagedFiles(run: Run, cwd: string, timeoutMs: number): string | undefined {
+	const staged = run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"], {
+		cwd,
+		timeoutMs,
+	});
+	if (staged.exitCode !== 0) return `git diff --cached failed: ${staged.stderr}`;
+	const files = staged.stdout.split("\0").filter(Boolean);
+	if (files.length === 0) return undefined;
+	run(
+		[
+			"node_modules/.bin/biome",
+			"check",
+			"--write",
+			"--no-errors-on-unmatched",
+			"--files-ignore-unknown=true",
+			"--",
+			...files,
+		],
+		{ cwd, timeoutMs },
+	);
+	const add = run(["git", "add", "-A"], { cwd, timeoutMs });
+	return add.exitCode === 0 ? undefined : `git add failed: ${add.stderr}`;
 }
 
 export interface MuseFixLoopInput {
@@ -262,12 +469,41 @@ export interface MuseFixLoopOutcome {
 	reason?: string;
 }
 
+/** Deadline for the two cheap git reads that fingerprint a head. */
+const FINGERPRINT_TIMEOUT_MS = 30_000;
+
+/**
+ * A reviewed head's content fingerprint: its tree (what the files hold, whatever commit carries them)
+ * and its author, sanitised because it is untrusted text that reaches the verdict. Undefined when git
+ * cannot answer, so the guard fails open to the commit-SHA check instead of stopping a healthy loop.
+ */
+function headFingerprint(
+	run: Run,
+	cwd: string,
+	sha: string,
+): { tree: string; author: string } | undefined {
+	const shown = run(["git", "show", "-s", "--format=%T%n%an", sha], {
+		cwd,
+		timeoutMs: FINGERPRINT_TIMEOUT_MS,
+	});
+	if (shown.exitCode !== 0) return undefined;
+	const [tree = "", name = ""] = shown.stdout.split("\n");
+	if (!/^[0-9a-f]{40,64}$/.test(tree.trim())) return undefined;
+	const author = name
+		.replace(/[^\p{L}\p{N} ._@[\]-]/gu, "")
+		.trim()
+		.slice(0, 60);
+	return { tree: tree.trim(), author: author || "unknown" };
+}
+
 /**
  * Runs the review->fix->review loop to its end: the first passing round stops it; a
  * fixer that fails, commits nothing, or returns to an already-reviewed head stops it
- * with needs-fixes (convergence - nothing left to iterate on). Failed or timed-out
- * reviews carry no findings, so the fixer never runs on them. Every round records
- * one ShipAttempt for the audit trail.
+ * with needs-fixes (convergence - nothing left to iterate on). A head is "already
+ * reviewed" by commit SHA or by tree: two actors alternating the same change produce a
+ * new commit every round but repeat a tree, and that is cycling too, reported with both
+ * authors. Failed or timed-out reviews carry no findings, so the fixer never runs on
+ * them. Every round records one ShipAttempt for the audit trail.
  */
 export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLoopOutcome> {
 	const run = input.run ?? defaultRun;
@@ -306,6 +542,14 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 	};
 	record(input.initial);
 	const seenHeads = new Set<string>([head]);
+	const seenTrees = new Map<string, { head: string; author: string }>();
+	// Reviewed heads in order, so a repeated tree can name every actor in the cycle, not just its endpoints.
+	const lineage: { head: string; author: string }[] = [];
+	const first = headFingerprint(run, input.cwd, head);
+	if (first) {
+		seenTrees.set(first.tree, { head, author: first.author });
+		lineage.push({ head, author: first.author });
+	}
 	let current = input.initial;
 	for (;;) {
 		if (current.status === "completed" && input.passes(current)) {
@@ -359,6 +603,25 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				status: "needs-fixes",
 				reason: `fixer returned to already-reviewed head ${fixed.headSha}: the loop is cycling without converging`,
 			};
+		}
+		const fingerprint = headFingerprint(run, input.cwd, fixed.headSha);
+		const repeated = fingerprint ? seenTrees.get(fingerprint.tree) : undefined;
+		if (fingerprint && repeated) {
+			const from = lineage.findIndex((entry) => entry.head === repeated.head);
+			const actors = [
+				...new Set([...lineage.slice(Math.max(from, 0)).map((e) => e.author), fingerprint.author]),
+			];
+			return {
+				rounds,
+				attempts,
+				headSha: head,
+				status: "needs-fixes",
+				reason: `head ${fixed.headSha.slice(0, 8)} has the same tree as already-reviewed head ${repeated.head.slice(0, 8)}: the loop is cycling without converging; actors in the cycle: ${actors.join(", ")}`,
+			};
+		}
+		if (fingerprint) {
+			seenTrees.set(fingerprint.tree, { head: fixed.headSha, author: fingerprint.author });
+			lineage.push({ head: fixed.headSha, author: fingerprint.author });
 		}
 		seenHeads.add(fixed.headSha);
 		head = fixed.headSha;

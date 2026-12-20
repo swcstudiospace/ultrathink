@@ -55,6 +55,8 @@ public class TestConfigDbContext : DbContext, IContext
     public DbSet<BranchGenerationTask> BranchGenerationTasks { get; set; } = null!;
     public DbSet<RepositoryGenerationLock> RepositoryGenerationLocks { get; set; } = null!;
     public DbSet<WikiGenerationSlot> WikiGenerationSlots { get; set; } = null!;
+    public DbSet<WikiPageGenerationRecord> WikiPageGenerationRecords { get; set; } = null!;
+    public DbSet<WikiRegenerationState> WikiRegenerationStates { get; set; } = null!;
     public DbSet<GraphifyArtifact> GraphifyArtifacts { get; set; } = null!;
     public DbSet<McpProvider> McpProviders { get; set; }
     public DbSet<McpUsageLog> McpUsageLogs { get; set; }

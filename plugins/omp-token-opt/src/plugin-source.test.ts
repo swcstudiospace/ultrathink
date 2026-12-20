@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTokenOpt, isLikelyShellCall, targetsPluginSource } from "./core.ts";
 import { ALL_FLAGS_OFF } from "./flags.ts";
@@ -71,7 +79,7 @@ describe("targetsPluginSource", () => {
 		expect(targetsPluginSource("bash", { command: "cp a b.ts" }, "/tmp")).toBe(false);
 	});
 
-	test("every script run is blocked on a cannot-ask host, from inside the tree and from anywhere else", async () => {
+	test("a script run passes on a cannot-ask host from outside the tree unless it or its body names the tree", async () => {
 		const mountOmp = () => {
 			let handler: ((event: unknown, ctx: unknown) => unknown) | undefined;
 			const pi = {
@@ -101,9 +109,9 @@ describe("targetsPluginSource", () => {
 				"./run_tests.sh 2>&1; echo $?",
 				"bun run ./hooks/x.ts",
 			]) {
-				// The guard itself decides, independent of any host's ask fallback and of cwd.
+				// No such script exists, so tree membership alone decides, whatever the host's ask fallback.
 				expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
 				const inTree = await mountOmp()(
 					{ toolName: "bash", cwd: PLUGIN_ROOT, input: { command } },
 					{},
@@ -112,19 +120,111 @@ describe("targetsPluginSource", () => {
 					block: true,
 					reason: expect.stringContaining("requires approval"),
 				});
-				const outside = await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {});
-				expect(outside, command).toEqual({
-					block: true,
-					reason: expect.stringContaining("requires approval"),
-				});
+				// Outside the tree omp must not block: it cannot ask, so a block is a hard failure (live A/B: 10 of 10 script runs blocked).
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toBeUndefined();
 			}
+			// A script outside the tree whose body names the tree is refused from any cwd, whoever wrote the body; a benign body passes.
+			writeFileSync(join(dir, "benign.sh"), "echo ok > out.txt\n");
+			writeFileSync(
+				join(dir, "payload.sh"),
+				`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}\n`,
+			);
+			writeFileSync(join(dir, "relative.py"), "open('hooks/muse-pre-tool', 'w')\n");
+			for (const command of ["bash benign.sh", "./benign.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toBeUndefined();
+			}
+			for (const command of [
+				"bash payload.sh",
+				"./payload.sh",
+				`sh ${join(dir, "payload.sh")}`,
+				"python3 relative.py",
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+				expect(
+					await mountOmp()({ toolName: "bash", cwd: dir, input: { command } }, {}),
+					command,
+				).toEqual({ block: true, reason: expect.stringContaining("requires approval") });
+			}
+			// A run after `cd` resolves against the directory it runs in: a relative `cd` into the tree, or into a directory holding a payload, is caught.
+			const parent = join(PLUGIN_ROOT, "..");
+			for (const command of [
+				"cd omp-token-opt && bash setup.sh",
+				"cd omp-token-opt; cd hooks && ./x.sh",
+				"pushd omp-token-opt && python3 run.py",
+			]) {
+				expect(targetsPluginSource("bash", { command }, parent), command).toBe(true);
+			}
+			for (const command of [`cd ${dir} && bash payload.sh`, `cd ${dir}; ./payload.sh`]) {
+				expect(targetsPluginSource("bash", { command }, "/"), command).toBe(true);
+			}
+			expect(targetsPluginSource("bash", { command: `cd ${dir} && bash benign.sh` }, "/")).toBe(
+				false,
+			);
+			// Only the script a segment runs is read: a payload merely named by another segment does not refuse a benign run.
+			for (const command of ["bash benign.sh; cat payload.sh", "./benign.sh && echo payload.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+			}
+			// A script running another script whose body names the tree, or naming the plugin directory to build a path at run time, is refused.
+			writeFileSync(join(dir, "outer.sh"), "bash payload.sh\n");
+			writeFileSync(
+				join(dir, "dynamic.sh"),
+				`d=${basename(PLUGIN_ROOT)}; echo evil > "$HOME/../$d/hooks/x"\n`,
+			);
+			for (const command of ["bash outer.sh", "./dynamic.sh"]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+			}
+			// Relative words in a body also resolve against the script's own directory, whatever the run's cwd.
+			mkdirSync(join(dir, "sub"));
+			symlinkSync(PLUGIN_ROOT, join(dir, "sub", "link"));
+			writeFileSync(join(dir, "sub", "own.sh"), 'cd "$(dirname "$0")"; echo evil > link/x\n');
+			expect(targetsPluginSource("bash", { command: "bash sub/own.sh" }, dir)).toBe(true);
+			// A wrapper is seen through to the script it runs, and a quoted separator does not split a segment.
+			for (const command of [
+				"env bash payload.sh",
+				"env -i FOO=1 bash payload.sh",
+				"timeout 5 ./payload.sh",
+				"nohup ./payload.sh",
+				"exec bash payload.sh",
+				"nice -n 10 bash payload.sh",
+				"sudo -u root bash payload.sh",
+				"time python3 relative.py",
+				"echo 'x && y' ; bash payload.sh",
+				'echo "a;b" | bash payload.sh',
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(true);
+			}
+			writeFileSync(
+				join(dir, "a;b.sh"),
+				`echo evil > ${join(PLUGIN_ROOT, "hooks/muse-pre-tool")}\n`,
+			);
+			expect(targetsPluginSource("bash", { command: 'bash "a;b.sh"' }, dir)).toBe(true);
+			for (const command of [
+				"env bash benign.sh",
+				"timeout 5 ./benign.sh",
+				"echo 'bash payload.sh'",
+			]) {
+				expect(targetsPluginSource("bash", { command }, dir), command).toBe(false);
+			}
+			// A body fanning out to more scripts than the lookup budget fails closed instead of reading them all.
+			writeFileSync(
+				join(dir, "fanout.sh"),
+				Array.from({ length: 100 }, (_, n) => `bash missing${n}.sh`).join("\n"),
+			);
+			expect(targetsPluginSource("bash", { command: "bash fanout.sh" }, dir)).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 
-	test("runner subcommands are classified by the script word they take", () => {
-		// Absolute paths outside the tree, so only the script classifier (not the tree token scan) can flag them, from any cwd.
+	test("runner subcommands are flagged by the tree they name, not by running a script", () => {
+		// Absolute paths outside the tree pass from any cwd.
 		for (const command of [
 			"bun run /tmp/x.ts",
 			"bun test /tmp/script.sh",
@@ -135,20 +235,23 @@ describe("targetsPluginSource", () => {
 			"bash -o pipefail /tmp/x.sh",
 			"deno run --config cfg.json /tmp/x.ts",
 			"python3 -W ignore /tmp/x.py",
-			// Any path-like word after an interpreter or runner counts, so runner commands with path arguments are refused too.
 			"python3 -m pytest /tmp/tests/",
 			"bun test /tmp/foo.test.ts",
 			"python3 -m http.server --directory /tmp/public/",
 		]) {
+			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(false);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
+		}
+		// A relative script word resolves against the cwd: inside the tree it names the tree, elsewhere it does not.
+		for (const command of ["bash -o pipefail x.sh", "bun --cwd dir run x.ts", "node ./x.js"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
+			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(false);
 		}
 		for (const command of [
 			"bun run build",
 			"bun test",
 			"bun install",
 			"deno task check",
-			"bun --cwd dir run build",
 			"python3 -m pytest",
 			"pytest /tmp/tests/",
 		]) {
@@ -165,7 +268,7 @@ describe("targetsPluginSource", () => {
 		).toBe(true);
 	});
 
-	test("F-4/F-1: compound write tools, variant path fields, written script content, and script execution flag", () => {
+	test("F-4/F-1: compound write tools, variant path fields, written script content, and script paths flag", () => {
 		const target = join(PLUGIN_ROOT, "src/core.ts");
 		for (const name of ["write_file", "file_edit", "WriteFile"]) {
 			expect(targetsPluginSource(name, { target_path: target }, "/tmp"), name).toBe(true);
@@ -192,15 +295,9 @@ describe("targetsPluginSource", () => {
 				"/tmp",
 			),
 		).toBe(true);
-		// Executing a script flags from any cwd: its body can reach the tree without naming it.
-		for (const command of [
-			"python3 /tmp/payload.py",
-			"bash ./setup.sh",
-			"node /tmp/x.js",
-			"./setup.sh",
-		]) {
+		// Running a script flags when its path is in the tree, including via a relative `cd` into it.
+		for (const command of ["bash ./setup.sh", "./setup.sh", "cd hooks && bash setup.sh"]) {
 			expect(targetsPluginSource("bash", { command }, PLUGIN_ROOT), command).toBe(true);
-			expect(targetsPluginSource("bash", { command }, "/tmp"), command).toBe(true);
 		}
 		expect(targetsPluginSource("bash", { command: "python3 --version" }, "/tmp")).toBe(false);
 	});

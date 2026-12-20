@@ -125,6 +125,22 @@ describe("reviewWithHierarchy", () => {
 		expect(openrouter.calls).toHaveLength(0);
 	});
 
+	test("ULTRATHINK_QWEN_REVIEW_MODEL selects the qwen leg's model and stamps it on the result", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ULTRATHINK_QWEN_REVIEW_MODEL: "qwen3.8-flash" },
+				museReview: failedMuse(),
+				providers: { qwen: qwen.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.model).toBe("qwen3.8-flash");
+		expect(result.signalSource).toBe("qwen-code");
+	});
+
 	test("muse failure falls through to qwen, which wins with its stamp", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter('{"score": 4, "comments": [{"body": "bug in x"}]}');
@@ -506,27 +522,30 @@ describe("reviewWithHierarchy", () => {
 		expect(deepseek.calls).toHaveLength(0);
 	});
 
-	test("claude failure falls through to deepseek with its API stamp and default model", async () => {
+	test("claude then qwen failure fall through to deepseek with its API stamp and default model", async () => {
 		const { run } = diffRun();
 		const claude = fakeCompleter(new Error("claude boom"));
+		const qwen = fakeCompleter(new Error("qwen boom"));
 		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
 		const result = await reviewWithHierarchy(
 			baseInput({
 				run,
 				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
 				museReview: failedMuse(),
-				providers: { claude: claude.complete, deepseek: deepseek.complete },
+				providers: { claude: claude.complete, qwen: qwen.complete, deepseek: deepseek.complete },
 			}),
 		);
 		expect(result.signalSource).toBe("deepseek-api");
 		expect(result.model).toBe("deepseek-v4-flash-vision-exp");
 		expect(claude.calls).toHaveLength(1);
+		expect(qwen.calls).toHaveLength(1);
 		expect(deepseek.calls).toHaveLength(1);
 	});
 
-	test("deepseek failure falls through to qwen in the five-leg order", async () => {
+	test("claude failure falls through to qwen BEFORE deepseek, which is never called", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
 		const result = await reviewWithHierarchy(
 			baseInput({
 				run,
@@ -534,13 +553,38 @@ describe("reviewWithHierarchy", () => {
 				museReview: failedMuse(),
 				providers: {
 					claude: fakeCompleter(new Error("claude boom")).complete,
-					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
 					qwen: qwen.complete,
+					deepseek: deepseek.complete,
 				},
 			}),
 		);
 		expect(result.signalSource).toBe("qwen-code");
 		expect(qwen.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(0);
+	});
+
+	test("every leg failing names the legs in chain order: muse, claude, qwen, deepseek, openrouter", async () => {
+		const { run } = diffRun();
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse("muse boom"),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
+					openrouter: fakeCompleter(new Error("openrouter boom")).complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("failed");
+		const error = result.error ?? "";
+		const positions = ["muse", "claude", "qwen", "deepseek", "openrouter"].map((leg) =>
+			error.indexOf(`${leg}: `),
+		);
+		expect(positions.every((at) => at >= 0)).toBe(true);
+		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
 	});
 
 	test("model env overrides stamp the claude and deepseek legs", async () => {
@@ -572,6 +616,7 @@ describe("reviewWithHierarchy", () => {
 				museReview: failedMuse(),
 				providers: {
 					claude: fakeCompleter(new Error("claude boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
 					deepseek: fakeCompleter('{"score": 5, "comments": []}').complete,
 				},
 			}),
@@ -841,5 +886,11 @@ describe("completeWithHierarchy", () => {
 		expect(extractJsonObjectReply('```json\n{"a":1}\n```')).toBe('{"a":1}');
 		expect(extractJsonObjectReply('here: {"a":1} trailing')).toBe('{"a":1}');
 		expect(extractJsonObjectReply("no json")).toBe("no json");
+		// A reasoning reply restates the schema, quotes unbalanced code, then answers: the answer wins.
+		const answer = '{"score":4,"comments":[]}';
+		expect(extractJsonObjectReply(`Schema {"score": <int>} ... Final: ${answer}`)).toBe(answer);
+		expect(extractJsonObjectReply(`Plan: { step one. Final: ${answer}`)).toBe(answer);
+		// No scored object anywhere: the first balanced object is returned so the parser names the defect.
+		expect(extractJsonObjectReply('see {"a":1} and {"b":2}')).toBe('{"a":1}');
 	});
 });
