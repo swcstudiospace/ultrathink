@@ -52,7 +52,7 @@ public class WikiService(IContext context)
                 .ToListAsync();
             foreach (var docFile in docFiles)
             {
-                hashes[docFile.Id] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(docFile.Content ?? string.Empty))).ToLowerInvariant();
+                hashes[docFile.Id] = WikiContentHash.Sha256Hex(docFile.Content ?? string.Empty);
             }
         }
 

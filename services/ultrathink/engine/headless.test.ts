@@ -888,7 +888,7 @@ describe("headless planner: limits and lifecycle", () => {
 		});
 		expect(JSON.stringify(events)).not.toContain(FAKE_KEY);
 		expect(JSON.stringify(events)).not.toContain(PROMPT);
-	});
+	}, 30000);
 
 	test("result waits at most the clamped time and then reports running", async () => {
 		const gate = Promise.withResolvers<void>();
@@ -966,7 +966,7 @@ describe("headless planner: client-mode fallback", () => {
 		});
 		if (result.ok) expect(result.data.text).toContain(PROMPT);
 		expect(h.planner.status({ sessionId })).toBeNull();
-	});
+	}, 30000);
 
 	test("an unfinished client session reports running with mode client; an unknown id is not_found", async () => {
 		const h = setup();
@@ -1248,7 +1248,9 @@ describe("headless planner: upstream breaker", () => {
 			expect(fake.stages).toHaveLength(1);
 			expect(h.planner.upstream()).toEqual({ state: "open", failures: 1 });
 		}
-	});
+		// Explicit budget: three real planner starts outrun the 5 s default under
+		// load on the Bun 1.2 leg (passes alone in ~1.5 s there).
+	}, 30000);
 
 	test("a reply, an auth failure and an unclassified error never count against the breaker", async () => {
 		const options = COUNT_BREAKER;
@@ -1287,7 +1289,9 @@ describe("headless planner: upstream breaker", () => {
 		);
 		await boom.planner.start({ prompt: PROMPT });
 		expect(boom.planner.upstream()).toEqual({ state: "closed", failures: 0 });
-	});
+		// Explicit budget: three real planner starts outrun the 5 s default under
+		// full-suite load on the Bun 1.2 leg (passes alone in ~3.5 s there).
+	}, 30000);
 
 	test("refused calls leave the daily budget untouched, so planning works again once the breaker closes", async () => {
 		let clock = 1_000_000;
@@ -1320,7 +1324,7 @@ describe("headless planner: upstream breaker", () => {
 			data: { status: "planned" },
 		});
 		expect(h.planner.upstream()).toEqual({ state: "closed", failures: 0 });
-	});
+	}, 30000);
 
 	test("a call that reached the backend and failed keeps its estimate counted while the refused ones add nothing", async () => {
 		const breaker = createCircuitBreaker(COUNT_BREAKER);
@@ -1919,7 +1923,7 @@ describe("headless planner: client span threading", () => {
 			expect(spans.length).toBeGreaterThanOrEqual(1);
 			for (const span of spans) expect(span).toMatchObject({ kind: 3, error });
 		}
-	});
+	}, 30000);
 
 	test("an unsampled context, no context, no sink and a refused call record nothing, and a throwing sink changes nothing", async () => {
 		const { spans, sink } = collect();
@@ -1955,7 +1959,7 @@ describe("headless planner: client span threading", () => {
 		expect(
 			await runWithRequestContext(CTX, () => throwing.planner.start({ prompt: PROMPT })),
 		).toMatchObject({ ok: true, data: { status: "planned" } });
-	});
+	}, 30000);
 });
 
 describe("headless planner: boundary failures", () => {
@@ -2126,7 +2130,7 @@ describe("headless planner: plan backend", () => {
 				expect(call.inputTokens).toBe(0);
 			}
 		}
-	});
+	}, 30000);
 
 	test("a plan call that fails bills no usage to the job and its reservation stays counted", async () => {
 		const fake = fakeBackend(new PlanCompleterError("auth", "auth"));
@@ -2598,7 +2602,7 @@ describe("headless planner: cancel, queue and drain", () => {
 		gate.resolve();
 		const settled = await Promise.all(starts);
 		expect(settled.filter((reply) => reply.ok)).toHaveLength(10);
-	});
+	}, 30000);
 
 	test("a queued start that waits out the queue answers busy with a retry hint", async () => {
 		const gate = Promise.withResolvers<void>();

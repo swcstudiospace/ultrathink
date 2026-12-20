@@ -2,10 +2,18 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { EmbedNetworkError } from "./embed.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -14,6 +22,8 @@ import {
 	chunkCodeFile,
 	chunkDocsFile,
 	readBuildState,
+	repoRealpathSync,
+	readContainedRepoFile,
 	walkRepoSource,
 } from "./code-index.ts";
 
@@ -155,6 +165,45 @@ describe("chunkDocsFile", () => {
 	});
 });
 
+describe("repoRealpathSync (F-19: backslash filenames)", () => {
+	test("resolves files, dirs, and symlinks whose names contain backslashes", () => {
+		if (sep !== "/") return;
+		const root = mkdtempSync(join(tmpdir(), "code-index-"));
+		// tmpdir prefixes can themselves contain symlink components (macOS
+		// /var -> /private/var); compare against the canonical root.
+		const base = realpathSync(root);
+		try {
+			mkdirSync(join(base, "src", "d\\ir"), { recursive: true });
+			writeFileSync(join(base, "src", "with\\back.ts"), "x");
+			writeFileSync(join(base, "src", "d\\ir", "plain.ts"), "y");
+			symlinkSync(join(base, "src", "with\\back.ts"), join(base, "src", "lnk\\link.ts"));
+			writeFileSync(join(base, "src", "plain.ts"), "z");
+			expect(repoRealpathSync(join(base, "src", "with\\back.ts"))).toBe(
+				join(base, "src", "with\\back.ts"),
+			);
+			expect(repoRealpathSync(join(base, "src", "d\\ir", "plain.ts"))).toBe(
+				join(base, "src", "d\\ir", "plain.ts"),
+			);
+			expect(repoRealpathSync(join(base, "src", "lnk\\link.ts"))).toBe(
+				join(base, "src", "with\\back.ts"),
+			);
+			// `..` applies to the resolved physical prefix, like POSIX realpath.
+			expect(repoRealpathSync(join(base, "src", "d\\ir", "..", "plain.ts"))).toBe(
+				join(base, "src", "plain.ts"),
+			);
+			// Backslash-free paths keep native realpath behaviour exactly.
+			expect(repoRealpathSync(join(base, "src", "plain.ts"))).toBe(
+				realpathSync(join(base, "src", "plain.ts")),
+			);
+			// The contained reader reads a backslash-named file (walk finds it).
+			expect(readContainedRepoFile(base, "src/with\\back.ts")).toBe("x");
+			expect(walkRepoSource(base).map((f) => f.path)).toContain("src/with\\back.ts");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("walkRepoSource", () => {
 	test("excludes vendored trees, lockfiles, binaries, and oversize files deterministically", () => {
 		const root = fixtureRoot();
@@ -170,6 +219,34 @@ describe("walkRepoSource", () => {
 		expect(again).toEqual(walked);
 		const capped = walkRepoSource(root, 30).map((file) => file.path);
 		expect(capped).toEqual([".ultrathink/kb/notes.md", "docs/adr/0001-record.md", "src/util.ts"]);
+	});
+
+	test("F-16: walk order is DFS (a/b.ts before a.ts), not lexicographic by full path", () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-walkorder-"));
+		writeTree(root, { "a.ts": "export const a = 1;\n", "a/b.ts": "export const b = 1;\n" });
+		expect(walkRepoSource(root).map((file) => file.path)).toEqual(["a/b.ts", "a.ts"]);
+	});
+
+	test("F-16/F-17: files under an in-tree dir alias report canonical path (alias visited first)", () => {
+		if (sep !== "/") return;
+		const root = mkdtempSync(join(tmpdir(), "code-index-alias-"));
+		try {
+			writeTree(root, { "src/real/file.ts": "export const x = 1;\n" });
+			symlinkSync(join(root, "src", "real", "file.ts"), join(root, "src", "real", "link.ts"));
+			// "aaa-alias" sorts before "src", so the alias is walked first.
+			symlinkSync(join(root, "src", "real"), join(root, "aaa-alias"));
+			expect(walkRepoSource(root).map((f) => f.path)).toEqual(["src/real/file.ts", "src/real/link.ts"]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("a regular file named kb is walked and large whitespace-only files yield zero chunks", () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-kbfile-"));
+		writeTree(root, { kb: "plain text\n", "src/app.ts": "export const x = 1;\n" });
+		expect(walkRepoSource(root).map((file) => file.path)).toEqual(["kb", "src/app.ts"]);
+		// Whitespace-only, large enough to flush early at maxChars=40.
+		expect(chunkCodeFile("src/blank.ts", `${" \t\n".repeat(200)}`, 40)).toEqual([]);
 	});
 });
 
@@ -299,6 +376,64 @@ describe("buildUnifiedIndex", () => {
 		expect(error).toBeInstanceOf(OverBudgetError);
 		expect((error as OverBudgetError).reason).toBe("file-too-large");
 		expect((error as Error).message).toContain("docs/guide.md");
+	});
+
+	test("F-25: pinned path symlinked out-of-tree is legitimately unindexed, in-tree paths still index", async () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-f16-"));
+		mkdirSync(join(root, "src"), { recursive: true });
+		writeFileSync(join(root, "src", "app.ts"), "export const x = 1;\n");
+		const outside = join(mkdtempSync(join(tmpdir(), "code-index-f16-out-")), "big.ts");
+		writeFileSync(outside, "export const big = 1;\n");
+		symlinkSync(outside, join(root, "src", "evil.ts"));
+		// Directory symlink pinned as a path: walk reports its files under
+		// canonical paths, never the link path itself.
+		mkdirSync(join(root, "real"), { recursive: true });
+		writeFileSync(join(root, "real", "r.ts"), "export const r = 1;\n");
+		symlinkSync(join(root, "real"), join(root, "linkdir"), "dir");
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const result = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			gitHead: SHA,
+			now: () => NOW,
+			pinnedHeadPaths: new Set(["src/app.ts", "src/evil.ts", "linkdir"]),
+			pinnedHeadText: (p) => (p === "src/app.ts" ? "export const x = 1;\n" : null),
+		});
+		expect(result.chunkCount).toBeGreaterThan(0);
+		const paths = chunkRows(dbPath).map((row) => row.path);
+		expect(paths).toContain("src/app.ts");
+		expect(paths).not.toContain("src/evil.ts");
+		expect(paths).not.toContain("linkdir");
+	});
+
+	test("F-28: pinned file under a swapped parent symlink is not exempt onto the walked canonical file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-f28-"));
+		mkdirSync(join(root, "src"), { recursive: true });
+		mkdirSync(join(root, "real"), { recursive: true });
+		writeFileSync(join(root, "src", "app.ts"), "export const srcv = 1;\n");
+		writeFileSync(join(root, "real", "app.ts"), "export const realv = 2;\n");
+		// Swap the pinned file's parent dir for a symlink to a walked in-tree
+		// dir containing a same-named file: canonicalCovered must not exempt
+		// src/app.ts, whose HEAD blob was never read.
+		rmSync(join(root, "src"), { recursive: true, force: true });
+		symlinkSync(join(root, "real"), join(root, "src"), "dir");
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			gitHead: SHA,
+			now: () => NOW,
+			pinnedHeadPaths: new Set(["src/app.ts", "real/app.ts"]),
+			pinnedHeadText: (p) =>
+				p === "src/app.ts" ? "export const srcv = 1;\n" : "export const realv = 2;\n",
+		}).then(
+			() => undefined,
+			(err: unknown) => err,
+		);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).message).toContain("src/app.ts");
 	});
 
 	test("embed failure propagates typed and leaves the prior index byte-identical", async () => {
