@@ -48,6 +48,12 @@ export {
 } from "./router.ts";
 export { validateCorpusCases, type CorpusCase } from "./corpus.ts";
 export {
+	EscalationReceiptLedger,
+	receiptFromDecision,
+	type EscalationOutcome,
+	type EscalationReceipt,
+} from "./escalation-receipts.ts";
+export {
 	isRouterTier,
 	ROUTER_TIERS,
 	type ClassifierOutcome,
