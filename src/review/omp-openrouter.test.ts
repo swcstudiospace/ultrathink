@@ -474,28 +474,3 @@ describe("review model chat command", () => {
 		expect(text).toContain("ULTRATHINK_REVIEW_MODEL overrides");
 	});
 });
-
-describe("ship.claudeApiBudgetTokens config", () => {
-	test("defaults to 0 (inert), accepts a non-negative integer, rejects anything else", () => {
-		expect(DEFAULT_SHIP_CONFIG.claudeApiBudgetTokens).toBe(0);
-		expect(mergeShip({}, DEFAULT_SHIP_CONFIG).claudeApiBudgetTokens).toBe(0);
-		expect(
-			mergeShip({ claudeApiBudgetTokens: 250000 }, DEFAULT_SHIP_CONFIG).claudeApiBudgetTokens,
-		).toBe(250000);
-		expect(() => mergeShip({ claudeApiBudgetTokens: -1 }, DEFAULT_SHIP_CONFIG)).toThrow(
-			/ship\.claudeApiBudgetTokens/,
-		);
-		expect(() => mergeShip({ claudeApiBudgetTokens: 1.5 }, DEFAULT_SHIP_CONFIG)).toThrow(
-			/ship\.claudeApiBudgetTokens/,
-		);
-		expect(() => mergeShip({ claudeApiBudgetTokens: "250000" }, DEFAULT_SHIP_CONFIG)).toThrow(
-			/ship\.claudeApiBudgetTokens/,
-		);
-	});
-
-	test("tightenShip keeps the user value: a project layer cannot raise the spend cap", () => {
-		const base = { ...DEFAULT_SHIP_CONFIG, claudeApiBudgetTokens: 1000 };
-		expect(tightenShip({ claudeApiBudgetTokens: 999999 }, base).claudeApiBudgetTokens).toBe(1000);
-		expect(tightenShip(undefined, base).claudeApiBudgetTokens).toBe(1000);
-	});
-});

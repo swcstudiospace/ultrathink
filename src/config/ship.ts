@@ -42,15 +42,6 @@ function openrouterModelField(value: unknown, fallback: string): string {
 	);
 }
 
-/** Absent keeps the lower layer's budget; a value that is not a non-negative integer is a config error, not a silent fallback - a spend cap must never be typo'd into existence or away. */
-function claudeApiBudgetTokensField(value: unknown, fallback: number): number {
-	if (value === undefined) return fallback;
-	if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
-	throw new Error(
-		`ship.claudeApiBudgetTokens must be a non-negative integer (0 = the Claude API leg is inert), got ${JSON.stringify(value)}`,
-	);
-}
-
 export function mergeShip(
 	ship: Record<string, unknown> | undefined,
 	defaults: ShipConfig,
@@ -112,10 +103,6 @@ export function mergeShip(
 			: defaults.judge,
 		reviewer: reviewerField(ship.reviewer, defaults.reviewer),
 		openrouterModel: openrouterModelField(ship.openrouterModel, defaults.openrouterModel),
-		claudeApiBudgetTokens: claudeApiBudgetTokensField(
-			ship.claudeApiBudgetTokens,
-			defaults.claudeApiBudgetTokens,
-		),
 		driverScoreGate: driverScoreGateField(ship.driverScoreGate, defaults.driverScoreGate),
 		stages: Object.keys(parsedStages).length > 0 ? parsedStages : defaults.stages,
 	};
@@ -151,9 +138,6 @@ export function tightenShip(
 		// User-only, named explicitly (not just via the spread): a project
 		// layer must never demote the gate to shadow mode.
 		driverScoreGate: base.driverScoreGate,
-		// User-only, like the OpenRouter model: a project layer must never
-		// raise (or invent) the metered Claude API leg's spend cap.
-		claudeApiBudgetTokens: base.claudeApiBudgetTokens,
 		enabled: ship.enabled === false ? false : base.enabled,
 		autoMerge: ship.autoMerge === false ? false : base.autoMerge,
 		deleteBranch: ship.deleteBranch === false ? false : base.deleteBranch,
