@@ -30,8 +30,5 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
-
-# Reviewer shadow artifacts (bot-written, never committed, no exceptions):
-# absence means no evidence - never commit a tombstone/verdict artifact for
-# a superseded head as if it were auditable evidence (F-8).
-.muse-review-artifacts/*
+# Driver-generated review verdicts, rewritten each review run; the stale tracked shadow-1.json caused add/add conflicts across stacked PRs and nothing in the repo reads it.
+.muse-review-artifacts/

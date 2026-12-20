@@ -261,12 +261,19 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Three-bot hierarchy: Muse > Qwen > OpenRouter (via omp), each
-          # replacing the previous on any failure. A leg whose secret is
-          # absent skips cleanly; the Muse leg is unchanged.
+          # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter,
+          # each replacing the previous on any failure. Claude and DeepSeek
+          # call their APIs (no CLI install); a leg whose secret is absent
+          # skips cleanly; the Muse leg is unchanged. The ai-security stage
+          # opts into the same chain so an exhausted Muse does not fail it.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
+          MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
+          ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"

@@ -96,7 +96,7 @@ import {
 } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
 import { applyScaWaivers } from "./sca.ts";
-import { runSecurityStages } from "./security.ts";
+import { runSecurityStages, type SecurityOutcome } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
 	type PrStatus,
@@ -149,10 +149,13 @@ export interface MuseCiInput {
 	postLineComments?: typeof postFindingLineComments;
 	/**
 	 * Runs the security stages for a round (Greptile-Parity Phase 4); the
-	 * default is the real stage fan-out. Tests inject a stub so the
-	 * incumbent pipeline's fixtures stay deterministic.
+	 * default is the real stage fan-out (async: the AI pass runs the
+	 * review hierarchy). Tests inject a stub so the incumbent pipeline's
+	 * fixtures stay deterministic; a sync stub stays valid.
 	 */
-	securityStages?: typeof runSecurityStages;
+	securityStages?: (
+		input: Parameters<typeof runSecurityStages>[0],
+	) => SecurityOutcome | Promise<SecurityOutcome>;
 	/** Env for the security stages' off-switches; defaults to process.env. */
 	env?: Record<string, string | undefined>;
 	/**
@@ -493,10 +496,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
-	// Hierarchy default (owner decision): Muse > Qwen > OpenRouter, sticky
+	// Hierarchy default (owner decision): Muse > Claude > DeepSeek > Qwen > OpenRouter, sticky
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
+	// The ai-security pass keeps its own sticky session, so a review-leg
+	// failure never changes which provider the security pass tries first.
+	const securityHierarchySession = createHierarchySession();
 	// Five-suite session (assigned below, after the PR status read and
 	// before the first review): the review closure forwards its
 	// per-spawn uplift prefix when ULTRATHINK_CI_UPLIFT is on. Absent
@@ -985,7 +991,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// incumbent's, so one round's identity and disposition rules govern
 		// every producer. A stage failure never fails the round - it
 		// records a failed run and contributes no findings.
-		const security = (input.securityStages ?? runSecurityStages)({
+		const security = await (input.securityStages ?? runSecurityStages)({
 			run,
 			cwd: input.cwd,
 			repo: input.repo,
@@ -995,6 +1001,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			env: input.env ?? process.env,
 			stages: config.stages,
 			kbPackPresent: kbPack !== undefined,
+			session: securityHierarchySession,
+			openrouterModel: config.openrouterModel,
 		});
 		raws.push(...security.raws);
 		// Incumbent + security raws, captured for the panel shadow's
@@ -1499,8 +1507,9 @@ export async function main(
 	// Decoupled auth (W1c): with no shared secret in the env, adopt the PR
 	// author's own enrolled Muse token from the host store. Fail closed when
 	// no leg of the active reviewer can run: with the hierarchy on (the
-	// default) that means NO leg credentialed (Muse token, qwen auth, or an
-	// OpenRouter key); with it off, the Muse token alone decides, as before.
+	// default) that means NO leg credentialed (Muse token, Anthropic API key,
+	// DeepSeek API key, qwen auth, or an OpenRouter key); with it off, the
+	// Muse token alone decides, as before.
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
 	if (hierarchyEnabled(env)) {
 		if (!anyHierarchyLegCredentialed(env)) {
@@ -1509,7 +1518,7 @@ export async function main(
 				repo,
 				prNumber,
 				reason: uncredentialedReason(
-					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key)",
+					"no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no ANTHROPIC_API_KEY, no DEEPSEEK_API_KEY, no qwen auth, and no OpenRouter key)",
 					env.PR_AUTHOR_LOGIN,
 				),
 				...(seams?.run ? { run: seams.run } : {}),
@@ -1566,7 +1575,11 @@ export async function main(
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
 			round.score === null || round.score === undefined ? "no score" : `${round.score}/5`;
-		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})`);
+		const via =
+			round.signalSource || round.model
+				? ` via ${[round.signalSource, round.model].filter(Boolean).join(" ")}`
+				: "";
+		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})${via}`);
 	}
 	const last = outcome.rounds.at(-1);
 	const score = last?.score === null || last?.score === undefined ? "no score" : `${last.score}/5`;

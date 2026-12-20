@@ -8,9 +8,12 @@ import {
 	parseAiReply,
 	runAiSecurityStage,
 } from "./ai-security.ts";
+import { MAX_DIFF_BYTES } from "./claude-review.ts";
 import type { RawFinding } from "./findings.ts";
 import type { PrDiff } from "./security.ts";
 import type { Run } from "./types.ts";
+
+const NO_HOME = "/nonexistent-ai-security-home";
 
 const DETERMINISTIC: RawFinding[] = [
 	{
@@ -169,7 +172,7 @@ describe("runAiSecurityStage", () => {
 			payload: { terminal: "completed", text },
 		})}\n`;
 
-	test("runs the child, enforces the ceiling, and reports the adjustments", () => {
+	test("runs the child, enforces the ceiling, and reports the adjustments", async () => {
 		const fakeRun: Run = (argv, opts) => {
 			expect(argv.slice(0, 2)).toEqual(["muse", "exec"]);
 			expect(opts?.env).toMatchObject({
@@ -189,7 +192,7 @@ describe("runAiSecurityStage", () => {
 				stderr: "",
 			};
 		};
-		const result = runAiSecurityStage({
+		const result = await runAiSecurityStage({
 			run: fakeRun,
 			cwd: "/tmp",
 			diff,
@@ -200,12 +203,13 @@ describe("runAiSecurityStage", () => {
 		});
 		expect(result.run.status).toBe("ran");
 		expect(result.run.detail).toContain("1 capped to major, 1 demoted to minor");
+		expect(result.run.detail).toContain("via muse-ember muse-ember-1.1");
 		expect(result.raws.map((r) => r.severity)).toEqual(["major", "minor"]);
 	});
 
-	test("no resolvable token fails the stage with the reason, no child run", () => {
+	test("no credential skips every leg and fails naming each", async () => {
 		let called = false;
-		const result = runAiSecurityStage({
+		const result = await runAiSecurityStage({
 			run: () => {
 				called = true;
 				return { exitCode: 0, stdout: "", stderr: "" };
@@ -214,11 +218,162 @@ describe("runAiSecurityStage", () => {
 			diff,
 			deterministic: [],
 			kbPackPresent: false,
-			env: {},
+			env: { HOME: NO_HOME, MUSE_SECURITY_AI_HIERARCHY: "on" },
 			timeoutMs: 5000,
 		});
 		expect(result.run.status).toBe("failed");
-		expect(result.run.detail).toContain("muse auth missing");
+		expect(result.run.detail).toContain("all hierarchy legs failed");
+		expect(result.run.detail).toContain("muse: skipped");
+		expect(result.run.detail).toContain("claude: skipped");
+		expect(result.run.detail).toContain("deepseek: skipped");
+		expect(result.run.detail).toContain("qwen: skipped");
+		expect(result.run.detail).toContain("openrouter: skipped");
+		expect(called).toBe(false);
+	});
+
+	test("muse failure falls through to the Claude seam", async () => {
+		const fakeRun: Run = () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr: "Subscription quota exhausted",
+		});
+		const result = await runAiSecurityStage({
+			run: fakeRun,
+			cwd: "/tmp",
+			diff,
+			deterministic: DETERMINISTIC,
+			kbPackPresent: false,
+			env: {
+				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
+				MUSE_OAUTH_TOKEN: "test-token",
+				ANTHROPIC_API_KEY: "sk-ant-test",
+			},
+			timeoutMs: 5000,
+			providers: {
+				claude: async (_system, user) => {
+					expect(user).toContain("D1 [");
+					return JSON.stringify({
+						findings: [{ body: "chained RCE", severity: "major", corroborated_by: "D1" }],
+					});
+				},
+			},
+		});
+		expect(result.run.status).toBe("ran");
+		expect(result.run.detail).toContain("via claude-api claude-haiku-5-5");
+		expect(result.raws[0]).toMatchObject({
+			severity: "major",
+			provenance: "ai-security",
+		});
+	});
+
+	test("a malformed Claude reply falls through to the DeepSeek seam", async () => {
+		const fakeRun: Run = () => {
+			throw new Error("run must not be called; muse is uncredentialed");
+		};
+		const result = await runAiSecurityStage({
+			run: fakeRun,
+			cwd: "/tmp",
+			diff,
+			deterministic: DETERMINISTIC,
+			kbPackPresent: false,
+			env: {
+				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
+				ANTHROPIC_API_KEY: "sk-ant-test",
+				DEEPSEEK_API_KEY: "ds-test",
+			},
+			timeoutMs: 5000,
+			providers: {
+				claude: async () => "not json",
+				deepseek: async () =>
+					JSON.stringify({
+						findings: [{ body: "weak but recorded chain", severity: "minor" }],
+					}),
+			},
+		});
+		expect(result.run.status).toBe("ran");
+		expect(result.run.detail).toContain("via deepseek-api deepseek-v4-flash-vision-exp");
+		expect(result.raws[0]?.severity).toBe("minor");
+	});
+
+	test("credentialed legs failing and uncredentialed legs skipped fail naming each", async () => {
+		const fakeRun: Run = () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr: "Subscription quota exhausted",
+		});
+		const result = await runAiSecurityStage({
+			run: fakeRun,
+			cwd: "/tmp",
+			diff,
+			deterministic: DETERMINISTIC,
+			kbPackPresent: false,
+			env: {
+				HOME: NO_HOME,
+				MUSE_SECURITY_AI_HIERARCHY: "on",
+				MUSE_OAUTH_TOKEN: "test-token",
+				ANTHROPIC_API_KEY: "sk-ant-test",
+			},
+			timeoutMs: 5000,
+			providers: {
+				claude: async () => {
+					throw new Error("HTTP 401 (auth_failed)");
+				},
+			},
+		});
+		expect(result.run.status).toBe("failed");
+		expect(result.run.detail).toContain("all hierarchy legs failed");
+		expect(result.run.detail).toContain("muse:");
+		expect(result.run.detail).toContain("claude:");
+		expect(result.run.detail).toContain("deepseek: skipped");
+		expect(result.run.detail).toContain("qwen: skipped");
+		expect(result.run.detail).toContain("openrouter: skipped");
+	});
+
+	test("MUSE_SECURITY_AI_HIERARCHY unset keeps the pass on Muse: no other provider sees the diff", async () => {
+		let claudeCalled = false;
+		const result = await runAiSecurityStage({
+			run: () => ({ exitCode: 1, stdout: "", stderr: "Subscription quota exhausted" }),
+			cwd: "/tmp",
+			diff,
+			deterministic: DETERMINISTIC,
+			kbPackPresent: false,
+			env: {
+				HOME: NO_HOME,
+				MUSE_OAUTH_TOKEN: "test-token",
+				ANTHROPIC_API_KEY: "sk-ant-test",
+			},
+			timeoutMs: 5000,
+			providers: {
+				claude: async () => {
+					claudeCalled = true;
+					return JSON.stringify({ findings: [] });
+				},
+			},
+		});
+		expect(result.run.status).toBe("failed");
+		expect(result.run.detail).toContain("muse:");
+		expect(result.run.detail).not.toContain("claude:");
+		expect(claudeCalled).toBe(false);
+	});
+
+	test("a diff over the review cap fails before any leg runs", async () => {
+		let called = false;
+		const result = await runAiSecurityStage({
+			run: () => {
+				called = true;
+				return { exitCode: 0, stdout: "", stderr: "" };
+			},
+			cwd: "/tmp",
+			diff: { ...diff, diff: "x".repeat(MAX_DIFF_BYTES + 1) },
+			deterministic: [],
+			kbPackPresent: false,
+			env: { HOME: NO_HOME },
+			timeoutMs: 5000,
+		});
+		expect(result.run.status).toBe("failed");
+		expect(result.run.detail).toContain("diff exceeds");
 		expect(called).toBe(false);
 	});
 });
