@@ -53,7 +53,13 @@ export class FakeHost implements Host, HostHarness {
 			| ((...handlerArgs: Parameters<HostEventMap[K]>) => ReturnType<HostEventMap[K]>)
 			| undefined;
 		if (!handler) return undefined;
-		return await handler(...args);
+		const reply: unknown = await handler(...args);
+		// `dangerous` is a cannot-ask binding hint, not part of the normalised contract outcome.
+		if (reply && typeof reply === "object" && "dangerous" in reply) {
+			const { dangerous: _dangerous, ...rest } = reply as Record<string, unknown>;
+			return rest as unknown as Awaited<ReturnType<HostEventMap[K]>>;
+		}
+		return reply as Awaited<ReturnType<HostEventMap[K]>>;
 	}
 
 	isRegistered(event: keyof HostEventMap): boolean {

@@ -8,8 +8,10 @@ import type { Run, RunResult } from "../ship/types.ts";
 import {
 	QWEN_REVIEW_EFFORT,
 	QWEN_REVIEW_MODEL,
+	QWEN_REVIEW_MODEL_ENV,
 	QWEN_STDIN_INSTRUCTION,
 	createQwenCompleter,
+	resolveQwenReviewModel,
 } from "./qwen.ts";
 
 const SECRET = "qwen-test-secret-value";
@@ -101,6 +103,51 @@ describe("createQwenCompleter", () => {
 		expect(await createQwenCompleter({ run: viaPlain.run, env: {} })("s", "u")).toBe("plain-ok");
 	});
 
+	test("the event array current CLIs print: the last result event is the reply", async () => {
+		// Shape captured from qwen 0.28.6 `-o json`: init, assistant turns, then one result event.
+		const events = [
+			{ type: "system", subtype: "init", session_id: "s1" },
+			{ type: "assistant", message: { content: [{ type: "text", text: "thinking" }] } },
+			{ type: "result", subtype: "success", is_error: false, result: '{"score":5,"comments":[]}' },
+		];
+		const { run } = fakeRun(ok(JSON.stringify(events)));
+		expect(await createQwenCompleter({ run, env: {} })("s", "u")).toBe('{"score":5,"comments":[]}');
+	});
+
+	test("an error result event leads the failure with its message, redacted, never as a reply", async () => {
+		const events = [
+			{ type: "system", subtype: "init" },
+			{
+				type: "result",
+				subtype: "error_during_execution",
+				is_error: true,
+				duration_ms: 0,
+				error: { message: `token refresh rejected for ${SECRET}` },
+			},
+		];
+		const { run } = fakeRun(ok(JSON.stringify(events)));
+		const error = await createQwenCompleter({ run, env: { QWEN_API_KEY: SECRET } })("s", "u").catch(
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(Error);
+		const message = (error as Error).message;
+		expect(message.startsWith("qwen review failed: token refresh rejected")).toBe(true);
+		expect(message).not.toContain(SECRET);
+	});
+
+	test("an event array with no usable result event fails closed", async () => {
+		for (const events of [
+			[],
+			[{ type: "system", subtype: "init" }],
+			[{ type: "result", subtype: "success", is_error: false, result: "  " }],
+		]) {
+			const { run } = fakeRun(ok(JSON.stringify(events)));
+			await expect(createQwenCompleter({ run, env: {} })("s", "u")).rejects.toThrow(
+				/no completion text/,
+			);
+		}
+	});
+
 	test("empty or shape-less replies fail closed", async () => {
 		for (const stdout of ["", "   \n", JSON.stringify({}), JSON.stringify({ other: "x" })]) {
 			const { run } = fakeRun(ok(stdout));
@@ -157,5 +204,24 @@ describe("createQwenCompleter", () => {
 		expect(error).toBeInstanceOf(Error);
 		expect((error as Error).message).toContain("spawn failed");
 		expect((error as Error).message).not.toContain(SECRET);
+	});
+});
+
+describe("resolveQwenReviewModel", () => {
+	test("defaults to the pinned model; env override and explicit argument win in that order", () => {
+		expect(resolveQwenReviewModel({})).toBe(QWEN_REVIEW_MODEL);
+		expect(resolveQwenReviewModel({ [QWEN_REVIEW_MODEL_ENV]: " qwen3.8-flash " })).toBe(
+			"qwen3.8-flash",
+		);
+		expect(resolveQwenReviewModel({ [QWEN_REVIEW_MODEL_ENV]: "qwen3.8-flash" }, "qwen-plus")).toBe(
+			"qwen-plus",
+		);
+		expect(resolveQwenReviewModel({ [QWEN_REVIEW_MODEL_ENV]: "   " })).toBe(QWEN_REVIEW_MODEL);
+	});
+
+	test("a malformed id throws naming the variable instead of reaching argv", () => {
+		expect(() => resolveQwenReviewModel({ [QWEN_REVIEW_MODEL_ENV]: "qwen flash; rm -rf" })).toThrow(
+			/ULTRATHINK_QWEN_REVIEW_MODEL/,
+		);
 	});
 });

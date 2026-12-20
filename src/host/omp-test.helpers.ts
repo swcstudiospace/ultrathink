@@ -557,6 +557,7 @@ function childLifetimeSource(
 	const planPath = JSON.stringify(join(hostDir, "plan.ts"));
 	const configPath = JSON.stringify(join(hostDir, "..", "config.ts"));
 	const progressPath = JSON.stringify(join(hostDir, "progress.ts"));
+	const stateTsPath = JSON.stringify(join(hostDir, "..", "claude", "state.ts"));
 	const maxRunMs = JSON.stringify(scenario.maxRunMs);
 	const cancelHung = JSON.stringify(scenario.cancelHung);
 	const handoffOrder = JSON.stringify(scenario.handoffOrder ?? null);
@@ -570,6 +571,7 @@ function childLifetimeSource(
 		`import type { UltrathinkConfig } from ${configPath};`,
 		`import type { OmpPlanner } from ${ompPath};`,
 		`import type { PlanResponse } from ${planPath};`,
+		`import { readSession } from ${stateTsPath};`,
 		`import type { ProgressEvent } from ${progressPath};`,
 		"import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';",
 		"import { join } from 'node:path';",
@@ -871,11 +873,17 @@ function childLifetimeSource(
 		"	check(typeof asideContent === 'string' && asideContent.indexOf('<BUILD_PROMPT>') !== -1, 'aside missing real plan content');",
 		"	check(typeof asideContent === 'string' && asideContent.indexOf('<BUILD_PROMPT>') !== -1, 'aside missing real plan content');",
 		"	check(asideContent === response.context, 'aside content differs from the pipeline response');",
-		"	check(JSON.stringify(stages) === JSON.stringify(['uplift', 'graph', ...Array(36).fill('fill'), 'clarify', 'uplift']), 'unexpected stage sequence ' + JSON.stringify(stages));",
+		"	check(JSON.stringify(stages) === JSON.stringify(['uplift', 'graph', ...Array(46).fill('fill'), 'clarify', 'uplift']), 'unexpected stage sequence ' + JSON.stringify(stages));",
 		"	check(response.modelResolution && response.modelResolution.state === 'detected', 'model resolution not detected');",
 		"	check(response.modelResolution.source === 'ctx.model', 'model resolution lost its source');",
 		"	check(response.modelResolution.label === 'omp-native:acme/sol-1 [detected]', 'unexpected resolution label');",
-		"	check(nativeCalls === 40, 'expected 40 native completions (1 graph + 6 node trees (5 branches + 1 selection each) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
+		"	const recordGraphNodes = readSession(stateDir, 's1')?.graph?.nodes ?? response.view?.nodes ?? [];",
+		"\tconst expectedBranches: number = recordGraphNodes.reduce((sum: number, n: { allocatedBranches?: number }) => sum + (n.allocatedBranches ?? 5), 0);",
+		"	// F-29 (round 4): assert the per-node selection mode directly instead of deriving the expected count from the record's own modes (which adapted to -- and masked -- a wave-bundled regression).",
+		"	check(recordGraphNodes.every((n: { totEvidence?: { selectedBranch?: { selectorMode?: string } | null } }) => { const m = n.totEvidence?.selectedBranch?.selectorMode; return m === 'per-node' || m === 'selector-fallback' || m === 'single-survivor-skip'; }), 'selection must be per-node (never wave-bundled), saw ' + JSON.stringify(recordGraphNodes.map((n: { totEvidence?: { selectedBranch?: { selectorMode?: string } | null } }) => n.totEvidence?.selectedBranch?.selectorMode)));",
+		"	const expectedSelections: number = recordGraphNodes.filter((n: { totEvidence?: { selectedBranch?: { selectorMode?: string } | null } }) => { const m = n.totEvidence?.selectedBranch?.selectorMode; return m === 'per-node' || m === 'selector-fallback'; }).length;",
+		"	const expectedNative: number = 1 + expectedBranches + expectedSelections + 2 + 1;",
+		"	check(nativeCalls === expectedNative, 'expected ' + expectedNative + ' native completions (1 graph + ' + recordGraphNodes.length + ' node trees (' + expectedBranches + ' allocated branches + ' + expectedSelections + ' selections) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
 		"	check(log.resolvers.length === 1, 'resolver rebound across the cutoff');",
 		"	const snapshot = log.resolvers[0]?.model;",
 		"	check(rec.calls.every((call) => call.model === snapshot), 'a native call left the captured Model snapshot');",
@@ -892,7 +900,7 @@ function childLifetimeSource(
 		"	check(existsSync(stateDir) && readdirSync(stateDir).some((name) => name.indexOf('last-plan.s1') === 0), 'successful pipeline wrote no carrier');",
 		"	const again: unknown = await h.run('add a widget');",
 		"	check(again === undefined, 'settled reentry planned again');",
-		"	check(nativeCalls === 40, 'reentry issued a second pipeline');",
+		"	check(nativeCalls === expectedNative, 'reentry issued a second pipeline');",
 		"	check(planMessagesOf(h.sent).length === 1, 'reentry duplicated the aside');",
 		"	check(deliverAsOf(planMessagesOf(h.sent)[0]) === 'aside', 'reentry aside missing deliverAs');",
 		"	check(h.sent.length === 2, 'reentry duplicated delivery');",

@@ -5,7 +5,7 @@
       {
         "advisory": "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
         "reason": "picomatch ReDoS through single-branch repeated extglobs. Reached only via the root devDependency knip (and tinyglobby); the root package has no runtime dependencies. No patched picomatch is published yet. Remove this entry once a patched picomatch is in the lock.",
-        "expires": "2026-12-17"
+        "expires": "2027-01-17"
       }
     ]
   },

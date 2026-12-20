@@ -121,8 +121,19 @@ describe("runPrompts through the real hook", () => {
 		expect(clean?.degraded).toEqual([]);
 		const nodes = clean?.record?.graph?.nodes.length ?? 0;
 		expect(nodes).toBeGreaterThanOrEqual(5);
-		// Per node a clean tree is 5 branch calls plus 1 selector call, all counted as fill.
-		expect(clean?.calls).toEqual({ uplift: 1, graph: 1, fill: nodes * 6, clarify: 1 });
+		// Per node a clean tree is its allocated branch calls (SHAPE §4) plus the wave's
+		// selector calls (one per dependency level in a clean run), all counted as fill.
+		const cleanGraph = clean?.record?.graph;
+		const allocated = (cleanGraph?.nodes ?? []).reduce(
+			(sum, n) => sum + (n.allocatedBranches ?? 5),
+			0,
+		);
+		expect(clean?.calls).toEqual({
+			uplift: 1,
+			graph: 1,
+			fill: allocated + (cleanGraph?.shape?.dependencyLevels ?? 0),
+			clarify: 1,
+		});
 		expect(clean?.specXml).toContain(nonceOf(7, 0));
 		expect(clean?.context).toContain(nonceOf(7, 0));
 		expect(clean?.state?.bad).toEqual([]);
@@ -152,9 +163,10 @@ describe("runPrompts through the real hook", () => {
 		expect(outcome?.record?.result.source).toBe("llm");
 		expect(outcome?.degraded).toEqual(nodes.map((node) => `fill:${node.id}`));
 		// The hook path's completer attaches no report, so each tree is tried three times (1 + 2 retries); every
-		// attempt is 5 branch calls and no selector (no branch survives), and the repair pass is skipped because
-		// no fill succeeded: 3 attempts x 5 branches per node.
-		expect(outcome?.calls.fill).toBe(nodes.length * 15);
+		// attempt is the node's allocated branch calls (SHAPE §4) and no selector (no branch survives), and the
+		// repair pass is skipped because no fill succeeded: 3 attempts x the graph's allocated branches.
+		const allocatedBranches = nodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 5), 0);
+		expect(outcome?.calls.fill).toBe(3 * allocatedBranches);
 		expect(outcome?.context).toContain("Planning degraded");
 	});
 
@@ -272,7 +284,9 @@ describe("the generated corpus", () => {
 			/[\ud800-\udbff](?![\udc00-\udfff])/.test(outcome.expected),
 		);
 		expect(surrogate?.record?.result.original).toBe(surrogate?.expected);
-	});
+		// Explicit budget: sixteen real plan-driving prompts outrun the 5 s
+		// default on the Bun 1.2 leg (passes alone in ~8 s there).
+	}, 30000);
 
 	test("the same scenario and seed give the same outcomes", async () => {
 		const scenario = tiny({ prompts: { count: 8, concurrency: 3 }, faults: [] });
@@ -283,7 +297,9 @@ describe("the generated corpus", () => {
 		const shape = (report: typeof a) =>
 			report.outcomes.map((outcome) => [outcome.terminal, outcome.degraded, outcome.calls]);
 		expect(shape(a)).toEqual(shape(b));
-	});
+		// Explicit budget: two eight-prompt runs outrun the 5 s default on the
+		// Bun 1.2 leg (passes alone in ~6 s there).
+	}, 30000);
 });
 
 describe("the Omp planner path", () => {
@@ -324,10 +340,14 @@ describe("the Omp planner path", () => {
 		expect(outcome?.path).toBe("omp");
 		expect(outcome?.terminal).toBe("planned");
 		expect((outcome?.degraded ?? []).some((token) => token.startsWith("fill:"))).toBe(true);
-		// Three native attempts per branch call, 5 branches per tree and no selector (no branch survives); the
-		// native completer attaches its report, so the fill layer does not retry the tree. On virtual time.
+		// Three native attempts per branch call, the allocated branches per tree (SHAPE §4) and no
+		// selector (no branch survives); the native completer attaches its report, so the fill layer
+		// does not retry the tree. On virtual time.
 		const fillNodes = (outcome?.degraded ?? []).filter((token) => token.startsWith("fill:"));
-		expect(outcome?.calls.fill).toBe(fillNodes.length * 15);
+		expect(fillNodes.length).toBe(6);
+		const ompNodes = outcome?.record?.graph?.nodes ?? [];
+		const ompAllocated = ompNodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 5), 0);
+		expect(outcome?.calls.fill).toBe(3 * ompAllocated);
 		expect(clock.now()).toBeGreaterThan(0);
 	});
 
@@ -370,7 +390,9 @@ describe("the Omp planner path", () => {
 		expect(provider.calls()).toHaveLength(88);
 		expect(skipped.length).toBeGreaterThan(0);
 		expect(report.outcomes.length).toBe(6);
-	});
+		// Explicit budget: six capped prompts with real-clock retry backoffs
+		// outrun the 5 s default under full-suite load (passes alone in ~3 s).
+	}, 30000);
 
 	test("a throwing engine selector becomes an explicit skip, not a rejected batch", async () => {
 		const scenario = tiny({
@@ -695,7 +717,9 @@ describe("expected planned share", () => {
 		expect(report.outcomes.filter((outcome) => outcome.terminal === "planned")).toHaveLength(
 			expectedPlanned(scenario),
 		);
-	});
+		// Explicit budget: a full 16-prompt cycle outruns the 5 s default
+		// under full-suite load (passes alone in ~4 s).
+	}, 30000);
 });
 
 describe("event-loop turns", () => {
@@ -720,7 +744,9 @@ describe("event-loop turns", () => {
 		// A prompt that finished while the timer was due but never ran would mean the loop did not turn once in the batch.
 		expect(seen.at(-1)).toBe(true);
 		expect(seen.indexOf(true)).toBeLessThan(seen.length - 1);
-	});
+		// Explicit budget: eight prompts outrun the 5 s default under
+		// full-suite load (passes alone in ~4 s).
+	}, 30000);
 });
 
 describe("real-clock timing", () => {
