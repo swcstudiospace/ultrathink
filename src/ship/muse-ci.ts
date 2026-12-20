@@ -496,7 +496,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
-	// Hierarchy default (owner decision): Muse > Claude > DeepSeek > Qwen > OpenRouter, sticky
+	// Hierarchy default (owner decision): Muse > Claude > Qwen > DeepSeek > OpenRouter, sticky
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();

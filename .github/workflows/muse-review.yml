@@ -261,7 +261,7 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter,
+          # Five-bot hierarchy: Muse > Claude > Qwen > DeepSeek > OpenRouter,
           # each replacing the previous on any failure. Claude and DeepSeek
           # call their APIs (no CLI install); a leg whose secret is absent
           # skips cleanly; the Muse leg is unchanged. The ai-security stage

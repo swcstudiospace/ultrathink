@@ -1,4 +1,4 @@
-# Runbook: code review chain credentials (Muse > Claude > DeepSeek > Qwen > OpenRouter)
+# Runbook: code review chain credentials (Muse > Claude > Qwen > DeepSeek > OpenRouter)
 
 The CI review driver (`src/ship/muse-ci.ts` via `src/ship/review-hierarchy.ts`) runs a five-bot replacement chain. Each leg runs only when every earlier leg failed or was credential-skipped. Muse stays primary; Claude (Anthropic API) and DeepSeek (DeepSeek API) are additive fallbacks ahead of Qwen and OpenRouter.
 
@@ -35,7 +35,7 @@ Semantics:
 | Existing secrets | `MUSE_OAUTH_TOKEN`, `MUSE_AUTH_JSON`, `MUSE_BOT_APP_ID`, `MUSE_BOT_PRIVATE_KEY`, `MUSE_PANEL_SECRET`, `QWEN_AUTH_JSON`, `OPENROUTER_API_KEY` | Muse / Qwen / OpenRouter legs and verdict identity | existing behavior |
 | Existing variable | `ULTRATHINK_OPENROUTER_MODEL` | OpenRouter model | `meta/muse-ember-1.1:free` |
 
-The org Code Actions composite (`swcstudiospace/.github`, `actions/provider-select`) uses the same provider names (`muse,claude,deepseek,qwen,openrouter`) and reads `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` plus optional probe inputs (`CLAUDE_MODEL`, `DEEPSEEK_MODEL`, `CLAUDE_HTTP_STATUS`, `DEEPSEEK_HTTP_STATUS`, `CLAUDE_PROBE_OUTPUT_FILE`, `DEEPSEEK_PROBE_OUTPUT_FILE`).
+The org Code Actions composite (`swcstudiospace/.github`, `actions/provider-select`) uses the same provider names and reads `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY` plus optional probe inputs (`CLAUDE_MODEL`, `DEEPSEEK_MODEL`, `CLAUDE_HTTP_STATUS`, `DEEPSEEK_HTTP_STATUS`, `CLAUDE_PROBE_OUTPUT_FILE`, `DEEPSEEK_PROBE_OUTPUT_FILE`). The composite keeps its own default order (`muse,claude,deepseek,qwen,openrouter`) and advances only on a `usage-exhausted` classification, so a failing Qwen login would stop it rather than fall through; nothing in the estate's gate path calls it. The CI driver is the gate: its order is Muse > Claude > Qwen > DeepSeek > OpenRouter and it falls through on any failure.
 
 ## Setup gates: when to put credentials into GitHub
 
@@ -101,7 +101,7 @@ Only after Gate 3 passes, let PRs merge on the `Ultrathink Muse Review` verdict 
 ### Gate 5: rotation and Muse lapse
 
 - **Rotation:** set the new value with the same `gh secret set` command; the next workflow run reads it. Revoke the old key at the provider. Model changes are a variable update with no code commit.
-- **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then DeepSeek, then Qwen, then OpenRouter; the winning leg's stamp is recorded on the verdict.
+- **Muse lapse:** automatic. When `muse exec` reports quota exhaustion (observed: HTTP 429 `Subscription quota exhausted. Your usage window resets at ...`), the driver falls through to Claude, then Qwen, then DeepSeek, then OpenRouter; the winning leg's stamp is recorded on the verdict.
 - **Full chain failure:** the review fails closed (no score, no merge). The failure message enumerates each leg's redacted error so an `auth_failed` or `model_not_found` leg is distinguishable from a quota-exhausted leg. Fix the configuration-class failure (`ANTHROPIC_API_KEY`/`DEEPSEEK_API_KEY` or the model variable) and re-run; do not waive the gate.
 
 ### Refreshing the Qwen credentials (`QWEN_AUTH_JSON`)
@@ -113,7 +113,9 @@ python3 -c "import json,os; print(json.dumps({'settings': {}, 'credentials': jso
   | gh secret set QWEN_AUTH_JSON --org swcstudiospace --visibility all
 ```
 
-Prefer a login used only for CI so local use does not rotate the tokens out from under the secret. The command prints nothing; never paste the bundle into a PR, issue or chat.
+**Measured 2026-12-20: the refresh token is single-use.** After one refresh, by the `qwen` CLI anywhere, the previous refresh token returns `session_changed`. The access token lives 15 minutes, so every run that starts from the snapshot refreshes it and consumes that chain. Within one run the CLI writes the rotated credentials back under `~/.qwen`, so later rounds of the same run keep working. The next run starts from the same (now dead) snapshot and fails, and so does any other machine holding that session. In practice one upload serves one CI run, and a CI-only login does not change that. Until the rotated credentials are written back to the secret, treat Qwen in CI as best-effort and keep Claude and DeepSeek credentialed behind it.
+
+The command prints nothing; never paste the bundle into a PR, issue or chat.
 
 ## Troubleshooting matrix
 

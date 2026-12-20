@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Five-bot review hierarchy (hubot chain: Muse > Claude > DeepSeek > Qwen > OpenRouter):
+ * Five-bot review hierarchy (hubot chain: Muse > Claude > Qwen > DeepSeek > OpenRouter):
  * each bot REPLACES the previous one on any failure: never a parallel vote.
  * The first bot to return a completed, score-consistent review wins; its
  * model id and signal source stamp the result so the gate record always
@@ -49,7 +49,7 @@ import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
 /** The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped. */
-const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "deepseek", "qwen", "openrouter"] as const;
+const REVIEW_HIERARCHY_LEGS = ["muse", "claude", "qwen", "deepseek", "openrouter"] as const;
 
 /** Env switch for the CI driver's hierarchy default: anything but "off" (case-insensitive, trimmed) keeps it on. */
 const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
@@ -476,7 +476,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 
 /**
  * Reviews the PR diff with the first bot that completes: Muse, then Claude,
- * then DeepSeek, then Qwen, then OpenRouter (via omp), each replacing the
+ * then Qwen, then DeepSeek, then OpenRouter (via omp), each replacing the
  * previous on ANY failure.
  * A sticky `session` tries its winning leg first on later calls. When every
  * leg fails or is credential-skipped, the failed result names each leg.
