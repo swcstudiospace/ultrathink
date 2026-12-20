@@ -1514,7 +1514,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
  * workflow's emitted templates to this pattern so the two cannot drift
  * apart silently.
  */
-export const CONFIG_DRIFT_NOTE_PATTERN =
+const CONFIG_DRIFT_NOTE_PATTERN =
 	/^(?:reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale|the PR base branch has no muse-review\.yml at [0-9a-f]{40}; reviewed under the executing caller's pin \([0-9a-f]{40}\) until the caller lands on the base branch)$/;
 
 export function parseConfigDriftNote(raw: string | undefined): string | undefined {
