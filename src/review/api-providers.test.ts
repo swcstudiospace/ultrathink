@@ -280,6 +280,48 @@ describe("createDeepseekReviewCompleter", () => {
 		expect(requestBody(calls[1]?.init).max_tokens).toBe(16384);
 	});
 
+	test("a reply cut off at the cap mid-answer (text present, finish length) retries once at the escalated cap; a normal stop never retries", async () => {
+		const cutOff = {
+			choices: [
+				{
+					finish_reason: "length",
+					message: { role: "assistant", content: '{"score": 4, "comments": ["cut off mid' },
+				},
+			],
+		};
+		let n = 0;
+		const retried = fakeFetch(() => jsonResponse(n++ === 0 ? cutOff : DEEPSEEK_REPLY));
+		const text = await createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn: retried.fetchFn,
+		})("s", "u");
+		expect(text).toBe('{"score":5,"comments":[]}');
+		expect(retried.calls).toHaveLength(2);
+		expect(requestBody(retried.calls[1]?.init).max_tokens).toBe(16384);
+
+		const stopped = fakeFetch(() => jsonResponse(DEEPSEEK_REPLY));
+		await createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn: stopped.fetchFn,
+		})("s", "u");
+		expect(stopped.calls).toHaveLength(1);
+	});
+
+	test("a still-cut-off reply after the escalated retry is returned for the parser to judge, not retried again", async () => {
+		const cutOff = {
+			choices: [
+				{ finish_reason: "length", message: { role: "assistant", content: '{"score": 4' } },
+			],
+		};
+		const { fetchFn, calls } = fakeFetch(() => jsonResponse(cutOff));
+		const text = await createDeepseekReviewCompleter({
+			env: { DEEPSEEK_API_KEY: DEEPSEEK_KEY },
+			fetchFn,
+		})("s", "u");
+		expect(text).toBe('{"score": 4');
+		expect(calls).toHaveLength(2);
+	});
+
 	test("a retry the provider rejects (e.g. cap above the model's limit) still reports the first reply's diagnosis", async () => {
 		const exhausted = {
 			choices: [
