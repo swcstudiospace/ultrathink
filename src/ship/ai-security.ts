@@ -18,26 +18,58 @@
  * holds; the pass only ADDS findings - deterministic findings are
  * never read back, rewritten, or re-scored here.
  *
- * The child runs in the incumbent reviewer's shape: headless muse exec,
- * empty preset, all tools off, the same model route and step cap, OAuth
- * only (fail-closed when no token resolves - the stage records failed
- * with the reason, the review proceeds).
+ * The pass runs the same five-bot hierarchy as the review via
+ * completeWithHierarchy: Muse uses headless `muse exec` with a prompt
+ * file, then Claude/DeepSeek APIs, Qwen CLI, and OpenRouter replace it
+ * on any failure. Each leg's reply must parse as the JSON reply (validate
+ * per leg, so a malformed reply falls through to the next leg). The
+ * winning leg's signalSource and model stamp the stage detail (`via
+ * claude-api claude-haiku-5-5`). Every leg failing or skipping records
+ * the stage failed naming each leg; a stage failure still never fails
+ * the round. Muse runs the incumbent reviewer's shape: headless muse
+ * exec, empty preset, all tools off, the same model route and step cap,
+ * OAuth only (fail-closed when no token resolves).
+ *
+ * Egress is opt-in: by default this pass runs on Muse only, so the diff
+ * and D-ref findings never reach the non-Muse providers.
+ * MUSE_SECURITY_AI_HIERARCHY=on opts the pass into the hierarchy (still
+ * pinned to Muse when ULTRATHINK_REVIEW_HIERARCHY=off). `timeoutMs` bounds the whole chain:
+ * legs share one deadline, so the stage never exceeds the configured
+ * bound however many legs fail.
  */
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
+import {
+	MUSE_OAUTH_TOKEN_ENV,
+	parseMuseJsonl,
+	resolveMuseOAuthToken,
+	type MuseCompleter,
+} from "../muse/complete.ts";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { fenceDiff, MAX_DIFF_BYTES } from "./claude-review.ts";
 import type { FindingKind, FindingSeverity, RawFinding, StageRun } from "./findings.ts";
 import { normaliseSeverity } from "./findings.ts";
 import { MUSE_REVIEW_MAX_MODEL_STEPS, MUSE_REVIEW_MODEL } from "./muse-review.ts";
+import {
+	completeWithHierarchy,
+	extractJsonObjectReply,
+	type HierarchyProviderSeams,
+	type HierarchySession,
+} from "./review-hierarchy.ts";
 import { defaultRun } from "./run.ts";
 import type { PrDiff } from "./security.ts";
 import type { Run } from "./types.ts";
 
 export const AI_SECURITY_STAGE = "ai-security";
+
+/** System prompt shared by every hierarchy leg; the pass contract rides in the user prompt. */
+const AI_SECURITY_SYSTEM =
+	"Reply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.";
+
+/** Per-repo egress opt-in for this pass only: "on" enables the hierarchy, anything else pins Muse. */
+const AI_SECURITY_HIERARCHY_ENV = "MUSE_SECURITY_AI_HIERARCHY";
 
 /** One finding as the AI pass claimed it, before ceiling enforcement. */
 export interface AiClaimedFinding {
@@ -231,7 +263,83 @@ export interface AiSecurityStageResult {
 	raws: RawFinding[];
 }
 
-export function runAiSecurityStage(input: {
+function createMuseSecurityCompleter(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs: number;
+	env: Record<string, string | undefined>;
+}): MuseCompleter {
+	return async (system, user) => {
+		const token = resolveMuseOAuthToken(input.env);
+		if (!token)
+			throw new Error(
+				`muse auth missing: set ${MUSE_OAUTH_TOKEN_ENV} with the subscription OAuth token for headless \`muse exec\``,
+			);
+		let dir: string;
+		try {
+			dir = mkdtempSync(join(tmpdir(), "ultrathink-ai-security-"));
+		} catch (error) {
+			throw new Error(
+				`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
+			);
+		}
+		const promptFile = join(dir, "prompt.txt");
+		try {
+			writeFileSync(promptFile, `${system}\n\n${user}`, {
+				encoding: "utf8",
+				mode: 0o600,
+			});
+		} catch (error) {
+			rmSync(dir, { recursive: true, force: true });
+			throw new Error(
+				`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
+			);
+		}
+		let reply: { exitCode: number; stdout: string; stderr: string };
+		try {
+			reply = input.run(
+				[
+					"muse",
+					"exec",
+					"--json",
+					"--preset",
+					"empty",
+					"--disable-shell",
+					"--disable-write",
+					"--disable-web-tools",
+					"--max-model-steps",
+					String(MUSE_REVIEW_MAX_MODEL_STEPS),
+					"--model",
+					MUSE_REVIEW_MODEL,
+					"--reasoning-effort",
+					DEFAULT_MUSE_CONFIG.reasoningEffort,
+					"--prompt-file",
+					promptFile,
+				],
+				{
+					cwd: input.cwd,
+					timeoutMs: input.timeoutMs,
+					env: { ULTRATHINK_CHILD: "1", [MUSE_OAUTH_TOKEN_ENV]: token },
+				},
+			);
+		} catch (error) {
+			throw new Error(
+				`muse exec failed (${error instanceof Error ? error.message : String(error)})`,
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		if (reply.exitCode !== 0)
+			throw new Error(`muse exec exited ${reply.exitCode}: ${reply.stderr.slice(0, 200)}`);
+		try {
+			return parseMuseJsonl(reply.stdout, reply.stderr, reply.exitCode, token);
+		} catch (error) {
+			throw new Error(error instanceof Error ? error.message : String(error));
+		}
+	};
+}
+
+export async function runAiSecurityStage(input: {
 	run?: Run;
 	cwd: string;
 	diff: PrDiff;
@@ -239,7 +347,10 @@ export function runAiSecurityStage(input: {
 	kbPackPresent: boolean;
 	env?: Record<string, string | undefined>;
 	timeoutMs: number;
-}): AiSecurityStageResult {
+	providers?: HierarchyProviderSeams;
+	session?: HierarchySession;
+	openrouterModel?: string;
+}): Promise<AiSecurityStageResult> {
 	const run = input.run ?? defaultRun;
 	const fail = (detail: string): AiSecurityStageResult => ({
 		run: { stage: AI_SECURITY_STAGE, status: "failed", detail },
@@ -248,80 +359,40 @@ export function runAiSecurityStage(input: {
 	const env = input.env ?? process.env;
 	if (Buffer.byteLength(input.diff.diff, "utf8") > MAX_DIFF_BYTES)
 		return fail(`diff exceeds the ${MAX_DIFF_BYTES}-byte review cap; the pass did not run`);
-	const token = resolveMuseOAuthToken(env);
-	if (!token)
-		return fail(
-			`muse auth missing: set ${MUSE_OAUTH_TOKEN_ENV} with the subscription OAuth token for headless \`muse exec\``,
-		);
 	const refs = deterministicRefs(input.deterministic);
 	const nonce = randomBytes(16).toString("hex");
-	let dir: string;
-	try {
-		dir = mkdtempSync(join(tmpdir(), "ultrathink-ai-security-"));
-	} catch (error) {
-		return fail(
-			`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
-		);
-	}
-	const promptFile = join(dir, "prompt.txt");
-	try {
-		writeFileSync(
-			promptFile,
-			aiSecurityPrompt({
-				nonce,
-				diff: input.diff.diff,
-				deterministic: refs,
-				kbPackPresent: input.kbPackPresent,
-			}),
-			{ encoding: "utf8", mode: 0o600 },
-		);
-	} catch (error) {
-		rmSync(dir, { recursive: true, force: true });
-		return fail(
-			`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
-		);
-	}
-	let reply: { exitCode: number; stdout: string; stderr: string };
-	try {
-		reply = run(
-			[
-				"muse",
-				"exec",
-				"--json",
-				"--preset",
-				"empty",
-				"--disable-shell",
-				"--disable-write",
-				"--disable-web-tools",
-				"--max-model-steps",
-				String(MUSE_REVIEW_MAX_MODEL_STEPS),
-				"--model",
-				MUSE_REVIEW_MODEL,
-				"--reasoning-effort",
-				DEFAULT_MUSE_CONFIG.reasoningEffort,
-				"--prompt-file",
-				promptFile,
-			],
-			{
+	const prompt = aiSecurityPrompt({
+		nonce,
+		diff: input.diff.diff,
+		deterministic: refs,
+		kbPackPresent: input.kbPackPresent,
+	});
+	const completion = await completeWithHierarchy({
+		muse: (timeoutMs) =>
+			createMuseSecurityCompleter({
+				run,
 				cwd: input.cwd,
-				timeoutMs: input.timeoutMs,
-				env: { ULTRATHINK_CHILD: "1", [MUSE_OAUTH_TOKEN_ENV]: token },
-			},
-		);
-	} catch (error) {
-		return fail(`muse exec failed (${error instanceof Error ? error.message : String(error)})`);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-	if (reply.exitCode !== 0)
-		return fail(`muse exec exited ${reply.exitCode}: ${reply.stderr.slice(0, 200)}`);
-	let text: string;
-	try {
-		text = parseMuseJsonl(reply.stdout, reply.stderr, reply.exitCode, token);
-	} catch (error) {
-		return fail(error instanceof Error ? error.message : String(error));
-	}
-	const parsed = parseAiReply(text);
+				timeoutMs,
+				env,
+			}),
+		system: AI_SECURITY_SYSTEM,
+		user: prompt,
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+		env,
+		run,
+		museOnly: env[AI_SECURITY_HIERARCHY_ENV]?.trim().toLowerCase() !== "on",
+		...(input.session ? { session: input.session } : {}),
+		...(input.openrouterModel ? { openrouterModel: input.openrouterModel } : {}),
+		...(input.providers ? { providers: input.providers } : {}),
+		validate: (text) => {
+			const parsed = parseAiReply(extractJsonObjectReply(text));
+			return parsed.ok ? undefined : parsed.error;
+		},
+	});
+	if (!completion.ok || completion.text === undefined)
+		return fail(completion.error ?? "all hierarchy legs failed");
+	const parsed = parseAiReply(extractJsonObjectReply(completion.text));
 	if (!parsed.ok) return fail(parsed.error);
 	const outcome = enforceAiCeiling(parsed.findings, {
 		deterministicRefs: new Set(refs.map((r) => r.ref)),
@@ -331,11 +402,13 @@ export function runAiSecurityStage(input: {
 		outcome.capped + outcome.demoted > 0
 			? ` (${outcome.capped} capped to major, ${outcome.demoted} demoted to minor by the ceiling)`
 			: "";
+	const via = [completion.signalSource, completion.model].filter(Boolean).join(" ");
+	const viaSuffix = via ? ` via ${via}` : "";
 	return {
 		run: {
 			stage: AI_SECURITY_STAGE,
 			status: "ran",
-			detail: `${outcome.raws.length} AI finding(s) after ceiling enforcement${adjustments}`,
+			detail: `${outcome.raws.length} AI finding(s) after ceiling enforcement${adjustments}${viaSuffix}`,
 		},
 		raws: outcome.raws,
 	};

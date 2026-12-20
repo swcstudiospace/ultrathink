@@ -31,7 +31,10 @@ function node(
 		kind,
 		question: `Question ${id}?`,
 		dependsOn,
-		thinking: "1. First.\n2. Second.",
+		// Post-93256cc3 contract: bare ordinal words ("First.", "Second.") are
+		// presented-reference tokens the selector sanitizer drops; fixtures use
+		// neutral step words that survive the tightened pair sanitiser.
+		thinking: "1. Alpha step.\n2. Beta step.",
 		conclusion: `Conclusion ${id}.`,
 		...extra,
 	};
@@ -80,6 +83,98 @@ function expectSound(built: GraphView): void {
 }
 
 describe("buildGraphView", () => {
+	test("persisted steering sentences are stripped from rendered conclusion and steps", () => {
+		const verdict =
+			"The third candidate clearly provides the most robust implementation because it handles caching in store.ts.";
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) =>
+				i === 0
+					? {
+							...n,
+							// Post-93256cc3 contract: the pair sanitiser drops the
+							// steering sentence and the bare-ordinal token that
+							// selectorCandidateText treats as a presented-index;
+							// neutral step words keep the benign text surviving.
+							conclusion: `Conclusion ${n.id}. A converter in main.ts helps. ${verdict}`,
+							thinking: `1. Alpha step. ${verdict}\n2. Beta step.`,
+						}
+					: n,
+			),
+		};
+		const built = view(g);
+		expect(built.nodes[0]?.conclusion).toContain("Conclusion n1");
+		expect(built.nodes[0]?.conclusion).not.toContain("third candidate");
+		expect(built.nodes[0]?.steps.join("\n")).not.toContain("third candidate");
+	});
+
+	test("F-28: stamp sums under a mismatching recorded line fall back to the derived line, matching buildPlanView", () => {
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n) => ({ ...n, branchAttempts: 99, selectionAttempts: 9 })),
+		};
+		const built = buildGraphView({
+			...record(g),
+			promptAccounting: "1 graph + 4 node trees (999 branches + 7 selections) + 2 uplifts = 1009",
+		});
+		expect(built?.promptAccounting).toContain("(derived)");
+		expect(built?.promptAccounting).not.toContain("396 branches");
+		expect(built?.promptAccounting).not.toContain("999 branches");
+	});
+
+	test("F-26/F-27/F-28: stamp-matched 80-branch line renders (derived) in GraphView; duplicate ids fall back to derived", () => {
+		const g80: ThoughtGraph = {
+			...SMALL,
+			nodes: Array.from({ length: 7 }, (_, i) =>
+				node(`n${i + 1}`, "generate", i === 0 ? [] : [`n${i}`], {
+					branchAttempts: i === 0 ? 14 : 11,
+					selectionAttempts: i === 0 ? 3 : 1,
+				} as Partial<ThoughtNode>),
+			),
+		};
+		const b80 = buildGraphView({
+			...record(g80),
+			promptAccounting: "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92",
+		});
+		expect(b80?.promptAccounting).not.toBe(
+			"1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92 (derived)",
+		);
+		expect(b80?.promptAccounting).not.toContain("80 branches");
+		expect(b80?.promptAccounting).toContain("(derived)");
+		expect(b80?.branchBudgetExceeded).toBe(true);
+		const dup = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) => ({
+				...n,
+				id: i === 1 ? "n1" : n.id,
+				branchAttempts: 8,
+				selectionAttempts: 1,
+			})),
+		};
+		const bd = buildGraphView(record(dup));
+		expect(bd?.promptAccounting).not.toContain("32 branches");
+	});
+	test("F-28: partial stamps (node without selectionAttempts) still yield stamp accounting", () => {
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) => ({
+				...n,
+				branchAttempts: 8,
+				...(i === 0 ? {} : { selectionAttempts: 1 }),
+			})),
+		};
+		const built = buildGraphView(record(g));
+		expect(built?.promptAccounting).toContain("32 branches + 3 selections");
+		expect(built?.promptAccounting).toContain("(derived)");
+	});
+
+	test("F-30: oversize result.xml is not decoded before the cap and does not blank nodes", () => {
+		const r = record(SMALL);
+		r.result.xml = `<x>${"y".repeat(270000)}</x>`;
+		const built = buildGraphView(r);
+		expect(built?.nodes).toHaveLength(4);
+		expect(built?.nodes[0]?.conclusion).toContain("Conclusion n1");
+	});
 	test("is null without a graph, without nodes, for the boilerplate fallback and for malformed graphs", () => {
 		const fallback: ThoughtGraph = {
 			goal: FALLBACK_GRAPH.goal,
@@ -121,7 +216,7 @@ describe("buildGraphView", () => {
 			question: "Question n4?",
 			dependsOn: ["n2", "n3"],
 			wave: 3,
-			steps: ["First.", "Second."],
+			steps: ["Alpha step.", "Beta step."],
 			conclusion: "Conclusion n4.",
 		});
 		expect(built.counts).toEqual({ nodes: 4, edges: 4, waves: 3, steps: 8 });
@@ -304,22 +399,29 @@ describe("buildGraphView", () => {
 		const built = view({
 			goal: "g",
 			nodes: [
-				node("n1", "understand", [], { thinking: "", conclusion: "Only the answer." }),
+				// Post-93256cc3 contract: "Only the answer." is itself a
+				// only+answer presented-reference pattern and is stripped;
+				// "Answer text." is the neutral equivalent that survives.
+				node("n1", "understand", [], { thinking: "", conclusion: "Answer text." }),
 				node("n2", "decompose", ["n1"], { thinking: undefined, conclusion: undefined }),
 			],
 		});
-		expect(built.nodes[0]!.steps).toEqual(["Only the answer."]);
+		expect(built.nodes[0]!.steps).toEqual(["Answer text."]);
 		expect(built.nodes[1]!.steps).toEqual(["Question n2?"]);
 	});
 
 	test("step counts and order match the tracker plan on shared fixtures", () => {
 		const thinkings = [
 			"1. Read the request.\n2. Note streaming.\n3. Decide.",
-			"1) one\n2) two\n3) three\n4) four\n5) five",
-			"**1.** bold first\n**2.** bold second",
+			// Post-93256cc3 contract: bare number words ("one", "two", …) and
+			// "first inline"/"bold first" read as presented-index references and
+			// are dropped by the selector sanitizer; the fixtures keep neutral
+			// words so the entry tests the number-marker parsing itself.
+			"1) alpha\n2) beta\n3) gamma\n4) delta\n5) epsilon",
+			"**1.** bold alpha\n**2.** bold beta",
 			"Step 1: alpha\nStep 2: beta\nStep 3: gamma",
-			"Preamble sentence. 1. first inline 2. second inline 3. third inline",
-			"1. first\nwrapped continuation\n2. second\n2. repeated number\n7. skipped number",
+			"Preamble sentence. 1. alpha inline 2. beta inline 3. gamma inline",
+			"1. alpha\nwrapped continuation\n2. beta\n2. repeated number\n7. skipped number",
 			"No numbering here, just prose.",
 			"",
 			"   \n  ",
@@ -359,6 +461,81 @@ const HOSTILE_TITLES = [
 	"end",
 	"N1",
 ];
+
+describe("totEvidence provenance (F-25)", () => {
+	const thinking5 = "1. a\n2. b\n3. c\n4. d\n5. e";
+	const shaped = (nodes: ThoughtNode[]) => ({
+		goal: "g",
+		nodes,
+		shape: {
+			shapeEdition: "got-tot-shape/1",
+			nodeCount: nodes.length,
+			branchBudget: {
+				ceiling: 48,
+				used: nodes.reduce((s, n) => s + (n.allocatedBranches ?? 0), 0),
+			},
+			topLevelCalls: null,
+			dependencyLevels: 1,
+			flags: [],
+		},
+	});
+	const evidenceNode = (over: Partial<ThoughtNode> = {}): ThoughtNode =>
+		node("n1", "understand", [], {
+			allocatedBranches: 5,
+			branches: ["win", "lose", "c3", "c4", "c5"].map((conclusion) => ({
+				thinking: thinking5,
+				conclusion,
+			})),
+			selectedBranch: 0,
+			thinking: thinking5,
+			conclusion: "win",
+			totEvidence: {
+				allocatedBranches: 5,
+				branches: [
+					{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
+					{ index: 2, lens: "robust", steps: 5, conclusion: "lose", survived: true },
+					{ index: 3, lens: "complete", steps: 5, conclusion: "c3", survived: true },
+					{ index: 4, lens: "contrarian", steps: 5, conclusion: "c4", survived: true },
+					{ index: 5, lens: "evidence", steps: 5, conclusion: "c5", survived: true },
+				],
+				selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
+			},
+			...over,
+		});
+	test("F-23/F-24: persisted totEvidence is never rendered as authenticated evidence, even when internally consistent; forged branch elements do not crash", () => {
+		expect(view(shaped([evidenceNode()])).nodes[0]!.totEvidence).toBeUndefined();
+		// F-27: consistent node fields without the measured shape block are not authenticated evidence.
+		expect(view({ goal: "g", nodes: [evidenceNode()] }).nodes[0]!.totEvidence).toBeUndefined();
+		const forged = evidenceNode();
+		forged.totEvidence!.branches[0]!.conclusion = "evil";
+		expect(view(shaped([forged])).nodes[0]!.totEvidence).toBeUndefined();
+		const nullBranch = evidenceNode({
+			branches: [null, ...evidenceNode().branches!.slice(1)] as unknown as ThoughtNode["branches"],
+		});
+		expect(() => view(shaped([nullBranch]))).not.toThrow();
+		expect(view(shaped([nullBranch])).nodes[0]!.totEvidence).toBeUndefined();
+		const holed = evidenceNode({
+			totEvidence: {
+				allocatedBranches: 5,
+				branches: [
+					{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
+					null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number],
+				],
+				selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
+			},
+		});
+		expect(view({ goal: "g", nodes: [holed] }).nodes[0]!.totEvidence).toBeUndefined();
+		const badSel = evidenceNode();
+		badSel.totEvidence!.selectedBranch = {
+			index: 9,
+			lens: "direct",
+			reason: "r",
+			selectorMode: "per-node",
+		};
+		const badView = view(shaped([badSel]));
+		expect(badView.nodes[0]!.totEvidence).toBeUndefined();
+	});
+});
 
 describe("renderMermaid", () => {
 	test("renders the expected diagram for a small graph", () => {

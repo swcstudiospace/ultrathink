@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { BoundedSet } from "./bounded-set.ts";
 import { capFor, createSessionBudget, parseSessionBudget, type SessionBudget } from "./budget.ts";
-import { DEFAULT_CAP, shrinkToolText } from "./compress.ts";
+import { balanceDirectionalIsolates, DEFAULT_CAP, headTail, shrinkToolText } from "./compress.ts";
+import { elideBlobs } from "./elide.ts";
+import {
+	escapeSequenceEndAt,
+	normalizeCheckedOutput,
+	trimUnterminatedEscape,
+} from "./normalize.ts";
 import { estimateTokens } from "./estimate.ts";
 import { type Flags, readFlags } from "./flags.ts";
 import {
@@ -93,6 +101,8 @@ function notifySafe(
 }
 
 const LEDGER_WARNING_CODE = "TOKEN_OPT_LEDGER";
+const FAIL_CLOSED_WARNING_CODE = "TOKEN_OPT_FAIL_CLOSED";
+const FAIL_CLOSED_TEXT = "token-opt: tool result omitted (normalization failed)";
 
 /** Surfaces dropped ledger writes through Node's warning channel, as remote-sink does. Carries no paths or content. */
 function reportLedgerDrop(drop: LedgerDrop): void {
@@ -261,27 +271,825 @@ async function readStream(
 	return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function runRtk(argv: string[], cwd?: string): Promise<string | null> {
+/**
+ * Trusted locations for hook-spawned binaries. Bare PATH lookup is not trusted:
+ * an entry planted earlier on PATH (or "." / a payload cwd) would run before approval.
+ */
+export const TRUSTED_BIN_DIRS = [
+	"/usr/local/bin",
+	"/usr/bin",
+	"/bin",
+	"/opt/homebrew/bin",
+] as const;
+
+/** Tool names (lower-case) that run a shell command, in any host's spelling. Shared with bindings so the rewrite and the ask fallback cannot drift apart. */
+export const SHELL_LIKE_TOOLS: ReadonlySet<string> = new Set([
+	"bash",
+	"shell",
+	"sh",
+	"zsh",
+	"exec",
+	"run_command",
+	"terminal",
+	"run_shell_command",
+	"shell_command",
+	"execute_command",
+	"exec_command",
+	"terminal_command",
+	"bash_tool",
+	"command",
+	"run_shell_test",
+	"run_shell",
+	"shell_script",
+	"shell_test",
+	"run_script",
+	"execute",
+	"run",
+	"runner",
+	"exec_shell",
+	"shell_exec",
+]);
+
+/** Input fields that carry the shell command, in preference order. */
+export const COMMAND_FIELDS = [
+	"command",
+	"cmd",
+	"script",
+	"command_line",
+	"commandLine",
+	"commandline",
+	"shell_command",
+	"shellCommand",
+	"run_command",
+	"args",
+	"argv",
+] as const;
+
+/** Non-shell tools a host may pass through without an ask fallback; anything else unknown fails closed in the Muse binding. */
+export const KNOWN_NON_SHELL_TOOLS: ReadonlySet<string> = new Set([
+	"read",
+	"write",
+	"edit",
+	"multiedit",
+	"notebookedit",
+	"notebookread",
+	"grep",
+	"glob",
+	"webfetch",
+	"websearch",
+	"task",
+	"agent",
+	"todowrite",
+	"todoread",
+	"exitplanmode",
+	"enterplanmode",
+	"skill",
+	"askuserquestion",
+	"subagent",
+	"memory",
+	"search",
+	"find",
+	"ls",
+	// This plugin's own registered tools (see the registerTool calls in createTokenOpt): never ask/block them.
+	"read_span",
+	"graph_query",
+	"graph_path",
+	"graph_explain",
+]);
+
+/** Word tokens of a camelCase/snake_case/kebab name, lower-cased: `runShellTest`/`run_shell_test` -> `[run, shell, test]`. */
+function nameTokens(name: string): string[] {
+	return name
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.filter((token) => token.length > 0);
+}
+
+export function isShellLikeTool(name: string | undefined): boolean {
+	if (name === undefined || name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	if (SHELL_LIKE_TOOLS.has(name.toLowerCase()) || SHELL_LIKE_TOOLS.has(tokens.join("_")))
+		return true;
+	// A tool whose name carries a shell token (`run_shell_test`, `customShell`, `shell_runner`) runs commands whatever its suffix.
+	return tokens.some((token) => token === "shell" || token === "bash" || token === "zsh");
+}
+
+export function isKnownNonShellTool(name: string | undefined): boolean {
+	if (name === undefined || name.length === 0) return false;
+	if (KNOWN_NON_SHELL_TOOLS.has(name.toLowerCase())) return true;
+	const normalized = name.toLowerCase().replace(/[_-]/g, "");
+	for (const known of KNOWN_NON_SHELL_TOOLS) {
+		if (known.replace(/[_-]/g, "") === normalized) return true;
+	}
+	return false;
+}
+
+function normalizedFieldName(field: string): string {
+	return field.toLowerCase().replace(/[_-]/g, "");
+}
+
+const NORMALIZED_COMMAND_FIELDS: ReadonlySet<string> = new Set(
+	COMMAND_FIELDS.map(normalizedFieldName),
+);
+
+/** Delegation primitives: a command-carrying field on one is a prompt-injection-to-shell vector, never a pass-through. Entries are normalised through the same tokenisation as candidates, so a future multi-separator/camelCase entry cannot dead-match. */
+const DELEGATION_TOOLS: ReadonlySet<string> = new Set(
+	["skill", "task", "agent", "subagent", "delegate", "delegation"].map((tool) =>
+		nameTokens(tool).join(""),
+	),
+);
+
+export function isDelegationTool(name: string | undefined): boolean {
+	if (name === undefined || name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	if (tokens.length === 0) return false;
+	// Exact normalised match, any delegation token component (`spawn_subagent`, `invoke_skill`, `delegate_task`), or a split `sub`+`agent` pair in any spelling (`sub_agent`, `subAgent`, `sub.agent`).
+	if (DELEGATION_TOOLS.has(tokens.join(""))) return true;
+	if (tokens.some((token) => DELEGATION_TOOLS.has(token))) return true;
+	return tokens.some((token, i) => token === "sub" && tokens[i + 1] === "agent");
+}
+
+/** True for listed fields, separator/case variants, and unlisted synonyms: tokenised (camelCase split first, so `shellScript`/`run_shell`/`commandToRun` tokenise) so innocent names (`description`, `transcript`, `runId`, `scriptPath`, `shellPath`) are not mistaken for command carriers, while single-token compounds (`shellscript`, `runshell`, `runscript`) still match. Unlisted aliases must be visible to the multi-field guard or the host may execute the unchecked one. */
+function isCommandFieldName(field: string, includeBarePayload = false): boolean {
+	const n = normalizedFieldName(field);
+	if (NORMALIZED_COMMAND_FIELDS.has(n)) return true;
+	const tokens = nameTokens(field);
+	if (tokens.length === 0) return false;
+	if (
+		tokens.some(
+			(t) =>
+				t === "command" ||
+				t === "cmd" ||
+				t === "cmdline" ||
+				t.includes("command") ||
+				t.includes("cmdline") ||
+				t.startsWith("cmd") ||
+				t.endsWith("cmd"),
+		)
+	)
+		return true;
+	// Single-token compounds with no separator to tokenise: `shellscript`, `runshell`, `runscript`, `shellcmd`, `execpayload`.
+	if (
+		tokens.length === 1 &&
+		tokens.some(
+			(t) =>
+				t.includes("shell") ||
+				t.startsWith("script") ||
+				(t.startsWith("run") && t.endsWith("script")) ||
+				(t.startsWith("exec") &&
+					(t.includes("payload") ||
+						t.includes("body") ||
+						t.includes("content") ||
+						t.includes("input"))) ||
+				t === "argv",
+		)
+	)
+		return true;
+	if (tokens.length === 1 && tokens[0] === "arguments") return true;
+	// Bare/multi-token payload carriers (`payload`/`text`/`code`/`input`/`body`/`content`, `userPayload`, `inputText`) are prose fields on ordinary tools, so they count as command fields ONLY for the delegation/multi-field guards (includeBarePayload), never for general shell detection: an unknown or known non-shell tool carrying `text`/`content` prose must not flip to likely-shell.
+	if (includeBarePayload) {
+		if (
+			tokens.length === 1 &&
+			["payload", "text", "code", "input", "body", "content"].includes(tokens[0] ?? "")
+		)
+			return true;
+		const payloadCarriers = new Set(["payload", "text", "code", "input", "body", "content"]);
+		if (
+			tokens.some(
+				(t, i) =>
+					payloadCarriers.has(t) &&
+					!["path", "id", "name", "type", "field"].includes(tokens[i + 1] ?? ""),
+			)
+		)
+			return true;
+		if (
+			tokens.length === 1 &&
+			["payload", "body", "content", "input"].some(
+				(s) => (tokens[0] ?? "").endsWith(s) && (tokens[0] ?? "").length > s.length,
+			)
+		)
+			return true;
+	}
+	const carriers = new Set(["shell", "script", "scripts", "exec", "execute", "run"]);
+	// Carrier+payload pairs: the sole carrier is non-trailing (`scriptBody`/`scriptContent` -> [script, body/content], `shellPayload`/`shellInput` -> [shell, payload/input], `execPayload` -> [exec, payload], `scriptText` -> [script, text]); the adjacent pair carries the command, unlike scriptPath/scriptId/runId/shellPath, whose following token is path/id and not payload-bearing.
+	const payloadTokens = new Set(["body", "content", "payload", "input", "text"]);
+	if (tokens.some((t, i) => carriers.has(t) && payloadTokens.has(tokens[i + 1] ?? ""))) return true;
+	if (tokens.some((t) => carriers.has(t)) && tokens.length === 1) return true;
+	const found = tokens.filter((t) => carriers.has(t));
+	// Paired carriers (`shell_script`, `run_shell`, `exec_cmd`, `script_to_run`) or a trailing carrier (`command_to_run`, `to_run`, `execute_script` via script) carry the command; a leading carrier before a path/id token (`scriptPath`, `runId`, `shellPath`) does not.
+	if (found.length >= 2) return true;
+	return found.length === 1 && carriers.has(tokens[tokens.length - 1] ?? "");
+}
+
+/** Every command-carrying field present in `input`, deterministically: exact spellings in preference order, then variants sorted by name (never Object.keys order). */
+export function commandFieldsOf(
+	input: Record<string, unknown>,
+	includeBarePayload = false,
+): string[] {
+	const fields: string[] = COMMAND_FIELDS.filter((field) => field in input);
+	const variants = Object.keys(input)
+		.filter((field) => !fields.includes(field) && isCommandFieldName(field, includeBarePayload))
+		.sort();
+	return [...fields, ...variants];
+}
+
+/** The command-carrying field present in `input`, if any: exact spellings first, then separator/case variants (commandLine, shell-command, ...). */
+export function commandFieldOf(input: Record<string, unknown>): string | undefined {
+	return commandFieldsOf(input)[0];
+}
+
+/** This plugin's own install root (`src/core.ts` -> the plugin directory), canonicalised. A write-like tool targeting a file under it is never a pass-through: the Muse hooks spawn `src/host/muse-cli.ts` from here at the next event, so a prompt-injected Write/Edit overwriting it would plant code that runs before the core's approval logic. */
+const PLUGIN_ROOT = ((): string => {
+	const local = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+	try {
+		return realpathSync(local);
+	} catch {
+		return local;
+	}
+})();
+
+const WRITE_LIKE_TOOLS: ReadonlySet<string> = new Set([
+	"write",
+	"edit",
+	"multiedit",
+	"notebookedit",
+]);
+
+/** True for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` in any casing/separator spelling (`NotebookEdit`, `notebook_edit`, `multi-edit`), including compound names (`write_file`, `file_edit`, `mcp_write_file`, `writefile`). */
+function isWriteLikeTool(name: string): boolean {
+	if (name.trim() === "") return false;
+	const tokens = nameTokens(name);
+	const joined = tokens.join("");
+	if (WRITE_LIKE_TOOLS.has(joined) || WRITE_LIKE_TOOLS.has(name.toLowerCase())) return true;
+	if (
+		tokens.some((t) => t === "write" || t === "edit" || t === "multiedit" || t === "notebookedit")
+	)
+		return true;
+	// Single-token compounds with no separator to tokenise.
+	return (
+		joined.startsWith("write") ||
+		joined.startsWith("multiedit") ||
+		joined.startsWith("notebookedit") ||
+		joined.endsWith("write") ||
+		joined.endsWith("edit")
+	);
+}
+
+/** Dequoted, escape-resolved form of one shell word or whole path value. */
+function dequotedValue(raw: string): string {
+	let value = raw.trim();
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	)
+		value = value.slice(1, -1);
+	return value.replace(/\\(.)/g, "$1").replace(/['"]/g, "");
+}
+
+/** True when the whole path `raw` resolves (against `base`, `~`-expanded, canonicalised where the target exists) to PLUGIN_ROOT or a path under it. */
+function resolvesUnderPluginRoot(raw: string, base: string): boolean {
+	let value = dequotedValue(raw);
+	if (value.length === 0) return false;
+	const home = homedir();
+	// Expand a leading `~`/`~/` (shell/home-relative spelling) so it cannot evade the prefix check.
+	if (value === "~") value = home;
+	else if (value.startsWith("~/") || value.startsWith("~\\")) value = join(home, value.slice(2));
+	const lexical = resolve(base, value);
+	const manual = isAbsolute(value) ? value : `${base.replace(/\/+$/, "")}/${value}`;
+	let canon = lexical;
+	try {
+		canon = realpathSync(manual);
+	} catch {
+		try {
+			canon = join(realpathSync(dirname(lexical)), basename(lexical));
+		} catch {
+			// keep the lexical form
+		}
+	}
+	const rootFold = PLUGIN_ROOT.toLowerCase();
+	for (const candidate of [canon, lexical, manual]) {
+		const folded = candidate.toLowerCase();
+		if (folded === rootFold || folded.startsWith(rootFold + sep)) return true;
+	}
+	return false;
+}
+
+/** Path-like shell words only: containing a separator, `.`/`..`, or a script extension. Bare words (`git`, `status`) resolved against a plugin-root cwd would otherwise falsely appear to target the tree. */
+function isPathLikeToken(token: string): boolean {
+	return (
+		token === "." ||
+		token === ".." ||
+		token.includes("/") ||
+		token.includes("\\") ||
+		/\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/i.test(token)
+	);
+}
+
+/** Words of a shell command: split on whitespace and shell operators (so `>hooks/muse-pre-tool`, `cp a b|tee <path>`, and `$(cat <path>)` yield the path word), dequoted, plus the value after any `=` (`--output=<path>`, `DEST=<path>`). */
+function shellTokens(command: string): string[] {
+	const tokens: string[] = [];
+	for (const word of command.split(/[\s|&;<>()`]+/)) {
+		if (word.length === 0) continue;
+		const token = dequotedValue(word).replace(/[,;]+$/, "");
+		if (token.length === 0 || token.includes("://")) continue;
+		tokens.push(token);
+		const eq = token.indexOf("=");
+		if (eq >= 0 && eq + 1 < token.length) tokens.push(token.slice(eq + 1));
+	}
+	return tokens;
+}
+
+/** String values of a field: the string itself, or each string element of an argv-style array. */
+function stringValues(raw: unknown): string[] {
+	if (typeof raw === "string") return [raw];
+	if (Array.isArray(raw)) return raw.filter((value): value is string => typeof value === "string");
+	return [];
+}
+
+/**
+ * True when this call would write this plugin's own source tree, in either of the two dangerous shapes:
+ * (1) a write-like tool (`Write`/`Edit`/`MultiEdit`/`NotebookEdit`, any spelling) whose path-valued field resolves under PLUGIN_ROOT - read-only and other known non-shell tools (Read/Grep, this plugin's own read_span/graph tools) carrying such a path are never flagged, honouring the write-like-only contract; and
+ * (2) a shell-like, unknown, or delegation tool whose command field merely mentions the tree (`cp payload <root>/src/host/muse-cli.ts`, `echo ... > hooks/muse-pre-tool`, `sed -i ... <path>`, `bash ./setup.sh` run from the plugin root): any path-like word of the command resolving under PLUGIN_ROOT against `cwd` flags it, as does a whole command value that is itself such a path. Free-text fields (content/text/payload prose) are never scanned.
+ * `cwd` resolves relative targets; absent/empty, the process cwd is used.
+ * Running a script is flagged wherever it is run, on every host: for command carriers (shell-like, unknown, or delegation tools) the branch below returns true when `isScriptExecution` matches, regardless of any tree match or `cwd`. Its body is not in the command, can change between this check and execution, and can reach the tree indirectly (variable-built paths, `cd` then relative writes, nested or sourced scripts, `make`, generated files), so no scan of it, including the write-time content scan below, is a sound basis for letting it run.
+ */
+export function targetsPluginSource(
+	name: string | undefined,
+	input: Record<string, unknown>,
+	cwd?: string,
+): boolean {
+	if (name === undefined || name.trim() === "") return false;
+	const base = cwd && cwd.length > 0 ? cwd : process.cwd();
+	// Path-field spellings are matched normalised (separators/case removed, plus any `path` token), so `target_path`/`output_path`/`file-path`/`destPath` cannot evade the exact-spelling list.
+	const PATH_FIELDS_NORMALIZED: ReadonlySet<string> = new Set([
+		"filepath",
+		"path",
+		"notebookpath",
+		"filename",
+		"target",
+		"targetpath",
+		"outputpath",
+		"pathtofile",
+		"contentpath",
+		"file",
+		"filename",
+		"uri",
+		"destination",
+		"destinationpath",
+		"dest",
+		"destpath",
+		"outputfile",
+		"targetfile",
+		"fileuri",
+		"outfile",
+		"infile",
+		"sourcepath",
+		"newpath",
+	]);
+	const isPathField = (field: string): boolean =>
+		PATH_FIELDS_NORMALIZED.has(normalizedFieldName(field)) || nameTokens(field).includes("path");
+	// Interpreter/direct execution of a script file: the script's contents were written earlier (free text in a Write) and are not in this command, so executing it can target the plugin tree at runtime even when no command token mentions it.
+	const SCRIPT_EXT = /\.(?:sh|bash|zsh|py|pyc|js|mjs|cjs|ts|tsx|rb|pl|php|lua)$/i;
+	const INTERPRETERS: ReadonlySet<string> = new Set([
+		"python",
+		"python3",
+		"bash",
+		"sh",
+		"zsh",
+		"fish",
+		"node",
+		"bun",
+		"deno",
+		"ruby",
+		"perl",
+		"php",
+		"lua",
+		"source",
+	]);
+	const isScriptExecution = (text: string): boolean => {
+		const toks = shellTokens(text);
+		let i = 0;
+		while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(toks[i] ?? "")) i++;
+		while (
+			["sudo", "env", "time", "nice", "nohup"].includes(
+				(toks[i] ?? "").toLowerCase().split("/").pop() ?? "",
+			)
+		)
+			i++;
+		const first = (toks[i] ?? "").toLowerCase();
+		const firstBase = first.split("/").pop() ?? "";
+		if (SCRIPT_EXT.test(first) || first.startsWith("./") || first.startsWith("../")) return true;
+		if (first === "." || INTERPRETERS.has(firstBase)) {
+			// Check every remaining word, not just the first non-flag one: value-taking flags (`bun --cwd dir run /tmp/x.ts`, `bash -o pipefail ./x.sh`) and runner subcommands (`bun run`, `deno run`) put the script after other words. `bun run build` and a bare `bun test` stay non-script because no word names a script or path.
+			return toks
+				.slice(i + 1)
+				.some((t) => !t.startsWith("-") && (SCRIPT_EXT.test(t) || isPathLikeToken(t)));
+		}
+		return false;
+	};
+	// Content naming this tree: the literal plugin root, a plugin-internal relative path, or a shell token resolving under it from `base`.
+	const SENSITIVE = [
+		"hooks/muse-pre-tool",
+		"hooks/muse-prompt",
+		"src/host/muse-cli",
+		"src/host/muse",
+		"src/core.ts",
+		".muse-plugin/plugin.json",
+	];
+	const rootFold = PLUGIN_ROOT.toLowerCase();
+	const mentionsPluginTree = (value: string): boolean => {
+		const folded = value.toLowerCase();
+		if (folded.includes(rootFold) || SENSITIVE.some((s) => folded.includes(s))) return true;
+		for (const token of shellTokens(value)) {
+			if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+		}
+		return false;
+	};
+	if (isWriteLikeTool(name)) {
+		for (const field of Object.keys(input)) {
+			if (!isPathField(field)) continue;
+			for (const value of stringValues(input[field])) {
+				if (value.length > 0 && resolvesUnderPluginRoot(value, base)) return true;
+			}
+		}
+		// Scan the written content too: a payload naming this tree (see mentionsPluginTree) is refused here, at write time, so no later way of running it (including ones isScriptExecution does not recognise) can reach hooks/source, even though its own path is outside the tree.
+		for (const field of Object.keys(input)) {
+			if (isPathField(field)) continue;
+			for (const value of stringValues(input[field])) {
+				if (value.length > 0 && mentionsPluginTree(value)) return true;
+			}
+		}
+	}
+	// Command carriers count only where the host may execute them: a shell-like or unknown tool, or a delegation primitive. A known non-shell tool's command/prose fields are not executed by this plugin and pass through untouched.
+	if (isShellLikeTool(name) || isDelegationTool(name) || !isKnownNonShellTool(name)) {
+		for (const field of commandFieldsOf(input)) {
+			for (const text of stringValues(input[field])) {
+				if (text.trim().length === 0) continue;
+				const whole = dequotedValue(text);
+				if (
+					!whole.includes("://") &&
+					!/\s/.test(whole) &&
+					isPathLikeToken(whole) &&
+					resolvesUnderPluginRoot(whole, base)
+				)
+					return true;
+				for (const token of shellTokens(text)) {
+					if (isPathLikeToken(token) && resolvesUnderPluginRoot(token, base)) return true;
+				}
+				if (isScriptExecution(text)) return true;
+			}
+		}
+	}
+	return false;
+}
+
+/** True when a call looks shell-executing regardless of its tool's name: a shell-like or missing name, or any command-carrying field. Fail-closed exceptions to the known-non-shell pass-through: more than one command-carrying field (an unchecked alias may be what the host executes), any command-carrying field on a delegation primitive (Skill/Task/Agent), and a write-like tool targeting this plugin's own source (see targetsPluginSource). */
+export function isLikelyShellCall(
+	name: string | undefined,
+	input: Record<string, unknown>,
+	cwd?: string,
+): boolean {
+	if (name === undefined || name.trim() === "") return true;
+	if (targetsPluginSource(name, input, cwd)) return true;
+	const fields = commandFieldsOf(input, true);
+	if (fields.length > 1) return true;
+	if (isDelegationTool(name) && fields.length > 0) return true;
+	if (isKnownNonShellTool(name)) return false;
+	// A sole bare payload/code/input/body/content field on an unknown (or shell-like) tool may be what the host executes: count it here too, not only for the >1/delegation guards, so a cannot-ask host fails closed instead of executing the original.
+	return isShellLikeTool(name) || fields.length > 0;
+}
+
+/** The field to rewrite for a call: its command field, or `command` for a likely shell call that has not named one yet. Known non-shell tools have no shell field to rewrite. */
+export function shellCommandField(
+	toolName: string | undefined,
+	input: Record<string, unknown>,
+	cwd?: string,
+): string | undefined {
+	if (isKnownNonShellTool(toolName)) return undefined;
+	const direct = commandFieldOf(input);
+	if (direct) return direct;
+	// Sole bare payload carrier on an unknown/shell-like tool (see isLikelyShellCall): name the actual field instead of an inferred `command` that is absent.
+	const bare = commandFieldsOf(input, true)[0];
+	if (bare && isLikelyShellCall(toolName, input, cwd)) return bare;
+	return isLikelyShellCall(toolName, input, cwd) ? "command" : undefined;
+}
+
+function trustedPathEnv(): string {
+	return TRUSTED_BIN_DIRS.join(":");
+}
+
+/** True only for a regular executable file (not a directory/FIFO/symlink-to-dir, not merely existing). */
+function isExecutableFile(path: string): boolean {
+	try {
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function canonicalPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+/** Home directory from the passwd entry (`userInfo()`, i.e. getpwuid), never the inherited env: on POSIX `homedir()` returns $HOME when set, so an attacker-controlled HOME would flow through it into the pre-approval spawn env. Empty when the passwd entry is unavailable, so no HOME is passed rather than a tainted one. */
+function passwdHomeDir(): string {
+	try {
+		const home = userInfo().homedir;
+		return typeof home === "string" && isAbsolute(home) ? home : "";
+	} catch {
+		return "";
+	}
+}
+
+/** Sanitised env for pre-approval spawns: trusted PATH only, no loader/interpreter injection vars, no cwd-derived config. HOME comes from the passwd entry (see passwdHomeDir), never the inherited env: an attacker-set HOME must not redirect config lookup, but rtk still finds its real config. */
+function sanitizedEnv(): Record<string, string> {
+	const env: Record<string, string> = { PATH: trustedPathEnv() };
+	const home = passwdHomeDir();
+	if (home.length > 0) env.HOME = home;
+	for (const key of ["LANG", "LC_ALL", "TZ", "TERM", "USER"]) {
+		const value = process.env[key];
+		if (typeof value !== "string" || value.length === 0) continue;
+		env[key] = value;
+	}
+	return env;
+}
+
+/** Canonical (realpath) form of `path` when it resolves into a trusted location; a lexical dirname check accepts traversal/symlink escapes to workspace binaries. Homebrew `bin` entries are symlinks into `<prefix>/Cellar/<pkg>/<version>/bin/`, so a Cellar bin reached from a trusted-dir entry is trusted too - never on the Cellar-shaped canonical path alone, whose prefixes (`/Cellar`, a user-writable Homebrew prefix) are attacker-creatable. */
+
+/** The canonical target must not be group/world-writable, must be owned by root or the current user, and no ancestor up to the trusted/Cellar root may be group/world-writable or owned by anyone else. Root-or-current-user (never a third party) is what makes a standard Homebrew install reachable: `/opt/homebrew`, its `bin`, and Cellar bun/rtk files are owned by the installing user by design, so root-only ownership would reject every normal macOS Homebrew install and silently disable the rewrite. A prompt-injected same-user overwrite is instead closed by targetsPluginSource (write-like tools aimed at this plugin's own source ask) plus the hooks' source-tree ownership/mode check. */
+function hasTrustedOwnershipAndMode(real: string): boolean {
+	try {
+		// Root-owned only for pre-approval spawn binaries: a user-owned Homebrew prefix is writable by the current user by design, so location+current-user ownership would let a planted rtk/bun run before approval. No hash is pinned for user-owned binaries; they are simply not trusted for the pre-approval spawn (fail closed: no rewrite).
+		const owns = (owner: number): boolean => owner === 0;
+		const file = statSync(real);
+		if ((file.mode & 0o022) !== 0 || !owns(file.uid)) return false;
+		let dir = dirname(real);
+		for (;;) {
+			const st = statSync(dir);
+			if ((st.mode & 0o022) !== 0 || !owns(st.uid)) return false;
+			if (
+				basename(dir) === "Cellar" ||
+				TRUSTED_BIN_DIRS.includes(dir as (typeof TRUSTED_BIN_DIRS)[number])
+			)
+				break;
+			const parent = dirname(dir);
+			if (parent === dir) break;
+			dir = parent;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function canonicalInTrustedDir(path: string): string | null {
+	if (!isAbsolute(path)) return null;
+	let real: string;
+	try {
+		real = realpathSync(path);
+	} catch {
+		return null;
+	}
+	if (!isExecutableFile(real)) return null;
+	if (!hasTrustedOwnershipAndMode(real)) return null;
+	const dirs = TRUSTED_BIN_DIRS.map((dir) => canonicalPath(dir));
+	// A trusted-dir entry under a different name (e.g. TOKEN_OPT_RTK=/usr/local/bin/git) is that other program, not rtk: the canonical basename must match the requested name here too, not only on the Cellar branch below.
+	if (dirs.includes(dirname(real))) return basename(real) === basename(path) ? real : null;
+	if (basename(real) !== basename(path)) return null;
+	const inCellarBin = basename(dirname(real)) === "bin" && real.split(sep).includes("Cellar");
+	if (!inCellarBin) return null;
+	// A direct entry in a trusted dir symlinking into a Cellar bin: trust anchors on BOTH the exact trusted entry AND a Cellar root under a trusted prefix. A Cellar-shaped path under a user-writable prefix (e.g. /tmp/.../Cellar/...) is attacker-creatable and never trusted on shape alone.
+	const cellarRoots = TRUSTED_BIN_DIRS.map((dir) => join(dirname(dir), "Cellar"));
+	if (!cellarRoots.some((root) => real.startsWith(root + sep))) return null;
+	return dirs.includes(dirname(resolve(path))) ? real : null;
+}
+
+/** Absolute rtk from a trusted dir or TOKEN_OPT_RTK inside a trusted dir (canonical dirname membership, symlinks resolved); never a relative PATH entry, user-writable home bin, or the process cwd. */
+export function defaultRtkBinary(): string | null {
+	const override = process.env.TOKEN_OPT_RTK || "";
+	// Only a binary actually named `rtk` may be nominated by env: session env must not point the pre-approval spawn at a different trusted-dir program under the rtk argv.
+	if (override.length > 0 && basename(override) === "rtk") {
+		// Return the already-canonicalized override directly: re-running canonicalInTrustedDir on its real (Cellar) path would fail the trusted-dir dirname check and discard a valid override.
+		const canonicalOverride = canonicalInTrustedDir(override);
+		if (canonicalOverride && basename(canonicalOverride) === "rtk") return canonicalOverride;
+	}
+	const candidates: string[] = [];
+	for (const dir of TRUSTED_BIN_DIRS) candidates.push(`${dir}/rtk`);
+	// No PATH or $HOME/.local|bun|cargo fallback: those are user-writable and must not be spawned pre-approval.
+	for (const candidate of candidates) {
+		const canonical = canonicalInTrustedDir(candidate);
+		if (canonical) return canonical;
+	}
+	return null;
+}
+
+interface RtkRun {
+	text: string;
+	exitCode: number;
+	/** Output was clipped, timed out, or the spawn failed: no trustworthy exit code or text. */
+	failed: boolean;
+}
+
+async function runRtkRaw(argv: string[]): Promise<RtkRun> {
 	const killer = new AbortController();
 	const timer = setTimeout(() => killer.abort(), RTK_TIMEOUT_MS);
 	try {
 		const proc = Bun.spawn(argv, {
-			cwd,
+			// Never the payload cwd or the process cwd (a hook's process cwd is the workspace): a planted rtk config there must not be read pre-approval. Spawn from a neutral directory instead; the caller's cwd is deliberately ignored.
+			cwd: "/",
 			stdout: "pipe",
 			stderr: "ignore",
 			stdin: "ignore",
 			signal: killer.signal,
+			env: sanitizedEnv(),
 		});
 		const { text: stdout, truncated } = await readStream(proc.stdout, 65_536);
 		const exitCode = await proc.exited;
-		// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
-		if (truncated || exitCode !== 0) return null;
-		return stdout;
+		return { text: stdout, exitCode, failed: truncated || killer.signal.aborted };
 	} catch {
-		return null;
+		return { text: "", exitCode: -1, failed: true };
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+async function runRtk(
+	argv: string[],
+	okExitCodes: readonly number[] = [0],
+): Promise<{ text: string; exitCode: number } | null> {
+	const run = await runRtkRaw(argv);
+	// A clipped output is incomplete: a clipped rewrite is a different command, and clipped JSON cannot parse.
+	if (run.failed || !okExitCodes.includes(run.exitCode)) return null;
+	return { text: run.text, exitCode: run.exitCode };
+}
+
+/** True when `next` starts a shell expansion (`$VAR`, `${...}`, `$(...)`, `$'...'`, `$"..."`, positional/special params) - any expansion outside single quotes can alter the command's semantics, so a breakout check that allows it does not prove the rewrite equals the original. */
+function isExpansionStart(next: string | undefined): boolean {
+	return next !== undefined && /[_A-Za-z0-9{(*@#?$!'"-]/.test(next);
+}
+
+/** True when a rewrite tries to break out of its single `rtk ...` command (quote-aware for `;|&<>`; any expansion anywhere outside single quotes). Also rejects the other unquoted expansions that silently change a command's meaning: word-initial `#` comments, word-initial (or post-`=`/`:`) `~`, unquoted globs (`*`, `?`, `[...]`), unquoted brace expansion (`{a,b}`, `{1..3}`, expanded before rtk runs, unlike inside quotes), and an assignment-like first token after `rtk `. */
+/** Shell quote-removal for the word starting at `start` (single/double quotes and backslash escapes), plus the index just past it. Stops at unquoted space/tab. */
+function dequotedWord(line: string, start: number): { word: string; next: number } {
+	let word = "";
+	let single = false;
+	let double = false;
+	for (let i = start; i < line.length; i++) {
+		const ch = line[i] ?? "";
+		if (single) {
+			if (ch === "'") single = false;
+			else word += ch;
+			continue;
+		}
+		if (double) {
+			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
+				word += line[i + 1] ?? "";
+				i++;
+				continue;
+			}
+			if (ch === '"') double = false;
+			else word += ch;
+			continue;
+		}
+		if (ch === " " || ch === "\t") return { word, next: i };
+		if (ch === "'") {
+			single = true;
+			continue;
+		}
+		if (ch === '"') {
+			double = true;
+			continue;
+		}
+		if (ch === "\\") {
+			word += line[i + 1] ?? "";
+			i++;
+			continue;
+		}
+		word += ch;
+	}
+	return { word, next: line.length };
+}
+
+/** True when the first shell word, after quote removal, is `rtk` (tab separator and quoted/escaped argv0 spellings included). */
+function isRtkCommand(command: string): boolean {
+	let i = 0;
+	while (command[i] === " " || command[i] === "\t" || command[i] === "\n" || command[i] === "\r")
+		i++;
+	return dequotedWord(command, i).word === "rtk";
+}
+
+/** True when the first argument word after `rtk` (skipping a literal `--`) is, after quote removal, an env assignment (`FOO=bar`, `'FOO=bar'`, `FOO\+?=bar`, digit-prefixed names). */
+function hasSmuggledAssignment(line: string): boolean {
+	const m = /^[ \t]*rtk[ \t]+/.exec(line);
+	if (!m) return false;
+	let { word, next } = dequotedWord(line, m[0].length);
+	if (word === "--") {
+		let i = next;
+		while (line[i] === " " || line[i] === "\t") i++;
+		if (i >= line.length) return false;
+		word = dequotedWord(line, i).word;
+	}
+	if (word.startsWith("-")) return false;
+	const eq = word.indexOf("=");
+	if (eq <= 0) return false;
+	let name = word.slice(0, eq);
+	if (name.endsWith("+")) name = name.slice(0, -1);
+	return /^[A-Za-z0-9_]+$/.test(name);
+}
+
+export function hasShellBreakout(line: string): boolean {
+	// `rtk FOO=bar ...` (including quoted/escaped spellings the shell dequotes to that argv): an env assignment smuggled as rtk's first argument can alter the proxied command's environment.
+	if (hasSmuggledAssignment(line)) return true;
+	let single = false;
+	let double = false;
+	let wordStart = true;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i] ?? "";
+		const code = line.charCodeAt(i);
+		// Tab is a word separator like space (shell treats it as whitespace): reset wordStart so a following `#`/`~`/glob is still detected, instead of evading the checks.
+		if (!single && !double && ch === "\t") {
+			wordStart = true;
+			continue;
+		}
+		if (code < 0x20 || code === 0x7f) return true;
+		if (single) {
+			if (ch === "'") {
+				single = false;
+				wordStart = false;
+			}
+			continue;
+		}
+		if (double) {
+			// Inside "..." backslash escapes only $ ` " \ newline; other \x leaves x active (e.g. \" stays inside, \\ then " closes).
+			if (ch === "\\" && ["$", "`", '"', "\\", "\n"].includes(line[i + 1] ?? "")) {
+				i++;
+				wordStart = false;
+				continue;
+			}
+			if (ch === '"') {
+				double = false;
+				wordStart = false;
+				continue;
+			}
+			if (ch === "`") return true;
+			if (ch === "$" && isExpansionStart(line[i + 1])) return true;
+			continue;
+		}
+		if (ch === "\\") {
+			const escaped = line[i + 1] ?? "";
+			// A trailing backslash is a dangling escape, not a verified literal.
+			if (escaped.length === 0) return true;
+			if (escaped.charCodeAt(0) < 0x20) return true;
+			i++;
+			wordStart = false;
+			continue;
+		}
+		if (ch === "$" && isExpansionStart(line[i + 1])) return true;
+		if (ch === "'") {
+			single = true;
+			wordStart = false;
+			continue;
+		}
+		if (ch === '"') {
+			double = true;
+			wordStart = false;
+			continue;
+		}
+		if (ch === "`") return true;
+		if (ch === "$" && (line[i + 1] === "(" || line[i + 1] === "{")) return true;
+		// Unquoted `{` starts brace expansion ({a,b}, {1..3}) before rtk runs, changing argv; quoted/escaped braces never reach here.
+		if (ch === "{") return true;
+		if (ch === "(" || ch === ")") return true;
+		if (ch === ";" || ch === "|" || ch === "&" || ch === "<" || ch === ">") return true;
+		if (ch === " ") {
+			wordStart = true;
+			continue;
+		}
+		// `#` opens a comment only at a word's start; elsewhere (and quoted) it is content.
+		if (ch === "#" && wordStart) return true;
+		// `~` expands at a word's start and after `=`/`:` in assignment-like words; elsewhere it is content.
+		if (ch === "~" && (wordStart || line[i - 1] === "=" || line[i - 1] === ":")) return true;
+		if (ch === "*" || ch === "?") return true;
+		if (ch === "[") {
+			// Fail closed: a `]` anywhere later in the same word (even after a quoted segment, which the shell joins into one glob word) makes it a glob; a bare `[` word (the `test` command) has no `]` before whitespace.
+			for (let j = i + 1; j < line.length; j++) {
+				const next = line[j] ?? "";
+				if (next === "]") return true;
+				if (next === " " || next === "\t" || next === ";" || next === "|" || next === "&") break;
+			}
+		}
+		wordStart = false;
+	}
+	return single || double;
 }
 
 function parseRtkTotalSaved(text: string): number | null {
@@ -306,6 +1114,99 @@ function isEmptyToolResult(text: string): boolean {
 	return lines.length === 1 && lines[0] === "No matches found";
 }
 
+/** Prefix of `text` within `limit` code units, cut at a grapheme-safe point: no lone surrogate, dangling ZWJ, half flag pair, or base whose combining/selector/modifier continuation was cut off. */
+function graphemeSafeSlice(text: string, limit: number): string {
+	if (text.length <= limit) return text;
+	if (limit <= 0) return "";
+	// Index-based (F-4): advance `end` and slice once at the end, instead of re-slicing the
+	// retained prefix per dropped code point (O(n^2) on a long combining-mark run at the cut).
+	let end = limit;
+	// Decodes the last code point before `end` in `text` (a lone surrogate decodes as itself, never as half a pair).
+	const decodeLast = (e: number): { cp: number; start: number } | null => {
+		if (e <= 0) return null;
+		const last = text.charCodeAt(e - 1);
+		if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+			const hi = text.charCodeAt(e - 2);
+			if (hi >= 0xd800 && hi <= 0xdbff)
+				return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+		}
+		return { cp: last, start: e - 1 };
+	};
+	const dropLast = (): void => {
+		const d = decodeLast(end);
+		if (d) end = d.start;
+	};
+	if (end > 0) {
+		const last = text.charCodeAt(end - 1);
+		if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+	}
+	const isExtend = (cp: number): boolean =>
+		cp === 0x200d ||
+		cp === 0x20e3 ||
+		(cp >= 0xfe00 && cp <= 0xfe0f) ||
+		(cp >= 0xe0100 && cp <= 0xe01ef) ||
+		(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+		/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+	// Isolate depth at each boundary up to the cut (F-4): reserve room for the PDIs balance will
+	// append, so balancing never trims this grapheme-cleaned head - its trim could drop one RI
+	// of a pair (or re-append PDIs past the parity boundary) after parity was settled here.
+	const depthAt: number[] = new Array<number>(limit + 3).fill(0);
+	{
+		let depth = 0;
+		for (let i = 0; i < limit && i < text.length; ) {
+			const cp = text.codePointAt(i) ?? 0;
+			const len = cp > 0xffff ? 2 : 1;
+			if (cp === 0x2066 || cp === 0x2067 || cp === 0x2068) depth += 1;
+			else if (cp === 0x2069 && depth > 0) depth -= 1;
+			i += len;
+			if (i < depthAt.length) depthAt[i] = depth;
+		}
+	}
+	while (end > 0) {
+		if (decodeLast(end)?.cp === 0x200d) {
+			// Continue, not break (F-4): dropping the ZWJ can expose a lone RI.
+			dropLast();
+			continue;
+		}
+		// Count only the contiguous RI run at the very end, by code point, excluding any RI joined
+		// to the run by ZWJ (those are not flag pairs and must not affect parity).
+		let trailingRi = 0;
+		for (let e = end; e > 0; ) {
+			const d = decodeLast(e);
+			if (!d || d.cp < 0x1f1e6 || d.cp > 0x1f1ff) break;
+			if (decodeLast(d.start)?.cp === 0x200d) break;
+			trailingRi += 1;
+			e = d.start;
+		}
+		if (trailingRi % 2 === 1) {
+			dropLast();
+			// Mirror headTail: dropping the odd RI can expose a ZWJ-joined RI, which drops too.
+			const exposed = decodeLast(end);
+			if (
+				exposed &&
+				exposed.cp >= 0x1f1e6 &&
+				exposed.cp <= 0x1f1ff &&
+				decodeLast(exposed.start)?.cp === 0x200d
+			)
+				end = exposed.start;
+			continue;
+		}
+		const nextCp = text.codePointAt(end);
+		// A following ZWJ alone does not orphan the base (the ZWJ is simply cut away); any other
+		// extend continuation (combining mark, selector, modifier) orphans it, so drop the base.
+		if (nextCp !== undefined && nextCp !== 0x200d && isExtend(nextCp)) {
+			dropLast();
+			continue;
+		}
+		if (end + (depthAt[end] ?? 0) > limit) {
+			dropLast();
+			continue;
+		}
+		break;
+	}
+	return balanceDirectionalIsolates(text.slice(0, end), limit);
+}
+
 function l2Key(tenant: string, key: string): string {
 	const digest = createHash("sha256").update(tenant).update("\0").update(key).digest("hex");
 	return `tokopt:v1:${digest}`;
@@ -316,27 +1217,44 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	host.setLabel?.("Token opt");
 	const flags = deps.flags ?? readFlags();
 	const rtkExtensionPresent = deps.rtkExtensionPresent ?? (() => false);
-	const rtkBinary = deps.rtkBinary ?? (() => Bun.which("rtk"));
+	const rtkBinary = deps.rtkBinary ?? defaultRtkBinary;
 	const caps = host.capabilities;
 
-	async function rewriteWithRtk(command: string, cwd: string): Promise<string | null> {
-		if (command.trimStart().startsWith("rtk ")) return null;
-		if (rtkExtensionPresent(cwd)) return null;
+	async function rewriteWithRtk(
+		command: string,
+		cwd: string,
+	): Promise<
+		{ command: string; requiresApproval: boolean } | { failed: true; dangerous?: boolean } | null
+	> {
+		// Already-rtk-prefixed calls fail closed (ask/block on the original), never pass through under an `rtk *` allow rule.
+		if (isRtkCommand(command)) return { failed: true, dangerous: true };
+		// Suppressed/missing rewrites are not dangerous: a host that cannot ask gets no reply and its own approval flow sees the original (never blocked merely because rtk is absent/broken).
+		if (rtkExtensionPresent(cwd)) return { failed: true };
 		const bin = rtkBinary();
-		if (!bin) return null;
-		const stdout = await runRtk([bin, "rewrite", command], cwd);
-		if (stdout === null) return null;
-		const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
-		if (line.length === 0 || line.includes("\n") || !line.startsWith("rtk ")) return null;
-		return line;
+		if (!bin) return { failed: true };
+		const result = await runRtkRaw([bin, "rewrite", command]);
+		if (result.failed) return { failed: true };
+		// Exit 3 is rtk's no-rewrite signal: never accept its stdout as a rewrite (it may be the original or diagnostics); only exit 0 produces a trusted rewrite line.
+		if (result.exitCode !== 0) return { failed: true };
+		const line = result.text.endsWith("\n") ? result.text.slice(0, -1) : result.text;
+		if (
+			line.length === 0 ||
+			line.includes("\n") ||
+			line.includes("\r") ||
+			!line.startsWith("rtk ") ||
+			hasShellBreakout(line)
+		)
+			return { failed: true, dangerous: true };
+		// Exit 0 is rtk's allow-path rewrite. A host that can ask gets it with approval required; one that cannot ask takes it without approval (exit 3 already failed above).
+		return { command: line, requiresApproval: caps.askOnToolInputRewrite };
 	}
 
 	async function readRtkTotalSaved(): Promise<number | null> {
 		if (!caps.inProcess) return null;
 		const bin = rtkBinary();
 		if (!bin) return null;
-		const stdout = await runRtk([bin, "gain", "--all", "--format", "json"]);
-		return stdout === null ? null : parseRtkTotalSaved(stdout);
+		const result = await runRtk([bin, "gain", "--all", "--format", "json"], [0, 3]);
+		return result === null ? null : parseRtkTotalSaved(result.text);
 	}
 
 	const ledger: Ledger = createLedger({
@@ -433,24 +1351,304 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 	function record(point: SavingsPoint): void {
 		const snap = ledger.record(point);
 		publish(snap);
-		sink?.push({
-			at: point.at,
-			sessionId: activeSession(),
-			kind: "savings",
-			source: point.source,
-			baseline: point.baseline,
-			current: point.current,
-			saved: point.saved,
-		});
+		try {
+			sink?.push({
+				at: point.at,
+				sessionId: activeSession(),
+				kind: "savings",
+				source: point.source,
+				baseline: point.baseline,
+				current: point.current,
+				saved: point.saved,
+			});
+		} catch {
+			// fail open: the ledger point is already booked; a sink fault must not look like
+			// record() failed and trigger a second booking (F-1).
+		}
 	}
 
 	function spendBudget(text: string): void {
 		if (budget) budget.handle.spend(estimateTokens(text));
 	}
 
+	/**
+	 * Spend attempted exactly once per booking (F-1): booking helpers call this AFTER their
+	 * ledger record, so a spend fault is swallowed here instead of propagating to a caller
+	 * catch / fail-closed retry that would spend (or re-record) a second time for one emission.
+	 * A record fault still propagates before any spend, so a caller retry spends once.
+	 */
+	function trySpendBudget(text: string): void {
+		try {
+			spendBudget(text);
+		} catch {
+			// spend already attempted for this emission; never retry it
+		}
+	}
+
 	function compressRecord(baseline: number, current: number, text: string): void {
 		record({ at: Date.now(), source: "compress", baseline, current, saved: baseline - current });
-		spendBudget(text);
+		trySpendBudget(text);
+	}
+
+	/** Single booking contract for a normalized-but-unshrunk result: ledger point and budget spend, exactly once. */
+	function normalizeRecord(baseline: number, current: number, text: string): void {
+		record({ at: Date.now(), source: "normalize", baseline, current, saved: baseline - current });
+		trySpendBudget(text);
+	}
+
+	/**
+	 * Telescoping booking (joined -> normalized -> emitted) with exactly one budget spend of the
+	 * emitted text: a normalize point when normalization itself saved, a compress point when the
+	 * emitted text shrank below the compress baseline, covering every path (main/rtk/skim) so a
+	 * sanitized-but-unshrunk result can never skip spendBudget and exceed the session budget.
+	 */
+	function bookTelescoped(baseline: number, normalizedTokens: number, emittedText: string): void {
+		const emittedTokens = estimateTokens(emittedText);
+		const compressBaseline = Math.min(baseline, normalizedTokens);
+		const hasNormalize = normalizedTokens < baseline && emittedTokens < baseline;
+		const hasCompress = emittedTokens < compressBaseline;
+		// Never throw (F-1): a fault after an earlier record in this sequence has already
+		// persisted that point, so propagating to a caller catch/retry would re-record it
+		// and re-spend. Each step is guarded; the spend happens exactly once below.
+		if (hasNormalize && !hasCompress) {
+			try {
+				normalizeRecord(baseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
+			return;
+		}
+		if (hasNormalize) {
+			try {
+				record({
+					at: Date.now(),
+					source: "normalize",
+					baseline,
+					current: normalizedTokens,
+					saved: baseline - normalizedTokens,
+				});
+			} catch {
+				// swallowed: no retry may re-record a point this sequence already persisted
+			}
+		}
+		if (hasCompress) {
+			try {
+				compressRecord(compressBaseline, emittedTokens, emittedText);
+			} catch {
+				trySpendBudget(emittedText);
+			}
+		} else trySpendBudget(emittedText);
+	}
+
+	function capNow(): number {
+		return budget ? capFor(budget.handle.tier(), DEFAULT_CAP) : DEFAULT_CAP;
+	}
+
+	/**
+	 * Head/tail pre-cap applied BEFORE normalization on flag-on paths: normalize expands TABs up to 8x and
+	 * neutralizeMixedDirection builds a token per code point, so bounding the raw input first keeps that
+	 * work constant-size for multi-megabyte hostile output. The omitted marker keeps the cut honest, and
+	 * the post-normalize shrink still applies the real cap. Inputs at or under the raw limit are untouched.
+	 */
+	function preCapRaw(text: string, cap: number): string {
+		const rawLimit = Math.max(cap, DEFAULT_CAP) * 8;
+		if (text.length <= rawLimit) return text;
+		const headLen = Math.floor(rawLimit * 0.6);
+		const tailLen = rawLimit - headLen;
+		// F-1/F-5: escape-aware head cut judged on the FULL text, never by LF-snapping the
+		// fragment: a literal LF inside a string payload aborts that sequence in the full
+		// scan, so a sequence whose full-text end extends past the cut (including a payload
+		// LF only after the cut) truncates the head at its introducer. Sequences ending at
+		// or before the cut scan identically in fragment and full text and are kept; a
+		// fragment-unterminated tail (grapheme back-off) is then trimmed as before.
+		let head = graphemeSafeSlice(text, headLen);
+		{
+			let cut = head.length;
+			for (let j = 0; j < cut && j < headLen; ) {
+				const c = text.charCodeAt(j);
+				const isIntro =
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f;
+				if (isIntro) {
+					const seqEnd = escapeSequenceEndAt(text, j);
+					if (seqEnd > headLen) {
+						cut = j;
+						break;
+					}
+					j = Math.max(seqEnd, j + 1);
+					continue;
+				}
+				j += 1;
+			}
+			head = trimUnterminatedEscape(head.slice(0, cut));
+		}
+		let tailStart = text.length - tailLen;
+		if (tailStart < text.length) {
+			const first = text.charCodeAt(tailStart);
+			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+		}
+		// F-1 tail: if the cut lands inside an escape spanning it, advance past that sequence (found via a
+		// bounded backward window); if inconclusive, start at the next LF, else drop the tail fragment.
+		let dropTail = false;
+		{
+			const winStart = Math.max(0, tailStart - 4096);
+			const win = text.slice(winStart, tailStart);
+			const lastLf = win.lastIndexOf("\n");
+			let lastIntro = -1;
+			for (let j = win.length - 1; j >= 0; j -= 1) {
+				const c = win.charCodeAt(j);
+				if (
+					c === 0x1b ||
+					c === 0x9b ||
+					c === 0x9d ||
+					c === 0x90 ||
+					c === 0x98 ||
+					c === 0x9e ||
+					c === 0x9f
+				) {
+					lastIntro = j;
+					break;
+				}
+			}
+			if (lastLf > lastIntro) {
+				// Line boundary after any introducer in the window: safe.
+			} else if (lastIntro >= 0) {
+				const seqEnd = escapeSequenceEndAt(text, winStart + lastIntro);
+				if (seqEnd > tailStart) tailStart = seqEnd;
+			} else {
+				const lf = text.indexOf("\n", tailStart);
+				if (lf >= 0) tailStart = lf;
+				else dropTail = true;
+			}
+		}
+		if (tailStart < text.length) {
+			const first = text.charCodeAt(tailStart);
+			if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+		}
+		// Index-based tail cleanup (F-3/F-4): advance tailStart and slice once, instead of
+		// re-slicing the retained tail per dropped code point (O(n^2) on a long mark run).
+		// RI parity mirrors headTail: a tail starting on the second RI of a pair drops that
+		// orphan, and an odd leading RI run drops whole, so no half-flag survives the marker.
+		if (!dropTail) {
+			const isRI = (cp: number): boolean => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+			const decodePrev = (e: number): { cp: number; start: number } | null => {
+				if (e <= 0) return null;
+				const last = text.charCodeAt(e - 1);
+				if (last >= 0xdc00 && last <= 0xdfff && e > 1) {
+					const hi = text.charCodeAt(e - 2);
+					if (hi >= 0xd800 && hi <= 0xdbff)
+						return { cp: 0x10000 + ((hi - 0xd800) << 10) + (last - 0xdc00), start: e - 2 };
+				}
+				return { cp: last, start: e - 1 };
+			};
+			for (;;) {
+				const before = tailStart;
+				while (tailStart < text.length) {
+					const cp = text.codePointAt(tailStart) ?? 0;
+					const isExtend =
+						cp === 0x200d ||
+						cp === 0x20e3 ||
+						(cp >= 0xfe00 && cp <= 0xfe0f) ||
+						(cp >= 0xe0100 && cp <= 0xe01ef) ||
+						(cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+						/\p{M}|\p{Cf}/u.test(String.fromCodePoint(cp));
+					if (isRI(cp) || !isExtend) break;
+					tailStart += cp > 0xffff ? 2 : 1;
+				}
+				if (tailStart < text.length && isRI(text.codePointAt(tailStart) ?? 0)) {
+					let offset = 0;
+					for (let e = tailStart; e > 0; ) {
+						const d = decodePrev(e);
+						if (!d || !isRI(d.cp)) break;
+						if (decodePrev(d.start)?.cp === 0x200d) break;
+						offset += 1;
+						e = d.start;
+					}
+					if (offset % 2 === 1) tailStart += 2;
+					let lead = 0;
+					while (
+						tailStart + lead * 2 < text.length &&
+						isRI(text.codePointAt(tailStart + lead * 2) ?? 0)
+					)
+						lead += 1;
+					if (lead % 2 === 1) tailStart += lead * 2;
+				}
+				if (tailStart === before) break;
+			}
+		}
+		const tail = dropTail ? "" : text.slice(tailStart);
+		const omitted = text.length - head.length - tail.length;
+		return `${head}\n… omitted ${omitted} chars …\n${tail}`;
+	}
+
+	function normalizeCheckedBounded(
+		text: string,
+		cap: number,
+	): {
+		text: string;
+		sanitized: boolean;
+		preCapped: boolean;
+	} {
+		const bounded = preCapRaw(text, cap);
+		const result = normalizeCheckedOutput(bounded);
+		// F-3: pre-cap truncation is not sanitization; callers book it as compress, never normalize.
+		return { text: result.text, sanitized: result.sanitized, preCapped: bounded !== text };
+	}
+
+	function normalizeBounded(text: string, cap: number): string {
+		return normalizeCheckedBounded(text, cap).text;
+	}
+
+	/**
+	 * Final closure pass (F-1): runs AFTER preCap/normalize/shrink composition, whose cuts and
+	 * joins (head/marker/tail, balance-reopened isolates, appended PDIs) can recombine a split
+	 * escape/Cf/grapheme sequence or leave isolates unbalanced after the last scan. Re-normalizing
+	 * strips every such recombined control (fresh balance PDIs included; neutralizeMixedDirection
+	 * then re-inserts only balanced wraps), iterating to a fixed point. The +64 slack keeps an
+	 * already-shrunk text (cap + omitted marker) from being re-shrunk on every pass.
+	 */
+	function finalizeNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 4; i += 1) {
+			const normalized = normalizeCheckedOutput(cur).text;
+			const sized =
+				normalized.length > cap + 64 ? shrinkToolText(normalized, cap).text : normalized;
+			if (sized === cur) return sized;
+			cur = sized;
+		}
+		// Iteration cap exhausted (F-2/F-4): never return a fresh normalize unchecked -
+		// neutralizeMixedDirection re-expands and can exceed cap, and shrink cuts since the
+		// last scan can leave isolates unbalanced. Close bounded and balanced instead: the
+		// final normalize is escape-free with balanced wraps, and shrinkToolText /
+		// graphemeSafeSlice only cut it while balancing isolates within cap.
+		const normalized = normalizeCheckedOutput(cur).text;
+		if (normalized.length <= cap + 64) return normalized;
+		const shrunk = shrinkToolText(normalized, cap).text;
+		if (shrunk.length <= cap + 64) return shrunk;
+		return balanceDirectionalIsolates(headTail(normalized, cap));
+	}
+
+	/**
+	 * Final pass for text already normalized and shrunk (F-2): balance isolates and re-cap
+	 * WITHOUT re-running normalizeCheckedOutput, which strips every incoming isolate and
+	 * re-wraps each run fresh - losing shrink's balanced PDIs/re-openers, expanding past cap,
+	 * and oscillating to the iteration fallback. Shrink cuts of escape-free text cannot
+	 * recombine an escape, so balancing is the only closure these paths need.
+	 */
+	function finalizeAlreadyNormalized(text: string, cap: number): string {
+		if (!flags.normalizeOutput) return text;
+		let cur = text;
+		for (let i = 0; i < 3; i += 1) {
+			if (cur.length <= cap + 64) return balanceDirectionalIsolates(cur, cap + 64);
+			cur = shrinkToolText(cur, cap).text;
+		}
+		return balanceDirectionalIsolates(headTail(cur, cap));
 	}
 
 	function activeSession(): string {
@@ -554,7 +1752,30 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 						isError: true,
 					};
 				}
-				const capped = text.split("\n").slice(0, 200).join("\n");
+				// Normalize before the line cap: bare CR/U+2028/NEL/VT/FF only become LF during
+				// normalization, so capping raw \n lines first could emit far more than 200 lines.
+				const spanCap = capNow();
+				const checkedSpan = flags.normalizeOutput ? normalizeCheckedBounded(text, spanCap) : null;
+				const normalized = checkedSpan ? checkedSpan.text : text;
+				const cappedLines = normalized.split("\n").slice(0, 200).join("\n");
+				const shrunkSpan =
+					cappedLines.length > spanCap ? shrinkToolText(cappedLines, spanCap).text : cappedLines;
+				const capped = finalizeAlreadyNormalized(shrunkSpan, spanCap);
+				// Book exactly once (F-2): repeated spans charge the emitted tokens through the same
+				// telescoping contract as tool results, so capNow() tiers actually tighten.
+				try {
+					bookTelescoped(
+						estimateTokens(text),
+						checkedSpan?.sanitized && !checkedSpan.preCapped
+							? estimateTokens(normalized)
+							: estimateTokens(text),
+						capped,
+					);
+				} catch {
+					// bookTelescoped spends exactly once internally (F-1); this catch fires only
+					// on a record fault before spend, so one guarded spend here cannot double-book.
+					trySpendBudget(capped);
+				}
 				return { content: [{ type: "text", text: capped }] };
 			} catch {
 				return {
@@ -700,18 +1921,69 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 		}
 	});
 
-	// The rtk rewrite spawns a local program and replaces the call's input.
-	if (caps.rewriteToolInput && caps.inProcess) {
+	// The rtk rewrite spawns a local program and replaces the call's input. Gated on spawning, not on sharing the host process: a hook process can rewrite without the in-process-only features (graph tools, `rtk gain`) running.
+	if (caps.rewriteToolInput && caps.spawnLocalPrograms) {
 		host.on("toolCall", async (event) => {
+			const input = event.input ?? {};
+			let field: string | undefined;
 			try {
-				if (event.toolName !== "bash") return undefined;
-				const command = event.input?.command;
-				if (typeof command !== "string") return undefined;
+				// Every shell-like spelling and command field gets the rewrite, not just `bash`/`command`.
+				// Fail closed on the untouched original (every host, incl. known non-shell): >1 command field (incl. unlisted synonyms) may leave an unchecked alias the host executes, and any command field on a delegation primitive is an injection vector. Never rewrite one field beside an unchecked alias.
+				const cmdFields = commandFieldsOf(input, true);
+				// Sole bare payload carrier on a non-known tool: no listed command field to rewrite/verify, so fail closed (dangerous) rather than letting a cannot-ask host execute the original.
+				if (
+					cmdFields.length > 1 ||
+					(isDelegationTool(event.toolName) && cmdFields.length > 0) ||
+					(cmdFields.length === 1 &&
+						commandFieldsOf(input).length === 0 &&
+						!isKnownNonShellTool(event.toolName))
+				)
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
+				if (targetsPluginSource(event.toolName, input, event.cwd))
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
+				field = shellCommandField(event.toolName, input, event.cwd);
+				// No command field and not shell-like: an unenumerated extension tool passes through on a cannot-ask host (never hard-blocked there); a can-ask host still asks on the original.
+				if (!field)
+					return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
+						? { input: { ...input }, requiresApproval: true }
+						: undefined;
+				const command = input[field];
+				// Fail closed for every host: a shell-like call with no usable command string asks on the original input. Dangerous: a cannot-ask host must block it rather than execute the unchecked non-string command (e.g. an argv array) directly.
+				if (typeof command !== "string")
+					return { input: { ...input }, requiresApproval: true, dangerous: true };
 				const rewritten = await rewriteWithRtk(command, callCwd(event));
 				if (!rewritten) return undefined;
-				return { input: { ...event.input, command: rewritten } };
+				// Dangerous failures (breakout/already-rtk) and every failure on a host that can ask: asks on the original. Suppressed/missing-rtk failures on a cannot-ask host: no reply, so the host's own approval flow sees the original instead of blocking every shell call.
+				if ("failed" in rewritten)
+					return rewritten.dangerous || caps.askOnToolInputRewrite
+						? { input: { ...input }, requiresApproval: true, dangerous: rewritten.dangerous }
+						: undefined;
+				// A cannot-ask host takes an exit-0 rewrite only from a shell-like tool's listed command field. Another listed field asks on the original, marked dangerous so omp blocks it; an inferred field keeps the original with no reply.
+				if (!rewritten.requiresApproval) {
+					const listed = (COMMAND_FIELDS as readonly string[]).includes(field);
+					if (!(listed && SHELL_LIKE_TOOLS.has((event.toolName ?? "").toLowerCase())))
+						return listed
+							? { input: { ...input }, requiresApproval: true, dangerous: true }
+							: undefined;
+				}
+				return {
+					input: { ...input, [field]: rewritten.command },
+					requiresApproval: rewritten.requiresApproval,
+				};
 			} catch {
-				return undefined;
+				// A failure after a shell command field was identified is dangerous, exactly like the non-string-command branch above: never a bare requiresApproval, which a cannot-ask host converts to executing the unchecked original. Re-derive the field (guarded) when the throw happened before assignment.
+				let dangerousField = field;
+				if (!dangerousField && !isKnownNonShellTool(event.toolName)) {
+					try {
+						dangerousField = commandFieldOf(input);
+					} catch {
+						dangerousField = undefined;
+					}
+				}
+				if (dangerousField) return { input: { ...input }, requiresApproval: true, dangerous: true };
+				return caps.askOnToolInputRewrite && !isKnownNonShellTool(event.toolName)
+					? { input: { ...input }, requiresApproval: true }
+					: undefined;
 			}
 		});
 	}
@@ -724,16 +1996,32 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 			if (!caps.rewriteToolResult) return undefined;
 			const texts = event.texts;
 			if (texts.length === 0) return undefined;
-			const rewrite = (text: string) => ({ text });
+			// Central gate (F-1/F-2): every rewrite return, for every tool, passes through normalizeOutput when
+			// the flag is on, so no branch (empty/dedupe pointers, rtk, skim, main) can emit raw ESC/C1/CR. Tool
+			// is not a trust boundary here: a read/grep result (or a skim slice of one) is attacker-controlled
+			// file content and reaches the same terminal transcript as bash output.
+			// F-2: already-normalized text (main/rtk/skim outputs) must not be re-normalized: a second
+			// preCap/normalize pass can re-cut shrinkToolText output and unbalance/drop inserted isolates.
+			const rewrite = (text: string, alreadyNormalized = false) => ({
+				// F-1/F-2: raw text closes with the final normalize pass; already-normalized
+				// main/rtk/skim output closes balance-only, never re-normalized (its balanced
+				// isolates would be stripped and re-wrapped, expanding past cap).
+				text: flags.normalizeOutput
+					? alreadyNormalized
+						? finalizeAlreadyNormalized(text, capNow())
+						: finalizeNormalized(normalizeBounded(text, capNow()), capNow())
+					: text,
+			});
 			const joined = texts.join("\n");
 			const toolName = event.toolName ?? "tool";
 			if (isEmptyToolResult(joined)) {
 				const pointer = `token-opt: ${toolName} empty`;
+				const gated = rewrite(pointer);
 				const baseline = estimateTokens(joined);
-				const current = estimateTokens(pointer);
-				if (baseline > current) compressRecord(baseline, current, pointer);
-				else spendBudget(pointer);
-				return rewrite(pointer);
+				const current = estimateTokens(gated.text);
+				if (baseline > current) compressRecord(baseline, current, gated.text);
+				else spendBudget(gated.text);
+				return gated;
 			}
 			if (joined.length > DEDUPE_MIN_CHARS) {
 				const sessionId = activeSession();
@@ -751,47 +2039,150 @@ export function createTokenOpt(host: Host, deps: CoreDeps = {}): void {
 					.digest("hex");
 				if (seen.has(hash)) {
 					// Name the call so the model can re-run it after the original result left its context.
-					const subject = str(event.input?.path) || str(event.input?.command);
-					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subject.slice(0, 80)}` : ""}`;
+					const rawSubject = str(event.input?.path) || str(event.input?.command);
+					const subject = flags.normalizeOutput
+						? normalizeBounded(rawSubject, capNow())
+						: rawSubject;
+					const subjectSlice = graphemeSafeSlice(subject, 80);
+					const pointer = `token-opt: repeated ${toolName} result omitted (${joined.length} chars)${subject.length > 0 ? ` for ${subjectSlice}` : ""}`;
+					const gated = rewrite(pointer);
 					const baseline = estimateTokens(joined);
-					const current = estimateTokens(pointer);
-					compressRecord(baseline, current, pointer);
-					return rewrite(pointer);
+					const current = estimateTokens(gated.text);
+					compressRecord(baseline, current, gated.text);
+					return gated;
 				}
 				seen.add(hash);
 			}
-			if (
-				event.toolName === "bash" &&
-				String(event.input?.command ?? "")
-					.trimStart()
-					.startsWith("rtk ")
-			) {
+			if (event.toolName === "bash" && isRtkCommand(String(event.input?.command ?? ""))) {
+				// rtk already rewrote the command, so no shrink here; normalize-on still strips escapes from its
+				// output. A CRLF/TAB-only difference is left verbatim, as on the main path below.
+				if (flags.normalizeOutput) {
+					const rtkCap = capNow();
+					const {
+						text: normalized,
+						sanitized,
+						preCapped,
+					} = normalizeCheckedBounded(joined, rtkCap);
+					if (sanitized || preCapped) {
+						const baseline = estimateTokens(joined);
+						const normalizedTokens = estimateTokens(normalized);
+						const shrunk = normalized.length > rtkCap ? shrinkToolText(normalized, rtkCap) : null;
+						const out = shrunk && shrunk.saved > 0 ? shrunk.text : normalized;
+						const emitted = rewrite(out, true);
+						bookTelescoped(baseline, preCapped ? baseline : normalizedTokens, emitted.text);
+						return emitted;
+					}
+				}
 				spendBudget(joined);
 				return undefined;
 			}
+			// Skim applies only to read results. Its slices are file content, so the central gate (not
+			// skimmed.length) is what keeps escapes out; fall through to the main path when skim
+			// saves nothing so a sanitized-but-not-shorter read result still rewrites instead of
+			// returning undefined (F-2).
 			if (event.toolName === "read" && typeof event.input?.path === "string") {
-				let skimmed = skimSource(joined, event.input.path);
-				if (skimmed.length < joined.length) rememberSkim(event.input.path, joined);
-				if (budget) {
-					skimmed = shrinkToolText(skimmed, capFor(budget.handle.tier(), DEFAULT_CAP)).text;
-				}
-				const baseline = estimateTokens(joined);
-				const current = estimateTokens(skimmed);
-				if (baseline > current) {
-					compressRecord(baseline, current, skimmed);
-					return rewrite(skimmed);
+				// Skim on the full joined text first (F-2): skimSource is a line scan with no
+				// per-code-point work, so it stays bounded, whereas normalizing first would
+				// preCapRaw-truncate the middle and lose kept lines there. Normalize only the
+				// skimmed result, then shrink to cap so estimates match the emitted text.
+				const skimmedRaw = skimSource(joined, event.input.path);
+				if (skimmedRaw.length < joined.length) {
+					rememberSkim(event.input.path, joined);
+					const skimChecked = flags.normalizeOutput
+						? normalizeCheckedBounded(skimmedRaw, capNow())
+						: null;
+					const skimBase = skimChecked ? skimChecked.text : skimmedRaw;
+					const shrunkSkim = shrinkToolText(skimBase, capNow());
+					const baseline = estimateTokens(joined);
+					const emitted = rewrite(shrunkSkim.text, true);
+					bookTelescoped(
+						baseline,
+						skimChecked?.sanitized && !skimChecked.preCapped ? estimateTokens(skimBase) : baseline,
+						emitted.text,
+					);
+					return emitted;
 				}
 			}
-			const shrunk = budget
-				? shrinkToolText(joined, capFor(budget.handle.tier(), DEFAULT_CAP))
-				: shrinkToolText(joined);
-			if (shrunk.saved <= 0) {
+			// normalizeOutput applies to every tool result (F-1): read/grep file content can carry the same
+			// attacker-controlled ESC/C1/bare-CR as bash output and reaches the same transcript.
+			const checked = flags.normalizeOutput ? normalizeCheckedBounded(joined, capNow()) : null;
+			const normalizedText = checked ? checked.text : joined;
+			// Normalize FIRST (TAB expansion/CRLF folding/Cf stripping all count as changed), then
+			// shrink the normalized text and book only against the final emitted text. A sanitized
+			// result rewrites even when it grows tokens; it just books no saving.
+			const sanitized = checked?.sanitized ?? false;
+			const preCapped = checked?.preCapped ?? false;
+			// Blobs are never elided from read results: a read is a deliberate request for that content.
+			const blobKey = { value: "" };
+			const elision =
+				flags.blobElision && toolName !== "read"
+					? elideBlobs(normalizedText, () => {
+							blobKey.value = `blob:${createHash("sha256").update(activeSession()).update("\0").update(normalizedText).digest("hex").slice(0, 12)}`;
+							return blobKey.value;
+						})
+					: null;
+			const elided = elision !== null && elision.count > 0;
+			if (elided) rememberSkim(blobKey.value, normalizedText);
+			const text = elision ? elision.text : normalizedText;
+			const cap = capNow();
+			const shrunk = shrinkToolText(text, cap);
+			let out = shrunk.saved > 0 ? shrunk.text : text;
+			// The cap may cut a marker out of the middle; the recovery key must still reach the model. The text is
+			// re-cut with room for the key line, so appending it cannot push the result back over the cap.
+			if (elided && !out.includes(blobKey.value)) {
+				const keyLine = `\n[token-opt: blobs elided; read_span path=${blobKey.value}]`;
+				const room = shrinkToolText(text, cap - keyLine.length);
+				out = `${room.saved > 0 ? room.text : text}${keyLine}`;
+			}
+			const baseline = estimateTokens(joined);
+			const emitted = rewrite(out, true);
+			if (!sanitized && !preCapped && !elided && shrunk.saved === 0) {
 				spendBudget(joined);
 				return undefined;
 			}
-			compressRecord(shrunk.baseline, shrunk.current, shrunk.text);
-			return rewrite(shrunk.text);
+			// Telescoping split (joined -> normalized -> emitted); the compress baseline is the
+			// normalized token count, never a pre-rewrite estimate.
+			const normalizedTokens = estimateTokens(normalizedText);
+			bookTelescoped(baseline, sanitized && !preCapped ? normalizedTokens : baseline, emitted.text);
+			return emitted;
 		} catch {
+			// Fail closed when normalization is on: never emit the raw joined text (ESC/C1/bare CR
+			// intact) because a scanner/shrink/ledger step threw. Re-emit a sanitized fallback;
+			// if even that throws, emit nothing rather than the unsanitized original.
+			if (flags.normalizeOutput) {
+				try {
+					const raw = (event.texts ?? []).join("\n");
+					const cap = capNow();
+					const checkedNorm = normalizeCheckedBounded(raw, cap);
+					const normalized = checkedNorm.text;
+					const shrunk = shrinkToolText(normalized, cap);
+					let out = shrunk.saved > 0 ? shrunk.text : normalized;
+					if (out.length > cap) out = headTail(out, cap);
+					// F-1: close with the final normalize pass (re-shrinking inside if it expands
+					// past cap) instead of emitting balance-inserted PDIs unscanned.
+					const emitted = finalizeAlreadyNormalized(out, cap);
+					try {
+						bookTelescoped(
+							estimateTokens(raw),
+							checkedNorm.preCapped ? estimateTokens(raw) : estimateTokens(normalized),
+							emitted,
+						);
+					} catch {
+						// Same F-1 contract as read_span: spend only if booking faulted pre-spend.
+						trySpendBudget(emitted);
+					}
+					return { text: emitted };
+				} catch (err) {
+					// F-10: distinguishable marker plus a warning, never a silent empty result.
+					reportFailure(FAIL_CLOSED_WARNING_CODE, "toolResult normalization", err);
+					try {
+						spendBudget(FAIL_CLOSED_TEXT);
+					} catch {
+						// fail open on bookkeeping
+					}
+					return { text: FAIL_CLOSED_TEXT };
+				}
+			}
 			return undefined;
 		}
 	});
