@@ -841,5 +841,11 @@ describe("completeWithHierarchy", () => {
 		expect(extractJsonObjectReply('```json\n{"a":1}\n```')).toBe('{"a":1}');
 		expect(extractJsonObjectReply('here: {"a":1} trailing')).toBe('{"a":1}');
 		expect(extractJsonObjectReply("no json")).toBe("no json");
+		// A reasoning reply restates the schema, quotes unbalanced code, then answers: the answer wins.
+		const answer = '{"score":4,"comments":[]}';
+		expect(extractJsonObjectReply(`Schema {"score": <int>} ... Final: ${answer}`)).toBe(answer);
+		expect(extractJsonObjectReply(`Plan: { step one. Final: ${answer}`)).toBe(answer);
+		// No scored object anywhere: the first balanced object is returned so the parser names the defect.
+		expect(extractJsonObjectReply('see {"a":1} and {"b":2}')).toBe('{"a":1}');
 	});
 });

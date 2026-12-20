@@ -36,6 +36,7 @@ import {
 	resolveClaudeReviewModel,
 	resolveDeepseekReviewModel,
 } from "../review/api-providers.ts";
+import { balancedObjectEnd, lastScoredJsonObject } from "../review/json-object.ts";
 import { QWEN_REVIEW_EFFORT, QWEN_REVIEW_MODEL, createQwenCompleter } from "../review/qwen.ts";
 import {
 	baseBranch,
@@ -307,34 +308,22 @@ function stripCodeFence(text: string): string {
 	return lines.join("\n").trim();
 }
 
-/** First balanced JSON object in `text`, honouring string literals and backslash escapes; `text` unchanged when none exists. */
+/** First balanced JSON object in `text`; `text` unchanged when none exists. */
 function extractFirstJsonObject(text: string): string {
 	const start = text.indexOf("{");
 	if (start === -1) return text;
-	let depth = 0;
-	let inString = false;
-	let escaped = false;
-	for (let i = start; i < text.length; i++) {
-		const ch = text[i] as string;
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (ch === "\\") escaped = true;
-			else if (ch === '"') inString = false;
-			continue;
-		}
-		if (ch === '"') inString = true;
-		else if (ch === "{") depth++;
-		else if (ch === "}") {
-			depth--;
-			if (depth === 0) return text.slice(start, i + 1);
-		}
-	}
-	return text;
+	const end = balancedObjectEnd(text, start);
+	return end === -1 ? text : text.slice(start, end + 1);
 }
 
-/** Drops an optional markdown code fence, then returns the first balanced JSON object in the reply. */
+/**
+ * Drops an optional markdown code fence, then returns the reply's answer: the last balanced object
+ * that parses with a numeric `score` (a reasoning reply restates the schema or quotes code before it
+ * answers), else the first balanced object, so the parser reports why a reply is unusable.
+ */
 export function extractJsonObjectReply(text: string): string {
-	return extractFirstJsonObject(stripCodeFence(text));
+	const body = stripCodeFence(text);
+	return lastScoredJsonObject(body) ?? extractFirstJsonObject(body);
 }
 
 /** The model one completer leg pins: Claude and DeepSeek resolve from env+default, Qwen pins, OpenRouter follows its selection chain. */

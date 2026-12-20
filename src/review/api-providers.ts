@@ -16,6 +16,7 @@
 import type { DecisionsFetch } from "../decisions/client.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
+import { lastScoredJsonObject } from "./json-object.ts";
 
 /** Anthropic Messages API endpoint for the Claude review leg. */
 export const CLAUDE_API_URL = "https://api.anthropic.com/v1/messages";
@@ -228,7 +229,7 @@ async function postReviewCall(opts: {
 	model: string;
 	fetchFn: DecisionsFetch;
 	parse: (body: unknown) => string | undefined;
-	/** One-line diagnosis of a no-text reply (finish reason, token counts), embedded in the failure. */
+	/** One-line diagnosis of a no-text or cut-off reply (finish reason, whether a reasoning trace was present), embedded in the failure. */
 	emptyDetail?: (body: unknown) => string;
 	signal?: AbortSignal;
 }): Promise<string> {
@@ -280,10 +281,8 @@ async function postReviewCall(opts: {
 		const retry = attempt === 0 ? opts.budgetRetry : undefined;
 		const retryMax = retry?.maxTokens(parsed, hasText);
 		if (retry && retryMax !== undefined) {
-			// A cut-off reply is not echoed: its text is untrusted model output.
-			firstEmpty = hasText
-				? `${opts.label} reply was cut off at the output cap${detail ? ` (${detail})` : ""}`
-				: `${opts.label} returned no completion text${detail ? ` (${detail})` : ""}: ${raw.slice(0, 300)}`;
+			// Neither reply is echoed: both are untrusted model output (a reasoning trace, a cut-off answer).
+			firstEmpty = `${opts.label} ${hasText ? "reply was cut off at the output cap" : "returned no completion text"}${detail ? ` (${detail})` : ""}`;
 			body = retry.bodyFor(retryMax);
 			continue;
 		}
@@ -373,6 +372,10 @@ export function createDeepseekReviewCompleter(opts: ApiReviewCompleterOptions = 
 					const inspection = inspectOpenAiReply(reply);
 					if (inspection.finishReason !== "length") return undefined;
 					if (!hasText && !inspection.reasoningPresent) return undefined;
+					// A cut-off reply that already holds a complete scored answer (the model answered, then ran
+					// on past the cap) is usable as it stands: the 4x escalation could only cost more or score worse.
+					if (hasText && lastScoredJsonObject(openAiReplyText(reply) ?? "") !== undefined)
+						return undefined;
 					if (maxTokens >= DEEPSEEK_REVIEW_RETRY_MAX_TOKENS) return undefined;
 					return Math.min(maxTokens * 4, DEEPSEEK_REVIEW_RETRY_MAX_TOKENS);
 				},

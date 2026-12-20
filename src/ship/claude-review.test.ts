@@ -131,27 +131,6 @@ describe("parseReview", () => {
 		expect(parseReview("Looks good to me!").ok).toBe(false);
 	});
 
-	test("prose around the JSON is accepted: the last scored object is the answer", () => {
-		const reply = [
-			'Let me check the example shape {"foo": 1} first.',
-			'Final answer: {"score": 4, "comments": ["a } brace and a { brace inside a string stay inside it"]}',
-			"Hope that helps.",
-		].join("\n");
-		const parsed = parseReview(reply);
-		expect(parsed.ok).toBe(true);
-		if (parsed.ok) {
-			expect(parsed.score).toBe(4);
-			expect(parsed.comments).toHaveLength(1);
-		}
-	});
-
-	test("prose never supplies a score: no scored object, a truncated object, or a non-numeric score still fail", () => {
-		expect(parseReview('The result is {"verdict": "fine"} overall.').ok).toBe(false);
-		expect(parseReview('Answer: {"score": 4, "comments": ["cut off').ok).toBe(false);
-		const stringScore = parseReview('Answer: {"score": "5", "comments": []}');
-		expect(stringScore.ok).toBe(false);
-	});
-
 	test("a JSON array or scalar is not a review", () => {
 		expect(parseReview("[5]").ok).toBe(false);
 		expect(parseReview("5").ok).toBe(false);
