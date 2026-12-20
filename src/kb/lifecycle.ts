@@ -925,8 +925,13 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 		try {
 			orphanSubdirs.add(kbRepoSubdir(repo));
 		} catch {
-			// Unparseable repo slug: not a kb repo subdir; skip it and keep
-			// collecting orphans for later prior-registry entries.
+			// Unmappable repo name: nothing to prune for it. The catch is
+			// the loop body's last statement, so the continue is a provable
+			// no-op - restored verbatim in landing 6 so the control flow
+			// reads exactly as it executes (cycle findings F-3/F-15 claimed
+			// the fall-through changed behaviour; it cannot, and the
+			// explicit continue makes that visible at the site).
+			// biome-ignore lint/complexity/noUselessContinue: deliberate - see above
 			continue;
 		}
 	}

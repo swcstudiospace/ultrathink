@@ -30,15 +30,9 @@
  *
  * Approval proofs are `<kid>.<mac>` and verify with the ring key named by the
  * key id, so consents issued before a rotation survive it.
- *
- * Request limits (fixed one-minute windows, checked in this order): 120 per
- * client IP, 60 per principal (an opaque id the router derives, e.g.
- * `bearer:<sha256 prefix>` or `key:connector`), and 60 per owner unless the
- * caller passes `ownerLimit`. Each kind has its own bounded table, so churn in
- * one cannot refuse keys of another.
  */
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { getSecurityLogger } from "../security/events.ts";
 import { StringValidator } from "../security/validation.ts";
@@ -64,15 +58,12 @@ export interface ApprovalProof {
 	refreshedAt: number;
 }
 
-/** Which window refused a request. */
-type RequestLimitScope = "ip" | "principal" | "owner";
-
 /**
- * Error model. Values the router supplies (`clientIp`, `ownerId`, `principal`,
- * `ownerLimit`, the proof given to `signApproval`) are invariants: a malformed
- * one throws. Values a client supplies (password, cookie, approval signature)
- * are refused instead: login returns `{ ok: false, reason: "invalid" }`,
- * sessionFor returns null and verifyApproval returns false.
+ * Error model. Values the caller supplies (`clientIp`, the proof given to
+ * `signApproval`) are invariants: a malformed one throws. Values a client
+ * supplies (password, cookie, approval signature) are refused instead: login
+ * returns `{ ok: false, reason: "invalid" }`, sessionFor returns null and
+ * verifyApproval returns false.
  */
 export interface Auth {
 	login(input: {
@@ -84,20 +75,6 @@ export interface Auth {
 	>;
 	sessionFor(req: Request): { ownerId: "owner" } | null;
 	logoutCookie(): string;
-	/**
-	 * Counts one request against the IP, principal (when given) and owner
-	 * windows, in that order, and reports the first one that is exhausted.
-	 * `principal` is an opaque id of at most 128 characters; longer ids are
-	 * hashed. `ownerLimit` overrides the 60-per-minute owner window.
-	 * `scale` (optional, default 1) multiplies the IP, principal and owner limits. Finite values are clamped to [0.1, 1]; NaN, Infinity or a non-number fails closed to 0.1. Each scaled limit is at least one request.
-	 */
-	allowRequest(input: {
-		clientIp: string;
-		ownerId: string;
-		principal?: string;
-		ownerLimit?: number;
-		scale?: number;
-	}): { ok: true } | { ok: false; retryAfterSec: number; scope: RequestLimitScope };
 	newApprovalNonce(): string;
 	/** Returns `<kid>.<mac>`, signed with the current secret. */
 	signApproval(proof: ApprovalProof): string;
@@ -111,11 +88,6 @@ const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_ATTEMPTS_PER_IP = 5;
 const OWNER_FAILURES_PER_WINDOW = 10;
-const REQUEST_WINDOW_MS = 60 * 1000;
-const OWNER_REQUESTS_PER_WINDOW = 60;
-const PRINCIPAL_REQUESTS_PER_WINDOW = 60;
-const IP_REQUESTS_PER_WINDOW = 120;
-const MAX_PRINCIPAL_LENGTH = 128;
 const APPROVAL_WINDOW_MS = 60 * 1000;
 const APPROVAL_ATTEMPTS_PER_WINDOW = 2;
 const APPROVAL_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -135,7 +107,6 @@ const NO_CONTROL = /^[^\x00-\x1f\x7f]*$/;
 /** Longest password login accepts. A longer one is refused before any hashing. */
 export const MAX_PASSWORD_CHARS = 1024;
 const MAX_IDENTITY_CHARS = 64;
-const MAX_PRINCIPAL_INPUT_CHARS = 4096;
 const MAX_COOKIE_HEADER_CHARS = 8192;
 const MAX_SESSION_VALUE_CHARS = 256;
 const MAX_SIGNATURE_CHARS = 128;
@@ -257,24 +228,6 @@ function refused(resource: string, field: string, code: string): void {
 	getSecurityLogger().logValidationFailure({ source: "auth", resource, details: { field, code } });
 }
 
-/** Lowest effective per-call scale; smaller finite values clamp up to it. */
-const MIN_REQUEST_SCALE = 0.1;
-
-/**
- * Effective per-call scale. Omitted means 1. A finite value is clamped to
- * [0.1, 1]. Anything else (NaN, Infinity, a non-number) fails closed to 0.1.
- */
-function effectiveScale(scale: number | undefined): number {
-	if (scale === undefined) return 1;
-	if (typeof scale !== "number" || !Number.isFinite(scale)) return MIN_REQUEST_SCALE;
-	return Math.min(1, Math.max(MIN_REQUEST_SCALE, scale));
-}
-
-/** A request window limit multiplied by the scale factor, never below one request. */
-function scaledLimit(base: number, factor: number): number {
-	return Math.max(1, Math.floor(base * factor));
-}
-
 /** Verify-only hash that equalises login timing for a malformed stored hash. Created once, with the async API, on first use. */
 let dummyHashPromise: Promise<string> | undefined;
 function dummyHash(): Promise<string> {
@@ -290,9 +243,6 @@ export function createAuth(options: AuthOptions): Auth {
 	const cookieName = sessionCookieName(cookieSecure);
 	const loginsByIp = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
 	const ownerFailures = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
-	const ipRequests = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
-	const principalRequests = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
-	const ownerRequests = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
 	const approvalAttempts = new FixedWindowLimiter(now, MAX_TRACKED_KEYS);
 
 	// Always performs one Argon2/bcrypt verify so a malformed stored hash
@@ -440,49 +390,6 @@ export function createAuth(options: AuthOptions): Auth {
 
 		logoutCookie() {
 			return cookieHeader("", 0);
-		},
-
-		allowRequest({ clientIp, ownerId, principal, ownerLimit, scale }) {
-			// These arguments come from the router, never from a request: a bad one is a programming error, so it throws.
-			if (!IDENTITY_INPUT.validate(clientIp).valid || !IDENTITY_INPUT.validate(ownerId).valid) {
-				refused("limits", "identity", "INVALID");
-				throw new TypeError("request limit needs a client address and an owner id");
-			}
-			if (
-				principal !== undefined &&
-				(typeof principal !== "string" || principal.length > MAX_PRINCIPAL_INPUT_CHARS)
-			) {
-				refused("limits", "principal", "INVALID");
-				throw new TypeError("request limit principal must be a string of at most 4096 characters");
-			}
-			if (ownerLimit !== undefined && (!Number.isFinite(ownerLimit) || ownerLimit <= 0)) {
-				refused("limits", "ownerLimit", "INVALID");
-				throw new TypeError("request limit owner limit must be a finite, positive number");
-			}
-			const factor = effectiveScale(scale);
-			const ip = ipRequests.hit(`ip:${clientIp}`, REQUEST_WINDOW_MS);
-			if (!ip || ip.count > scaledLimit(IP_REQUESTS_PER_WINDOW, factor)) {
-				return { ok: false, retryAfterSec: retryAfterOf(ip, REQUEST_WINDOW_MS), scope: "ip" };
-			}
-			if (principal !== undefined) {
-				const key =
-					principal.length <= MAX_PRINCIPAL_LENGTH
-						? principal
-						: `sha256:${createHash("sha256").update(principal).digest("hex")}`;
-				const hit = principalRequests.hit(`principal:${key}`, REQUEST_WINDOW_MS);
-				if (!hit || hit.count > scaledLimit(PRINCIPAL_REQUESTS_PER_WINDOW, factor)) {
-					return {
-						ok: false,
-						retryAfterSec: retryAfterOf(hit, REQUEST_WINDOW_MS),
-						scope: "principal",
-					};
-				}
-			}
-			const owner = ownerRequests.hit(`owner:${ownerId}`, REQUEST_WINDOW_MS);
-			if (!owner || owner.count > scaledLimit(ownerLimit ?? OWNER_REQUESTS_PER_WINDOW, factor)) {
-				return { ok: false, retryAfterSec: retryAfterOf(owner, REQUEST_WINDOW_MS), scope: "owner" };
-			}
-			return { ok: true };
 		},
 
 		newApprovalNonce() {

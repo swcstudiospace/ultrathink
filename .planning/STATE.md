@@ -5,10 +5,10 @@ milestone_name: KB incremental upgrade and Greptile-parity review
 current_phase: 188
 current_phase_name: Stack landing A (uplift PRs)
 status: executing
-stopped_at: Completed Phase 187 GSD drift repair (PR #511 at 3b74d3b2); Phase 188 execution started
-last_updated: "2026-12-15T14:50:25.867Z"
-last_activity: 2026-12-15
-last_activity_desc: Phase 187 complete (PR #511); Phase 188 execution started
+stopped_at: Phase 188 stopped at the Muse Review gate on PR #503 (driver 0/5, non-convergent ledger); awaiting owner ruling or driver/ledger re-adjudication fix
+last_updated: "2026-12-16T21:23:00.000Z"
+last_activity: 2026-12-17
+last_activity_desc: Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
 state_head: 3b74d3b2bae2d86fcd918c09886edc998c2d3504
 progress:
   total_phases: 9
@@ -25,14 +25,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-27)
 
 **Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine - on the model the session actually uses - then tracked in Notion and Linear before the agent does the work.
-**Current focus:** Phase 188 - Stack landing A (uplift PRs)
+**Current focus:** Phase 188 - Stack landing A (uplift PRs), stopped at the Muse Review gate on PR #503: driver-computed 0/5, non-convergent finding ledger, awaiting an owner ruling or a driver/ledger re-adjudication fix. PR #505 prepped (single shadow-1.json conflict) and blocked behind #503.
 
 ## Current Position
 
-Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING
+Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING, stopped at the review gate
 Plan: 1 of 1 in Phase 188 (milestone progress above counts planned phases so far: 1 of 2 plans complete - Phase 187 done, Phase 188 in progress; Phases 189-195 not yet planned)
-Status: Executing Phase 188 (previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14)
-Last activity: 2026-12-15 - Phase 188 execution started
+Status: Phase 188 in progress, stopped at the review gate. PR #503 open at head b5b69c5d, MERGEABLE/BLOCKED, 17 checks SUCCESS, Muse Review FAILURE, driver 0/5, 30 ledger-open findings (see ROADMAP Phase 188 status). PR #505 blocked behind #503. Phases 189-195 not started. (Previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14; Phase 187 close recorded by PR #514.)
+Last activity: 2026-12-17 - Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
+Separate workstream (not a v1.42 phase): pi-model-router core build in progress in worktree .wt/ut-router on branch feat/model-router-core, PR #536 open - in progress, no results recorded here.
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 

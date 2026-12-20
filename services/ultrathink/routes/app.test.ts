@@ -1307,16 +1307,12 @@ describe("observability", () => {
 		expect(sample(h, "ultrathink_auth_failures_total", { kind: "login" })).toBe(1);
 	});
 
-	test("the MCP rate limit answers 429, logs rate_limited with the ip and counts it", async () => {
+	test("MCP requests carry no request rate limit: a burst past the old window still answers", async () => {
 		const h = harness();
 		const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
-		for (let i = 0; i < 60; i += 1) expect((await rpc(h, ping)).status).toBe(200);
-		const limited = await rpc(h, ping);
-		expect(limited.status).toBe(429);
-		expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
-		const [line] = logsOf(h, "rate_limited");
-		expect(line).toMatchObject({ ip: PEER, scope: "mcp" });
-		expect(sample(h, "ultrathink_rate_limited_total", { scope: "mcp" })).toBe(1);
+		for (let i = 0; i < 150; i += 1) expect((await rpc(h, ping)).status).toBe(200);
+		expect(logsOf(h, "rate_limited")).toEqual([]);
+		expect(sample(h, "ultrathink_rate_limited_total", { scope: "mcp" })).toBeUndefined();
 	});
 
 	test("an unexpected error is a 500 with a correlationId, logged with the cause and a stack", async () => {
