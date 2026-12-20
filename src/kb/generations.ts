@@ -52,6 +52,7 @@ import {
 	symlinkSync,
 	utimesSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -794,13 +795,15 @@ export interface GenerationManifest {
 }
 
 /** One generation's entry in the pointer history. */
-interface GenerationPointerEntry {
+export interface GenerationPointerEntry {
 	generation: number;
 	headSha: string;
 	bundleFile: string;
 	sha256: string;
 	manifestFile: string;
 	pruned?: boolean;
+	/** Additive (Phase D): set to "quarantined" by drift.ts quarantine; absent means live. */
+	status?: string;
 }
 
 /** The fixed pointer contract: names the current generation and retains history. */
@@ -976,7 +979,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	// F-17: fixed pointer contract: no unknown top-level/entry fields, and
 	// `pruned` (when present) must be a boolean.
 	const TOP_LEVEL_FIELDS = new Set(["repo", "currentGeneration", "headSha", "updatedAt", "generations"]);
-	const ENTRY_FIELDS = new Set(["generation", "headSha", "bundleFile", "sha256", "manifestFile", "pruned"]);
+	const ENTRY_FIELDS = new Set(["generation", "headSha", "bundleFile", "sha256", "manifestFile", "pruned", "status"]);
 	if (Object.keys(parsed).some((k) => !TOP_LEVEL_FIELDS.has(k)))
 		throw corrupt("generations pointer has unknown top-level fields");
 	for (const entry of parsed.generations) {
@@ -984,7 +987,8 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			typeof entry !== "object" ||
 			entry === null ||
 			Object.keys(entry).some((k) => !ENTRY_FIELDS.has(k)) ||
-			(entry.pruned !== undefined && typeof entry.pruned !== "boolean")
+			(entry.pruned !== undefined && typeof entry.pruned !== "boolean") ||
+			(entry.status !== undefined && typeof entry.status !== "string")
 		)
 			throw corrupt("generations pointer has unknown entry fields or non-boolean pruned");
 	}
@@ -1038,6 +1042,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			sha256: e.sha256,
 			manifestFile: e.manifestFile,
 			...(e.pruned !== undefined ? { pruned: e.pruned } : {}),
+			...(e.status !== undefined ? { status: e.status } : {}),
 		})),
 	};
 }
@@ -1179,7 +1184,7 @@ function gitOut(repoRoot: string, args: string[]): string {
 }
 /**
  * F-17: fd-bound regular-file read for untrusted-checkout git metadata
- * (HEAD/index/sharedindex.*/info/exclude/config): O_NONBLOCK so a crafted
+ * (HEAD/index/sharedindex.<pid>, info/exclude, config): O_NONBLOCK so a crafted
  * FIFO fails fstat fast instead of blocking readFileSync indefinitely,
  * then read exactly the fstat size from the opened fd.
  */
@@ -2374,7 +2379,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 	}
 }
 
-interface HeldLock {
+export interface HeldLock {
 	events: LockEvent[];
 	/** Revalidates lock dir inode + pid-file token; throws GenerationLockError when stolen. */
 	assertHeld: () => void;
@@ -2398,7 +2403,7 @@ const generationLocksHeldHere = new Map<string, string>();
  * means a concurrent same-process call) is reclaimed, and the reclaim is
  * recorded; any live or unreadable holder refuses.
  */
-function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
+export function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
 	// Canonicalise through realpath so symlinked/relative spellings of the
 	// same KB dir share one lockPath (and one generationLocksHeldHere key);
@@ -2928,10 +2933,11 @@ function recordGeneration(
 		// pre-existing orphan manifest is preserved when this attempt
 		// never wrote one.
 		removeOwnBundle();
-		if (manifestWritten && manifestIdentity !== null && !pointerReferences(manifestPath, "manifest")) {
+		const identity = manifestIdentity as { dev: bigint; ino: bigint } | null;
+		if (manifestWritten && identity !== null && !pointerReferences(manifestPath, "manifest")) {
 			try {
 				const current = statSync(manifestPath, { bigint: true });
-				if (current.dev === manifestIdentity.dev && current.ino === manifestIdentity.ino)
+				if (current.dev === identity.dev && current.ino === identity.ino)
 					rmSync(manifestPath, { force: true });
 			} catch {
 				// Manifest already gone, or successor replaced it: leave it.
@@ -3134,6 +3140,10 @@ export interface ApplyGenerationOptions {
 	repoRoot: string;
 	baseSha: string;
 	headSha: string;
+	/** Force the full-build escalation path regardless of changed-set size (Phase D reconciliation). */
+	forceFullBuild?: boolean;
+	/** Escalation reason recorded in the manifest when `forceFullBuild` triggers the escalation. */
+	escalationReason?: string;
 	/** Explicit changed set; derived from the git range when omitted. */
 	changedSet?: ChangedFile[];
 	/** Changed-set fraction of indexed files above which apply escalates to a full build. */
@@ -4132,3 +4142,342 @@ export async function applyGeneration(
 		lock.release();
 	}
 }
+
+// --- Helpers shared with the KB drift / equivalence harness modules (Phase D) ---
+
+const HEX40 = /^[0-9a-fA-F]{40}$/;
+
+/**
+ * Resolves a pointer-supplied bundle/manifest filename inside the generations
+ * dir, or null when it is not exactly the canonical name for its generation.
+ * A crafted `generations.json` must never point reads/writes outside the
+ * generations dir or at another generation's file.
+ */
+export function generationBundlePath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.bundleFile, "bundle");
+}
+
+function generationManifestPath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.manifestFile, "manifest");
+}
+
+function safeGenerationFilePath(
+	dir: string,
+	generation: number,
+	file: string,
+	kind: "bundle" | "manifest",
+): string | null {
+	if (typeof file !== "string" || generation < 0) return null;
+	const expected = kind === "bundle" ? bundleFileName(generation) : manifestFileName(generation);
+	if (file !== expected || basename(file) !== file) return null;
+	const base = resolve(generationsDir(dir));
+	const candidate = resolve(join(base, file));
+	return dirname(candidate) === base ? candidate : null;
+}
+
+/** A pruned or quarantined entry is history, never a live bundle source. */
+export function isLiveGenerationEntry(entry: GenerationPointerEntry): boolean {
+	return entry.pruned !== true && entry.status !== "quarantined";
+}
+
+/** Size ceilings for planted-file defence: bundles and generation JSON state. */
+const MAX_GENERATION_BUNDLE_BYTES = 512 * 1024 * 1024;
+const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Opens `path` only when it is a plain regular file (never a symlink, FIFO,
+ * or device) within `maxBytes`, anchored via O_NOFOLLOW + an fstat identity
+ * check so a swap after lstat cannot redirect the read. Throws (ENOENT from
+ * lstat/open preserved) for callers to treat as unreadable.
+ */
+function openSafeRegularFile(path: string, maxBytes: number): number {
+	const lst = lstatSync(path);
+	if (lst.isSymbolicLink() || !lst.isFile())
+		throw new GenerationError(`refusing to read non-regular file ${path}`);
+	if (lst.size > maxBytes)
+		throw new GenerationError(
+			`refusing to read oversize file ${path} (${lst.size} bytes > ${maxBytes})`,
+		);
+	const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > maxBytes || st.dev !== lst.dev || st.ino !== lst.ino) {
+			closeSync(fd);
+			throw new GenerationError(`refusing to read non-regular or changed file ${path}`);
+		}
+		return fd;
+	} catch (error) {
+		try {
+			closeSync(fd);
+		} catch {
+			// Already closed above on the identity-failure path.
+		}
+		throw error;
+	}
+}
+
+/** True when `path` is a plain regular file within `maxBytes` (safe to hand to SQLite by path). */
+export function isSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	try {
+		const st = lstatSync(path);
+		return !st.isSymbolicLink() && st.isFile() && st.size <= maxBytes;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * SQLite sidecar gate (F-95/F-97): a readonly open auto-opens `<db>-wal`/
+ * `-shm`/`-journal`, so a symlinked/FIFO/device sidecar can hang the process
+ * and a non-empty `-wal`/`-journal` can carry rows absent from the hashed
+ * main file. Lstat-based (never stat/existsSync): dangling symlinks and
+ * FIFOs are caught. Returns a problem description, or null when clean.
+ */
+export function sqliteSidecarProblem(dbPath: string): string | null {
+	const check = (suffix: string, nonemptyIsProblem: boolean): string | null => {
+		const path = `${dbPath}${suffix}`;
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(path);
+		} catch (error) {
+			return error instanceof Error && "code" in error && error.code === "ENOENT"
+				? null
+				: `unsafe SQLite sidecar ${path}: unreadable (${error instanceof Error ? error.message : String(error)})`;
+		}
+		if (st.isSymbolicLink() || !st.isFile())
+			return `unsafe SQLite sidecar ${path}: not a regular file (symlink/FIFO/device refused)`;
+		if (st.size > MAX_GENERATION_BUNDLE_BYTES)
+			return `unsafe SQLite sidecar ${path}: oversize (${st.size} bytes)`;
+		if (nonemptyIsProblem && st.size > 0)
+			return `non-empty SQLite sidecar ${path}: post-publication writes are not covered by the recorded sha256`;
+		return null;
+	};
+	return check("-wal", true) ?? check("-journal", true) ?? check("-shm", false);
+}
+
+/** True when the main DB file and all its sidecars are safe for a readonly SQLite open. */
+export function isSafeSqliteDbFile(
+	dbPath: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	return isSafeRegularFile(dbPath, maxBytes) && sqliteSidecarProblem(dbPath) === null;
+}
+
+/** Throws unless the DB file and its sidecars are safe for a readonly SQLite open. */
+export function assertSafeSqliteDbFile(dbPath: string): void {
+	const problem = sqliteSidecarProblem(dbPath);
+	if (problem !== null) throw new GenerationError(problem);
+	if (!isSafeRegularFile(dbPath))
+		throw new GenerationError(`refusing to open non-regular or oversize DB file ${dbPath}`);
+}
+
+/**
+ * Parent-dir gate for atomic JSON writes (F-106): the destination's immediate
+ * parent must be a real directory, never a symlink swapped in to redirect the
+ * rename. Ancestors above the parent may be symlinks (e.g. /tmp -> private/tmp,
+ * a symlinked ~/.ultrathink): the anchored walk and the parent dev/ino
+ * re-check in the writers protect the rename target from there. Returns the
+ * parent identity so callers can re-check it after the temp write,
+ * immediately before renaming.
+ */
+export function assertSafeWriteParentDir(path: string): { dev: number; ino: number } {
+	const checkDir = (dirPath: string): Exclude<ReturnType<typeof lstatSync>, undefined> => {
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(dirPath);
+		} catch {
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
+		}
+		if (st === undefined)
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
+		if (st.isSymbolicLink() || !st.isDirectory())
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is a symlink or non-directory`,
+			);
+		return st;
+	};
+	const parent = dirname(path);
+	const st = checkDir(parent);
+	return { dev: Number(st.dev), ino: Number(st.ino) };
+}
+
+/** Streaming sha256 of a safe regular file; never slurps or follows a planted link/device. */
+export function sha256SafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
+	const hash = createHash("sha256");
+	const fd = openSafeRegularFile(path, maxBytes);
+	try {
+		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to hash oversize file ${path}`);
+			hash.update(buf.subarray(0, n));
+		}
+	} finally {
+		closeSync(fd);
+	}
+	return hash.digest("hex");
+}
+
+/**
+ * Copies a safe regular file to a fresh temp file via an O_NOFOLLOW,
+ * identity-checked fd, so later opens by path (SQLite) cannot be redirected
+ * by a swap after the safety check. Caller removes it via removeSafeSnapshot.
+ */
+export function snapshotSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	let dir: string;
+	try {
+		dir = mkdtempSync(join(tmpdir(), "kb-safe-snapshot-"));
+	} catch (error) {
+		// F-123: mkdtempSync throwing must not leak the source fd.
+		closeSync(fd);
+		throw error;
+	}
+	const out = join(dir, "snapshot.db");
+	try {
+		const outFd = openSync(
+			out,
+			constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+			0o600,
+		);
+		try {
+			const buf = Buffer.alloc(64 * 1024);
+			let total = 0;
+			for (;;) {
+				const n = readSync(fd, buf, 0, buf.length, null);
+				if (n <= 0) break;
+				total += n;
+				if (total > maxBytes)
+					throw new GenerationError(`refusing to snapshot oversize file ${path}`);
+				let off = 0;
+				while (off < n) {
+					const written = writeSync(outFd, buf, off, n - off);
+					if (written <= 0) throw new GenerationError(`short write to ${out}`);
+					off += written;
+				}
+			}
+		} finally {
+			closeSync(outFd);
+		}
+	} catch (error) {
+		rmSync(dir, { recursive: true, force: true });
+		throw error;
+	} finally {
+		closeSync(fd);
+	}
+	return out;
+}
+
+/** Removes a snapshot temp dir created by snapshotSafeRegularFile. */
+export function removeSafeSnapshot(snapshotPath: string): void {
+	rmSync(dirname(snapshotPath), { recursive: true, force: true });
+}
+
+/** Bounded text read of a safe regular file (generation JSON state). */
+export function readSafeRegularFileText(
+	path: string,
+	maxBytes: number = MAX_GENERATION_JSON_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	try {
+		const chunks: Buffer[] = [];
+		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to read oversize file ${path}`);
+			chunks.push(Buffer.from(buf.subarray(0, n)));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+
+/** Full shape check: downstream code dereferences these fields unchecked, so a malformed manifest is unreadable. */
+function isGenerationManifest(value: unknown): value is GenerationManifest {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const m = value as Record<string, unknown>;
+	const counts = m.counts as Record<string, unknown> | null;
+	const isNum = (v: unknown): boolean => typeof v === "number" && Number.isInteger(v) && v >= 0;
+	if (
+		typeof m.repo !== "string" ||
+		!Number.isInteger(m.generation) ||
+		(m.generation as number) < 0 ||
+		!Number.isInteger(m.parentGeneration) ||
+		(m.parentGeneration as number) < -1 ||
+		// F-120: trusted reader validates shapes here, not only equality later.
+		// baseSha may be empty only for legacy empty-root manifests.
+		!(typeof m.baseSha === "string" && (m.baseSha === "" || HEX40.test(m.baseSha))) ||
+		!(typeof m.headSha === "string" && HEX40.test(m.headSha)) ||
+		typeof m.builderVersion !== "string" ||
+		!(typeof m.createdAt === "string" && !Number.isNaN(Date.parse(m.createdAt))) ||
+		!(typeof m.dbSha256 === "string" && SHA256_HEX.test(m.dbSha256)) ||
+		// F-71: legacy manifests may omit embeddingsPending (treated as 0);
+		// a present non-zero value is still malformed for a published gen.
+		(m.embeddingsPending !== undefined && m.embeddingsPending !== 0) ||
+		typeof m.escalatedToFullBuild !== "boolean" ||
+		!(typeof m.escalationReason === "string" || m.escalationReason === null) ||
+		typeof counts !== "object" ||
+		counts === null ||
+		!isNum(counts.filesBefore) ||
+		!isNum(counts.filesAfter) ||
+		!isNum(counts.chunksBefore) ||
+		!isNum(counts.chunksAfter) ||
+		!Array.isArray(m.changedSet) ||
+		!m.changedSet.every(
+			(c) =>
+				typeof c === "object" &&
+				c !== null &&
+				typeof (c as Record<string, unknown>).path === "string" &&
+				["A", "M", "D", "R", "T"].includes((c as Record<string, unknown>).status as string),
+		) ||
+		!Array.isArray(m.lockEvents) ||
+		!m.lockEvents.every(
+			(e) =>
+				typeof e === "object" &&
+				e !== null &&
+				typeof (e as Record<string, unknown>).type === "string",
+		)
+	)
+		return false;
+	return true;
+}
+
+/** Reads one generation's manifest via the pointer, or null when absent/unreadable. */
+export function readGenerationManifest(dir: string, generation: number): GenerationManifest | null {
+	const pointer = readGenerationPointer(dir);
+	const entry = pointer?.generations.find((e) => e.generation === generation);
+	if (pointer === null || entry === undefined) return null;
+	const manifestPath = generationManifestPath(dir, entry);
+	if (manifestPath === null) return null;
+	try {
+		const parsed: unknown = JSON.parse(readSafeRegularFileText(manifestPath));
+		if (!isGenerationManifest(parsed)) return null;
+		if (parsed.embeddingsPending === undefined) parsed.embeddingsPending = 0;
+		return parsed;
+	} catch {
+		return null;
+	}
+}
+
+

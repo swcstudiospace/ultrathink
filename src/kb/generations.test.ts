@@ -16,7 +16,7 @@ import {
 	utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
 import {
@@ -33,6 +33,7 @@ import {
 	bootstrapGenerations,
 	deriveChangedSet,
 	readGenerationPointer,
+	readGenerationManifest,
 	GenerationError,
 	GenerationLockError,
 	WrongBaseError,
@@ -670,6 +671,17 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		writeFiles(root, { "src/with\ttab.ts": APP_V2 });
 		const head = commitAll(root, "change tab file");
 		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/with\ttab.ts", status: "M" }]);
+	});
+
+	test("F-71: legacy manifest without embeddingsPending reads as 0", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const manifestPath = join(dir, "generations", "gen-0.manifest.json");
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+		delete manifest.embeddingsPending;
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		expect(readGenerationManifest(dir, 0)?.embeddingsPending).toBe(0);
 	});
 
 	test("corrupt pointer (duplicate generation, mismatched current head) throws and bootstrap/status refuse", async () => {
