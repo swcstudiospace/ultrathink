@@ -283,7 +283,7 @@ function headFingerprint(
 	const [tree = "", name = ""] = shown.stdout.split("\n");
 	if (!/^[0-9a-f]{40,64}$/.test(tree.trim())) return undefined;
 	const author = name
-		.replace(/[^\w .@[\]-]/g, "")
+		.replace(/[^\p{L}\p{N} ._@[\]-]/gu, "")
 		.trim()
 		.slice(0, 60);
 	return { tree: tree.trim(), author: author || "unknown" };

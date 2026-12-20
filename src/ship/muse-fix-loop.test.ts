@@ -301,7 +301,7 @@ describe("runMuseFixLoop tree fingerprints", () => {
 			return { exitCode: 0, stdout: `${TREES[sha]}\n${AUTHORS[sha]}\n`, stderr: "" };
 		};
 
-	test("alternating actors: a new commit with an already-reviewed tree stops the loop as cycling, naming both authors", async () => {
+	test("alternating actors: a new commit with an already-reviewed tree stops the loop as cycling, naming every actor in it", async () => {
 		const reviewed: string[] = [];
 		const outcome = await runMuseFixLoop({
 			cwd: "/repo",
@@ -328,6 +328,32 @@ describe("runMuseFixLoop tree fingerprints", () => {
 		);
 		// h2 is never reviewed: its content was already judged at h0.
 		expect(reviewed).toEqual(["h1"]);
+	});
+
+	test("non-Latin author names survive sanitising while markup and control characters do not", async () => {
+		const AUTHORS_BACKUP = { ...AUTHORS };
+		AUTHORS.h1 = "张三 José <b>x</b>\u0007";
+		try {
+			const outcome = await runMuseFixLoop({
+				cwd: "/repo",
+				run: gitRun(true),
+				initial: completed(4, ["a"], "h0"),
+				headSha: "h0",
+				now: () => 7,
+				review: async (headSha) => completed(4, ["a"], headSha),
+				fix: async (_f, _h, round) => ({
+					ok: true,
+					headSha: round === 1 ? "h1" : "h2",
+					committed: true,
+				}),
+				passes,
+			});
+			expect(outcome.reason).toContain("张三 José bxb");
+			expect(outcome.reason).not.toContain("<");
+			expect(outcome.reason).not.toContain("\u0007");
+		} finally {
+			Object.assign(AUTHORS, AUTHORS_BACKUP);
+		}
 	});
 
 	test("an honest loop whose every round changes the content keeps going and can pass", async () => {
