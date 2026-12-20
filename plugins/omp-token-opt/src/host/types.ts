@@ -20,8 +20,12 @@ export interface HostCapabilities {
 	rewriteSystemPrompt: boolean;
 	/** The host reports each outgoing provider request. False: payload size and prefix-stability measurements are skipped. */
 	providerRequestHook: boolean;
-	/** The plugin shares the host's process and filesystem. False: no local programs are spawned, so the rtk rewrite and the graph tools are skipped. */
+	/** The plugin shares the host's process and filesystem. False: the graph tools and the `rtk gain` total-saved read are skipped. */
 	inProcess: boolean;
+	/** The binding's process may spawn local programs. False: the shell-command rewrite is skipped. Distinct from `inProcess`, which a hook process spawning `rtk` does not satisfy. */
+	spawnLocalPrograms: boolean;
+	/** The host can ask before running a rewritten tool call. False: a valid rewrite is suppressed (no reply; the original is left to the host's own approval flow), while dangerous failures (breakout, multiple command fields, delegation with a command field, a plugin-source target, a non-string command, or a failure after a command field was identified) still return `requiresApproval` with `dangerous: true` and must be blocked by the host. Missing/broken rtk alone never blocks on such a host. */
+	askOnToolInputRewrite: boolean;
 }
 
 /** Every capability on. A binding starts from this and clears what its host lacks. */
@@ -31,6 +35,8 @@ export const FULL_CAPABILITIES: Readonly<HostCapabilities> = Object.freeze({
 	rewriteSystemPrompt: true,
 	providerRequestHook: true,
 	inProcess: true,
+	spawnLocalPrograms: true,
+	askOnToolInputRewrite: true,
 });
 
 export type NotifyLevel = "info" | "warning" | "error";
@@ -50,6 +56,10 @@ export interface ToolCallEvent {
 /** Replacement input for a tool call. */
 export interface ToolInputRewrite {
 	input: Record<string, unknown>;
+	/** True when the call must not run without approval: either a rewritten call on a host that can ask, or a dangerous original (breakout/multi-field/delegation/plugin-source/non-string-command/catch-after-command-field) on any host. A host that cannot ask must block/deny the latter; a merely suppressed/missing rewrite returns no reply at all (see `askOnToolInputRewrite`). */
+	requiresApproval?: boolean;
+	/** True only for dangerous originals (breakout/multi-field/delegation/plugin-source, a non-string command, or a failure after a shell command field was identified) that a cannot-ask host must block instead of executing unchecked; other requiresApproval replies (rewrite/unknown-tool asks on a can-ask host) are the only ones that fall through to the host's own flow on cannot-ask hosts. A catch with an identified command field is dangerous, never a fall-through. */
+	dangerous?: boolean;
 }
 
 export interface ToolResultEvent {
