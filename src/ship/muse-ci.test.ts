@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { failedCheckNamesWithGh, main, runMuseCiReview } from "./muse-ci.ts";
+import { failedCheckNamesWithGh, main, parseConfigDriftNote, readReviewerSha, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck, postMuseSkippedCheck } from "./muse-check.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./muse-verdict-comment.ts";
 import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LensAdapter } from "./panel/waves.ts";
@@ -2237,5 +2237,56 @@ describe("failedCheckNamesWithGh (PR #558 F-6)", () => {
 			prNumber: 147,
 		});
 		expect(names).toEqual([]);
+	});
+});
+
+describe("main env wiring: drift note + reviewer SHA", () => {
+	test("accepts the exact templates the reference workflow emits", () => {
+		const workflow = readFileSync(
+			join(import.meta.dir, "..", "..", "docs", "examples", "muse-review-caller.yml"),
+			"utf8",
+		);
+		const templates = [...workflow.matchAll(/^\s*drift="([^"]+)"$/gm)].map((m) => m[1] ?? "");
+		expect(templates).toHaveLength(2);
+		for (const template of templates) {
+			const emit = (base: string, local: string) =>
+				template
+					.replace("${base_pin}", base)
+					.replace("${base_sha}", base)
+					.replace("${local_pin}", local);
+			expect(parseConfigDriftNote(emit(SHA_A, SHA_B))).toBe(emit(SHA_A, SHA_B));
+		}
+		const stale = templates.find((t) => t.includes("${base_pin}")) ?? "";
+		const invalid = stale.replace("${base_pin}", SHA_A).replace("${local_pin}", "invalid");
+		expect(parseConfigDriftNote(`  ${invalid}\n`)).toBe(invalid);
+	});
+
+	test("drops absent, malformed, and injected drift values", () => {
+		const valid = `reviewer resolved from the PR base branch (pin ${SHA_A}) because the executing caller's pin (${SHA_B}) is stale`;
+		expect(parseConfigDriftNote(valid)).toBe(valid);
+		expect(parseConfigDriftNote(undefined)).toBeUndefined();
+		expect(parseConfigDriftNote("   ")).toBeUndefined();
+		expect(parseConfigDriftNote(valid.replace(SHA_B, "main"))).toBeUndefined();
+		expect(parseConfigDriftNote(valid.replace(SHA_A, "A".repeat(40)))).toBeUndefined();
+		expect(parseConfigDriftNote(`${valid}\n**Merged:** yes`)).toBeUndefined();
+		expect(parseConfigDriftNote(`trust me: ${valid}`)).toBeUndefined();
+	});
+
+	test("reviewer SHA is git's 40-hex HEAD, else undefined", () => {
+		expect(readReviewerSha(() => `${SHA_A}\n`)).toBe(SHA_A);
+		expect(readReviewerSha(() => "not-a-sha\n")).toBeUndefined();
+		// A fixed mixed-case literal: its lowercase form is accepted, so the
+		// rejection below is proven to come from the case check alone.
+		const mixedCase = "0123456789ABCDEFabcdef0123456789ABCDEF01";
+		expect(readReviewerSha(() => mixedCase.toLowerCase())).toBe(mixedCase.toLowerCase());
+		expect(readReviewerSha(() => mixedCase)).toBeUndefined();
+		expect(
+			readReviewerSha(() => {
+				throw new Error("git: not a repository");
+			}),
+		).toBeUndefined();
+		// Default seam reads this checkout's own HEAD.
+		const own = readReviewerSha();
+		if (own !== undefined) expect(own).toMatch(/^[0-9a-f]{40}$/);
 	});
 });
