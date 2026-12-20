@@ -67,6 +67,19 @@ public class IncrementalUpdateTask : AggregateRoot<string>
     public string? TargetCommitId { get; set; }
 
     /// <summary>
+    /// 合并触发的目标 Commit SHA（merge-ping 来源；diff 派生任务为 null）
+    /// （Phase 192 / KB-42-03）
+    /// </summary>
+    [StringLength(40)]
+    public string? MergeCommitSha { get; set; }
+
+    /// <summary>
+    /// ping 携带的变更路径明细（JSON 序列化的 ChangedPath 列表）；
+    /// 为空时 worker 走 git-range diff 回退路径
+    /// </summary>
+    public string? ChangedPathsJson { get; set; }
+
+    /// <summary>
     /// 任务状态
     /// </summary>
     public IncrementalUpdateStatus Status { get; set; } = IncrementalUpdateStatus.Pending;

@@ -21,6 +21,7 @@ import {
 	validateThoughtGraphEdges,
 	workflowWaves,
 } from "./graph.ts";
+import { selectorCandidateText } from "./pipeline.ts";
 import { FALLBACK_GRAPH, MAX_NODES, MIN_NODES, type ThoughtNode } from "./types.ts";
 
 describe("extractJsonObject", () => {
@@ -696,6 +697,50 @@ describe("F-26/F-27 live graphToXml sanitisation", () => {
 	});
 	test("F-29: unlisted over-predicate prioritise sentence drops without an in-the-plan tail", () => {
 		expect(sanitizeInstalledText("The cache rewrite triumphs over the migration step.")).toBe("");
+	});
+	test("F-33: legitimate before/afterwards sentences survive; definite step-object placement still drops; oversize segment is kept without the span gauntlet", () => {
+		expect(sanitizeInstalledText("Run the migration before the cache rewrite.")).toContain(
+			"Run the migration before the cache rewrite",
+		);
+		expect(sanitizeInstalledText("Flush the cache afterwards.")).toContain("Flush the cache afterwards");
+		expect(sanitizeInstalledText("Cache before migration.")).toBe("");
+		expect(sanitizeInstalledText("Migration afterwards.")).toBe("");
+		// F-34: legitimate verb-first before/afterwards sentences survive (bare patterns must not empty a sole-sentence conclusion); terse noun-phrase prioritisation drops.
+		expect(sanitizeInstalledText("Run the cache write before deployment.")).toContain(
+			"Run the cache write before deployment",
+		);
+		expect(sanitizeInstalledText("Retry afterwards if the write fails.")).toContain(
+			"Retry afterwards if the write fails",
+		);
+		expect(sanitizeInstalledText("Cache-first rollout, migration later.")).toBe("");
+		expect(hasSplitPairTexts(["Run the cache write before deployment."])).toBe(false);
+		expect(hasSplitPairTexts(["Retry afterwards if the write fails."])).toBe(false);
+		expect(
+			hasSplitPairTexts(["Cache-first rollout, migration later.", "The cache write handles retries."]),
+		).toBe(true);
+		const manyNoAnchor = "the the the. ".repeat(20).trim();
+		expect(sanitizeInstalledText(manyNoAnchor)).toBe(manyNoAnchor);
+		const long = "word ".repeat(5000).trim();
+		expect(sanitizeInstalledText(long)).toBe(long);
+		expect(sanitizeInstalledText("Ship the cache rewrite first.")).toBe("");
+		expect(sanitizeInstalledText(`Ship the store.ts cache write that handles retries ${"filler ".repeat(600)}.`)).toBe("");
+		expect(sanitizeInstalledText("Run migration before the cache rewrite.")).toContain("Run migration before the cache rewrite");
+		expect(sanitizeInstalledText("Flush cache afterwards.")).toContain("Flush cache afterwards");
+		expect(hasSplitPairTexts(["Run migration before the cache rewrite.", "Flush cache afterwards."])).toBe(false);
+		expect(sanitizeInstalledText("The new header supersedes the old header.")).toContain("supersedes the old header");
+		expect(selectorCandidateText("1. First. 2. Second.")).toContain("First");
+		expect(selectorCandidateText("One.")).toContain("One");
+		expect(hasSplitPairTexts(["the ".repeat(60000)])).toBe(false);
+	});
+	test("review F-1/F-4/F-5: oversize declarative drops, Preheat/Cool and watches-over survive", () => {
+		expect(sanitizeInstalledText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
+		expect(selectorCandidateText(`The cache write handling retries lands first ${"filler ".repeat(600)}.`)).toBe("");
+		expect(sanitizeInstalledText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
+		expect(sanitizeInstalledText("Cool cache afterwards.")).toContain("Cool cache afterwards");
+		expect(selectorCandidateText("Preheat cache before serving traffic.")).toContain("Preheat cache before serving traffic");
+		expect(sanitizeInstalledText("The cache operator watches over the store.ts shard map during rewarming.")).toContain("watches over");
+		expect(hasSplitPairTexts(["Preheat cache before serving traffic.", "Cool cache afterwards."])).toBe(false);
+		expect(hasSplitPairTexts(["Ship cache write handling retries.", "Migration goes after cache."])).toBe(true);
 	});
 	test("F-26: plain beats/outperforms/surpasses/outshines/eclipses/trumps prioritise sentences drop alone and as pair halves", () => {
 		for (const pred of ["beats", "outperforms", "surpasses", "outshines", "eclipses", "trumps"])

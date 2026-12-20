@@ -116,6 +116,8 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 	"scripts/check-deslop.ts",
 	"scripts/check-deslop.test.ts",
 	"docs/environment.md",
+	// F-11: no wholesale allowlist for generated review artifacts. A path
+	// that can carry arbitrary committed content must stay scanned.
 ];
 
 /** Path prefixes never scanned (vendored upstream trees). */

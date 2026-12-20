@@ -417,6 +417,25 @@ export function validateUplift(raw: string, original: string): Validation {
 					"the uplift reply is cut off: its root element is not closed (answer with the whole document)",
 				],
 			};
+		if (checked.reason === "root_spawn")
+			return {
+				ok: false,
+				errors: [
+					"the uplift reply carries a root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section, which is only allowed nested under a surface",
+				],
+			};
+		if (checked.reason === "second_root")
+			return {
+				ok: false,
+				errors: [
+					"the uplift reply carries more than one root element (answer with a single document)",
+				],
+			};
+		if (checked.reason === "oversize")
+			return {
+				ok: false,
+				errors: ["the uplift reply exceeds the maximum accepted size"],
+			};
 		if (checked.reason === "missing_child") {
 			const missing = checked.missing.map((name) => `missing required section ${name}`);
 			// Sections the plugin's own gate does not demand are still part of the desk's contract.

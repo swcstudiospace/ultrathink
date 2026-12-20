@@ -11,6 +11,8 @@
  * summary next to it.
  */
 import {
+	evidenceToken,
+	FINDINGS_LEDGER_MARKER,
 	isOpenForScoring,
 	ledgerCommentBlock,
 	type DriverScore,
@@ -19,6 +21,7 @@ import {
 	type StageRun,
 } from "./findings.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
+import type { Cp02VerdictInfo } from "./cp02/export.ts";
 import { defaultRun } from "./run.ts";
 import type { CiSuitesVerdictInfo } from "./ci-suites.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
@@ -44,19 +47,66 @@ function outcomeLine(outcome: VerdictOutcome): string {
 		case "armed":
 			return "passed - GitHub auto-merge is armed; the PR merges when its checks conclude.";
 		case "blocked":
-			return `not merged - ${outcome.reason ?? "the merge gate refused"}.`;
+			return `not merged - ${safeVerdictText(outcome.reason ?? "the merge gate refused")}.`;
 		case "failed":
-			return `the review run failed - ${outcome.reason ?? "unknown error"}.`;
+			return `the review run failed - ${safeVerdictText(outcome.reason ?? "unknown error")}.`;
 	}
+}
+
+/**
+ * Strips disposition-marker lines from rendered text: a finding/evidence
+ * body quoting `muse-disposition: …` must never re-enter a bot comment as
+ * an honourable marker. Lines are dropped before any whitespace collapse.
+ */
+function stripDispositionMarkerLines(text: string): string {
+	// F-5: drop any line containing the marker token (covers glued statuses
+	// like "waivedaccepted" that a word-boundary filter misses), the line
+	// after it (a marker split across lines), and marker continuations.
+	const out: string[] = [];
+	let dropNext = false;
+	for (const l of text.split("\n")) {
+		const hasToken =
+			l.includes("muse-disposition:") ||
+			/muse-disposition\s*:/.test(l) ||
+			/^\s*F-\d+\s+(false-positive|waived|disputed)/.test(l);
+		if (hasToken) {
+			dropNext = l.includes("muse-disposition");
+			continue;
+		}
+		if (dropNext) {
+			dropNext = false;
+			continue;
+		}
+		if (l.includes(FINDINGS_LEDGER_MARKER) || l.includes("<!--")) continue;
+		out.push(l);
+	}
+	return out.join("\n");
+}
+
+/**
+ * Neutralises reviewer-controlled prose for the verdict: drops marker /
+ * HTML-comment lines, replaces any remaining comment delimiters (the
+ * opener and both comment ends: the standard --> and the --!>
+ * incorrectly-closed form) or ledger-marker fragments, and collapses
+ * whitespace to one line. Applied to every
+ * interpolated field so no field can forge a trailing ledger block -
+ * including on the ledger-undefined path, where a forged block would be
+ * the only (hence last) blob parseLedgerFromComment adopts.
+ */
+function safeVerdictText(text: string): string {
+	return stripDispositionMarkerLines(text)
+		.replace(/<!--|--!?>|muse-findings-ledger|muse-disposition:/g, "_")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 /** One outstanding finding's summary line in the ledger rendering: id, severity, kind, location, title. */
 function ledgerFindingLine(finding: Finding): string {
 	const where = finding.location?.path
-		? ` · \`${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
+		? ` · \`${evidenceToken(finding.location.path)}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
 		: "";
 	const disputed = finding.disposition.status === "disputed" ? " (disputed)" : "";
-	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${finding.title}${disputed}`;
+	return `- **[${evidenceToken(finding.id)}]** ${evidenceToken(finding.severity)} · ${evidenceToken(finding.kind)}${where} - ${evidenceToken(stripDispositionMarkerLines(finding.title))}${disputed}`;
 }
 
 /**
@@ -81,6 +131,44 @@ function kbToken(value: string): string {
 		.replace(/[,;`_*[\]#|~\\<>:]/g, "_");
 }
 
+/**
+ * CP02 reconciliation line (VEYRA Wave 2): descriptive accounting only -
+ * it is not a gate input, never feeds the driver score, and a missing
+ * per-accepted figure renders as "not computable", never as $0.
+ */
+function cp02Line(cp02: Cp02VerdictInfo): string {
+	// The figure is rendered only when it is a plain decimal string (the
+	// quantiseDecimal output shape) AND the seam's own accounting agrees
+	// with it: billing complete for the declared scope and at least one
+	// accepted task - the same conditions under which the reconciler
+	// computes a figure at all. Cp02VerdictInfo types the field as an
+	// unconstrained string, and this comment is a parsed artifact - the
+	// findings-ledger blob is read back from it - so a seam value carrying
+	// a newline or a forged ledger marker must never reach the genuine
+	// bot's verdict verbatim, and a figure inconsistent with the declared
+	// billing/acceptance state must not render as computed; either renders
+	// as not computable, exactly like a missing one.
+	const figure =
+		cp02.usdPerAcceptedTask !== null &&
+		cp02.billingComplete &&
+		cp02.acceptedTasks >= 1 &&
+		/^-?\d+(\.\d+)?$/.test(cp02.usdPerAcceptedTask)
+			? cp02.usdPerAcceptedTask
+			: null;
+	const perAccepted =
+		figure !== null
+			? `$${figure} per accepted task`
+			: cp02.billingComplete
+				? "USD per accepted task not computable (billing complete, but no accepted tasks)"
+				: "USD per accepted task not computable (billing incomplete for the declared scope)";
+	return (
+		`**CP02 reconciliation (descriptive, not a gate):** ${cp02.attemptCount} attempt(s) reconciled; ` +
+		`${cp02.acceptedTasks} accepted, ${cp02.contestedTasks} contested; ` +
+		`missing billing on ${cp02.missingBilling} attempt(s), missing tokens on ${cp02.missingTokens} attempt(s), ` +
+		`${cp02.runningAttempts} running; ${perAccepted}.`
+	);
+}
+
 function kbContextLine(kb: KbVerdictInfo): string {
 	const requested =
 		kb.requestedParts.length > 0
@@ -92,7 +180,7 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	const pack = kb.pack;
 	const corpus =
 		pack.corpus_manifest !== undefined
-			? `; corpus manifest ${pack.corpus_manifest}${pack.repo_docs === null ? ", this repo absent from the manifest" : pack.repo_docs !== undefined ? `, ${pack.repo_docs} docs under this repo's key` : ""}`
+			? `; corpus manifest ${safeVerdictText(String(pack.corpus_manifest))}${pack.repo_docs === null ? ", this repo absent from the manifest" : pack.repo_docs !== undefined ? `, ${safeVerdictText(String(pack.repo_docs))} docs under this repo's key` : ""}`
 			: "";
 	const coverage = pack.coverage
 		.map((entry) =>
@@ -106,7 +194,10 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	// data - kbToken's delimiter neutralising would only mangle its
 	// colons. Part and source names keep kbToken: those sit in delimiter
 	// positions where a crafted name could fake coverage entries.
-	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+	// F-8: as_of/head_sha render through safeVerdictText like every other
+	// interpolated field, so no KB-pack string can place a forged ledger
+	// blob last in the comment (validated values pass through unchanged).
+	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${safeVerdictText(pack.as_of)} for head ${safeVerdictText(pack.head_sha.slice(0, 8))}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
 }
 
 /**
@@ -129,7 +220,7 @@ function securityStagesLine(stages: readonly StageRun[], ledger?: FindingLedger)
 			: "";
 		const open = openForStage(stageRun.stage);
 		const findings = stageRun.status === "ran" ? `, ${open} open` : "";
-		return `${stageRun.stage}: ${stageRun.status}${findings}${detail}`;
+		return `${kbToken(stageRun.stage)}: ${kbToken(stageRun.status)}${findings}${detail}`;
 	});
 	return `**Security stages (shadow):** ${parts.join(" · ")}. Deterministic findings are recorded as raised; the incumbent score above still decides merging until Phase 7 enforcement.`;
 }
@@ -142,12 +233,15 @@ function driverScoreLine(driverScore: DriverScore, mode: "gate" | "shadow" = "ga
 		`${driverScore.openMinors} minor`,
 		`${driverScore.openNits} nit`,
 	].join(", ");
-	const caps = driverScore.caps.length > 0 ? ` Caps applied: ${driverScore.caps.join("; ")}.` : "";
+	const caps =
+		driverScore.caps.length > 0
+			? ` Caps applied: ${driverScore.caps.map(safeVerdictText).join("; ")}.`
+			: "";
 	const decides =
 		mode === "shadow"
 			? "Shadow mode: the incumbent score above decides merging; this score is recorded only."
 			: "This score decides merging (driver-score gate on).";
-	return `**Driver score (rubric ${driverScore.rubricVersion}):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} ${decides}`;
+	return `**Driver score (rubric ${safeVerdictText(driverScore.rubricVersion)}):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} ${decides}`;
 }
 
 /**
@@ -165,17 +259,17 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 			? ""
 			: ` score ${info.panel.score}/${GREPTILE_MAX_SCORE} complete=${info.panel.panelComplete === true ? "yes" : "no"} gate-eligible=${info.panel.gateEligible === true ? "yes" : "no"};`;
 	lines.push(
-		`**Panel (shadow):** ${info.panel.status}${panelScore} ${kbToken(info.panel.detail)}.`,
+		`**Panel (shadow):** ${kbToken(info.panel.status)}${panelScore} ${kbToken(info.panel.detail)}.`,
 	);
 	const trexReproduced =
 		info.trex.reproduced === undefined ? "" : ` reproduced=${info.trex.reproduced ? "yes" : "no"};`;
 	lines.push(
-		`**TREX (shadow):** ${info.trex.status}${trexReproduced} ${kbToken(info.trex.detail)}.`,
+		`**TREX (shadow):** ${kbToken(info.trex.status)}${trexReproduced} ${kbToken(info.trex.detail)}.`,
 	);
 	if (info.trex.evidence && info.trex.evidence.length > 0) {
 		lines.push("", "**TREX evidence (shadow):**");
 		for (const body of info.trex.evidence.slice(0, 3)) {
-			lines.push(body.replace(/\s+/g, " ").trim().slice(0, 500));
+			lines.push(safeVerdictText(body).slice(0, 500));
 		}
 		if (info.trex.evidence.length > 3) {
 			lines.push(
@@ -258,6 +352,31 @@ export function buildVerdictComment(input: {
 	 * the verdict then carries no five-suite section at all.
 	 */
 	ciSuites?: CiSuitesVerdictInfo;
+	/**
+	 * Review-configuration drift declared by the caller for this run: the
+	 * reviewer that graded this PR was resolved from the PR's base branch
+	 * because the executing caller's own pin was stale (or the reverse).
+	 * Rendered verbatim (sanitised) so a score is never mistaken for one
+	 * produced under a different reviewer than the verdict names.
+	 */
+	configDrift?: string;
+	/**
+	 * The driver checkout's own HEAD, read by the driver itself. Rendered
+	 * on every verdict that carries it, so the reviewer that graded the PR
+	 * is declared by the reviewer - not only by the caller's drift note.
+	 */
+	reviewerSha?: string;
+	/**
+	 * CP02 reconciliation summary for this PR (VEYRA Wave 2): descriptive
+	 * accounting over all attempts/reviews/cost, attached at verdict
+	 * finalisation. Absent when no CP02 sources were provided for the run:
+	 * the verdict then carries no CP02 section at all. Never a gate input.
+	 */
+	cp02?: Cp02VerdictInfo;
+	/** Findings closed by re-adjudication this run (DESIGN §3.3), rendered human-visibly. */
+	readjudicated?: readonly Finding[];
+	/** Disposition markers ignored this run (DESIGN §4), rendered human-visibly. */
+	ignoredMarkers?: readonly { findingId: string; reason: string }[];
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -290,29 +409,67 @@ export function buildVerdictComment(input: {
 	];
 	if (input.driverScore)
 		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
+	if (input.configDrift)
+		lines.push("", `**Review configuration:** ${safeVerdictText(input.configDrift)}`);
+	// The builder validates the shape itself (PR #558, finding F-5): only a
+	// clean 40-hex value is ever rendered, whatever the caller passed.
+	if (input.reviewerSha && /^[0-9a-f]{40}$/.test(input.reviewerSha))
+		lines.push(
+			"",
+			`**Reviewer:** \`${input.reviewerSha}\` - this driver checkout's own HEAD, read by the driver itself.`,
+		);
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
+	if (input.cp02) lines.push("", cp02Line(input.cp02));
 	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
+	if (input.readjudicated && input.readjudicated.length > 0) {
+		lines.push("", "Re-adjudicated this run:");
+		for (const finding of input.readjudicated) {
+			const evidence = safeVerdictText(finding.disposition.evidence ?? finding.title).slice(0, 500);
+			lines.push(
+				`- **[${evidenceToken(finding.id)}]** ${evidenceToken(finding.disposition.status)} - ${evidence}`,
+			);
+		}
+	}
+	if (input.ignoredMarkers && input.ignoredMarkers.length > 0) {
+		for (const marker of input.ignoredMarkers) {
+			lines.push(
+				"",
+				`Disposition marker ignored: ${evidenceToken(marker.findingId)}: ${safeVerdictText(marker.reason)}`,
+			);
+		}
+	}
 	if (ledger) {
 		if (openFindings.length > 0) {
-			lines.push("", "Outstanding findings:");
-			for (const finding of openFindings.slice(0, 50)) lines.push(ledgerFindingLine(finding));
-			if (openFindings.length > 50) {
-				lines.push(`- … and ${openFindings.length - 50} more (full text in the ledger below)`);
+			const located = openFindings.filter((f) => f.location?.path);
+			const unlocated = openFindings.filter((f) => !f.location?.path);
+			if (located.length > 0) {
+				lines.push("", "Outstanding findings:");
+				for (const finding of located.slice(0, 50)) lines.push(ledgerFindingLine(finding));
+				if (located.length > 50) {
+					lines.push(`- … and ${located.length - 50} more (full text in the ledger below)`);
+				}
+			}
+			if (unlocated.length > 0) {
+				lines.push("", "Outstanding findings - needs human disposition:");
+				for (const finding of unlocated.slice(0, 50)) lines.push(ledgerFindingLine(finding));
+				if (unlocated.length > 50) {
+					lines.push(`- … and ${unlocated.length - 50} more (full text in the ledger below)`);
+				}
 			}
 		}
 	} else if (finalFindings.length > 0) {
 		lines.push("", "Outstanding findings:");
 		for (const finding of finalFindings.slice(0, 10)) {
 			const where = finding.path
-				? `\`${finding.path}${finding.line ? `:${finding.line}` : ""}\` - `
+				? `\`${evidenceToken(finding.path)}${finding.line ? `:${finding.line}` : ""}\` - `
 				: "";
-			const firstLine = finding.body.replace(/\s+/g, " ").trim().slice(0, 140);
+			const firstLine = safeVerdictText(finding.body).slice(0, 140);
 			lines.push(`- ${where}${firstLine}`);
 		}
 	}
-	if (input.stopNote) lines.push("", `**Fix loop:** ${input.stopNote}`);
+	if (input.stopNote) lines.push("", `**Fix loop:** ${safeVerdictText(input.stopNote)}`);
 	lines.push(
 		"",
 		`**Outcome:** ${outcomeLine(input.outcome)}`,
@@ -344,7 +501,7 @@ export function readVerdictCommentBody(input: {
 			`repos/${input.repo}/issues/${input.prNumber}/comments`,
 			"--paginate",
 			"--jq",
-			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | .body`,
+			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | select((.user.login == "muse-code-review[bot]") or (.user.login == "github-actions[bot]")) | .body`,
 		],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
@@ -382,7 +539,7 @@ export function upsertVerdictComment(input: {
 			`repos/${input.repo}/issues/${input.prNumber}/comments`,
 			"--paginate",
 			"--jq",
-			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | .id`,
+			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | select((.user.login == "muse-code-review[bot]") or (.user.login == "github-actions[bot]")) | .id`,
 		],
 		opts,
 	);

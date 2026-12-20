@@ -360,6 +360,30 @@ describe("buildPlanView", () => {
 		expect(
 			selectorCandidateText("Cache before migration. The cache write handles retries."),
 		).toContain("handles retries");
+		// F-34: legitimate verb-first placement survives the selector stage; terse noun-phrase prioritisation drops.
+		expect(selectorCandidateText("Run the cache write before deployment.")).toContain(
+			"before deployment",
+		);
+		expect(selectorCandidateText("Retry afterwards if the write fails.")).toContain(
+			"Retry afterwards",
+		);
+		expect(selectorCandidateText("Cache-first rollout, migration later.")).toBe("");
+	});
+	test("F-34: genuine NODE title containing '>' exposes fullPromptXml; cross-field bigram-seeded SCOPE sentence suppresses it", () => {
+		const gt = record();
+		const gn = gt.graph!.nodes[0] as unknown as Record<string, unknown>;
+		gn.title = "a > b";
+		gn.question = "q";
+		gn.thinking = "";
+		gn.conclusion = "c1";
+		gn.kind = "understand";
+		gn.dependsOn = [];
+		gt.result.xml = `<NODE id="n1" kind="understand" title="a > b"><QUESTION>q</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE></RATIONALE><CONCLUSION>c1</CONCLUSION></NODE>`;
+		expect(buildPlanView(gt, 0).fullPromptXml).toBe(gt.result.xml);
+		const seeded = record();
+		seeded.result.original = "Ship the. The cache. Cache rewrite. Rewrite first.";
+		seeded.result.xml = `<spec><SCOPE>Ship the cache rewrite first.</SCOPE></spec>`;
+		expect(buildPlanView(seeded, 0).fullPromptXml).toBeUndefined();
 	});
 });
 

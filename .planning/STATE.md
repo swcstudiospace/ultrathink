@@ -5,10 +5,10 @@ milestone_name: KB incremental upgrade and Greptile-parity review
 current_phase: 188
 current_phase_name: Stack landing A (uplift PRs)
 status: executing
-stopped_at: Completed Phase 187 GSD drift repair (PR #511 at 3b74d3b2); Phase 188 execution started
-last_updated: "2026-12-15T14:50:25.867Z"
-last_activity: 2026-12-15
-last_activity_desc: Phase 187 complete (PR #511); Phase 188 execution started
+stopped_at: Phase 188 stopped at the Muse Review gate on PR #503 (driver 0/5, non-convergent ledger); awaiting owner ruling or driver/ledger re-adjudication fix
+last_updated: "2026-12-16T21:23:00.000Z"
+last_activity: 2026-12-17
+last_activity_desc: Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
 state_head: 3b74d3b2bae2d86fcd918c09886edc998c2d3504
 progress:
   total_phases: 9
@@ -25,14 +25,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-27)
 
 **Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine - on the model the session actually uses - then tracked in Notion and Linear before the agent does the work.
-**Current focus:** Phase 188 - Stack landing A (uplift PRs)
+**Current focus:** Phase 188 - Stack landing A (uplift PRs), stopped at the Muse Review gate on PR #503: driver-computed 0/5, non-convergent finding ledger, awaiting an owner ruling or a driver/ledger re-adjudication fix. PR #505 prepped (single shadow-1.json conflict) and blocked behind #503.
 
 ## Current Position
 
-Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING
+Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING, stopped at the review gate
 Plan: 1 of 1 in Phase 188 (milestone progress above counts planned phases so far: 1 of 2 plans complete - Phase 187 done, Phase 188 in progress; Phases 189-195 not yet planned)
-Status: Executing Phase 188 (previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14)
-Last activity: 2026-12-15 - Phase 188 execution started
+Status: Phase 188 in progress, stopped at the review gate. PR #503 open at head b5b69c5d, MERGEABLE/BLOCKED, 17 checks SUCCESS, Muse Review FAILURE, driver 0/5, 30 ledger-open findings (see ROADMAP Phase 188 status). PR #505 blocked behind #503. Phases 189-195 not started. (Previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14; Phase 187 close recorded by PR #514.)
+Last activity: 2026-12-17 - Phase 188 landing loop stopped at the PR #503 review gate; state write-back recorded
+Separate workstream (not a v1.42 phase): pi-model-router core build in progress in worktree .wt/ut-router on branch feat/model-router-core, PR #536 open - in progress, no results recorded here.
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
@@ -673,3 +674,11 @@ Reviewer-gate defects found this round (two):
 2. **#507/#508 verdict 401** - verdict retrieval for PR #507 (wave3/trex-loop) and PR #508 (kb/incremental-updater) fails with HTTP 401: the gate calls the verdict endpoint without the credential/scopes its own trust path now requires, so both PRs show an unverifiable verdict rather than a computed one.
 
 In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commits before push - gate churn), **#517** (docs(planning): n6 unified contracts + n7 wave plan), **#518** (fix(ci): honest degraded Muse Review when QWEN credential is absent), **#519** (feat(kb): merge-trigger signed ping + host queue, Phase 191 KB-42-01/02).
+
+## Run record 2026-12-17 (pi-model-router Branch B - router core, SPE-48886 / SPE-48888)
+
+- Scope: Branch B absorption (owner ruling 2026-12-15) - pi-model-router's routing logic absorbed into the Ultrathink core at `src/router/`; the W3 Omp binding (delivered earlier, not installed) consumes its decision records. This record is appended by the router-core workstream only: the v1.42 Current Position above (phases 187-195) is unchanged and untouched by this entry.
+- Landed: absorbed heuristics/tier/budget logic from @yeliu84/pi-model-router v0.5.12 @ a15df6ed (MIT attribution in `src/router/heuristics.ts`); settled tier config high→Muse Wonder, medium→Muse Ember 1.1, low→Muse Spark 1.3 Contributor; the two-signal Wonder rule in code (classifier high AND adverse Ultrathink confidence score; no score → no Wonder; disagreement → Default; per-turn only); sticky tool-result continuations re-using the previous decision verbatim; spawns enter at Budget with no Wonder path; Jev classifier adapter behind config on the Decisions path (off while OpenRouter credits are insufficient - heuristics are the live path); decision records per routed turn; per-route accounting + Wonder-share guardrail.
+- Verification: Realm binding pre-flight PASS 7/7 (probe-attributed muse-ssh) for the workspace before coding. Router suite / tsc verification for this head was superseded: the earlier "77 pass / 0 fail; tsc exit 0" claim for this head is withdrawn (classifier.test.ts did not typecheck and redactSecrets preservation expectations failed at that head); rerun required before relying on this record. Biome lint / knip results from that run are likewise unverified for this head. Pre-recorded corpus (27 cases, expectations fixed 2026-12-15 before any run): 27/27 match on tier, model and deciding classifier. Guardrail: exactly 2 new Wonder escalations (C07, C08) = 7.4% of decisions; 3/27 turns on Wonder including sticky C14 tracing to C07's escalation record; zero violations.
+- C13 adjudication (carried item R-4): classifier low + adverse confidence resolves to Default, never Budget - the confidence signal asserts Default itself is unlikely to complete the turn well, and Budget is weaker than Default. Encoded in `src/router/router.ts`, pinned by test.
+- Ship: PR #536 (branch `feat/model-router-core`, commit 3febbffc + this write-back) - gate is Muse Code Review driver 5/5 + green CI, Greptile skipped. Live activation of the binding and the modelRoles reconciliation remain owner decisions, out of scope here.

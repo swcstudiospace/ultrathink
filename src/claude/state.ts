@@ -104,6 +104,14 @@ export interface SessionRecord {
 	/** Repos of the files this session's edit/write tools changed (omp), sorted and unique. Attribution only; never changes the label. */
 	workRepos?: string[];
 	/**
+	 * F-1 origin seal: HMAC (sessions anchor key) over this record's effective origins, stamped by the
+	 * host writers at write time (src/claude/origin-seal.ts). The ship CLI proves origins only through a
+	 * verifying seal; an absent seal (a record written before the seal existed, or stamped while no anchor
+	 * key was available) proves no origins. The last.json mirror's stem ("last") is never stamped, so any
+	 * future consumer reading origins from the mirror fails closed by construction (V3-6).
+	 */
+	originSeal?: string;
+	/**
 	 * Set when an edited repo differs from the plan's labelled repo (`plan.task.repo`; null when the plan has none).
 	 * `edited` is the full `workRepos` at that point, so a warning fires once per distinct edited set.
 	 */
