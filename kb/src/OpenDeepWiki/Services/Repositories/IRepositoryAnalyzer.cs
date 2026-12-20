@@ -1,4 +1,5 @@
 using OpenDeepWiki.Entities;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.Services.Repositories;
 
@@ -51,6 +52,23 @@ public interface IRepositoryAnalyzer
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Array of relative file paths that changed.</returns>
     Task<string[]> GetChangedFilesAsync(
+        RepositoryWorkspace workspace,
+        string? fromCommitId,
+        string toCommitId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets the detailed list of changed paths between two commits,
+    /// including deletions and rename old-paths (Phase 192 / KB-42-03, DESIGN §1.2).
+    /// When <paramref name="fromCommitId"/> is null every tracked file is returned as
+    /// <see cref="ChangedPathStatus.Added"/> (baseline-less semantics).
+    /// </summary>
+    /// <param name="workspace">The repository workspace.</param>
+    /// <param name="fromCommitId">The starting commit ID (null for initial processing).</param>
+    /// <param name="toCommitId">The ending commit ID.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Detailed changed paths that differ between the two commits.</returns>
+    Task<IReadOnlyList<ChangedPath>> GetChangedPathsAsync(
         RepositoryWorkspace workspace,
         string? fromCommitId,
         string toCommitId,
@@ -122,6 +140,12 @@ public class RepositoryWorkspace
     /// Indicates whether this repository source supports incremental updates.
     /// </summary>
     public bool SupportsIncrementalUpdates { get; set; } = true;
+
+    /// <summary>
+    /// True when the changed-path set for the pending run was delivered by a merge
+    /// ping rather than derived from a local git-range diff (Phase 192 / DESIGN §5.3).
+    /// </summary>
+    public bool PingDriven { get; set; }
 
     /// <summary>
     /// The local-directory import mode that was actually used.
