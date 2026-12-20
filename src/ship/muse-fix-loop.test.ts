@@ -471,14 +471,14 @@ describe("fixMuseFindings", () => {
 
 	const input = {
 		cwd: "/repo",
-		findings: [{ body: "src/x.ts: unchecked input" }],
+		findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
 		headSha: "abc123",
 		round: 1,
 		timeoutMs: 1000,
 	};
 
 	test("commits fixer changes as github-actions[bot] by default", async () => {
-		const { run, calls, prompt } = fixRun({ statusOut: " M src/x.ts\n" });
+		const { run, calls, prompt } = fixRun({ statusOut: " M src/x.ts\0" });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
 		const muse = calls.find((argv) => argv[0] === "env");
@@ -537,7 +537,7 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("honors a configured commit identity", async () => {
-		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n" });
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0" });
 		const result = await fixMuseFindings({
 			...input,
 			run,
@@ -557,7 +557,7 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("falls back to omp when the muse fixer exits non-zero", async () => {
-		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1 });
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "omp" });
 		const omp = calls.find((argv) => argv.includes("omp"));
@@ -569,7 +569,7 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("falls back to qwen when muse and omp both fail", async () => {
-		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1, ompExit: 1 });
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1, ompExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "qwen" });
 		const qwen = calls.find((argv) => argv.includes("qwen"));
@@ -578,7 +578,7 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("fails naming every fixer when all transports exit non-zero", async () => {
-		const { run } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1, ompExit: 1, qwenExit: 1 });
+		const { run } = fixRun({ statusOut: " M src/x.ts\0", museExit: 1, ompExit: 1, qwenExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
@@ -589,9 +589,227 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("fails when the commit is refused", async () => {
-		const { run } = fixRun({ statusOut: " M src/x.ts\n", commitExit: 1 });
+		const { run } = fixRun({ statusOut: " M src/x.ts\0", commitExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: false, error: "git commit failed: hook declined" });
+	});
+});
+
+describe("fixMuseFindings verified-code freeze + batching (fix-loop-overtake DESIGN §2)", () => {
+	/** Fake run with a scripted sequence of `git status` outputs; revert commands are recorded, not simulated. */
+	function freezeRun(opts: { statuses: string[]; museExit?: number; ompExit?: number }) {
+		const calls: string[][] = [];
+		let statusCalls = 0;
+		const run: Run = (argv) => {
+			calls.push(argv);
+			if (argv[0] === "env") {
+				const binary = ["muse", "omp", "qwen"].find((name) => argv.includes(name));
+				const exit = binary === "omp" ? opts.ompExit : binary === "qwen" ? 0 : opts.museExit;
+				if (exit !== undefined && exit !== 0) {
+					return { exitCode: exit, stdout: "", stderr: "boom" };
+				}
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "status") {
+				const out = opts.statuses[Math.min(statusCalls++, opts.statuses.length - 1)] ?? "";
+				return { exitCode: 0, stdout: out, stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && argv.includes("commit")) {
+				return { exitCode: 0, stdout: "[ship def4567] fix", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "rev-parse") {
+				return { exitCode: 0, stdout: "def456\n", stderr: "" };
+			}
+			// Revert commands (restore / clean): recorded, succeeds.
+			if (argv[0] === "git") return { exitCode: 0, stdout: "", stderr: "" };
+			throw new Error(`unexpected argv ${argv.join(" ")}`);
+		};
+		return { run, calls };
+	}
+
+	const freezeInput = {
+		cwd: "/repo",
+		headSha: "abc123",
+		round: 1,
+		timeoutMs: 1000,
+	};
+
+	test("reverts fixer edits outside the round's findings before commit (FM-2)", async () => {
+		const { run, calls } = freezeRun({
+			statuses: [" M src/x.ts\0 M src/verified.ts\0?? scratch.txt\0", " M src/x.ts\0"],
+		});
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "def456",
+			committed: true,
+			fixer: "muse",
+			revertedPaths: ["src/verified.ts", "scratch.txt"],
+		});
+		expect(
+			calls.some(
+				(argv) => argv[0] === "git" && argv[1] === "restore" && argv.includes("src/verified.ts"),
+			),
+		).toBe(true);
+		expect(
+			calls.some(
+				(argv) => argv[0] === "git" && argv[1] === "clean" && argv.includes("scratch.txt"),
+			),
+		).toBe(true);
+		expect(calls.filter((argv) => argv[0] === "git" && argv.includes("commit"))).toHaveLength(1);
+	});
+
+	test("commits nothing when every fixer edit is outside the findings (FM-2)", async () => {
+		const { run, calls } = freezeRun({ statuses: [" M src/other.ts\0", ""] });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "abc123",
+			committed: false,
+			fixer: "muse",
+			revertedPaths: ["src/other.ts"],
+		});
+		expect(
+			calls.some((argv) => argv[0] === "git" && (argv[1] === "add" || argv.includes("commit"))),
+		).toBe(false);
+	});
+
+	test("review artifacts are outside the edit surface even when a finding names them (FM-3)", async () => {
+		const { run } = freezeRun({
+			statuses: [" M src/x.ts\0 M .muse-review-artifacts/shadow-1.json\0", " M src/x.ts\0"],
+		});
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [
+				{ body: "src/x.ts: unchecked input", path: "src/x.ts" },
+				{ body: "artifact nit", path: ".muse-review-artifacts/shadow-1.json" },
+			],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "def456",
+			committed: true,
+			fixer: "muse",
+			revertedPaths: [".muse-review-artifacts/shadow-1.json"],
+		});
+	});
+
+	test("a rename's source path is fenced too: verified code cannot be renamed away (PR #546 F-7/F-11)", async () => {
+		// Porcelain -z rename form: destination field first, source field next.
+		// Restoring the source undoes the deletion half of the rename; the
+		// destination remains as an added file at the allowed path and the
+		// round commits exactly that - the verified file itself survives.
+		const { run } = freezeRun({ statuses: ["R  src/x.ts\0src/verified.ts\0", "A  src/x.ts\0"] });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "def456",
+			committed: true,
+			fixer: "muse",
+			revertedPaths: ["src/verified.ts"],
+		});
+	});
+
+	test("an all-unlocated round with an empty fallback fence fails closed: every edit reverted, nothing committed (PR #546 F-18/F-22)", async () => {
+		const { run, calls } = freezeRun({
+			statuses: [" M src/verified.ts\0?? scratch.txt\0", ""],
+		});
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "something is wrong somewhere in the module" }],
+			fallbackEditablePaths: [],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "abc123",
+			committed: false,
+			fixer: "muse",
+			revertedPaths: ["src/verified.ts", "scratch.txt"],
+		});
+		expect(
+			calls.some((argv) => argv[0] === "git" && (argv[1] === "add" || argv.includes("commit"))),
+		).toBe(false);
+	});
+
+	test("an all-unlocated round fences to the caller's fallback set (PR #546 F-18/F-22)", async () => {
+		const { run } = freezeRun({
+			statuses: [" M src/x.ts\0 M src/verified.ts\0", " M src/x.ts\0"],
+		});
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "something is wrong somewhere in the module" }],
+			fallbackEditablePaths: ["src/x.ts"],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "def456",
+			committed: true,
+			fixer: "muse",
+			revertedPaths: ["src/verified.ts"],
+		});
+	});
+
+	test("an unsafe porcelain path is never restored or cleaned; the round fails closed (PR #546 F-12)", async () => {
+		const { run, calls } = freezeRun({
+			statuses: [" M ../escape.ts\0", " M ../escape.ts\0"],
+		});
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toContain("could not be reverted");
+		expect(
+			calls.some((argv) => argv[0] === "git" && (argv[1] === "clean" || argv[1] === "restore")),
+		).toBe(false);
+	});
+
+	test("a crafted filename containing the rename separator is parsed verbatim under -z (PR #546 F-8)", async () => {
+		const crafted = ".github/workflows/evil.yml -> src/x.ts";
+		const { run } = freezeRun({ statuses: [`?? ${crafted}\0`, ""] });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [{ body: "src/x.ts: unchecked input", path: "src/x.ts" }],
+		});
+		expect(result).toEqual({
+			ok: true,
+			headSha: "abc123",
+			committed: false,
+			fixer: "muse",
+			revertedPaths: [crafted],
+		});
+	});
+
+	test("a fallback transport's edits fold into the same single commit (batching)", async () => {
+		const { run, calls } = freezeRun({ statuses: [" M src/x.ts\0"], museExit: 1 });
+		const result = await fixMuseFindings({
+			...freezeInput,
+			run,
+			findings: [
+				{ body: "src/x.ts: first", path: "src/x.ts" },
+				{ body: "src/x.ts: second", path: "src/x.ts" },
+			],
+		});
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "omp" });
+		expect(calls.filter((argv) => argv[0] === "git" && argv.includes("commit"))).toHaveLength(1);
 	});
 });
 
