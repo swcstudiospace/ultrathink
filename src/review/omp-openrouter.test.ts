@@ -180,6 +180,85 @@ describe("createOmpOpenRouterCompleter", () => {
 		await expect(completer("s", "u")).rejects.toThrow(/no completion text/);
 	});
 
+	const SENTINEL = "PROMPT ECHO SENTINEL";
+	const jsonl = (events: unknown[]): string => events.map((e) => JSON.stringify(e)).join("\n");
+	const userEvent = {
+		type: "message_start",
+		message: { role: "user", content: [{ type: "text", text: SENTINEL }] },
+	};
+	const failure = async (reply: RunResult): Promise<string> => {
+		const { run } = fakeRun(reply);
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		return completer("s", "u").then(
+			() => "",
+			(error: Error) => error.message,
+		);
+	};
+
+	test("a stream ending in an assistant error names the stop reason and message, never the prompt echo", async () => {
+		const error = await failure(
+			ok(
+				jsonl([
+					{ type: "agent_start" },
+					userEvent,
+					{
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "error",
+							errorMessage: "402 Payment Required: free tier exhausted",
+							content: [],
+						},
+					},
+				]),
+			),
+		);
+		expect(error).toContain("no completion text: error: 402 Payment Required: free tier exhausted");
+		expect(error).not.toContain(SENTINEL);
+	});
+
+	test("an error message that echoes the key is redacted", async () => {
+		const error = await failure(
+			ok(
+				jsonl([
+					{
+						type: "message_end",
+						message: { role: "assistant", stopReason: "error", errorMessage: `401 bad key ${KEY}` },
+					},
+				]),
+			),
+		);
+		expect(error).toContain("401 bad key");
+		expect(error).not.toContain(KEY);
+	});
+
+	test("a stream with no assistant reply lists the event types, not the prompt echo", async () => {
+		const error = await failure(
+			ok(jsonl([{ type: "agent_start" }, { type: "turn_start" }, userEvent])),
+		);
+		expect(error).toContain(
+			"no assistant reply in the event stream (events: agent_start, turn_start, message_start)",
+		);
+		expect(error).not.toContain(SENTINEL);
+	});
+
+	test("a non-zero exit with empty stderr reports the stream's failure, not its head", async () => {
+		const stream = jsonl([
+			userEvent,
+			{
+				type: "agent_end",
+				messages: [{ role: "assistant", stopReason: "error", errorMessage: "429 rate limited" }],
+			},
+		]);
+		const error = await failure({ exitCode: 1, stdout: stream, stderr: "" });
+		expect(error).toContain("exit 1 error: 429 rate limited");
+		expect(error).not.toContain(SENTINEL);
+	});
+
 	test("a missing or blank key fails before any spawn", async () => {
 		for (const env of [{}, { OPENROUTER_API_KEY: "   " }, { ULTRATHINK_OPENROUTER_KEY: "" }]) {
 			const { run, calls } = fakeRun(ok(JSON.stringify({ text: "never" })));

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
-import {
-	AnthropicApiError,
-	type AnthropicCompleter,
-	type AnthropicCompletion,
-	CLAUDE_API_REVIEW_MODEL,
-} from "../review/anthropic-api.ts";
 import { OMP_OPENROUTER_DEFAULT_MODEL } from "../review/omp-openrouter.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { MUSE_REVIEW_EFFORT, MUSE_REVIEW_MODEL, type reviewWithMuse } from "./muse-review.ts";
 import {
 	anyHierarchyLegCredentialed,
+	completeWithHierarchy,
 	createHierarchySession,
+	extractJsonObjectReply,
 	hierarchyEnabled,
-	resolveClaudeApiBudgetTokens,
-	resolveClaudeApiModel,
 	resolveHierarchyOpenRouterModel,
 	reviewWithHierarchy,
 	usesHierarchyReviewer,
+	type HierarchyCompletionInput,
 	type HierarchyReviewInput,
 } from "./review-hierarchy.ts";
 import type { ReviewResult, Run } from "./types.ts";
@@ -128,6 +123,22 @@ describe("reviewWithHierarchy", () => {
 		expect(museArgv[museArgv.indexOf("--reasoning-effort") + 1]).toBe(MUSE_REVIEW_EFFORT);
 		expect(museArgv[museArgv.indexOf("--reasoning-effort") + 1]).toBe("max");
 		expect(openrouter.calls).toHaveLength(0);
+	});
+
+	test("ULTRATHINK_QWEN_REVIEW_MODEL selects the qwen leg's model and stamps it on the result", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ULTRATHINK_QWEN_REVIEW_MODEL: "qwen3.8-flash" },
+				museReview: failedMuse(),
+				providers: { qwen: qwen.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.model).toBe("qwen3.8-flash");
+		expect(result.signalSource).toBe("qwen-code");
 	});
 
 	test("muse failure falls through to qwen, which wins with its stamp", async () => {
@@ -333,6 +344,31 @@ describe("reviewWithHierarchy", () => {
 		expect(result.error).toContain("qwen: qwen boom");
 		expect(result.error).toContain("openrouter:");
 		expect(result.error).toContain("not JSON");
+		expect(result.error).toContain("claude: skipped (no ANTHROPIC_API_KEY");
+		expect(result.error).toContain("deepseek: skipped (no DEEPSEEK_API_KEY");
+	});
+
+	test("all five legs failing names every leg's error", async () => {
+		const { run } = diffRun();
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse("muse boom"),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: fakeCompleter("not json at all").complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("failed");
+		expect(result.error).toContain("muse: muse boom");
+		expect(result.error).toContain("claude: claude boom");
+		expect(result.error).toContain("deepseek: deepseek boom");
+		expect(result.error).toContain("qwen: qwen boom");
+		expect(result.error).toContain("openrouter:");
 	});
 
 	test("credential-absent legs are skipped with reasons and never spawned", async () => {
@@ -342,6 +378,8 @@ describe("reviewWithHierarchy", () => {
 			museCalled = true;
 			return completed();
 		}) as typeof reviewWithMuse;
+		const claude = fakeCompleter('{"score": 5, "comments": []}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
 		const qwen = fakeCompleter('{"score": 5, "comments": []}');
 		const openrouter = fakeCompleter('{"score": 5, "comments": []}');
 		const result = await reviewWithHierarchy(
@@ -349,15 +387,24 @@ describe("reviewWithHierarchy", () => {
 				run,
 				env: { HOME: NO_HOME },
 				museReview,
-				providers: { qwen: qwen.complete, openrouter: openrouter.complete },
+				providers: {
+					claude: claude.complete,
+					deepseek: deepseek.complete,
+					qwen: qwen.complete,
+					openrouter: openrouter.complete,
+				},
 			}),
 		);
 		expect(result.status).toBe("failed");
 		expect(museCalled).toBe(false);
+		expect(claude.calls).toHaveLength(0);
+		expect(deepseek.calls).toHaveLength(0);
 		expect(qwen.calls).toHaveLength(0);
 		expect(openrouter.calls).toHaveLength(0);
 		expect(calls).toHaveLength(0);
 		expect(result.error).toContain(`muse: skipped (no ${MUSE_OAUTH_TOKEN_ENV}`);
+		expect(result.error).toContain("claude: skipped (no ANTHROPIC_API_KEY");
+		expect(result.error).toContain("deepseek: skipped (no DEEPSEEK_API_KEY");
 		expect(result.error).toContain("qwen: skipped (no qwen auth");
 		expect(result.error).toContain("openrouter: skipped (no OpenRouter key");
 	});
@@ -454,6 +501,129 @@ describe("reviewWithHierarchy", () => {
 		);
 		expect(result.model).toBe("env/model-2");
 	});
+
+	test("muse failure falls through to claude with its API stamp and default model", async () => {
+		const { run } = diffRun();
+		const claude = fakeCompleter('{"score": 4, "comments": [{"body": "bug in x"}]}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test" },
+				museReview: failedMuse("muse boom"),
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(4);
+		expect(result.signalSource).toBe("claude-api");
+		expect(result.model).toBe("claude-haiku-5-5");
+		expect(claude.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(0);
+	});
+
+	test("claude then qwen failure fall through to deepseek with its API stamp and default model", async () => {
+		const { run } = diffRun();
+		const claude = fakeCompleter(new Error("claude boom"));
+		const qwen = fakeCompleter(new Error("qwen boom"));
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse(),
+				providers: { claude: claude.complete, qwen: qwen.complete, deepseek: deepseek.complete },
+			}),
+		);
+		expect(result.signalSource).toBe("deepseek-api");
+		expect(result.model).toBe("deepseek-v4-flash-vision-exp");
+		expect(claude.calls).toHaveLength(1);
+		expect(qwen.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(1);
+	});
+
+	test("claude failure falls through to qwen BEFORE deepseek, which is never called", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const deepseek = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse(),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					qwen: qwen.complete,
+					deepseek: deepseek.complete,
+				},
+			}),
+		);
+		expect(result.signalSource).toBe("qwen-code");
+		expect(qwen.calls).toHaveLength(1);
+		expect(deepseek.calls).toHaveLength(0);
+	});
+
+	test("every leg failing names the legs in chain order: muse, claude, qwen, deepseek, openrouter", async () => {
+		const { run } = diffRun();
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: { ...envAll, ANTHROPIC_API_KEY: "sk-ant-test", DEEPSEEK_API_KEY: "ds-test" },
+				museReview: failedMuse("muse boom"),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					deepseek: fakeCompleter(new Error("deepseek boom")).complete,
+					openrouter: fakeCompleter(new Error("openrouter boom")).complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("failed");
+		const error = result.error ?? "";
+		const positions = ["muse", "claude", "qwen", "deepseek", "openrouter"].map((leg) =>
+			error.indexOf(`${leg}: `),
+		);
+		expect(positions.every((at) => at >= 0)).toBe(true);
+		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+	});
+
+	test("model env overrides stamp the claude and deepseek legs", async () => {
+		const { run } = diffRun();
+		const claudeResult = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: {
+					...envAll,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					ULTRATHINK_CLAUDE_REVIEW_MODEL: "claude-haiku-5-5-1m",
+				},
+				museReview: failedMuse(),
+				providers: { claude: fakeCompleter('{"score": 5, "comments": []}').complete },
+			}),
+		);
+		expect(claudeResult.signalSource).toBe("claude-api");
+		expect(claudeResult.model).toBe("claude-haiku-5-5-1m");
+
+		const deepseekResult = await reviewWithHierarchy(
+			baseInput({
+				run,
+				env: {
+					...envAll,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					DEEPSEEK_API_KEY: "ds-test",
+					ULTRATHINK_DEEPSEEK_REVIEW_MODEL: "deepseek-v4-pro",
+				},
+				museReview: failedMuse(),
+				providers: {
+					claude: fakeCompleter(new Error("claude boom")).complete,
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					deepseek: fakeCompleter('{"score": 5, "comments": []}').complete,
+				},
+			}),
+		);
+		expect(deepseekResult.signalSource).toBe("deepseek-api");
+		expect(deepseekResult.model).toBe("deepseek-v4-pro");
+	});
 });
 
 describe("hierarchy helpers", () => {
@@ -462,6 +632,8 @@ describe("hierarchy helpers", () => {
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, [MUSE_OAUTH_TOKEN_ENV]: "tok" })).toBe(
 			true,
 		);
+		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, ANTHROPIC_API_KEY: "k" })).toBe(true);
+		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, DEEPSEEK_API_KEY: "k" })).toBe(true);
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, QWEN_API_KEY: "k" })).toBe(true);
 		expect(
 			anyHierarchyLegCredentialed({ HOME: NO_HOME, ULTRATHINK_OPENROUTER_KEY: "sk-or-x" }),
@@ -498,264 +670,227 @@ describe("hierarchy helpers", () => {
 	});
 });
 
-describe("claude-api leg (P-SPE-21 metered backup)", () => {
-	const envApi: Record<string, string | undefined> = {
-		...envAll,
-		ANTHROPIC_API_KEY: "<redacted>",
-		ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "100000",
-	};
-
-	function fakeAnthropic(reply: AnthropicCompletion | Error) {
-		const calls: { system: string; user: string }[] = [];
-		const complete: AnthropicCompleter = async (system, user) => {
-			calls.push({ system, user });
-			if (reply instanceof Error) throw reply;
-			return reply;
-		};
-		return { complete, calls };
-	}
-
-	const verdict = (score = 5): AnthropicCompletion => ({
-		text: JSON.stringify({ score, comments: [] }),
-		usage: { inputTokens: 1000, outputTokens: 200 },
+describe("completeWithHierarchy", () => {
+	const baseCompletion = (over: Partial<HierarchyCompletionInput>): HierarchyCompletionInput => ({
+		muse: () => fakeCompleter("muse-unused").complete,
+		system: "system prompt",
+		user: "user prompt",
+		cwd: "/repo",
+		timeoutMs: 1000,
+		env: { HOME: NO_HOME },
+		...over,
 	});
 
-	test("engages second when Muse is exhausted, wins ahead of qwen/openrouter, stamps provenance + usage", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(verdict());
-		const qwen = fakeCompleter("{}");
-		const openrouter = fakeCompleter("{}");
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: envApi,
-				museReview: failedMuse("muse usage exhausted: 429"),
-				providers: {
-					claudeApi: api.complete,
-					qwen: qwen.complete,
-					openrouter: openrouter.complete,
+	test("muse primary when credentialed, without touching the claude seam", async () => {
+		const muse = fakeCompleter("muse-reply");
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: { HOME: NO_HOME, MUSE_OAUTH_TOKEN: "muse-token-test" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
+			}),
+		);
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "muse",
+			model: MUSE_REVIEW_MODEL,
+			signalSource: "muse-ember",
+			text: "muse-reply",
+		});
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("muse failure falls through to the claude seam", async () => {
+		const muse = fakeCompleter(new Error("quota exhausted"));
+		const reply = '{"findings": []}';
+		const claude = fakeCompleter(reply);
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
 				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
 			}),
 		);
-		expect(result.status).toBe("completed");
-		expect(result.score).toBe(5);
-		expect(result.model).toBe(CLAUDE_API_REVIEW_MODEL);
-		expect(result.model).toBe("claude-haiku-5.5");
-		expect(result.signalSource).toBe("claude-api");
-		expect(result.tokenUsage).toEqual({
-			inputTokens: 1000,
-			outputTokens: 200,
-			budgetTokens: 100000,
-			usedTokens: 1200,
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "claude",
+			model: "claude-haiku-5-5",
+			signalSource: "claude-api",
+			text: reply,
 		});
-		expect(api.calls).toHaveLength(1);
-		expect(qwen.calls).toHaveLength(0);
-		expect(openrouter.calls).toHaveLength(0);
 	});
 
-	test("skipped without the secret: the chain falls to qwen exactly as before", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(verdict());
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const envNoKey = { ...envApi, ANTHROPIC_API_KEY: undefined };
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: envNoKey,
-				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete },
+	test("uncredentialed legs are skipped and never called", async () => {
+		const muse = fakeCompleter(new Error("muse must not run"));
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const deepseek = fakeCompleter("ds-reply");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: { HOME: NO_HOME, DEEPSEEK_API_KEY: "ds-test" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
 			}),
 		);
-		expect(result.status).toBe("completed");
-		expect(result.signalSource).toBe("qwen-code");
-		expect(api.calls).toHaveLength(0);
+		expect(outcome).toMatchObject({
+			ok: true,
+			leg: "deepseek",
+			model: "deepseek-v4-flash-vision-exp",
+			signalSource: "deepseek-api",
+			text: "ds-reply",
+		});
+		expect(muse.calls).toHaveLength(0);
+		expect(claude.calls).toHaveLength(0);
 	});
 
-	test("inert at budget 0 even with the secret present", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(verdict());
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const envNoBudget = { ...envApi, ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: undefined };
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: envNoBudget,
-				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete },
-			}),
-		);
-		expect(result.signalSource).toBe("qwen-code");
-		expect(api.calls).toHaveLength(0);
-	});
-
-	test("a 429 classifies leg-exhausted and falls through to qwen", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(
-			new AnthropicApiError("claude-api review failed: HTTP 429 rate_limit_error", {
-				classification: "exhausted",
-				status: 429,
-				errorType: "rate_limit_error",
-			}),
-		);
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: envApi,
-				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete },
-			}),
-		);
-		expect(result.status).toBe("completed");
-		expect(result.signalSource).toBe("qwen-code");
-		expect(api.calls).toHaveLength(1);
-	});
-
-	test("all legs down: the failure trail names the API leg's classification and fails closed", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(
-			new AnthropicApiError("claude-api review failed: HTTP 401 authentication_error", {
-				classification: "auth",
-				status: 401,
-				errorType: "authentication_error",
-			}),
-		);
-		const qwen = fakeCompleter(new Error("qwen down"));
-		const openrouter = fakeCompleter(new Error("openrouter down"));
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: envApi,
-				museReview: failedMuse(),
-				providers: {
-					claudeApi: api.complete,
-					qwen: qwen.complete,
-					openrouter: openrouter.complete,
+	test("validation rejection falls through to the next credentialed leg", async () => {
+		const claude = fakeCompleter("garbage");
+		const deepseek = fakeCompleter("good");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					ANTHROPIC_API_KEY: "sk-ant-test",
+					DEEPSEEK_API_KEY: "ds-test",
 				},
+				providers: { claude: claude.complete, deepseek: deepseek.complete },
+				validate: (text) => (text === "good" ? undefined : "not valid"),
 			}),
 		);
-		expect(result.status).toBe("failed");
-		expect(result.score).toBeNull();
-		expect(result.error).toContain("claude-api: auth failure (http 401, authentication_error)");
-		expect(result.error).toContain("ANTHROPIC_API_KEY");
+		expect(outcome).toMatchObject({ ok: true, leg: "deepseek", text: "good" });
 	});
 
-	test("an over-budget verdict is discarded as leg-exhausted and the chain falls through", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic({
-			text: '{"score": 5, "comments": []}',
-			usage: { inputTokens: 900, outputTokens: 200 },
-		});
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const session = createHierarchySession();
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: { ...envApi, ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1000" },
-				session,
-				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete },
+	test("sticky session starts from the sticky leg", async () => {
+		const muse = fakeCompleter(new Error("muse must not run"));
+		const claude = fakeCompleter("c");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				session: { leg: "claude" },
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
 			}),
 		);
-		expect(result.signalSource).toBe("qwen-code");
-		expect(session.claudeApiTokensUsed).toBe(1100);
+		expect(outcome).toMatchObject({ ok: true, leg: "claude", text: "c" });
+		expect(muse.calls).toHaveLength(0);
 	});
 
-	test("a budget already consumed by earlier rounds skips the API call entirely", async () => {
-		const { run } = diffRun();
-		const api = fakeAnthropic(verdict());
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const session = createHierarchySession();
-		session.claudeApiTokensUsed = 1000;
-		const result = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env: { ...envApi, ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1000" },
-				session,
-				museReview: failedMuse(),
-				providers: { claudeApi: api.complete, qwen: qwen.complete },
+	test("all legs failing enumerates every leg", async () => {
+		const muse = fakeCompleter(new Error("muse boom"));
+		const claude = fakeCompleter(new Error("claude boom"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
 			}),
 		);
-		expect(result.signalSource).toBe("qwen-code");
-		expect(api.calls).toHaveLength(0);
+		expect(outcome.ok).toBe(false);
+		const error = outcome.error ?? "";
+		expect(error).toContain("all hierarchy legs failed");
+		expect(error).toContain("muse: muse boom");
+		expect(error).toContain("claude: claude boom");
+		expect(error).toContain("deepseek: skipped");
+		expect(error).toContain("qwen: skipped");
+		expect(error).toContain("openrouter: skipped");
 	});
 
-	test("usage accumulates across rounds of one run against the one budget", async () => {
-		const { run } = diffRun();
-		const session = createHierarchySession();
-		const env = { ...envApi, ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1500" };
-		const first = fakeAnthropic({
-			text: '{"score": 5, "comments": []}',
-			usage: { inputTokens: 500, outputTokens: 100 },
-		});
-		const round1 = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env,
-				session,
-				museReview: failedMuse(),
-				providers: { claudeApi: first.complete },
+	test("ULTRATHINK_REVIEW_HIERARCHY=off pins Muse", async () => {
+		const muse = fakeCompleter(new Error("muse down"));
+		const claude = fakeCompleter(new Error("claude must not run"));
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					ULTRATHINK_REVIEW_HIERARCHY: "off",
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
 			}),
 		);
-		expect(round1.signalSource).toBe("claude-api");
-		expect(session.claudeApiTokensUsed).toBe(600);
-		const second = fakeAnthropic({
-			text: '{"score": 5, "comments": []}',
-			usage: { inputTokens: 800, outputTokens: 200 },
-		});
-		const qwen = fakeCompleter('{"score": 5, "comments": []}');
-		const round2 = await reviewWithHierarchy(
-			baseInput({
-				run,
-				env,
-				session,
-				museReview: failedMuse(),
-				providers: { claudeApi: second.complete, qwen: qwen.complete },
+		expect(outcome.ok).toBe(false);
+		const error = outcome.error ?? "";
+		expect(error).toContain("muse: muse down");
+		expect(error).not.toContain("claude:");
+		expect(claude.calls).toHaveLength(0);
+	});
+
+	test("museOnly pins Muse with the hierarchy on", async () => {
+		const muse = fakeCompleter(new Error("muse down"));
+		const claude = fakeCompleter("claude must not run");
+		const outcome = await completeWithHierarchy(
+			baseCompletion({
+				env: {
+					HOME: NO_HOME,
+					MUSE_OAUTH_TOKEN: "muse-token-test",
+					ANTHROPIC_API_KEY: "sk-ant-test",
+				},
+				museOnly: true,
+				muse: () => muse.complete,
+				providers: { claude: claude.complete },
 			}),
 		);
-		expect(round2.signalSource).toBe("qwen-code");
-		expect(session.claudeApiTokensUsed).toBe(1600);
-	});
-});
-
-describe("claude-api leg configuration", () => {
-	test("resolveClaudeApiBudgetTokens: env wins when present, configured applies when absent, invalid resolves to inert 0", () => {
-		expect(resolveClaudeApiBudgetTokens({}, 5000)).toBe(5000);
-		expect(
-			resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" }, 5000),
-		).toBe(2500);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" }, 5000)).toBe(
-			0,
-		);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "2500" })).toBe(
-			2500,
-		);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "abc" })).toBe(0);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "-5" })).toBe(0);
-		expect(resolveClaudeApiBudgetTokens({ ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1.5" })).toBe(0);
-		expect(resolveClaudeApiBudgetTokens({})).toBe(0);
+		expect(outcome.ok).toBe(false);
+		expect(outcome.error ?? "").not.toContain("claude:");
+		expect(claude.calls).toHaveLength(0);
 	});
 
-	test("resolveClaudeApiModel: env override > configured > pinned Haiku literal", () => {
-		expect(resolveClaudeApiModel({ ULTRATHINK_CLAUDE_API_MODEL: "claude-haiku-x" }, "other")).toBe(
-			"claude-haiku-x",
-		);
-		expect(resolveClaudeApiModel({}, "other")).toBe("other");
-		expect(resolveClaudeApiModel({})).toBe("claude-haiku-5.5");
+	test("timeoutMs bounds the chain: a leg spending it skips the remaining legs", async () => {
+		let clock = 1_000;
+		const nowSpy = spyOn(Date, "now").mockImplementation(() => clock);
+		const budgets: number[] = [];
+		const claude = fakeCompleter("claude must not run");
+		try {
+			const outcome = await completeWithHierarchy(
+				baseCompletion({
+					timeoutMs: 50,
+					env: {
+						HOME: NO_HOME,
+						MUSE_OAUTH_TOKEN: "muse-token-test",
+						ANTHROPIC_API_KEY: "sk-ant-test",
+					},
+					muse: (timeoutMs) => {
+						budgets.push(timeoutMs);
+						return async () => {
+							clock += 60;
+							throw new Error("muse hung");
+						};
+					},
+					providers: { claude: claude.complete },
+				}),
+			);
+			expect(outcome.ok).toBe(false);
+			expect(budgets).toEqual([50]);
+			expect(outcome.error ?? "").toContain("claude: skipped (stage timeout of 50ms spent)");
+			expect(claude.calls).toHaveLength(0);
+		} finally {
+			nowSpy.mockRestore();
+		}
 	});
 
-	test("anyHierarchyLegCredentialed: the API leg counts only with secret AND budget", () => {
-		const base = { HOME: NO_HOME };
-		expect(
-			anyHierarchyLegCredentialed({
-				...base,
-				ANTHROPIC_API_KEY: "<redacted>",
-				ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1000",
-			}),
-		).toBe(true);
-		expect(anyHierarchyLegCredentialed({ ...base, ANTHROPIC_API_KEY: "<redacted>" })).toBe(false);
-		expect(
-			anyHierarchyLegCredentialed({ ...base, ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: "1000" }),
-		).toBe(false);
+	test("extractJsonObjectReply strips fences and extracts the first object", () => {
+		expect(extractJsonObjectReply('```json\n{"a":1}\n```')).toBe('{"a":1}');
+		expect(extractJsonObjectReply('here: {"a":1} trailing')).toBe('{"a":1}');
+		expect(extractJsonObjectReply("no json")).toBe("no json");
+		// A reasoning reply restates the schema, quotes unbalanced code, then answers: the answer wins.
+		const answer = '{"score":4,"comments":[]}';
+		expect(extractJsonObjectReply(`Schema {"score": <int>} ... Final: ${answer}`)).toBe(answer);
+		expect(extractJsonObjectReply(`Plan: { step one. Final: ${answer}`)).toBe(answer);
+		// No scored object anywhere: the first balanced object is returned so the parser names the defect.
+		expect(extractJsonObjectReply('see {"a":1} and {"b":2}')).toBe('{"a":1}');
 	});
 });

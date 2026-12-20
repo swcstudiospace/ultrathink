@@ -21,6 +21,14 @@ on:
         description: "PR author login (resolved from the PR when empty)"
         required: false
         type: string
+      hosted_swarm:
+        description: "SPK-42-01: run the bounded hosted-swarm shadow experiment (off by default)"
+        required: false
+        type: choice
+        options:
+          - "off"
+          - "on"
+        default: "off"
 
 permissions:
   contents: read
@@ -38,6 +46,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      # TREX runner-host opt-in (SPE-51265, amended design): the rung
+      # fires only with this plus GITHUB_ACTIONS=true and
+      # RUNNER_ENVIRONMENT=github-hosted, both set by the runner.
+      ULTRATHINK_TREX_RUNNER_HOST: "true"
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
     permissions:
@@ -102,7 +115,7 @@ jobs:
         with:
           python-version: "3.10"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.x"
 
@@ -261,16 +274,70 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Four-bot hierarchy: Muse > Claude API > Qwen > OpenRouter (via
-          # omp), each replacing the previous on any failure. A leg whose
-          # secret is absent skips cleanly; the Muse leg is unchanged. The
-          # Claude API leg is metered: it stays inert until the
-          # ANTHROPIC_API_KEY secret exists AND the budget variable is > 0.
+          # Five-bot hierarchy: Muse > Claude > Qwen > DeepSeek > OpenRouter,
+          # each replacing the previous on any failure. Claude and DeepSeek
+          # call their APIs (no CLI install); a leg whose secret is absent
+          # skips cleanly; the Muse leg is unchanged. The ai-security stage
+          # opts into the same chain so an exhausted Muse does not fail it.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
+          MUSE_SECURITY_AI_HIERARCHY: "on"
           ULTRATHINK_CI_UPLIFT: "on"
+          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
+          ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
+          ULTRATHINK_QWEN_REVIEW_MODEL: ${{ vars.ULTRATHINK_QWEN_REVIEW_MODEL || 'qwen4-max' }}
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
-          ULTRATHINK_CLAUDE_API_BUDGET_TOKENS: ${{ vars.ULTRATHINK_CLAUDE_API_BUDGET_TOKENS || '0' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: bun "$GITHUB_WORKSPACE/.trusted-driver/src/ship/muse-ci.ts"
+
+  # SPK-42-01 bounded shadow experiment (EVALUATION.md §6). Default OFF: this
+  # job only exists for `workflow_dispatch` runs with hosted_swarm=on — a PR
+  # can never trigger it, and normal CI is untouched. It never ships a server
+  # URL: AGENT_SWARM_REPO is absent on hosted runners, so the harness boots no
+  # server and honestly records blocked-on-server-unavailable in the artifact.
+  # On a dev box the same job runs the real loopback gsd-server by exporting
+  # AGENT_SWARM_REPO (see scripts/hosted-swarm-experiment.ts --help).
+  hosted-swarm-experiment:
+    name: Hosted Swarm Shadow Experiment (SPK-42-01)
+    if: github.event_name == 'workflow_dispatch' && inputs.hosted_swarm == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The harness diffs the pinned fixture head: full history needed.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.0"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run bounded hosted-swarm experiment
+        env:
+          # Deliberately unset on hosted runners: no server, honest blocked record.
+          AGENT_SWARM_REPO: ""
+        run: |
+          set -euo pipefail
+          # exit 1 = blocked/failed call (recorded honestly), 2 = usage, 3 = secret leak.
+          # Only a secret leak or a usage error fails the job; the experiment's
+          # verdict lives in the uploaded artifact.
+          set +e
+          bun scripts/hosted-swarm-experiment.ts
+          code=$?
+          set -e
+          if [ "$code" -ge 2 ]; then exit "$code"; fi
+          exit 0
+
+      - name: Upload experiment artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-swarm-experiment
+          path: .muse-review-artifacts/hosted-*.json
+          if-no-files-found: error

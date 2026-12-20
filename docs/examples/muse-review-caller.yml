@@ -4,6 +4,38 @@
 # workflow (ADR-0021 rejected both). REVIEWER_REF bumps are deliberate,
 # identical edits in every caller repo.
 #
+# Base-governed resolution (review-hardening, 2026-12-19): the pin that
+# grades a PR is read from the PR's BASE branch as of the event payload
+# (github.event.pull_request.base.sha, not the live base tip, on
+# pull_request events; workflow_dispatch has no payload SHA and reads
+# the live base tip at run time; see the
+# "Resolve reviewer from the PR base branch" step), never from the pin
+# value in the executing caller file. A branch cut before a reviewer
+# upgrade reviews under current law on its next run - the 2026-12-19
+# console train sat scoreless until main was merged into every branch
+# precisely because each branch's own caller pinned the pre-legs
+# reviewer - and editing only the REVIEWER_REF value in a branch's
+# caller does not change that PR's judge, because the value is never
+# read from the executing file. A PR that rewrites the resolution step
+# itself is outside this guarantee (see the boundary below). The local
+# REVIEWER_REF below remains as the executing caller's declaration,
+# used only for drift comparison; drift is printed on the verdict.
+#
+# Boundary, stated precisely (Omega-Prime PR #156, finding F-1): on
+# pull_request events GitHub executes the workflow file from the PR's
+# merge ref, so the caller file - resolution step included - is itself
+# PR-controlled text. This pattern governs the pin VALUE, which is the
+# drift that actually bit the estate; a wholesale workflow rewrite is
+# bounded by diff visibility and the verdict's declared pin. Complete
+# closure - a caller the PR cannot edit at all - requires a base-branch
+# reusable workflow or a pull_request_target model and is a separate
+# trigger change, not claimed here. Rollout: a PR whose base branch has
+# no caller file at all (HTTP 404 - the bootstrap PR that adds the
+# caller, or a branch cut before it landed) falls back to this file's
+# own 40-hex pin, declared as drift on the verdict, so existing open
+# PRs keep reviewing. A base caller that exists but carries no 40-hex
+# pin, or any other read failure, still fails closed.
+#
 # Mechanics follow the W1 reference workflow in ultrathink (the CI driver
 # src/ship/muse-ci.ts: review, cap-10 fix loop, verdict check run, GitHub
 # auto-merge), which supersedes the pre-W1 blueprint step list in two named
@@ -93,6 +125,102 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "author=$author" >> "$GITHUB_OUTPUT"
 
+      # Base-governed reviewer resolution (review-hardening, 2026-12-19).
+      # What this step guarantees is exactly one property, stated no
+      # wider than the code enforces: the pin VALUE that grades a PR is
+      # read from the PR's BASE branch (API). On pull_request events it
+      # is read at the base SHA recorded in the event payload - not the
+      # live base tip, so a base that moved after the event is not seen
+      # until the next event. workflow_dispatch carries no payload base
+      # SHA, so a dispatch run falls back to the live base tip
+      # (gh pr view baseRefOid) as of the run; the pin
+      # value written in the executing caller file is never read, so
+      # editing only that value does not change which reviewer grades
+      # the PR (a PR that edits this step itself is not covered - see
+      # below). A stale branch therefore reviews under current law on
+      # its next run.
+      # Resolution failure stops the job before any review runs. The one
+      # fallback is bootstrap: when the base branch has no caller file
+      # (HTTP 404), the executing caller's own 40-hex pin is used and
+      # declared as drift. A base caller without a 40-hex pin, or any
+      # other read failure, has no fallback. Drift between the local and
+      # base pins is declared to the driver (MUSE_REVIEW_CONFIG_DRIFT)
+      # and printed on the verdict, and drivers at or after ultrathink
+      # PR #558 also print their own checkout HEAD on the verdict.
+      #
+      # What it does NOT guarantee: the resolution LOGIC lives in this
+      # file, and on pull_request events GitHub executes the workflow
+      # file from the PR's merge ref, so this file is PR-controlled
+      # text. A wholesale workflow rewrite is bounded by diff visibility
+      # and the verdict's reviewer declaration, not by this step.
+      # Complete closure requires a base-branch reusable workflow or a
+      # pull_request_target model - a separate trigger change, not
+      # claimed here. (Header note states the same boundary.)
+      - name: Resolve reviewer from the PR base branch
+        id: reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          LOCAL_PIN: ${{ env.REVIEWER_REF }}
+        run: |
+          set -euo pipefail
+          base_sha="$BASE_SHA"
+          if [ -z "$base_sha" ]; then
+            base_sha="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefOid --jq .baseRefOid)"
+          fi
+          if [ -z "$base_sha" ]; then
+            echo "::error::could not resolve the PR base SHA; refusing to review under the executing caller's pin" >&2
+            exit 1
+          fi
+          # The local pin is PR-controlled text: only a clean 40-hex
+          # value is echoed into an output; anything else is reported
+          # as "invalid" so it cannot inject extra GITHUB_OUTPUT lines.
+          local_pin="invalid"
+          if printf '%s' "$LOCAL_PIN" | grep -qE '^[0-9a-f]{40}$'; then
+            local_pin="$LOCAL_PIN"
+          fi
+          err_file="$(mktemp)"
+          if ! caller_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/muse-review.yml?ref=$base_sha" --jq .content 2>"$err_file")"; then
+            # Bootstrap fallback: the base branch has no caller yet, so
+            # there is no base law to defer to; review under the
+            # executing caller's pin, declared as drift on the verdict.
+            if grep -q 'HTTP 404' "$err_file" && [ "$local_pin" != "invalid" ]; then
+              rm -f "$err_file"
+              drift="the PR base branch has no muse-review.yml at ${base_sha}; reviewed under the executing caller's pin (${local_pin}) until the caller lands on the base branch"
+              echo "ref=$local_pin" >> "$GITHUB_OUTPUT"
+              echo "drift=$drift" >> "$GITHUB_OUTPUT"
+              echo "::warning::review-configuration drift: $drift"
+              exit 0
+            fi
+            # gh's stderr is echoed for diagnosis only after token-shaped
+            # text (gh*_/github_pat_ tokens, Bearer/token credentials) is
+            # redacted, so nothing credential-like reaches the job log.
+            gh_err="$(head -c 300 "$err_file" | tr '\n' ' ' | sed -E 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/***/g; s/([Bb]earer|[Tt]oken)[[:space:]]+[A-Za-z0-9._~+\/=-]+/\1 ***/g')"
+            echo "::error::could not read the base branch's muse-review.yml at $base_sha (gh: $gh_err); refusing to review" >&2
+            rm -f "$err_file"
+            exit 1
+          fi
+          rm -f "$err_file"
+          # Anchor to the live env line (a commented-out REVIEWER_REF must
+          # never win), strip the key and any surrounding quotes, then
+          # require the WHOLE token to be exactly 40 hex - a longer hex
+          # run is rejected, never truncated into a pin. A trailing YAML
+          # comment after the value is stripped first; hex cannot
+          # contain '#', so the strip is unambiguous.
+          pin_token="$(printf '%s' "$caller_b64" | base64 -d | grep -E '^[[:space:]]*REVIEWER_REF:' | head -1 | sed -E 's/^[[:space:]]*REVIEWER_REF:[[:space:]]*//; s/[[:space:]]+#.*$//; s/^["'\'']//; s/["'\''][[:space:]]*$//' || true)"
+          if ! printf '%s' "$pin_token" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "::error::no 40-hex REVIEWER_REF pin on the base branch muse-review.yml's REVIEWER_REF line; refusing to review" >&2
+            exit 1
+          fi
+          base_pin="$pin_token"
+          echo "ref=$base_pin" >> "$GITHUB_OUTPUT"
+          if [ "$base_pin" != "$local_pin" ]; then
+            drift="reviewer resolved from the PR base branch (pin ${base_pin}) because the executing caller's pin (${local_pin}) is stale"
+            echo "drift=$drift" >> "$GITHUB_OUTPUT"
+            echo "::notice::review-configuration drift: $drift"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.sha }}
@@ -173,7 +301,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: swcstudiospace/ultrathink
-          ref: ${{ env.REVIEWER_REF }}
+          ref: ${{ steps.reviewer.outputs.ref }}
           path: .muse-reviewer
           persist-credentials: false
 
@@ -229,4 +357,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_REF: ${{ steps.pr.outputs.ref }}
           PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
+          # Set only when the executing caller's pin differed from the
+          # base branch's: the driver prints it on the verdict.
+          MUSE_REVIEW_CONFIG_DRIFT: ${{ steps.reviewer.outputs.drift }}
         run: bun ./.muse-reviewer/src/ship/muse-ci.ts

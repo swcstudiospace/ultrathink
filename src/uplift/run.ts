@@ -4,6 +4,7 @@ import { isAbortError } from "../shared.ts";
 import type { CompletionReport } from "../completion-report.ts";
 import type { UpliftResult } from "../types.ts";
 import { fallbackUplift } from "./fallback.ts";
+import { validateSpecGrammar } from "./grammar.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
 import { checkUpliftXml, escapeXmlText } from "./xml.ts";
 
@@ -43,6 +44,15 @@ export async function runUplift(input: {
 	signal?: AbortSignal;
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
+	/**
+	 * Grammar gate. Default (omitted) is "enforce": every non-staged grammar
+	 * failure (parse, dangling-FSM, depth, duplicate, orphan, structural,
+	 * doublet, root_spawn) falls back. Explicit "advisory" is the opt-out,
+	 * tolerating grammar failures and returning the sanitised reply (the seam
+	 * checks missing_child/root_spawn still apply in both modes). Only the
+	 * staged trio's missing_child is tolerated by enforce.
+	 */
+	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
 	const original = input.original;
 
@@ -77,13 +87,84 @@ export async function runUplift(input: {
 	const reply = raw ?? "";
 	try {
 		if (!reply.trim()) return fallbackWith(original, "empty_reply", reply.length, attempts);
-		const checked = checkUpliftXml(reply, original);
+		// F-5: the legacy seam now rejects root spawns itself; only an explicit
+		// advisory grammar gate opts out here (validateSpecGrammar still reports
+		// root_spawn below, advisory merely declines to enforce it).
+		// F-10: root spawns are never opted out by the advisory gate - the
+		// seam rejects them in every mode; advisory tolerates only grammar
+		// findings below, never a root MERGE_GATE/SECRETS/SECURITY_REVIEW.
+		const seamOpts = { allowRootSpawn: false };
+		// F-7: no legacy-presence retry in any mode: wrapper/inert/foreign-
+		// namespace children must not satisfy the live gate. Direct callers
+		// migrating off the old contract may pass presence:"legacy" to
+		// checkUpliftXml themselves (F-9 shim).
+		const checked = checkUpliftXml(reply, original, undefined, seamOpts);
 		if (!checked.ok) {
-			// A root opened and never closed is a cut-off reply; everything else is a reply that is not an uplift.
-			const reason = checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply";
+			// A root opened and never closed is a cut-off reply; a closed root short of
+			// direct children (tightened gate, F-7/F-8) surfaces its missing names
+			// instead of collapsing into unparseable_reply; everything else is not an uplift.
+			// Mapping below: unclosed_root -> truncated_reply; root_spawn /
+			// second_root -> grammar_invalid:<reason>; oversize ->
+			// oversize_reply (distinct, NOT the pre-existing
+			// unparseable_reply); missing_child / no_root -> unparseable_reply.
+			// Detail stays on the typed UpliftCheck for in-repo callers.
+			// F-6: exhaustive over UpliftCheck reasons: every reason is named
+			// explicitly (no fallthrough): oversize/root_spawn/second_root keep
+			// their distinct reasons, no_root/missing_child stay unparseable_reply.
+			const reason =
+				checked.reason === "unclosed_root"
+					? "truncated_reply"
+					: checked.reason === "root_spawn"
+						? "grammar_invalid:root_spawn"
+						: checked.reason === "second_root"
+							? "grammar_invalid:second_root"
+							: checked.reason === "oversize"
+								? "oversize_reply"
+								: checked.reason === "no_root" || checked.reason === "missing_child"
+									? "unparseable_reply"
+									: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		const xml = checked.xml;
+		// F-5: the grammar gate is enforced by default on the sanitised
+		// document. Only the staged skeleton trio
+		// (OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES, not yet live-required) is
+		// tolerated; every parse/nesting/duplicate failure (malformed,
+		// dangling FSM, depth, duplicates, orphan spawns, DOCTYPE entities)
+		// and any root-level MERGE_GATE/SECRETS/SECURITY_REVIEW section falls
+		// back instead of returning source=llm unexamined. Explicit
+		// "advisory" opts out of this pass only; the seam checks above still
+		// applied in both modes.
+		// F-7/F-8: no parse defect is tolerated in enforce - not entity
+		// references, DOCTYPE/declaration placement, or size_exceeded. The
+		// former seamTolerated detail-substring filter dropped exactly those
+		// failures, and because validateSpecGrammar short-circuits on parse
+		// failures it left blocking empty, so a tolerated defect smuggled
+		// unchecked dangling-FSM/depth/duplicate/orphan violations past the
+		// gate; matching substrings of model-controlled detail text also let
+		// unrelated malformed names (e.g. <a:b:DOCTYPE>, an unbound
+		// <declaration:FOO>) masquerade as tolerated sites. Fixed-site
+		// tolerance cannot rescue the short-circuit (the later checks never
+		// ran on a malformed tree), so enforce tolerates only the staged
+		// trio's missing_child, keyed on the failure's fixed check/code/tag.
+		// Prolog comment/PI bytes the seam slice already dropped never reach
+		// this validator, so they remain llm; anything still present in the
+		// sanitised document blocks. "advisory" remains the sole opt-out.
+		const grammar = validateSpecGrammar(xml);
+		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
+		const blocking = grammar.failures.filter(
+			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
+		);
+		if (input.grammarGate !== "advisory" && blocking.length > 0) {
+			// Prefer a parse failure for the reason: the retained list is capped
+			// and critical entries replace later slots, so blocking[0] need not
+			// be the earliest failure in document order.
+			const reason = (blocking.find((f) => f.check === "parse") ?? blocking[0]!).code;
+			return fallbackWith(original, `grammar_invalid:${reason}`, reply.length, attempts);
+		}
+		// No separate root-spawn scan: validateSpecGrammar already emits
+		// root_spawn (any case/namespace) into failures, so it is in blocking
+		// above; duplicating it here would be dead code masking divergence.
 		return {
 			xml,
 			original,
