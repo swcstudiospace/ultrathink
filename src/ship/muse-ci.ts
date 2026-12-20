@@ -18,6 +18,8 @@
  * host, both via `bun src/ship/muse-ci.ts` with REPO / PR_NUMBER / HEAD_REF
  * in the env.
  */
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { postFindingLineComments } from "./finding-comments.ts";
 import {
@@ -123,6 +125,19 @@ export interface MuseCiInput {
 	 * exactly as before.
 	 */
 	bot?: { token: string; author: MuseFixAuthor };
+	/**
+	 * Review-configuration drift note declared by the caller (the reviewer
+	 * was resolved from the PR's base branch, not the executing caller's
+	 * pin); rendered on the verdict comment. Absent on callers that predate
+	 * base-governed resolution.
+	 */
+	configDriftNote?: string;
+	/**
+	 * The driver checkout's own HEAD, read by the driver itself in main()
+	 * (never supplied by the caller); rendered on the verdict so every
+	 * verdict declares the reviewer that graded the PR.
+	 */
+	reviewerSha?: string;
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
 	review?: (headSha: string) => Promise<ReviewResult>;
@@ -1309,6 +1324,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					rounds,
 					outcome,
 					...(stopNote ? { stopNote } : {}),
+					...(input.configDriftNote ? { configDrift: input.configDriftNote } : {}),
+					...(input.reviewerSha ? { reviewerSha: input.reviewerSha } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
 					driverScoreGate: driverScoreGateMode(config),
@@ -1489,6 +1506,43 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 }
 
 /**
+ * The drift note is caller-supplied env: accept only the exact shapes the
+ * reference workflow (docs/examples/muse-review-caller.yml) emits - two
+ * pins, the local one possibly "invalid", or the bootstrap note (base
+ * branch has no caller file; reviewed under the local pin); anything else
+ * is dropped rather than printed on the verdict. muse-ci.test.ts pins the
+ * workflow's emitted templates to this pattern so the two cannot drift
+ * apart silently.
+ */
+export const CONFIG_DRIFT_NOTE_PATTERN =
+	/^(?:reviewer resolved from the PR base branch \(pin [0-9a-f]{40}\) because the executing caller's pin \((?:[0-9a-f]{40}|invalid)\) is stale|the PR base branch has no muse-review\.yml at [0-9a-f]{40}; reviewed under the executing caller's pin \([0-9a-f]{40}\) until the caller lands on the base branch)$/;
+
+export function parseConfigDriftNote(raw: string | undefined): string | undefined {
+	const note = raw?.trim();
+	return note && CONFIG_DRIFT_NOTE_PATTERN.test(note) ? note : undefined;
+}
+
+/**
+ * The driver's own HEAD, read from its own checkout: the one reviewer
+ * declaration a caller cannot fabricate, printed on every verdict.
+ * Undefined when git fails or prints anything but a 40-hex SHA.
+ */
+export function readReviewerSha(
+	revParse: () => string = () =>
+		execFileSync("git", ["-C", join(import.meta.dir, "..", ".."), "rev-parse", "HEAD"], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}),
+): string | undefined {
+	try {
+		const out = revParse().trim();
+		return /^[0-9a-f]{40}$/.test(out) ? out : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live).
  * Exit 0 on merge/armed. `seams` exist for tests: a credential refusal would
  * otherwise shell out to the real `gh` for the degraded verdict.
@@ -1565,12 +1619,19 @@ export async function main(
 	// `muse exec` children via `defaultRun`'s inherited env: minting above
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
 	scrubMuseBotSecrets(env);
+	const rawDrift = env.MUSE_REVIEW_CONFIG_DRIFT?.trim();
+	const configDriftNote = parseConfigDriftNote(rawDrift);
+	if (rawDrift && !configDriftNote)
+		console.error("muse-ci: ignoring malformed MUSE_REVIEW_CONFIG_DRIFT");
+	const reviewerSha = readReviewerSha();
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
 		prNumber,
 		...(headRef ? { headRef } : {}),
 		...(bot ? { bot } : {}),
+		...(configDriftNote ? { configDriftNote } : {}),
+		...(reviewerSha ? { reviewerSha } : {}),
 	});
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
