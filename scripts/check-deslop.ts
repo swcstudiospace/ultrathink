@@ -121,7 +121,12 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 ];
 
 /** Path prefixes never scanned (vendored upstream trees). */
-export const ALLOWLISTED_PREFIXES: readonly string[] = ["adapters/pstack/skills/", "kb/"];
+export const ALLOWLISTED_PREFIXES: readonly string[] = [
+	"adapters/pstack/skills/",
+	"kb/",
+	// Bot-written review shadow JSON: machine-generated findings prose, not authored text.
+	".muse-review-artifacts/",
+];
 
 export type DeslopResult = { ok: true } | { ok: false; violations: string[] };
 

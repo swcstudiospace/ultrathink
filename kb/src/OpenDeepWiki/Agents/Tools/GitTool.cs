@@ -14,7 +14,184 @@ public class GitTool
 {
     private readonly string _workingDirectory;
     private readonly List<GitIgnoreRule> _gitIgnoreRules;
-    private readonly HashSet<string> _readFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _readFiles = new(StringComparer.Ordinal);
+    private HashSet<string>? _allowedReadFiles;
+
+    /// <summary>Restricts ReadFile/Grep/ListFiles to allowed repo-relative paths (scoped runs).</summary>
+    public void RestrictReadsTo(IEnumerable<string> allowedPaths)
+    {
+        _allowedReadFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in allowedPaths.Where(p => !string.IsNullOrWhiteSpace(p)))
+            _allowedReadFiles.Add(ToRepoRelative(p));
+    }
+
+    /// <summary>
+    /// F-1: fences scoped source content as untrusted data. Control/format
+    /// chars are dropped and any fence-like markup is defused, so instructions
+    /// embedded in an attributed file cannot pose as trusted prompt text.
+    /// </summary>
+    public static string WrapUntrustedSourceContent(string path, string content)
+    {
+        var builder = new StringBuilder(content.Length);
+        foreach (var c in content)
+        {
+            if (c is '\n' or '\r' or '\t') { builder.Append(c); continue; }
+            if (char.IsControl(c)
+                || System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+            builder.Append(c);
+        }
+        // Blanket-defuse every '<' first (F-11): exact-string fence replaces
+        // alone miss spaced/fullwidth variants such as '< /untrusted_source>'.
+        var cleaned = builder.ToString().Replace("<", "＜");
+        // Fully attribute-encode the path (F-11): '&' first, then quotes and
+        // angle brackets, including fullwidth confusables, so the attribute
+        // cannot be broken out of.
+        var safePath = path
+            .Replace("&", "&amp;")
+            .Replace("＆", "&amp;")
+            .Replace("\"", "&quot;")
+            .Replace("＂", "&quot;")
+            .Replace("<", "&lt;")
+            .Replace("＜", "&lt;")
+            .Replace(">", "&gt;")
+            .Replace("＞", "&gt;")
+            .Replace('\n', ' ').Replace('\r', ' ');
+        return $"<untrusted_source path=\"{safePath}\">\n{cleaned}\n</untrusted_source>";
+    }
+
+    /// <summary>F-3: scoped ListFiles entries are attacker-chosen names reaching the model as tool output; neutralize controls/format chars/markup and bound length (mirrors WikiGenerator.SanitizeUntrustedPath).</summary>
+    internal static string SanitizeScopedListEntry(string path)
+    {
+        var builder = new StringBuilder(path.Length);
+        foreach (var c in path)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) continue;
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        }
+        var cleaned = builder.ToString().Replace('\\', '/').Replace('<', '＜').Trim();
+        // F-2: do not truncate at 200 — the structural scout sees only these
+        // entries and ScoutLeafCorresponds requires the exact full path, so a
+        // truncated deep path could never correspond. Bound only at the
+        // filesystem path limit.
+        if (cleaned.Length > 4096)
+        {
+            cleaned = cleaned[..4096];
+            if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1])) cleaned = cleaned[..^1];
+        }
+        return cleaned;
+    }
+
+    /// <summary>F-2: resolve a supplied (possibly sanitized-form) path to the exact allowed raw path, or null.</summary>
+    private string ToRepoRelative(string input)
+    {
+        var s = input.Replace('\\', '/');
+        if (Path.IsPathRooted(input) || Path.IsPathFullyQualified(input))
+        {
+            try
+            {
+                var rel = Path.GetRelativePath(_workingDirectory, Path.GetFullPath(input)).Replace('\\', '/');
+                if (!rel.StartsWith("../", StringComparison.Ordinal) && rel != "..") return rel;
+            }
+            catch { /* fall through to lexical form */ }
+        }
+        return s.TrimStart('/');
+    }
+
+    internal string? ResolveAllowedPath(string? supplied)
+    {
+        if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(supplied)) return null;
+        var normalized = ToRepoRelative(supplied);
+        if (_allowedReadFiles.Contains(normalized)) return normalized;
+        var caseMatches = _allowedReadFiles.Where(a => string.Equals(a, normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (caseMatches.Count == 1) return caseMatches[0];
+        var matches = _allowedReadFiles.Where(a =>
+            string.Equals(SanitizeScopedListEntry(a), normalized, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Services.Wiki.WikiGenerator.SanitizeUntrustedPath(a, 4096), normalized, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (matches.Count != 1) return null;
+        // F-2: lossy sanitized matching must never alias a genuine distinct
+        // file. If the supplied clean path exists on disk as its own file,
+        // it is not the sanitized form of the attributed dirty-named file.
+        var suppliedFull = Path.GetFullPath(Path.Combine(_workingDirectory, normalized));
+        if ((File.Exists(suppliedFull) || Directory.Exists(suppliedFull))
+            && !string.Equals(Path.GetFullPath(Path.Combine(_workingDirectory, matches[0])), suppliedFull, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        return matches[0];
+    }
+
+    public bool IsReadAllowed(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
+        relativePath = ToRepoRelative(relativePath);
+        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is null && !_allowedReadFiles.Contains(relativePath)) return false;
+        if (_allowedReadFiles is not null && ResolveAllowedPath(relativePath) is { } resolved) relativePath = resolved;
+        var normalized = relativePath;
+        // F-2: resolve symlinks before comparing. The lexical relative path
+        // may name an attributed file that is (or traverses) a symlink to a
+        // target outside the attributed set; only the canonical target's
+        // repo-relative path may be compared against the allowed set.
+        // F-3: the canonical workspace-containment check must also run for
+        // unrestricted runs — otherwise an in-workspace symlink committed in
+        // the ingested repo is followed and its (possibly outside-workspace
+        // or unattributed in-repo) target returned raw.
+        var fullPath = Path.GetFullPath(Path.Combine(_workingDirectory, normalized));
+        if (File.Exists(fullPath) || Directory.Exists(fullPath))
+        {
+            return IsCanonicalReadAllowed(fullPath);
+        }
+        return _allowedReadFiles is null;
+    }
+
+    private string CanonicalWorkingDirectory() => CanonicalizePath(_workingDirectory);
+
+    /// <summary>F-2: resolve every existing prefix component's symlink target.</summary>
+    private static string CanonicalizePath(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath) ?? string.Empty;
+        var current = root;
+        foreach (var part in fullPath[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            try
+            {
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (resolved is not null) current = resolved.FullName;
+            }
+            catch { /* dangling/odd link: keep lexical prefix, containment check below still applies */ }
+        }
+        return current;
+    }
+
+    private bool IsCanonicalReadAllowed(string fullPath)
+    {
+        var canonicalRoot = CanonicalWorkingDirectory();
+        var canonical = CanonicalizePath(Path.GetFullPath(fullPath));
+        if (!canonical.StartsWith(canonicalRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !string.Equals(canonical, canonicalRoot, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (_allowedReadFiles is null)
+        {
+            // F-14: unrestricted runs have no attribution set, so a symlink
+            // must not silently substitute a different in-repo file's content
+            // for the requested path. Only read when canonical == lexical.
+            var lexicalRoot = Path.GetFullPath(_workingDirectory);
+            var lexicalRel = Path.GetRelativePath(lexicalRoot, Path.GetFullPath(fullPath));
+            var expected = Path.GetFullPath(Path.Combine(canonicalRoot, lexicalRel));
+            return string.Equals(canonical, expected, StringComparison.Ordinal);
+        }
+        var canonicalRel = Path.GetRelativePath(canonicalRoot, canonical).Replace('\\', '/');
+        // Only the canonical target itself may be allowed (Ordinal — Linux git
+        // trees are case-sensitive). Canonicalizing allowed entries too would
+        // let an attributed symlink read its unattributed in-repo target.
+        return _allowedReadFiles.Contains(canonicalRel);
+    }
 
     /// <summary>
     /// Default maximum number of lines to read from a file.
@@ -203,12 +380,19 @@ Usage:
 
         try
         {
-            var normalizedPath = NormalizePath(relativePath);
+            var suppliedRelative = relativePath.Replace('\\', '/').TrimStart('/');
+            var resolvedRelative = ResolveAllowedPath(suppliedRelative) ?? suppliedRelative;
+            var normalizedPath = NormalizePath(resolvedRelative);
             var fullPath = Path.GetFullPath(Path.Combine(_workingDirectory, normalizedPath));
 
             if (!fullPath.StartsWith(_workingDirectory, StringComparison.OrdinalIgnoreCase))
             {
                 return $"ERROR: Access denied. The path '{relativePath}' is outside the repository boundaries. Please use a path relative to the repository root.";
+            }
+
+            if (!IsReadAllowed(GetRelativePath(fullPath)))
+            {
+                return $"ERROR: Access denied. The path '{relativePath}' is not in this page's attributed source set.";
             }
 
             if (!File.Exists(fullPath))
@@ -240,7 +424,10 @@ Usage:
                 result.AppendLine($"[{lines.Length - endIndex} more lines not shown. Use offset/limit to read more.]");
             }
 
-            return result.ToString();
+            var text = result.ToString();
+            // Scoped runs: attributed files are attacker-controllable — fence
+            // their bodies as untrusted data, never as trusted prompt text.
+            return _allowedReadFiles is null ? text : WrapUntrustedSourceContent(normalizedPath, text);
         }
         catch (UnauthorizedAccessException)
         {
@@ -359,7 +546,19 @@ Pattern Examples:
             }
         }, cancellationToken);
 
-        return [.. results.OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults)];
+        var filtered = results.Where(r => IsReadAllowed(r.FilePath)).OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults).ToList();
+        // F-1: scoped Grep lines are attributed-file bodies too — fence/defuse
+        // them exactly like scoped ReadFile. Unrestricted generation unchanged.
+        if (_allowedReadFiles is null) return [.. filtered];
+        return filtered.Select(r => new GrepResult
+        {
+            // F-6: the file path is attacker-chosen too — sanitize it like
+            // scoped ListFiles entries instead of returning it verbatim.
+            FilePath = SanitizeScopedListEntry(r.FilePath),
+            LineNumber = r.LineNumber,
+            LineContent = WrapUntrustedSourceContent(r.FilePath, r.LineContent),
+            Context = WrapUntrustedSourceContent(r.FilePath, r.Context)
+        }).ToArray();
         }
         catch (ArgumentException ex)
         {
@@ -502,8 +701,15 @@ Glob Examples:
             return EnumerateFilesWithGlob(glob)
                 .Where(f => !IsHiddenPath(f))
                 .Select(GetRelativePath)
+                .Where(IsReadAllowed)
                 .OrderBy(f => f)
                 .Take(maxResults)
+                // F-3: scoped (restricted) listings reach the model as raw
+                // tool output; sanitize attacker-chosen names (controls,
+                // format chars, markup) like prompt-embedded paths and fence
+                // each entry as untrusted data, so plain instruction prose in
+                // a filename cannot pose as trusted tool output.
+                .Select(f => _allowedReadFiles is null ? f : $"<untrusted_paths>{SanitizeScopedListEntry(f)}</untrusted_paths>")
                 .ToArray();
         }, cancellationToken);
     }

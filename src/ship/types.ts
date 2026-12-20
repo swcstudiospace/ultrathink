@@ -50,9 +50,9 @@ export interface ShipConfig {
 	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior;
 	 * deprecated once the App gate is promoted). "claude": a headless `claude -p` review of the PR diff (see
 	 * claude-review.ts). "muse": a headless Muse review of the PR diff via the Muse subscription transport
-	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the three-bot chain Muse > Qwen >
-	 * OpenRouter, each bot replacing the previous on ANY transport failure, sticky for the run (see
-	 * review/qwen.ts + review/omp-openrouter.ts). "coderabbit": CodeRabbit's native verdict from its open PR
+	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the five-bot chain Muse > Claude >
+	 * Qwen > DeepSeek > OpenRouter, each bot replacing the previous on ANY transport failure, sticky
+	 * for the run (see review/api-providers.ts + review/qwen.ts + review/omp-openrouter.ts). "coderabbit": CodeRabbit's native verdict from its open PR
 	 * review threads (see coderabbit-review.ts); it has no 0..5 score. "app": the GitHub App's canonical
 	 * confidence-score artifact for this head (see app-review.ts); ship scores nothing itself. "none": no review
 	 * runs; stepReview records an explicit ReviewWaiver for the head instead of a fabricated completed round,
@@ -60,7 +60,7 @@ export interface ShipConfig {
 	 */
 	reviewer: Reviewer;
 	/**
-	 * OpenRouter model id (`<vendor/model>[:variant]`) the hierarchy reviewer's third bot runs;
+	 * OpenRouter model id (`<vendor/model>[:variant]`) the hierarchy reviewer's fifth bot runs;
 	 * validated by `isOpenRouterModelId` in config parsing. `ULTRATHINK_REVIEW_MODEL` still
 	 * overrides it for a run (see `resolveReviewModels`); `review model` in chat edits it in the
 	 * user config only. A project layer cannot set it (see `tightenShip`).
@@ -102,7 +102,7 @@ export type DriverScoreGateMode = "gate" | "shadow";
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
 
-/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the three-bot chain: Muse (primary) > Qwen > OpenRouter (via omp), each replacing the previous on any failure. */
+/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the five-bot chain: Muse (primary) > Claude > Qwen > DeepSeek > OpenRouter (via omp), each replacing the previous on any failure. */
 export type Reviewer = "greptile" | "claude" | "muse" | "hierarchy" | "coderabbit" | "app" | "none";
 
 export const REVIEWERS: readonly Reviewer[] = [
@@ -310,6 +310,8 @@ export interface PrRef {
 	base: string;
 	/** owner/repo, recorded by `pr`. */
 	repo?: string;
+	/** GitHub author login recorded at bind time, when verified; mark-merged requires it still match. */
+	author?: string;
 }
 
 export interface PrStatus {
@@ -318,6 +320,20 @@ export interface PrStatus {
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 	checks: "passing" | "pending" | "failing" | "none";
 	url: string;
+	/** PR author login, when GitHub reported one. */
+	author?: string;
+	/** PR base branch (`baseRefName`), when GitHub reported one. */
+	base?: string;
+	/** Head repository `owner/repo` when known; a fork PR names a repo other than the base repo. */
+	headRepo?: string;
+	/** True for a cross-repository (fork) PR, when GitHub reported it. */
+	isCrossRepository?: boolean;
+	/** ISO merge timestamp, when merged and GitHub reported one. */
+	mergedAt?: string;
+	/** Merge commit SHA GitHub reported for the merged PR, when known. */
+	mergeSha?: string;
+	/** Alias of `mergeSha` for callers naming the `mergeCommit` field. */
+	mergeCommitSha?: string;
 }
 
 type ShipPhase = "not-done" | "pr-open" | "needs-fixes" | "ready" | "merged" | "blocked";
@@ -349,7 +365,7 @@ export interface ShipAttempt {
 export const MAX_ATTEMPTS = 50;
 
 /** A finished ship of this session, kept in ShipState.history. */
-type ShipHistoryEntry = Omit<ShipState, "history">;
+export type ShipHistoryEntry = Omit<ShipState, "history">;
 
 /** Most finished ships kept per session; older ones are dropped. */
 export const MAX_SHIP_HISTORY = 10;
