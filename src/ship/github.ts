@@ -147,9 +147,8 @@ const REVIEW_WORKFLOW_NAME = "Muse Review";
 /**
  * Whether a rollup entry is one of the gate's own checks. The gate produces two, both named
  * `MUSE_CHECK_NAME`: the review job's own check (a CheckRun born by the review workflow) and the
- * verdict check the driver posts through the Checks API (no workflow, so `workflowName` reads
- * empty). Identity is the exact (name, workflow) pair - never a substring - so a like-named
- * check from any other workflow still classifies as CI.
+ * verdict check the driver posts through the Checks API. Identity is exact-name plus provenance -
+ * never a substring - so a like-named check from any other workflow still classifies as CI.
  */
 function isGateCheck(o: Record<string, unknown>): boolean {
 	if (str(o.__typename) !== "CheckRun" || str(o.name) !== MUSE_CHECK_NAME) return false;
@@ -157,7 +156,39 @@ function isGateCheck(o: Record<string, unknown>): boolean {
 	// The API-posted verdict check carries `workflowName: ""`, which `str`
 	// normalizes to undefined; match the empty string explicitly as well so
 	// the exclusion never depends on that coercion.
-	return workflow === REVIEW_WORKFLOW_NAME || workflow === undefined || o.workflowName === "";
+	if (workflow === REVIEW_WORKFLOW_NAME || workflow === undefined || o.workflowName === "")
+		return true;
+	// The verdict check is not always workflow-less: posted under the
+	// workflow token, GitHub files it under whatever workflow's check suite
+	// the token belongs to (Omega-Prime PR #147's degraded verdict reads
+	// `workflowName: "ci"`), so the (name, workflow) pair alone misses it -
+	// and counting it made that PR's 5/5 verdict read as failing CI
+	// (check 154802940254, ACTION_REQUIRED, 2026-12-18). This arm is
+	// deliberately narrow (PR #558, findings F-1/F-4/F-8): the rollup
+	// carries no app provenance, so admission requires ALL the signals of
+	// an API-posted check: (1) the exact gate name (checked above);
+	// (2) the bare check page GitHub itself assigns an API-posted check -
+	// `https://github.com/<owner>/<repo>/runs/<check-id>`, host and path
+	// anchored, nothing after the id; (3) born completed -
+	// `startedAt === completedAt`, because an API-posted check is created
+	// in its terminal state while a workflow job always passes through
+	// in-progress (check 154802940254: started and completed 00:46:35).
+	// A workflow job's check fails (2) and (3); a like-named third-party
+	// check with a custom details URL fails (2); a job-shaped entry with
+	// the bare URL but a real duration fails (3). The residual is stated,
+	// not hidden: an actor who can already post API checks in the repo
+	// could forge all three signals - the same trust class the
+	// workflowName:"" arm above has always admitted, since the verdict
+	// check itself is API-posted by such an actor.
+	const detailsUrl = str(o.detailsUrl);
+	const startedAt = str(o.startedAt);
+	const completedAt = str(o.completedAt);
+	return (
+		detailsUrl !== undefined &&
+		/^https:\/\/github\.com\/[^/]+\/[^/]+\/runs\/\d+$/.test(detailsUrl) &&
+		startedAt !== undefined &&
+		startedAt === completedAt
+	);
 }
 
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {
@@ -184,6 +215,29 @@ export function classifyChecks(rollup: unknown): PrStatus["checks"] {
 	}
 	if (!sawCi) return "none";
 	return pending ? "pending" : "passing";
+}
+
+/**
+ * Names of the rollup's failed checks, gate checks excluded - the
+ * merge-held message's evidence. `gh pr checks` cannot serve this: it
+ * carries no provenance, so it reported Omega-Prime PR #147's blockers as
+ * "Ultrathink Muse Review, Ultrathink Muse Review" (the gate naming
+ * itself) while every real check was green.
+ */
+export function failedCheckNames(rollup: unknown): string[] {
+	if (!Array.isArray(rollup)) return [];
+	const names: string[] = [];
+	for (const entry of rollup) {
+		const o = asObj(entry) ?? {};
+		if (isGateCheck(o)) continue;
+		const conclusion = str(o.conclusion)?.toUpperCase();
+		const state = str(o.state)?.toUpperCase();
+		if ((conclusion && FAILED_CONCLUSIONS[conclusion]) || (state && FAILED_STATES[state])) {
+			const name = str(o.name) ?? str(o.context);
+			if (name) names.push(name);
+		}
+	}
+	return names;
 }
 
 type ThreadsPage =
