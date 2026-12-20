@@ -51,6 +51,11 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 - [ ] **Phase 193: Review parity hardening** - KB pack default review path, five-suite boot manifest, certificate-only promotion to gating, Omp fix-loop primacy
 - [ ] **Phase 194: Security stage and red-team spike** - Internal security stage named in CI; external candidates scored and returned to HITL
 - [ ] **Phase 195: Hosted Swarm/Core evaluation spike** - Recorded go/no-go on a hosted service CI can call
+- [ ] **Phase 196: Verdict integrity** - Hardening from PR #558 landed as small scoreable PRs; one machine-readable verdict artifact per run; "no verdict" is a first-class outcome
+- [ ] **Phase 197: Self-review bootstrap** - Lawful candidate-driver channel so ultrathink's own driver PRs are graded by the driver they carry without satisfying the merge gate early
+- [ ] **Phase 198: Fix-loop trust** - Oscillation guard with cycle report; closure re-verification for findings whose cited code changed
+- [ ] **Phase 199: Committable suggestions** - Per-finding suggestion blocks on line comments with adoption recorded as ledger evidence
+- [ ] **Phase 200: Calibration gate for driver changes** - Golden corpus run on every driver PR; regression beyond tolerance blocks the pin bump
 
 ### Phase Details
 
@@ -133,6 +138,56 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 **Success Criteria**:
 1. Spike record compares soft-steering status quo against a hosted service on fidelity, latency, cost, secrets posture and operability.
 2. Go/no-go recorded with the HITL answer; a no-go closes the phase as success.
+
+### Phase 196: Verdict integrity
+
+**Goal**: Land the built hardening from open PR #558 (DeepSeek finish-reason retry, gate-check provenance, reviewer self-declaration, base-governed caller pattern) as small, individually scoreable PRs, then add one machine-readable verdict artifact per run and a first-class "no verdict" outcome so cancelled, uncredentialed and all-legs-down runs are never read as a failure or a score.
+**Requirements**: REV-42-04
+**Success Criteria**:
+1. A seeded DeepSeek empty-content response retries once at a 4x output cap (ceiling 16384) and a second failure names the finish reason.
+2. A historical degraded ACTION_REQUIRED verdict check on a head cannot classify as failing CI; the gate check is identified by exact name, bare details URL and born-completed provenance, pinned by tests.
+3. Every run posts a JSON verdict artifact (repo, PR, head, reviewer SHA, leg, reviewer and driver scores, finding counts by disposition, stages, run conclusion) and a no-verdict outcome renders distinctly in the verdict comment and check.
+4. PR #558 is closed with a disposition record naming each PR that replaced it.
+
+### Phase 197: Self-review bootstrap
+
+**Goal**: A driver PR on ultrathink is graded by the driver it carries under a candidate check that cannot satisfy the merge gate until the change lands and the merged driver re-scores it. The channel is chosen by ADR between a review-app sandbox host and a candidate-pin check name.
+**Requirements**: REV-42-05
+**Success Criteria**:
+1. A probe driver PR receives a candidate verdict computed by its own head.
+2. The candidate check name cannot satisfy the required Ultrathink Muse Review check.
+3. After merge the merged driver re-scores the same change and the re-score is recorded.
+
+### Phase 198: Fix-loop trust
+
+**Goal**: The fix loop stops and escalates when it revisits a prior state or two automated actors alternate the same hunk, naming the actors in a cycle report, and every open finding whose cited code changed is re-adjudicated with evidence (generalising PR #549).
+**Requirements**: REV-42-06
+**Success Criteria**:
+1. A seeded alternating-hunk fixture stops the loop with a cycle report and an escalation, not a failure.
+2. A finding whose cited line was removed or rewritten closes with evidence or re-anchors with a stated reason; none stays open silently.
+3. A slow honest loop with new findings each round is not stopped.
+
+### Phase 199: Committable suggestions
+
+**Goal**: Findings carry an optional suggested patch rendered as a GitHub suggestion block where the range is valid; adoption is recorded as disposition evidence and a suggestion never softens a finding.
+**Requirements**: REV-42-07
+**Success Criteria**:
+1. A finding with a valid range renders a committable suggestion block; an invalid range falls back to plain text without a gate event.
+2. Committing the suggestion closes the finding with adoption evidence in the ledger.
+3. Unverified major-or-higher suggestions are labelled as such.
+
+### Phase 200: Calibration gate for driver changes
+
+**Goal**: A small estate-real golden corpus runs on every driver PR and publishes reviewer-versus-driver divergence, per-leg score distribution, stale-finding rate and oscillation rate on the PR; a regression beyond tolerance blocks the pin bump.
+**Requirements**: REV-42-08
+**Success Criteria**:
+1. The corpus runs in driver CI and posts its deltas on the PR.
+2. A seeded regression beyond tolerance blocks the pin bump.
+
+## Review upgrade backlog (forensic report 2026-12-20)
+
+Phase 193 owns U5 (KB pack in the incumbent prompt) and U7 (certificate-gated panel promotion); Phase 194 owns the security stage. Fast-follows, programmed as Linear issues only and not scheduled: U8 estate analytics, U9 owner verbs, U10 Linear ticket validation (advisory), U11 model-inversion shadow trial, U12 chunked oversize diffs, U13 base-branch reviewer instructions, U14 quota-aware scheduling.
+
 ## Completed Milestone: v1.22 CIMD and MCP stateless revision
 
 Phases 101-108 (107 verified; 108 closed as accepted tech debt), 30 requirements (CIMD withdrawn; MCP-01-11 satisfied; MCP-12/13 accepted as tech debt), 2026-11-12 - [roadmap](milestones/v1.22-ROADMAP.md), [requirements](milestones/v1.22-REQUIREMENTS.md), [audit](milestones/v1.22-MILESTONE-AUDIT.md).
