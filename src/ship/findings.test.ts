@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import type { ChangedRanges } from "./finding-evidence.ts";
+import { type ChangedRanges, changedRangesFromDiff } from "./finding-evidence.ts";
 import {
 	applyDispositionMarkers,
 	computeDriverScore,
@@ -251,7 +251,7 @@ describe("reconcileRound", () => {
 		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
-	test("a finding citing only a file clears on any change in it; one citing no file never clears", () => {
+	test("a finding citing only a file never clears on a change elsewhere in it; one citing no file never clears", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -271,8 +271,8 @@ describe("reconcileRound", () => {
 			headSha: "b".repeat(40),
 			...evidence,
 		});
-		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(ledger.findings[1]?.disposition.status).toBe("open");
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
 	});
 
 	test("a repeat review of the same head is not a fresh review", () => {
@@ -1495,5 +1495,166 @@ describe("driver ledger re-adjudication (DESIGN §3/§4/§5)", () => {
 		};
 		const forgedBlob = `<!-- ${FINDINGS_LEDGER_MARKER}:v2 ${Buffer.from(JSON.stringify(forged), "utf8").toString("base64")} -->`;
 		expect(parseLedgerFromComment(forgedBlob)).toBeUndefined();
+	});
+});
+
+describe("reconcileRound with parsed diff evidence", () => {
+	test("an insertion-only change settles neither a path-only finding nor a line finding at its seam", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
+						path: ".github/workflows/console-ci.yml",
+						severity: "minor",
+					}),
+					line: undefined,
+				},
+				raw({
+					body: "console-ci.yml: deploy step uses an unpinned action",
+					path: ".github/workflows/console-ci.yml",
+					line: 3,
+					severity: "minor",
+				}),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const diff = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+			"@@ -2,0 +3,2 @@",
+			"+# unrelated comment",
+			"+",
+		].join("\n");
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff(diff),
+		});
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
+	});
+
+	test.each([
+		["a rewrite", ["@@ -3 +3 @@", "-uses: actions/deploy@main", "+uses: actions/deploy@v4"]],
+		["a deletion", ["@@ -3 +2,0 @@", "-uses: actions/deploy@main"]],
+	])("%s of the flagged line settles the line finding but not the path-only finding", (_, hunk) => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
+						path: ".github/workflows/console-ci.yml",
+						severity: "minor",
+					}),
+					line: undefined,
+				},
+				raw({
+					body: "console-ci.yml: deploy step uses an unpinned action",
+					path: ".github/workflows/console-ci.yml",
+					line: 3,
+					severity: "minor",
+				}),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const diff = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+			...hunk,
+		].join("\n");
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff(diff),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-2"]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
+	});
+
+	test("a deletion elsewhere in the file settles neither the path-only finding nor the line finding", () => {
+		// A change elsewhere in a file is not evidence the flagged construct
+		// changed: a path-only finding has no line to check, so it never settles
+		// on silence, and a cited line must itself change.
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					...raw({
+						body: "console-ci.yml: workflow runs with default token permissions",
+						path: ".github/workflows/console-ci.yml",
+						severity: "minor",
+					}),
+					line: undefined,
+				},
+				raw({
+					body: "console-ci.yml: deploy step uses an unpinned action",
+					path: ".github/workflows/console-ci.yml",
+					line: 3,
+					severity: "minor",
+				}),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const diff = [
+			"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+			"--- a/.github/workflows/console-ci.yml",
+			"+++ b/.github/workflows/console-ci.yml",
+			"@@ -40 +39,0 @@",
+			"-# unrelated comment",
+		].join("\n");
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			changedSince: () => changedRangesFromDiff(diff),
+		});
+		expect(addressed).toEqual([]);
+		expect(ledger.findings.map((f) => f.disposition.status)).toEqual(["open", "open"]);
+	});
+
+	test("a path-only finding re-raised with a line moves to that line and settles when it changes", () => {
+		const ledger = createLedger("acme/app", 7);
+		const pathOnly = raw({
+			body: "console-ci.yml: workflow runs with default token permissions",
+			path: ".github/workflows/console-ci.yml",
+			severity: "minor",
+		});
+		reconcileRound(ledger, [{ ...pathOnly, line: undefined }], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const reraised = reconcileRound(ledger, [{ ...pathOnly, line: 5 }], {
+			round: 2,
+			headSha: "b".repeat(40),
+		});
+		expect(reraised.raised.map((f) => f.id)).toEqual(["F-1"]);
+		expect(ledger.findings[0]?.location).toEqual({
+			path: ".github/workflows/console-ci.yml",
+			lineStart: 5,
+			side: "RIGHT",
+		});
+		const { addressed } = reconcileRound(ledger, [], {
+			round: 3,
+			headSha: "c".repeat(40),
+			changedSince: () =>
+				changedRangesFromDiff(
+					[
+						"diff --git a/.github/workflows/console-ci.yml b/.github/workflows/console-ci.yml",
+						"--- a/.github/workflows/console-ci.yml",
+						"+++ b/.github/workflows/console-ci.yml",
+						"@@ -5 +5 @@",
+						"-permissions: write-all",
+						"+permissions: read-all",
+					].join("\n"),
+				),
+		});
+		expect(addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 });

@@ -328,14 +328,25 @@ export interface ReconcileResult {
  *
  * An open finding this round does not raise is addressed only on evidence,
  * never on disappearance alone (a reviewer miss must not launder a finding):
- * the reviewed head differs from the head that raised it and its location is
- * in the diff between the two heads (`changedSince`; absent evidence keeps a
- * located finding open). A finding citing only a file clears on any change in
- * that file; a finding citing no file has nothing to check and is never
- * auto-addressed (a human waives or disposes of it). Rounds restart at 1 on
- * every CI run, so the head, not the round number, is what
- * separates a fresh review from a repeat. Disputed findings are exempt: a
- * dispute is a human stance.
+ * the reviewed head differs from the head that raised it and its cited line
+ * is in the diff between the two heads (`changedSince`; absent evidence keeps
+ * a located finding open). A finding citing a file but no line, or no file at
+ * all, has nothing to check and is never auto-addressed: a change elsewhere in
+ * the file is not evidence the flagged construct changed.
+ *
+ * A path-only finding re-raised with a line takes that line as its location
+ * (above), so from then on a change to that line settles it.
+ *
+ * Migration: a path-only finding already open in an existing ledger, which a
+ * change anywhere in its file used to clear, takes the same rule. The ledger
+ * blob is unauthenticated, so no stored flag may select a looser rule. Each
+ * clears when a re-raise cites a line (a later change to that line then
+ * settles it) or when a `muse-disposition: F-<n> false-positive|waived
+ * <reason>` marker (`applyDispositionMarkers`) disposes of it.
+ *
+ * Rounds restart at 1 on every CI run, so the head, not the round number, is
+ * what separates a fresh review from a repeat. Disputed findings are exempt:
+ * a dispute is a human stance.
  */
 export function reconcileRound(
 	ledger: FindingLedger,
@@ -505,16 +516,13 @@ export function reconcileRound(
 			continue;
 		}
 		const location = finding.location;
-		if (!location) continue;
+		// A cited line must itself have changed. A finding citing no line has no
+		// flagged construct to check: a change elsewhere in its file is not
+		// evidence, so it never settles on silence.
+		if (location?.lineStart === undefined) continue;
 		const ranges = rangesIndexFor(finding.headSha);
 		const locationKey = normaliseFindingPath(location.path).toLowerCase();
-		// A cited line must itself have changed; a finding that cites only a file
-		// settles for any change in that file.
-		const lineCited = location.lineStart !== undefined;
-		const changed = lineCited
-			? locationChanged(ranges, locationKey, location.lineStart)
-			: ranges?.has(locationKey) === true;
-		if (!changed) continue;
+		if (!locationChanged(ranges, locationKey, location.lineStart)) continue;
 		finding.disposition = {
 			status: "addressed",
 			round: input.round,
