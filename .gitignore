@@ -32,3 +32,6 @@ kb/**/.vs/
 .ultrathink/kb/
 # Driver-generated review verdicts, rewritten each review run; the stale tracked shadow-1.json caused add/add conflicts across stacked PRs and nothing in the repo reads it.
 .muse-review-artifacts/
+
+# Personal Bazel overrides, try-imported by .bazelrc (docs/bazel.md). Never commit.
+user.bazelrc
