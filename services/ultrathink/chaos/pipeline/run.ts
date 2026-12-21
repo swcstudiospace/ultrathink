@@ -71,6 +71,8 @@ interface PipelineDeps {
 	traceHeap?: (line: string) => void;
 	/** Prompts between heap samples. Default 100. */
 	traceEvery?: number;
+	/** Forced-GC seam for heap samples. Default `Bun.gc(true)`; tests pass a no-op to avoid full-GC cost per sample. */
+	forceGc?: () => void;
 	/** One line of run information for the operator (calls made on the real path). */
 	notes?: (line: string) => void;
 }
@@ -265,7 +267,7 @@ export async function runPipeline(scenario: Scenario, deps: PipelineDeps): Promi
 			? {
 					onPromptDone: (completed: number) => {
 						if (completed % traceEvery !== 0) return;
-						Bun.gc(true);
+						(deps.forceGc ?? (() => Bun.gc(true)))();
 						const memory = process.memoryUsage();
 						samples.push({ prompts: completed, heapUsedBytes: memory.heapUsed });
 						deps.traceHeap?.(

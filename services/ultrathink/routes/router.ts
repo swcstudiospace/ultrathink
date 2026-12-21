@@ -210,8 +210,6 @@ const METHODS: Record<Endpoint, readonly string[]> = {
 
 const RUN_PATH = /^\/ultrathink\/runs\/([^/]+)$/;
 
-const CONNECTOR_RATE_OWNER = "connector";
-
 /** Where the planner finds the abort signal of the request it is serving; set around the work of an admitted request. */
 const requestSignals = new AsyncLocalStorage<AbortSignal>();
 
@@ -221,7 +219,6 @@ const RUNBOOK_PATH = "docs/ops/runbook-ultrathink.md";
 // Probes and scrapes are never shed: an overloaded process must still answer its orchestrator.
 const UNGATED: Partial<Record<Endpoint, true>> = { healthz: true, readyz: true, metrics: true };
 const BREAKER_STATES: readonly BreakerState[] = ["closed", "open", "half_open"];
-const CONNECTOR_OWNER_LIMIT = 240;
 const RUNTIME_SAMPLE_MS = 5000;
 const RETENTION_SWEEP_MS = 60 * 60 * 1000;
 /** The WAL is folded into the main file this often, so a busy host does not grow it between sweeps. */
@@ -1060,13 +1057,6 @@ export function createApp(deps: RouterDeps): App {
 		const session = sessionFor(req, ctx);
 		if (!session) return fail(401, "unauthenticated");
 
-		const limit = auth.allowRequest({
-			clientIp: ctx.ip,
-			ownerId: session.ownerId,
-			scale: quota.factor(),
-		});
-		if (!limit.ok) return rateLimited(ctx, "run", limit.retryAfterSec);
-
 		return await admitted({ principal: "owner", class: "owner" }, ctx, req.signal, () =>
 			startRun(req, ctx, session),
 		);
@@ -1342,18 +1332,6 @@ export function createApp(deps: RouterDeps): App {
 			const challenge = `Bearer resource_metadata="${oauth.resourceMetadataUrl}"${bearer === "invalid" ? ', error="invalid_token"' : ""}`;
 			countAbuse(ctx);
 			return fail(401, "unauthenticated", { "WWW-Authenticate": challenge });
-		}
-
-		const limit = auth.allowRequest({
-			clientIp: ctx.ip,
-			ownerId: CONNECTOR_RATE_OWNER,
-			principal,
-			ownerLimit: CONNECTOR_OWNER_LIMIT,
-			scale: quota.factor(),
-		});
-		if (!limit.ok) {
-			logger.warn("rate_limit_window", { reqId: ctx.reqId, window: limit.scope });
-			return rateLimited(ctx, "mcp", limit.retryAfterSec);
 		}
 
 		if (!isJsonRequest(req)) return fail(415, "unsupported_media_type");

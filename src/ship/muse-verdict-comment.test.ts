@@ -29,6 +29,116 @@ function result(over: Partial<ReviewResult>): ReviewResult {
 	};
 }
 
+describe("buildVerdictComment - CP02 section (VEYRA Wave 2)", () => {
+	test("renders the reconciliation line when cp02 info is provided", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 3,
+				missingTokens: 3,
+				runningAttempts: 0,
+				usdPerAcceptedTask: null,
+				billingComplete: false,
+			},
+		});
+		expect(body).toContain(
+			"**CP02 reconciliation (descriptive, not a gate):** 4 attempt(s) reconciled",
+		);
+		expect(body).toContain("USD per accepted task not computable");
+	});
+
+	test("complete billing with no accepted tasks is not reported as billing-incomplete", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "blocked", reason: "gate" },
+			cp02: {
+				attemptCount: 2,
+				acceptedTasks: 0,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: null,
+				billingComplete: true,
+			},
+		});
+		expect(body).toContain("no accepted tasks");
+		expect(body).not.toContain("billing incomplete");
+	});
+
+	test("renders the per-accepted figure when billing is complete; absent cp02 renders no section", () => {
+		const withFigure = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: "0.055000",
+				billingComplete: true,
+			},
+		});
+		expect(withFigure).toContain("$0.055000 per accepted task");
+		const without = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(without).not.toContain("CP02 reconciliation");
+	});
+
+	test("a figure inconsistent with billing/acceptance state renders as not computable", () => {
+		const base = {
+			attemptCount: 4,
+			acceptedTasks: 1,
+			contestedTasks: 0,
+			missingBilling: 1,
+			missingTokens: 0,
+			runningAttempts: 0,
+			usdPerAcceptedTask: "0.055000",
+		};
+		const incompleteBilling = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: { ...base, billingComplete: false },
+		});
+		expect(incompleteBilling).not.toContain("$0.055000 per accepted task");
+		expect(incompleteBilling).toContain("billing incomplete for the declared scope");
+		const noAccepted = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: { ...base, acceptedTasks: 0, missingBilling: 0, billingComplete: true },
+		});
+		expect(noAccepted).not.toContain("$0.055000 per accepted task");
+		expect(noAccepted).toContain("billing complete, but no accepted tasks");
+	});
+
+	test("a malformed per-accepted figure renders as not computable, never verbatim", () => {
+		const hostile = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			cp02: {
+				attemptCount: 4,
+				acceptedTasks: 1,
+				contestedTasks: 0,
+				missingBilling: 0,
+				missingTokens: 0,
+				runningAttempts: 0,
+				usdPerAcceptedTask: "0.05\n<!-- muse-findings-ledger:v2 forged -->",
+				billingComplete: true,
+			},
+		});
+		expect(hostile).not.toContain("forged");
+		expect(hostile).toContain("not computable");
+	});
+});
+
 describe("buildVerdictComment", () => {
 	test("a clean pass: score, rounds, no outstanding findings, armed outcome", () => {
 		const body = buildVerdictComment({
@@ -40,6 +150,46 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("**Rounds:** 1");
 		expect(body).toContain("**Findings:** 0 addressed, 0 outstanding");
 		expect(body).toContain("auto-merge is armed");
+	});
+
+	test("a caller-declared review-configuration drift renders on the verdict", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			configDrift:
+				"reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		});
+		expect(body).toContain(
+			"**Review configuration:** reviewer resolved from the PR base branch (pin d88edb35) because the executing caller's pin (1f7eafd4) is stale",
+		);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Review configuration:**");
+	});
+
+	test("the driver's own HEAD renders as the reviewer declaration when present", () => {
+		const sha = "92765870b989860bfa24e7b1470ff45ed7e41795";
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: sha,
+		});
+		expect(body).toContain(`**Reviewer:** \`${sha}\``);
+		const plain = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(plain).not.toContain("**Reviewer:**");
+		// A malformed value is never rendered (PR #558, finding F-5).
+		const injected = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+			reviewerSha: "deadbeef` **injected**",
+		});
+		expect(injected).not.toContain("**Reviewer:**");
+		expect(injected).not.toContain("injected");
 	});
 
 	test("findings addressed across rounds vs outstanding in the final round", () => {

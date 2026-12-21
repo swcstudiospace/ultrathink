@@ -1,0 +1,22 @@
+{
+  "accepted_tasks": [
+    "t"
+  ],
+  "attempt_count": 6,
+  "billing_complete_for_declared_scope": true,
+  "contested_tasks": [],
+  "inventory_declared_complete": true,
+  "known_billing_usd_micros": 60000,
+  "known_tokens": 465,
+  "missing_billing": [],
+  "missing_tokens": [],
+  "running_attempts": [],
+  "scope": "graph-demo",
+  "stale_reviews": [
+    "r1"
+  ],
+  "task_count": 1,
+  "tokens_complete_for_declared_scope": true,
+  "trust_boundary": "Input provenance and principal authentication must be verified externally; distinct IDs do not prove independent judgment.",
+  "usd_per_accepted_task": "0.060000"
+}

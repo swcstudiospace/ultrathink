@@ -1,0 +1,58 @@
+{
+  "events": [
+    {
+      "event": "token-opt:savings",
+      "payload": {
+        "baselineTokens": 17583,
+        "cacheHitPct": 0,
+        "currentTokens": 4919,
+        "points": [
+          {
+            "baseline": 4158,
+            "current": 1507,
+            "saved": 2651,
+            "source": "compress"
+          },
+          {
+            "baseline": 4158,
+            "current": 1507,
+            "saved": 2651,
+            "source": "compress"
+          },
+          {
+            "baseline": 7307,
+            "current": 384,
+            "saved": 6923,
+            "source": "compress"
+          },
+          {
+            "baseline": 94,
+            "current": 15,
+            "saved": 79,
+            "source": "compress"
+          },
+          {
+            "baseline": 1866,
+            "current": 1506,
+            "saved": 360,
+            "source": "compress"
+          }
+        ],
+        "providerCacheRead": 0,
+        "providerCacheWrite": 0,
+        "providerInput": 18690,
+        "providerOutput": 0,
+        "savedTokens": 12664,
+        "sessionId": "bench-session",
+        "v": 1
+      }
+    }
+  ],
+  "fixture": "tool-base64-dump.json",
+  "tokens": {
+    "baseline": 1009,
+    "current": 1009
+  },
+  "toolCall": null,
+  "toolResult": null
+}
