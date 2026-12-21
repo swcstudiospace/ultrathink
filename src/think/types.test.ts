@@ -2,7 +2,9 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	BRANCH_SELECTION_MODES,
 	FALLBACK_GRAPH,
+	isBranchSelectionMode,
 	isNodeKind,
 	isThinkEngine,
 	isThinkReasoningCeiling,
@@ -48,5 +50,15 @@ describe("think vocabulary (ADR-0006)", () => {
 			expect(Object.isFrozen(node)).toBe(true);
 			expect(Object.isFrozen(node.dependsOn)).toBe(true);
 		}
+	});
+});
+
+describe("branch provenance vocabulary (feature 7)", () => {
+	test("the selection modes are the three recorded ways a branch wins", () => {
+		expect(BRANCH_SELECTION_MODES).toEqual(["selector", "sole-survivor"]);
+		for (const mode of BRANCH_SELECTION_MODES) expect(isBranchSelectionMode(mode)).toBe(true);
+		expect(isBranchSelectionMode("random")).toBe(false);
+		expect(isBranchSelectionMode(undefined)).toBe(false);
+		expect(isBranchSelectionMode(null)).toBe(false);
 	});
 });

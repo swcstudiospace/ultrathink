@@ -14,6 +14,7 @@ import {
 	isFallbackGraph,
 	normalizeGraph,
 	parseBranchSelection,
+	parseBranchSelectionReason,
 	parseNodeFill,
 	sanitizeInstalledText,
 	topoSort,
@@ -302,6 +303,33 @@ describe("parseBranchSelection", () => {
 
 	test("accepts a whitespace-padded selection", () => {
 		expect(parseBranchSelection("<selection><selected> 2 </selected></selection>", 3)).toBe(1);
+	});
+
+	test("a stray <selected> outside the <selection> block is ignored", () => {
+		expect(
+			parseBranchSelection(
+				"<selected>1</selected><selection><selected>2</selected></selection>",
+				3,
+			),
+		).toBe(1);
+	});
+
+	test("an empty <selection> wrapper does not let a stray <selected> outside it pose as the pick", () => {
+		expect(
+			parseBranchSelection("<selection></selection><selected>1</selected>", 3),
+		).toBeUndefined();
+		expect(
+			parseBranchSelection("<selection>  </selection><selected>1</selected>", 3),
+		).toBeUndefined();
+	});
+
+	test("a <selection> block with no <selected> is skipped for the block that selects", () => {
+		expect(
+			parseBranchSelection(
+				"<selection><reason>quoted</reason></selection><selection><selected>2</selected></selection>",
+				3,
+			),
+		).toBe(1);
 	});
 });
 
@@ -889,5 +917,140 @@ describe("validateThoughtGraphEdges / validateGraphEdges re-export", () => {
 		const cyclic = validateThoughtGraphEdges([node("n1", ["n2"]), node("n2", ["n1"])]);
 		expect(cyclic[0]?.reason).toBe("cyclic dependency involving node n1: n1 -> n2 -> n1");
 		expect(cyclic[0]?.nodeId).toBe("n1");
+	});
+});
+
+describe("parseBranchSelectionReason", () => {
+	test("reads the selector's reason with whitespace collapsed", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>2</selected><reason>  robust\n branch\twins </reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("an absent or empty reason reads as undefined", () => {
+		expect(
+			parseBranchSelectionReason("<selection><selected>2</selected></selection>"),
+		).toBeUndefined();
+		expect(
+			parseBranchSelectionReason("<selection><reason>   </reason></selection>"),
+		).toBeUndefined();
+		expect(parseBranchSelectionReason("no tags at all")).toBeUndefined();
+	});
+
+	test("a stray <reason> outside the <selection> block is not the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<reason>stray quoted grounds</reason><selection><selected>2</selected><reason>robust branch wins</reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("an empty <selection> wrapper does not let a stray <reason> pose as the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason("<selection></selection><reason>stray grounds</reason>"),
+		).toBeUndefined();
+	});
+
+	test("a reason is not read from a <selection> block that made no selection", () => {
+		expect(
+			parseBranchSelectionReason("<selection><reason>quoted grounds</reason></selection>"),
+		).toBeUndefined();
+		expect(
+			parseBranchSelectionReason(
+				"<selection><reason>quoted grounds</reason></selection><selection><selected>2</selected><reason>robust branch wins</reason></selection>",
+			),
+		).toBe("robust branch wins");
+	});
+
+	test("XML metacharacters and nested markup in the reason are neutralised, not stored live", () => {
+		const reason = parseBranchSelectionReason(
+			"<selection><selected>2</selected><reason>robust &amp; &lt;safe&gt; <injected/>wins</reason></selection>",
+		);
+		expect(reason).toBe("robust &amp; &lt;safe&gt; wins");
+		expect(reason).not.toContain("<injected");
+		expect(reason).not.toMatch(/<(?!&)/);
+	});
+});
+
+describe("selection wrapper scoping (review F-1/F-3)", () => {
+	test("a bare <selected> with no <selection> wrapper is not a pick", () => {
+		expect(parseBranchSelection("<selected>2</selected>", 3)).toBeUndefined();
+		expect(
+			parseBranchSelection("the reply quotes <selected>1</selected> from a candidate", 3),
+		).toBeUndefined();
+	});
+
+	test("a bare <reason> with no <selection> wrapper is not the selector's reason", () => {
+		expect(
+			parseBranchSelectionReason("<selected>2</selected><reason>bare grounds</reason>"),
+		).toBeUndefined();
+		expect(parseBranchSelectionReason("<reason>quoted grounds</reason>")).toBeUndefined();
+	});
+});
+
+describe("selection verdict position and entity case (review F-4/F-5/F-6)", () => {
+	test("a quoted complete block earlier in the reply does not beat the selector's final block", () => {
+		const reply =
+			"<selection><selected>1</selected><reason>quoted candidate verdict</reason></selection>" +
+			" weighing the candidates " +
+			"<selection><selected>3</selected><reason>final grounds</reason></selection>";
+		expect(parseBranchSelection(reply, 3)).toBe(2);
+		expect(parseBranchSelectionReason(reply)).toBe("final grounds");
+	});
+
+	test("named entities decode case-sensitively: &Lt; is not '<', &LT; is", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &Lt; b</reason></selection>",
+			),
+		).toBe("a &amp;Lt; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &LT; b</reason></selection>",
+			),
+		).toBe("a &lt; b");
+	});
+});
+
+describe("final-block verdict and strict entity decoding (review F-8/F-9/F-11)", () => {
+	test("a selecting block followed by an empty final block is no verdict", () => {
+		const reply =
+			"<selection><selected>1</selected><reason>quoted grounds</reason></selection>" +
+			"<selection><selected> </selected></selection>";
+		expect(parseBranchSelection(reply, 3)).toBeUndefined();
+		expect(parseBranchSelectionReason(reply)).toBeUndefined();
+	});
+
+	test("malformed numeric references stay literal instead of truncating", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>x &#65a; y</reason></selection>",
+			),
+		).toBe("x &amp;#65a; y");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>x &#x41; y</reason></selection>",
+			),
+		).toBe("x A y");
+	});
+
+	test("control, bidi and noncharacter references stay literal; valid astral characters decode", () => {
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#x202e; b</reason></selection>",
+			),
+		).toBe("a &amp;#x202e; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#1; b</reason></selection>",
+			),
+		).toBe("a &amp;#1; b");
+		expect(
+			parseBranchSelectionReason(
+				"<selection><selected>1</selected><reason>a &#x1f600; b</reason></selection>",
+			),
+		).toBe("a 😀 b");
 	});
 });

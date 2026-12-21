@@ -476,6 +476,28 @@ export function parseNodeFill(xml: string): NodeFill {
 }
 
 /**
+ * The <selection> block of a selector completion, so a stray <selected>/<reason> elsewhere in the
+ * reply (quoted candidate text, a misplaced tag) cannot pose as the selector's own. A present
+ * wrapper never falls back to the whole reply: an empty wrapper, or wrappers none of which carry
+ * a <selected>, yield "" so stray tags stay ignored. A reply with no <selection> wrapper at all
+ * yields "" too: neither a pick nor a reason is read from unwrapped text, so tags quoted from
+ * candidate content cannot pose as the selector's own (review F-1/F-3). When several wrappers
+ * are present, the verdict is the reply's FINAL block and only that block: quoted or echoed
+ * candidate blocks sit earlier in the selector's reasoning (review F-4/F-6), and if the final
+ * block itself makes no selection the reply carries no verdict at all (review F-8) \u2014 the
+ * fill falls back rather than reaching back into the reasoning for a quoted pick.
+ */
+function selectionBlock(xml: string): string {
+	const blocks = [...xml.matchAll(/<selection(?:\s[^>]*)?>([\s\S]*?)<\/selection>/gi)].map(
+		(match) => match[1] ?? "",
+	);
+	const last = blocks[blocks.length - 1];
+	if (last === undefined) return "";
+	const selected = last.match(/<selected(?:\s[^>]*)?>([\s\S]*?)<\/selected>/i)?.[1];
+	return selected !== undefined && selected.trim() !== "" ? last : "";
+}
+
+/**
  * Second, independent sanitisation stage for text installed on a node (and for
  * persisted-record text rendered by views): sentence-wise, fail-closed on
  * presented-reference verdicts at any length and on directives addressed to a
@@ -1695,10 +1717,96 @@ export function parseSelectionReply(
 
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
 	if (branchCount <= 0) return undefined;
-	const raw = extractTag(xml, "selected").trim();
+	const raw = extractTag(selectionBlock(xml), "selected").trim();
 	if (!/^\d+$/.test(raw)) return undefined;
 	const value = Number(raw);
 	return value >= 1 && value <= branchCount ? value - 1 : undefined;
+}
+
+/**
+ * Reads a selector completion's <reason>: the stated grounds for the pick, whitespace-collapsed.
+ * Undefined when the tag is absent or empty (an unusable or terse selector reply never blocks the
+ * fill; the provenance record simply carries no reason). When `maxChars` is given, the plain text
+ * is clipped to fit it counting each character's escaped width, and only then escaped, so the
+ * recorded text is at most `maxChars` and can never end in a split entity.
+ */
+export function parseBranchSelectionReason(xml: string, maxChars?: number): string | undefined {
+	const raw = extractTag(selectionBlock(xml), "reason");
+	if (raw === "") return undefined;
+	// The stored reason is spliced into plan artefacts, so it must never carry live markup: drop
+	// nested tags, decode entities to their plain characters in one pass (no double-decoding),
+	// then re-escape XML metacharacters so the recorded text is inert wherever it is rendered.
+	const decoded = raw
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&(#[0-9]+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, (entity, body: string) => {
+			// Named entities match case-sensitively, as HTML defines them: &Lt; is a distinct
+			// entity, not "<", so folding case would rewrite the recorded text (review F-5). The
+			// all-capitals spellings HTML defines for four of the XML five are listed explicitly.
+			const named: Record<string, string> = {
+				lt: "<",
+				gt: ">",
+				amp: "&",
+				quot: '"',
+				apos: "'",
+				LT: "<",
+				GT: ">",
+				AMP: "&",
+				QUOT: '"',
+			};
+			if (Object.hasOwn(named, body)) return named[body]!;
+			const code = body.startsWith("#x")
+				? Number.parseInt(body.slice(2), 16)
+				: body.startsWith("#")
+					? Number.parseInt(body.slice(1), 10)
+					: Number.NaN;
+			// Only XML-valid characters decode: C0/C1 controls, DEL, surrogates and the
+			// U+*FFFE/U+*FFFF noncharacters stay literal, and so do the bidi controls, whose
+			// reordering would make the recorded grounds read differently to an auditor than
+			// the text that was extracted (review F-9/F-11).
+			if (
+				!Number.isInteger(code) ||
+				!(
+					code === 0x9 ||
+					code === 0xa ||
+					code === 0xd ||
+					(code >= 0x20 && code <= 0xd7ff) ||
+					(code >= 0xe000 && code <= 0xfffd) ||
+					(code >= 0x10000 && code <= 0x10ffff)
+				) ||
+				(code & 0xfffe) === 0xfffe ||
+				code === 0x61c ||
+				code === 0x200e ||
+				code === 0x200f ||
+				(code >= 0x202a && code <= 0x202e) ||
+				(code >= 0x2066 && code <= 0x2069)
+			)
+				return entity;
+			return String.fromCodePoint(code);
+		});
+	// Literal (non-entity) control and bidi characters get the same treatment as decoded
+	// ones: replaced by a space before whitespace collapsing (review F-11).
+	const plain = decoded
+		.replace(
+			/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+			" ",
+		)
+		.replace(/\s+/g, " ")
+		.trim();
+	if (plain === "") return undefined;
+	const escaped = escapeXml(plain);
+	if (maxChars === undefined || escaped.length <= maxChars) return escaped;
+	// Clip the plain text, not the escaped text: slicing after escapeXml could cut inside
+	// &amp;/&lt;/&gt;/&quot;, leaving a bare `&` or truncated entity in the recorded reason.
+	const marker = "…[clipped]";
+	if (maxChars <= marker.length) return marker.slice(0, Math.max(0, maxChars));
+	const budget = maxChars - marker.length;
+	let head = "";
+	for (const ch of plain) {
+		const escapedCh = escapeXml(ch);
+		if (head.length + escapedCh.length > budget) break;
+		head += escapedCh;
+	}
+	return head + marker;
 }
 
 function nodeXml(node: ThoughtNode, correlationId?: string): string {

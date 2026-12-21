@@ -1820,3 +1820,157 @@ describe("runThink per-node ToT", () => {
 		expect(selectorCalls).toBe(0);
 	});
 });
+
+describe("runThink branch provenance (feature 7)", () => {
+	test("a selector-decided fill records the winning branch, lens, mode, and reason on every node", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		expect(result.graph.nodes).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance).toEqual({
+				branch: 1,
+				lens: "robust",
+				selection: "selector",
+				reason: "robust branch wins",
+			});
+			expect(node.selectedBranch).toBe(1);
+			// Main's installed-branch shape is {thinking, conclusion} only; the
+			// winning lens is attested by provenance above and totEvidence.
+			expect(node.branches).toHaveLength(node.allocatedBranches ?? 0);
+			expect(node.branches?.every((branch) => branch.conclusion.length > 0)).toBe(true);
+		}
+	});
+
+	test("a selector reply with no reason is unusable under the strict verdict shape and degrades the node (F-26)", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return "<selection><selected>3</selected></selection>";
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		// F-26: an unusable selector reply degrades; it never falls back to a
+		// surviving lens, so a degraded node carries no provenance.
+		expect(result.degraded.fills).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBe(true);
+			expect(node.branchProvenance).toBeUndefined();
+		}
+	});
+
+	test("a sole survivor beside failed branches gets selector scrutiny and records selector provenance", async () => {
+		let selectorCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					selectorCalls++;
+					// Presented indices are allocated branch indexes + 1: complete is branch 2, presented as 3.
+					return "<selection><selected>3</selected><reason>only complete survived</reason></selection>";
+				}
+				if (lensOf(user) !== "complete") throw new Error("branch down");
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		// F-25: a sole survivor beside failed branches is selector-scrutinised, not auto-installed.
+		expect(selectorCalls).toBeGreaterThan(0);
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance).toEqual({
+				branch: 0,
+				lens: "complete",
+				selection: "selector",
+				reason: "only complete survived",
+			});
+		}
+	});
+
+	test("an unusable selector reply degrades the node instead of falling back to a surviving lens (F-26)", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "the second one, probably";
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		// F-26: no lens-priority fallback and no substitute install; every node degrades.
+		expect(result.degraded.fills).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBe(true);
+			expect(node.branchProvenance).toBeUndefined();
+		}
+	});
+
+	test("a selector reason longer than the provenance bound is clipped to it", async () => {
+		const longReason = "grounds ".repeat(60).trim();
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return `<selection><selected>2</selected><reason>${longReason}</reason></selection>`;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			expect(node.branchProvenance?.selection).toBe("selector");
+			expect(node.branchProvenance?.reason?.length).toBeLessThanOrEqual(300);
+			expect(node.branchProvenance?.reason?.startsWith("grounds grounds")).toBe(true);
+		}
+	});
+
+	test("a clipped selector reason never splits an escaped entity at the 300-char bound (F-1)", async () => {
+		// 289 plain chars, then `&`s: escaped, the first `&amp;` starts at the old clip's cut
+		// (290 head chars), so clipping after escaping left a bare `&` before the marker.
+		const longReason = `${"x".repeat(289)}${"&amp;".repeat(40)}`;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+					return `<selection><selected>2</selected><reason>${longReason}</reason></selection>`;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		for (const node of result.graph.nodes) {
+			const reason = node.branchProvenance?.reason ?? "";
+			expect(reason.length).toBeLessThanOrEqual(300);
+			expect(reason.startsWith("x".repeat(289))).toBe(true);
+			expect(reason.endsWith("…[clipped]")).toBe(true);
+			// Every `&` must open a complete entity: no bare `&`, no truncated `&am` at the cut.
+			expect(reason).not.toMatch(/&(?!(?:amp|lt|gt|quot);)/);
+		}
+	});
+
+	test("a degraded node carries no branch provenance", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, _user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return "no usable fill here";
+			},
+		});
+		expect(result.degraded.fills).toHaveLength(6);
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBe(true);
+			expect(node.branchProvenance).toBeUndefined();
+		}
+	});
+});

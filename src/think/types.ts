@@ -52,6 +52,38 @@ export interface TotEvidence {
 	} | null;
 }
 
+/** How the winning branch of a node's tree was chosen. */
+export type BranchSelectionMode = "selector" | "sole-survivor";
+
+export const BRANCH_SELECTION_MODES: readonly BranchSelectionMode[] = [
+	"selector",
+	"sole-survivor",
+] as const;
+
+const BRANCH_SELECTION_MODE_SET: ReadonlySet<string> = new Set(BRANCH_SELECTION_MODES);
+
+/** Boundary guard: true only for one of the three branch-selection modes. */
+export function isBranchSelectionMode(value: unknown): value is BranchSelectionMode {
+	return typeof value === "string" && BRANCH_SELECTION_MODE_SET.has(value);
+}
+
+/**
+ * GoT branch provenance (feature 7): which branch won a node's tree, through which lens, how the
+ * winner was chosen, and why. Recorded by the fill path on every filled node (see
+ * `ThoughtNode.branchProvenance`), so an emitted plan is an auditable artefact: the winning
+ * branch and lens for every node, with the selector's stated reason when the selector decided.
+ */
+export interface BranchProvenance {
+	/** 0-based index into the node's `branches` (the surviving candidates, in branch order). */
+	branch: number;
+	/** The winning branch's lens (one of the pipeline's fixed TOT lenses). */
+	lens: string;
+	/** How the winner was chosen: a selector call, or the only survivor with no selector call. */
+	selection: BranchSelectionMode;
+	/** The selector's stated reason, clipped entity-safe and XML-escaped; on the sole-survivor path, the fixed no-selector-call literal. */
+	reason?: string;
+}
+
 export type NodeKind =
 	| "understand"
 	| "decompose"
@@ -88,10 +120,12 @@ export interface ThoughtNode {
 	dependsOn: string[];
 	thinking?: string;
 	conclusion?: string;
-	/** Every successful branch candidate, in branch order. */
-	branches?: Array<{ thinking: string; conclusion: string }>;
+	/** Every successful branch candidate, in branch order; `lens` names the lens that produced it. */
+	branches?: Array<{ thinking: string; conclusion: string; lens?: string }>;
 	/** 0-based index into branches. */
 	selectedBranch?: number;
+	/** Which branch won, through which lens, how it was chosen, and why (feature 7). Set on every filled node; absent on degraded nodes and on nodes written before feature 7. */
+	branchProvenance?: BranchProvenance;
 	/** Branches allocated to this node by kind before filling (SHAPE §4); absent on nodes written before the shape change. */
 	allocatedBranches?: number;
 	/** Full ToT evidence for the plan record (SHAPE §5.4); absent on nodes written before the shape change. */

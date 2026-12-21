@@ -36,6 +36,7 @@ import {
 	type NodeFill,
 	normalizeGraph,
 	parseNodeFill,
+	parseBranchSelectionReason,
 	parseSelectionReply,
 	sanitizeInstalledPair,
 	sanitizeInstalledText,
@@ -62,6 +63,7 @@ import {
 	MIN_BRANCHES,
 	MIN_NODES,
 	MIN_STEPS,
+	type BranchProvenance,
 	type SelectorMode,
 	type ThoughtGraph,
 	type ThoughtNode,
@@ -298,6 +300,9 @@ interface BranchFill {
 	branchIndex: number;
 }
 
+/** Feature 7 provenance bound: the recorded selector reason is clipped entity-safe at this many chars (see parseBranchSelectionReason). */
+const PROVENANCE_REASON_MAX_CHARS = 300;
+
 /** The selected branch's fill, with every successful branch and the selected index into them. */
 interface TreeFill extends NodeFill {
 	branches: BranchFill[];
@@ -307,6 +312,8 @@ interface TreeFill extends NodeFill {
 	selectorMode: SelectorMode;
 	/** The selector's reason, verbatim; a fixed literal for skip/fallback modes. */
 	selectorReason: string;
+	/** Feature 7: which branch won, through which lens, how it was chosen, and why. */
+	provenance: BranchProvenance;
 }
 
 /** Branches allocated to a node: its stamped allocation, else the S4.1 default for its kind. F-25: a forged/legacy allocation (fractional, NaN, non-number, or stamped without allocateBranches) falls back to the kind default; an integer outside MIN..MAX is clamped, so attemptBranches never fans out past TOT_LENSES or to zero branches. */
@@ -1939,7 +1946,7 @@ async function attemptSelection(
 	branches: BranchFill[],
 	noteSelection?: (count: number, reserved: number) => void,
 	reserveSelection?: () => boolean,
-): Promise<{ selected: number; reason: string }> {
+): Promise<{ selected: number; reason: string; provenanceReason?: string }> {
 	// F-24: selection calls are gated under the ceiling too, so transient
 	// selection retries cannot amplify spend past it.
 	if (reserveSelection && !reserveSelection()) throw new BudgetExceededError();
@@ -2037,7 +2044,11 @@ async function attemptSelection(
 	);
 	if (verdict === undefined) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
-	return verdict;
+	// Feature 7: provenance carries the selector's reason clipped entity-safe at the
+	// provenance bound and XML-escaped (parseBranchSelectionReason), never the raw
+	// verdict text that totEvidence records verbatim as selectorReason.
+	const provenanceReason = parseBranchSelectionReason(raw, PROVENANCE_REASON_MAX_CHARS);
+	return provenanceReason === undefined ? verdict : { ...verdict, provenanceReason };
 }
 
 /**
@@ -2130,8 +2141,27 @@ function treeFillFrom(
 	selectorMode: SelectorMode,
 	selectorReason: string,
 	failedBranches: FailedBranch[] = [],
+	provenanceReason?: string,
 ): TreeFill {
 	const selected = successes[selectedBranch]!;
+	// Feature 7 provenance: the skip path never called a selector; every other
+	// mode here was decided by the per-node selector (F-26: an unusable selector
+	// reply degrades the node instead of falling back, so provenance is never
+	// recorded for a fallback pick).
+	const provenance: BranchProvenance =
+		selectorMode === "single-survivor-skip"
+			? {
+					branch: selectedBranch,
+					lens: selected.lens,
+					selection: "sole-survivor",
+					reason: "the only successful branch; no selector call",
+				}
+			: {
+					branch: selectedBranch,
+					lens: selected.lens,
+					selection: "selector",
+					...(provenanceReason === undefined ? {} : { reason: provenanceReason }),
+				};
 	return {
 		...selected.fill,
 		branches: successes,
@@ -2139,6 +2169,7 @@ function treeFillFrom(
 		selectedBranch,
 		selectorMode,
 		selectorReason,
+		provenance,
 	};
 }
 
@@ -2198,7 +2229,7 @@ async function attemptFill(
 			reserveSelection,
 		);
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
-		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed);
+		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed, verdict.provenanceReason);
 	} catch (error) {
 		// F-27: carry survivors upward for any non-abort selection failure so the
 		// fill-level retry re-runs only the selection (classifyFill below keys
@@ -2334,6 +2365,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		node.branches = undefined;
 		node.selectedBranch = undefined;
 		node.totEvidence = undefined;
+		node.branchProvenance = undefined;
 		node.degraded = true;
 		ctx.failed.add(node.id);
 		ctx.causes.set(node.id, describeCause(new FillRejectedError()));
@@ -2364,6 +2396,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 		return { thinking: t, conclusion: c };
 	});
 	node.selectedBranch = chosenBranch;
+	node.branchProvenance = fill.provenance;
 	// The F5 fix (SHAPE §5.4): the plan record keeps EVERY allocated branch (failed ones
 	// survived:false) and the verdict, so a partial failure is not evidence-missing (F-16).
 	const allocated = branchCountFor(node);
@@ -2409,6 +2442,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	node.branches = undefined;
 	node.selectedBranch = undefined;
 	node.totEvidence = undefined;
+	node.branchProvenance = undefined;
 	node.degraded = true;
 	ctx.failed.add(node.id);
 	const root = rootCause(error);
@@ -2796,6 +2830,7 @@ function skipFillsAfterGraphFailure(ctx: FillContext, graph: ThoughtGraph, failu
 		// degradeNode does so computeShapeFlags classifies it consistently.
 		node.degraded = true;
 		node.totEvidence = undefined;
+		node.branchProvenance = undefined;
 		ctx.failed.add(node.id);
 		ctx.providerFailed.add(node.id);
 		ctx.causes.set(node.id, cause);
@@ -3037,6 +3072,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 				node.branches = undefined;
 				node.selectedBranch = undefined;
 				node.totEvidence = undefined;
+				node.branchProvenance = undefined;
 				node.degraded = true;
 				ctx.failed.add(node.id);
 				ctx.causes.set(node.id, describeCause(new FillRejectedError()));
