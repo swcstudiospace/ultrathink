@@ -15,7 +15,7 @@
  * `<dbPath>.lock` file (O_EXCL) serializes builders. Embed failures propagate
  * as the client's typed errors, never converted or swallowed.
  */
-import { Database } from "bun:sqlite";
+import { Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -1542,6 +1542,53 @@ export function migrateIndexDb(db: Database): void {
 	db.exec("PRAGMA user_version = 1;");
 }
 
+type PreparedStatement<Row, Params extends SQLQueryBindings | SQLQueryBindings[]> = ReturnType<
+	typeof Database.prototype.prepare<Row, Params>
+>;
+type Finalizable = Pick<Statement, "finalize">;
+
+/**
+ * A connection that is gone once `close()` returns.
+ *
+ * SQLite keeps a closed connection, with its file handle and its lock on the
+ * inode, until the last statement prepared on it is finalized. Bun 1.2, which
+ * `engines` allows, finalizes only the first 20 distinct `query()` texts on
+ * close, not later ones and not the statements behind `transaction()`. A
+ * published bundle then stayed open in this process: no later writer was the
+ * last one out, so its writes stayed in a `-wal` sidecar.
+ */
+class IndexDatabase extends Database {
+	readonly #byText = new Map<string, Finalizable>();
+	readonly #prepared = new Set<Finalizable>();
+
+	override query<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(
+		sql: string,
+	): PreparedStatement<Row, Params> {
+		// Cached without a limit: an index has a fixed set of query texts.
+		const known = this.#byText.get(sql);
+		if (known !== undefined) return known as PreparedStatement<Row, Params>;
+		const statement = this.prepare<Row, Params>(sql);
+		this.#byText.set(sql, statement);
+		return statement;
+	}
+
+	override prepare<Row, Params extends SQLQueryBindings | SQLQueryBindings[]>(
+		sql: string,
+		params?: Params,
+	): PreparedStatement<Row, Params> {
+		const statement = super.prepare<Row, Params>(sql, params);
+		this.#prepared.add(statement);
+		return statement;
+	}
+
+	override close(throwOnError?: boolean): void {
+		for (const statement of this.#prepared) statement.finalize();
+		this.#prepared.clear();
+		this.#byText.clear();
+		super.close(throwOnError);
+	}
+}
+
 /**
  * Opens `dbPath` in WAL mode, failing fast on corruption before migrations run.
  * With `{ readonly: true }` (F-16) the DB is opened read-only instead: no
@@ -1550,7 +1597,7 @@ export function migrateIndexDb(db: Database): void {
  */
 export function openIndexDb(dbPath: string, options?: { readonly?: boolean }): Database {
 	if (options?.readonly) {
-		const db = new Database(dbPath, { readonly: true });
+		const db = new IndexDatabase(dbPath, { readonly: true });
 		try {
 			const check = quickCheck(db);
 			if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
@@ -1561,7 +1608,7 @@ export function openIndexDb(dbPath: string, options?: { readonly?: boolean }): D
 		return db;
 	}
 	mkdirSync(dirname(dbPath), { recursive: true });
-	const db = new Database(dbPath, { create: true });
+	const db = new IndexDatabase(dbPath, { create: true });
 	try {
 		db.exec("PRAGMA journal_mode = WAL;");
 		db.exec("PRAGMA busy_timeout = 5000;");
