@@ -2338,7 +2338,7 @@ export function killSurvivingTrexFixerProcesses(): boolean {
 /** F-48: pre-fixer snapshot of host secrets (taken at loop entry, before any fixer/helper can overwrite the mutable credential files); later harvests are unioned with it, never replacing it. */
 const trexHostSecretSnapshot: string[] = [];
 /** F-73: resolve .git/config for the checkout being audited, following a linked-worktree .git file + commondir (the default process.cwd() path missed both). */
-export function resolveGitConfigPath(cwd: string): string {
+function resolveGitConfigPath(cwd: string): string {
 	let gitDir = join(cwd, ".git");
 	try {
 		if (!statSync(gitDir).isDirectory()) {
@@ -2822,7 +2822,7 @@ function resolveGitConfigSurface(cwd: string): GitConfigSurface | undefined {
 	return { entries, fps, gitDir, commonDir };
 }
 /** F-56/F-57/F-63: fingerprints of the whole git execution surface git resolves: system/global/local/worktree config (in precedence order), recursively included files, last-wins core.hooksPath resolved from cwd, default hooks, and external programs named by dangerous config keys. */
-export function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
+function trexGitSurfaceFingerprints(cwd: string): Map<string, string> {
 	const surface = resolveGitConfigSurface(cwd);
 	if (!surface) return new Map();
 	const { entries, fps, gitDir, commonDir } = surface;
@@ -3106,7 +3106,7 @@ export function trexRemoteUrlMatchesRepo(url: string, repo: string): boolean {
 	return false;
 }
 /** F-71: driver-owned quarantine anchors + .git/config quarantine section are excluded from tree digests -- a post-finish clear deletes/rewrites them and must not invalidate the finish baseline (the git-surface digest still covers non-quarantine config entries). */
-export function trexDigestExcludedPath(p: string): boolean {
+function trexDigestExcludedPath(p: string): boolean {
 	// F-68 (overlap): exclude ONLY the exact driver anchor paths under .git (the .git file anchor, the .git pointer dir entry, the .git/info anchor -- all keyed by the 64-hex cwd hash) plus exactly .git/config. A substring match over arbitrary tree paths made e.g. src/ultrathink-trextend-quarantine/payload.ts invisible to the finish baseline and every later digest audit while git collection still published it.
 	const n = p.replace(/\\/g, "/");
 	return (

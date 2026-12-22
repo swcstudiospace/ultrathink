@@ -110,7 +110,6 @@ const traceFingerprint = (d: RoutingDecision): string =>
 export const MAX_ISSUED_WONDER_TRACES = 1024;
 /** Maximum sticky/direct hops one escalation may be inherited through (F-4). */
 export const MAX_WONDER_INHERITANCE_HOPS = 32;
-export const MAX_WONDER_HOPS = MAX_WONDER_INHERITANCE_HOPS;
 /** Maximum age of an escalation for inheritance, by decision timestamps (F-4). */
 export const WONDER_INHERITANCE_TTL_MS = 30 * 60 * 1000;
 

@@ -1154,15 +1154,6 @@ const mintToken = (id: string, endpoint?: string, model?: string, backend?: unkn
 };
 
 /**
- * Self-declared provenance. Any caller can fabricate a distinct
- * id/endpoint/model triple, so this NEVER registers: a token minted here
- * can never satisfy a graft check. Kept for declaring identity/shape only.
- */
-export function classifierProvenance(id: string, endpoint?: string, model?: string): object {
-	return mintToken(id, endpoint, model);
-}
-
-/**
  * Host registration bound to a verified backend: `backend` must be the
  * provider's actual classify function (or backend object). Registration
  * is refused (token never registers) when no backend identity is given

@@ -23,7 +23,7 @@
 import type { DecidingClassifier, RouterTier, RoutingDecision, RoutingSignals } from "./types.ts";
 
 /** The disposition a receipt records: the escalation took effect and the turn was served at the escalated tier. */
-export type EscalationOutcome = "escalated";
+type EscalationOutcome = "escalated";
 
 /** One NEW Wonder escalation, as filed from its creating decision. */
 export interface EscalationReceipt {

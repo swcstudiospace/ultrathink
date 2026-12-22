@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -109,6 +109,10 @@ function expectWellFormedArtefact(artefact: TrexLoopArtefact): void {
 		expect(finding.advisory).toBe(true);
 	}
 }
+
+// These tests hash whole trees and drive real git, and the preload's longer
+// default does not reach past the first file (see src/test.setup.ts).
+setDefaultTimeout(60_000);
 
 describe("F-45/F-46 fixer audit", () => {
 	const runFixerFile = async (name: string, content: string): Promise<TrexLoopArtefact> => {

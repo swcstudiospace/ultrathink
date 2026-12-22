@@ -115,7 +115,7 @@ import {
 } from "./host.ts";
 
 /** The child-process seam: defaults to the `src/resilience/child.ts` runner. */
-export type RunnerSpawn = (options: {
+type RunnerSpawn = (options: {
 	cmd: string[];
 	cwd?: string;
 	env?: Record<string, string | undefined>;

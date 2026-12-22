@@ -245,7 +245,7 @@ export function ensureAnchorKey(lexical: string, replaceCorrupt: boolean): Buffe
 }
 
 /** Constant-time MAC comparison (the bindingProof generations' macEqual pattern): a type-corrupt stored value fails closed, never throws. */
-export function macEqual(a: unknown, b: string): boolean {
+function macEqual(a: unknown, b: string): boolean {
 	if (typeof a !== "string") return false;
 	const ba = Buffer.from(a, "utf8");
 	const bb = Buffer.from(b, "utf8");
@@ -268,7 +268,7 @@ export interface OriginFields {
 }
 
 /** Stable JSON with recursively sorted object keys (F-4): the canonical ship projection for the MAC, independent of key order. */
-export function canonicalShip(ship: unknown): unknown {
+function canonicalShip(ship: unknown): unknown {
 	// F-6: canonicalisation is exactly JSON.parse(JSON.stringify(x))
 	// semantics (Date via toJSON, NaN/Infinity -> null, functions/undefined
 	// dropped in objects and null in arrays, class instances by enumerable
@@ -335,7 +335,7 @@ export function canonicalOrigins(origins: string[]): string[] {
 }
 
 /** Canonical seal input: one JSON array, so no two origin sets can concatenate to the same text. F-4: the canonical ship projection is a MAC input too, so editing only ship.pr/history/rounds in a sealed file breaks the seal. F-7: clarifications are MAC-covered too, so editing planted answers in a sealed file breaks the seal. */
-export function originSealInput(
+function originSealInput(
 	stem: string,
 	origins: string[],
 	ship?: unknown,

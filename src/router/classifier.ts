@@ -65,7 +65,7 @@ export interface TierClassifier {
 	 * sourceIds do not by themselves prove independence (F-5).
 	 */
 	readonly sourceId?: string;
-	/** Host-registered provenance token (registerHostProvenance in provenance.ts); grafting requires a distinct registered token per provider. Self-declared triples minted via classifierProvenance() never register. */
+	/** Host-registered provenance token (registerHostProvenance in provenance.ts); grafting requires a distinct registered token per provider. */
 	readonly provenance?: unknown;
 	/** Declared endpoint/model identity, when the provider exposes one. Equal non-empty values are never independent. */
 	readonly endpoint?: string;
@@ -76,7 +76,7 @@ export interface TierClassifier {
 const DEFAULT_PROVIDER_TIMEOUT_MS = 2000;
 
 /** Race a promise against a deadline; a hanging provider counts as failed. */
-export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 	return new Promise<T>((resolvePromise, rejectPromise) => {
 		const timer = setTimeout(() => rejectPromise(new Error("classifier provider timed out")), ms);
 		p.then(

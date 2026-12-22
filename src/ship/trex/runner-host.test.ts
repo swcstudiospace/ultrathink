@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	setDefaultTimeout,
+	test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -111,6 +119,10 @@ function host(
 ): RunnerSandboxHost {
 	return createRunnerSandboxHost({ limits, tempRoot, runId: "test" });
 }
+
+// These tests hash whole trees and drive real git, and the preload's longer
+// default does not reach past the first file (see src/test.setup.ts).
+setDefaultTimeout(60_000);
 
 describe("acquire and run", () => {
 	test("acquire materialises a worktree handle and run executes in it", async () => {

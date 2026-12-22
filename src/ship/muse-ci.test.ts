@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
@@ -302,6 +302,10 @@ const pass = (headSha: string) => result({ score: 5, comments: [], headSha });
 const FIXABLE = { body: "fix this", path: "src/f.ts", line: 3 };
 const FIX_TOUCHES_F3 =
 	"diff --git a/src/f.ts b/src/f.ts\n--- a/src/f.ts\n+++ b/src/f.ts\n@@ -3 +3 @@\n-old\n+new\n";
+
+// These tests hash whole trees and drive real git, and the preload's longer
+// default does not reach past the first file (see src/test.setup.ts).
+setDefaultTimeout(60_000);
 
 describe("runMuseCiReview", () => {
 	test("a first-round 5/5 posts the verdict and arms auto-merge", async () => {
