@@ -60,7 +60,11 @@ This adds a server named `ultrathink-plane` to each host's user config, with the
 | `plane_sync_plan` | Writes a whole breakdown of issues and sub-issues. |
 | `plane_sync_gsd_milestone` | Reads one milestone from `.planning/` and writes it: phases are issues, plans and requirements are sub-issues. `dryRun` shows the result without contacting Plane. |
 
-## 5. See the board
+## 5. Track every plan automatically
+
+Nothing more to do: with `plane.workspace` set and a key stored, ultrathink writes each plan to the repository's project as it does for Linear and Notion, alone or beside them. Every graph node is an issue and every reasoning step a sub-issue under it. On Claude Code the rows then move with the agent's `TodoWrite` list: In progress when a step starts, Done when it is finished, and the issue itself when its last step is done. On other hosts the agent is asked to move them with `plane_set_state`. `/ultrathink-track off` stops this and keeps the tools. See [Tracking](../tracking.md).
+
+## 6. See the board
 
 Every link the tools print for a project opens its work items. Choose the **Board** layout there once per project: Plane remembers the layout for each person, so ultrathink cannot choose it for you. The columns are the project's states, and issues move between them as their state changes.
 

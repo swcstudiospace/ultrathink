@@ -35,6 +35,7 @@ interface SessionRecord {
 		linearTeam?: string;
 		linear: { nodes: Record<string, IssueRef>; steps: Record<string, IssueRef> }; // steps keyed "<nodeId>.<step>"
 		notion: { taskUrl?: string; nodes: Record<string, string>; steps: Record<string, string> };
+		plane?: { project?: { id: string; identifier: string; url: string }; nodes: Record<string, IssueRef>; steps: Record<string, IssueRef> }; // present when Plane is configured
 		errors: string[];
 		updatedAt: number;
 	};
@@ -47,7 +48,7 @@ If `plan` is missing (the planner fell back to boilerplate), take the no-plan pa
 
 ## 1. Finish tracking
 
-Rows go to the Notion data source `notion.dataSourceUrl` (a `collection://…` URL) and the Linear team `linear.team` from the ultrathink config: `~/.config/ultrathink/config.json`, `~/.claude/ultrathink.json` and `<project>/.claude/ultrathink.json`, later files winning. `<repo>/bin/ultrathink status`, run from the project directory, prints both as `Notion: …` and `Linear team: …` (`not configured` when unset); `<repo>` is the plugin root (this file is `<repo>/skills/ultrathink-kickoff/SKILL.md`). Skip a tracker that is not configured silently: create nothing in it and do not mention it. If the user asks to set up Notion tracking, `<repo>/bin/ultrathink-mcp notion init --parent <page url or id> --write-config` creates the database and saves its `notion.dataSourceUrl` to `~/.config/ultrathink/config.json`.
+Rows go to the Notion data source `notion.dataSourceUrl` (a `collection://…` URL) and the Linear team `linear.team` from the ultrathink config: `~/.config/ultrathink/config.json`, `~/.claude/ultrathink.json` and `<project>/.claude/ultrathink.json`, later files winning. `<repo>/bin/ultrathink status`, run from the project directory, prints both as `Notion: …` and `Linear team: …` (`not configured` when unset); `<repo>` is the plugin root (this file is `<repo>/skills/ultrathink-kickoff/SKILL.md`). Skip a tracker that is not configured silently: create nothing in it and do not mention it. Plane (`Plane workspace: …`) is written by the planner and the tracking command only, never by hand. If the user asks to set up Notion tracking, `<repo>/bin/ultrathink-mcp notion init --parent <page url or id> --write-config` creates the database and saves its `notion.dataSourceUrl` to `~/.config/ultrathink/config.json`.
 
 - If `tracking.status` is `"complete"`: every row exists in each configured tracker. Skip all row creation and go to step 3.
 - Otherwise — `tracking` is absent (on Hermes the planner creates no rows, so it always is on the first run) or not complete — and the state file has a `plan`: no shell command runs before the answer. The shell tracking command runs after the answer text, in step 5.3. Before the answer only the manual fallback can run, and only when no shell tool is available in this session or the run is headless (`grok -p`): then do step 2 now, when its MCP tools are available, and continue with steps 3–5. Otherwise continue with step 4 and leave the rows to step 5.3.
