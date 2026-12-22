@@ -462,15 +462,19 @@ function rawRepoJoin(rootReal: string, segs: string[]): string {
  * components and spuriously throws ENOENT for files that exist (node's
  * does not), which would wedge containment resolution for legitimately
  * named repo files (F-19: a tracked `src/with\back.ts` must stay
- * walkable/readable by the full builder). On Windows (backslash is the
- * separator) and for backslash-free POSIX paths this is exactly
+ * walkable/readable by the full builder). It also collapses `..` lexically
+ * before expanding symlinks, so `missing/../real.ts` resolves although the
+ * kernel answers ENOENT, and `linkdir/../file` lands beside the link instead
+ * of beside its target. On Windows (backslash is the separator) and for POSIX
+ * paths with neither a backslash nor a `..` component this is exactly
  * realpathSync; otherwise it resolves component-by-component with
  * lstat/readlink under POSIX realpath semantics: symlinks expand in
  * place, `..` applies to the resolved physical prefix, and a cycle
  * fails closed with ELOOP after 40 expansions, like the kernel.
  */
 export function repoRealpathSync(path: string): string {
-	if (sep !== "/" || !path.includes("\\")) return realpathSync(path);
+	if (sep !== "/" || !(path.includes("\\") || path.split("/").includes("..")))
+		return realpathSync(path);
 	// F-28: never resolve() a relative path: it lexically collapses
 	// `.`/`..` before symlink expansion, so `linkdir/../file` pops the
 	// link name instead of the target's parent. Prefix cwd raw and let
@@ -483,7 +487,13 @@ export function repoRealpathSync(path: string): string {
 		const seg = stack.shift() as string;
 		if (seg === "" || seg === ".") continue;
 		if (seg === "..") {
-			if (resolved.length > 0) resolved.pop();
+			const parent = `/${resolved.join("/")}`;
+			if (!lstatSync(parent).isDirectory()) {
+				const err = new Error(`ENOTDIR: not a directory, realpath '${path}'`);
+				(err as Error & { code?: string }).code = "ENOTDIR";
+				throw err;
+			}
+			resolved.pop();
 			continue;
 		}
 		const cand = `/${[...resolved, seg].join("/")}`;
@@ -1083,9 +1093,7 @@ export function walkRepoSource(
 			if (realpathFailed) return;
 			throw error;
 		}
-		entries = entries
-			.slice()
-			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		entries = entries.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {
 			// F-32: mirror isWalkIndexablePath: C0/LF/CR-bearing names are not indexed by the full builder.
 			if (/[\x00-\x08\x0a-\x1f\x7f]/.test(entry.name)) continue;
@@ -2066,37 +2074,37 @@ export async function buildUnifiedIndex(
 						const targetReal = repoRealpathSync(join(rootReal, ...path.split("/")));
 						const canonicalRel = relative(rootReal, targetReal).split(sep).join("/");
 						// F-25: lexical path must still exist; a parent swapped to a symlink to a walked in-tree dir must not exempt a genuinely deleted pinned file.
-					const ancestorsOk = !hasUnrecordedSymlinkAncestor(
-						rootReal,
-						path,
-						deps.pinnedHeadSymlinkPaths,
-					);
-					// An out-of-tree canonical path (../...) is not a walk-excluded
-					// in-tree path: only a contained target may exempt via the
-					// !isWalkIndexablePath branch, else a pinned path swapped to
-					// an out-of-tree symlink silently escapes the HEAD-text check.
-					// F-28: an on-disk final-component symlink only exempts when HEAD
-					// recorded that path as a symlink (when the recorded set is
-					// supplied); a swapped-in final symlink to a walked/excluded
-					// target must fail the pin check below. A regular final
-					// component under recorded ancestor symlinks stays exempt.
-					let finalSymlinkOk = true;
-					try {
-						const finalSt = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
-						if (
-							finalSt.isSymbolicLink() &&
-							deps.pinnedHeadSymlinkPaths !== undefined &&
-							!deps.pinnedHeadSymlinkPaths.has(path)
-						)
+						const ancestorsOk = !hasUnrecordedSymlinkAncestor(
+							rootReal,
+							path,
+							deps.pinnedHeadSymlinkPaths,
+						);
+						// An out-of-tree canonical path (../...) is not a walk-excluded
+						// in-tree path: only a contained target may exempt via the
+						// !isWalkIndexablePath branch, else a pinned path swapped to
+						// an out-of-tree symlink silently escapes the HEAD-text check.
+						// F-28: an on-disk final-component symlink only exempts when HEAD
+						// recorded that path as a symlink (when the recorded set is
+						// supplied); a swapped-in final symlink to a walked/excluded
+						// target must fail the pin check below. A regular final
+						// component under recorded ancestor symlinks stays exempt.
+						let finalSymlinkOk = true;
+						try {
+							const finalSt = lstatSync(rawRepoJoin(rootReal, repoRelSegs(path)));
+							if (
+								finalSt.isSymbolicLink() &&
+								deps.pinnedHeadSymlinkPaths !== undefined &&
+								!deps.pinnedHeadSymlinkPaths.has(path)
+							)
+								finalSymlinkOk = false;
+						} catch {
 							finalSymlinkOk = false;
-					} catch {
-						finalSymlinkOk = false;
-					}
-					canonicalCovered =
-						ancestorsOk &&
-						finalSymlinkOk &&
-						isContainedPath(rootReal, targetReal) &&
-						(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
+						}
+						canonicalCovered =
+							ancestorsOk &&
+							finalSymlinkOk &&
+							isContainedPath(rootReal, targetReal) &&
+							(localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel));
 					} catch {
 						// Missing/dangling at coverage time: not covered.
 					}
@@ -2344,8 +2352,7 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: normalizedHash !==
-										contentHashOf(normalizeLineEndings(expectedRemote))
+									: normalizedHash !== contentHashOf(normalizeLineEndings(expectedRemote))
 							)
 								throw new Error(
 									`remote file ${file.path} content does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -2543,8 +2550,7 @@ export async function buildUnifiedIndex(
 						for (const chunk of perFileChunks.get(path) ?? []) {
 							const idx = chunks.indexOf(chunk);
 							if (idx < 0) continue;
-							if (hitIndices.includes(idx) && !mismatchedIndices.includes(idx))
-								reusedChunks -= 1;
+							if (hitIndices.includes(idx) && !mismatchedIndices.includes(idx)) reusedChunks -= 1;
 							else embeddedChunks -= 1;
 						}
 						db.query(
@@ -2612,10 +2618,7 @@ export async function buildUnifiedIndex(
 					// zero-chunk). Unpinned builds stamp no kb_files rows,
 					// so keep the legacy contract: distinct chunk-bearing
 					// paths only, with no inventory rows implied.
-					docCount:
-						deps.pinnedHeadText !== undefined
-							? fileHashByPath.size
-							: perFileChunks.size,
+					docCount: deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
