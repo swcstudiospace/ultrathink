@@ -4646,6 +4646,31 @@ async function snapshotTree(
 		} catch {
 			return false;
 		}
+/** How a snapshot records the target a symlink resolves to. Every capture must
+ * spell it the same way, or a link nobody touched reads as a tamper write. */
+function followedTargetSuffix(target: Stats): string {
+	return `:t:${target.mode}:${target.size}:${target.mtimeMs}:${target.ctimeMs}:${target.ino}:${target.dev}`;
+}
+
+/** Longest step of the kernel clock that stamps files (100 Hz), plus the
+ * millisecond that a runtime which rounds stat times down can lose. */
+const FILE_CLOCK_STEP_MS = 11;
+
+/** Stats a path once its last change lies a whole file-clock step back. Two
+ * writes within one step carry equal mtime and ctime, so a stat taken inside
+ * the step would also describe a same-size write that lands after it. A stamp
+ * well in the future (clock set back, remote file system) is not waited for,
+ * nor is a file that something keeps writing: its next stamp differs anyway. */
+function settledStat(read: () => Stats): Stats {
+	for (let attempt = 0; ; attempt += 1) {
+		const readAt = Date.now();
+		const stat = read();
+		const age = readAt - Math.max(stat.mtimeMs, stat.ctimeMs);
+		if (attempt === 3 || age > FILE_CLOCK_STEP_MS || age < -1_000) return stat;
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FILE_CLOCK_STEP_MS + 1);
+	}
+}
+
 	};
 	// F-69: fingerprint an outside-root dir target by its own stat plus a bounded recursive listing (per-entry stat incl. ctime), so creating/replacing/writing files inside it changes the fingerprint -- never a constant.
 	const outsideDirFingerprint = (abs: string): string => {
@@ -4682,7 +4707,7 @@ async function snapshotTree(
 				}
 				const p = rel ? `${rel}/${e.name}` : e.name;
 				try {
-					const st = lstatSync(join(dir, e.name));
+					const st = settledStat(() => lstatSync(join(dir, e.name)));
 					parts.push(
 						`${p}:${st.mode}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.dev}:${st.isDirectory() && !st.isSymbolicLink() ? "d" : st.isSymbolicLink() ? "l" : "f"}`,
 					);
@@ -4750,7 +4775,7 @@ async function snapshotTree(
 			seenPaths.add(path);
 			const abs = join(root, path);
 			try {
-				const stat = lstatSync(abs);
+				const stat = settledStat(() => lstatSync(abs));
 				if (stat.isDirectory()) {
 					// F-46: include meta so create-then-delete under dir diffs.
 					fingerprints.set(
@@ -4782,7 +4807,7 @@ async function snapshotTree(
 					// fingerprint even when the target lives outside cwd.
 					let suffix = "";
 					try {
-						const tStat = statSync(abs);
+						const tStat = settledStat(() => statSync(abs));
 						// F-51: ctimeMs included -- a write-through edit (even
 						// same-size with mtime restored via utimes) advances ctime,
 						// which cannot be rolled back, so it diffs and is audited.
@@ -4794,7 +4819,7 @@ async function snapshotTree(
 						suffix =
 							!snapTargetInside(abs) && tStat.isDirectory()
 								? outsideDirFingerprint(abs)
-								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
+								: followedTargetSuffix(tStat); // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
@@ -4844,7 +4869,7 @@ async function snapshotTree(
 											try {
 												const post = statSync(abs);
 												if (post.ino === fst.ino && post.dev === fst.dev)
-													suffix = `:t:${post.mode}:${post.size}:${post.mtimeMs}:${post.ctimeMs}:${post.ino}`;
+													suffix = followedTargetSuffix(post);
 											} catch {
 												/* keep pre-read suffix */
 											}
