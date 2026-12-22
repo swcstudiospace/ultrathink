@@ -369,6 +369,29 @@ describe("buildPlanView", () => {
 		);
 		expect(selectorCandidateText("Cache-first rollout, migration later.")).toBe("");
 	});
+	test("one-word fragments split across NODE sections fail unless the node's own fields print them there", () => {
+		const nodeXml = (question: string, rationale: string, conclusion: string) =>
+			`<NODE id="n1" kind="understand" title="Understand"><QUESTION>${question}</QUESTION><DEPENDS_ON></DEPENDS_ON><RATIONALE>${rationale}</RATIONALE><CONCLUSION>${conclusion}</CONCLUSION></NODE>`;
+		const viewOf = (
+			fields: { question: string; thinking: string; conclusion: string },
+			xml: string,
+		) => {
+			const r = record();
+			Object.assign(r.graph!.nodes[0] as object, fields);
+			r.result.xml = xml;
+			return buildPlanView(r, 0).fullPromptXml;
+		};
+		// Every word is in some field, but the fields never say them in this order.
+		const seeds = { question: "", thinking: "yes the store works", conclusion: "postgres is done" };
+		expect(viewOf(seeds, nodeXml("Postgres?", "Yes.", "Done."))).toBeUndefined();
+		expect(viewOf(seeds, nodeXml("Postgres?", "", "Yes."))).toBeUndefined();
+		// The same words where the node holds them are its genuine rendering.
+		const terse = { question: "Postgres?", thinking: "Yes.", conclusion: "Done." };
+		const genuine = nodeXml("Postgres?", "Yes.", "Done.");
+		expect(viewOf(terse, genuine)).toBe(genuine);
+		// Genuine fragments put into another section order are not.
+		expect(viewOf(terse, nodeXml("Done.", "Yes.", "Postgres?"))).toBeUndefined();
+	});
 	test("F-34: genuine NODE title containing '>' exposes fullPromptXml; cross-field bigram-seeded SCOPE sentence suppresses it", () => {
 		const gt = record();
 		const gn = gt.graph!.nodes[0] as unknown as Record<string, unknown>;
