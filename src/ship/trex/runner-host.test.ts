@@ -1288,7 +1288,9 @@ describe("review round-6 fixes (F-1..F-8)", () => {
 	test("F-2: pre-existing shared tempRoot mode is preserved (no chmod)", () => {
 		const shared = mkdtempSync(join(tmpdir(), "trex-shared-root-"));
 		try {
-			chmodSync(shared, 0o1777);
+			// Through chmod(1): Bun 1.2 drops the sticky bit from the mode it is given.
+			expect(spawnSync("chmod", ["1777", shared]).status).toBe(0);
+			expect(statSync(shared).mode & 0o7777).toBe(0o1777);
 			createRunnerSandboxHost({
 				limits: { slots: 1, leaseMs: 60_000 },
 				tempRoot: shared,
