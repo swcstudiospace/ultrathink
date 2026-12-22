@@ -34,14 +34,11 @@ import {
 	effectiveOrigins,
 	ensureAnchorKey,
 	readAnchorKeyFileBound,
-	pinTrustedAnchorKey,
 	readTrustedAnchorKey,
-	sealForRecord,
 	sealForRecordWithKey,
 	stemOfPath,
 	verifyOriginSeal,
 	verifyOriginSealWithKey,
-	withOriginSeal,
 } from "../claude/origin-seal.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { createDecisions } from "../decisions/gate.ts";
@@ -2461,17 +2458,6 @@ function hasPriorTrustRoot(lexical: string): boolean {
 	}
 	return false;
 }
-function sessionsDirIdentityProven(lexical: string, candidate: SessionsAnchor): boolean {
-	const key = readTrustedAnchorKey(lexical);
-	if (key === null) return sessionsAnchorBootstrap() && !hasPriorTrustRoot(lexical);
-	if (key === undefined) return false;
-	// F-5: a sidecar match alone (even exact) never proves identity - it
-	// MACs under the very key whose provenance is in doubt, so a planted
-	// key+sidecar pair naming a swapped-in dir would pass. Seal proof in
-	// sessionsDirResetProven is the only key-present proof.
-	void candidate;
-	return false;
-}
 /**
  * F-7: in-code legitimacy proof for a reset re-anchor of a missing-anchor dir.
  * The env var alone is caller-set and the one-shot guard is per-process, so a
@@ -2511,8 +2497,7 @@ function sessionsDirResetProven(
 		return sessionsAnchorBootstrap() && records.length > 0 && !hasPriorTrustRoot(lexical);
 	}
 	if (key === undefined) {
-		// A corrupt/unreadable key fails closed: sessionsDirIdentityProven
-		// is false for a corrupt key and ensureAnchorKey refuses it
+		// A corrupt/unreadable key fails closed: ensureAnchorKey refuses it
 		// (replaceCorrupt=false), so no bootstrap/rotation over it is
 		// reachable. Recovery is the manual key removal in ANCHOR_RECOVERY.
 		return false;
@@ -2892,18 +2877,6 @@ function hasEstablishedMarker(lexical: string, candidate: SessionsAnchor): boole
 	} catch {
 		return false;
 	}
-}
-/** True when any record in lexical verifies its seal under the existing key (F-5 rotation guard). */
-function hasVerifyingSealedRecord(lexical: string): boolean {
-	try {
-		for (const name of readdirSync(lexical)) {
-			if (!name.endsWith(".json") || name === "last.json") continue;
-			const bound = readRecordNoFollowBound(join(lexical, name));
-			if (!bound || (bound.record as { originSeal?: unknown }).originSeal === undefined) continue;
-			if (verifyOriginSeal(bound.record, stemOfPath(name), dirname(lexical))) return true;
-		}
-	} catch { /* fail closed below via caller */ }
-	return false;
 }
 /** Test seam: generate+pinned-by-this-process marker key and write the established marker for a test-seeded anchor (see seedSession in cli.test.ts). */
 export function establishMarkerForTest(lexical: string, candidate: SessionsAnchor): boolean {
@@ -3371,8 +3344,8 @@ function sessionsPin(): SessionsPin | undefined {
 				anchorResetConsumed = true;
 			// F-4: gate on production ESTABLISHMENT, not on verifying seals: a
 			// planted key+anchor+sidecar acquires a verifying genuine record as
-			// soon as host writers seal under it, so hasVerifyingSealedRecord
-			// must not be what keeps it pinned forever. No marker = never
+			// soon as host writers seal under it, so a verifying
+			// seal must not be what keeps it pinned forever. No marker = never
 			// established by production = rotate once (and mark established).
 			} else if (!hasEstablishedMarker(lexical, candidate)) {
 				// F-4: on the default path a matching anchor whose key has
@@ -4153,7 +4126,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 			// prefix form (headsCompatible, as headVerified does elsewhere): a
 			// pre-existing abbreviated (7-char) entry head still verifies, instead of
 			// silently vanishing from find. Author continuity below still required.
-			const verifyEntry = (entry: PrRef, _attempts: Record<string, unknown>[] = []) =>
+			const verifyEntry = (entry: PrRef, _attempts: readonly { headSha?: unknown }[] = []) =>
 				status !== undefined &&
 				(headsCompatible(status.headSha, entry.head) ||
 					_attempts.some((a) => attemptHeadOk(a.headSha, entry.head, status))) &&
@@ -4163,12 +4136,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				// for author-less entries and recorded-author continuity
 				// otherwise; this clause is the recorded-author restatement.
 				(entry.author === undefined || status.author.toLowerCase() === entry.author.toLowerCase());
-			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive, Array.isArray(ship?.attempts) ? (ship.attempts as Record<string, unknown>[]) : []) : false;
+			liveOk = liveMatches && validatedLive ? verifyEntry(validatedLive, Array.isArray(ship?.attempts) ? ship.attempts : []) : false;
 			// F-5: the live slot gets the same merge-provenance gate as history: a merged claim requires GitHub MERGED, and any present mergedAt / merge-SHA token must corroborate. Placement (live vs history) must not change the GitHub proof required.
 			if (liveOk && ship) {
-				const liveAttempts = Array.isArray(ship.attempts)
-					? (ship.attempts as Record<string, unknown>[])
-					: [];
+				const liveAttempts = Array.isArray(ship.attempts) ? ship.attempts : [];
 				const liveMergeAttempts = liveAttempts.filter(
 					(a) => a?.step === "merge" && a?.outcome === "passed",
 				);
@@ -4198,7 +4169,7 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number, github?: 
 				if (
 					liveOk &&
 					liveNeedsCorroboration &&
-					validatedLive.author === undefined &&
+					validatedLive?.author === undefined &&
 					authUser === undefined
 				)
 					liveOk = false;
@@ -4424,7 +4395,6 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 		const ghMergedMs = status.mergedAt ? Date.parse(status.mergedAt) : undefined;
 		const ghMergeSha = status.mergeSha ?? status.mergeCommitSha;
-		const nowMs = ctx.deps.now();
 		if (
 			opts.mergedAt !== undefined &&
 			(ghMergedMs === undefined ||

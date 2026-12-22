@@ -238,6 +238,12 @@ interface LiveHandle extends SandboxHandle {
 	expiryRearm: Set<(expiresAt: number, baseNow: number) => void>;
 }
 
+/** The four variables that pin git to one worktree of the source repository. */
+type PinnedGitEnv = Record<
+	"GIT_DIR" | "GIT_WORK_TREE" | "GIT_COMMON_DIR" | "GIT_INDEX_FILE",
+	string
+>;
+
 /**
  * Creates a {@link SandboxHost} over plain child processes on the
  * current (runner) host. Slot, lease, and no-preemption semantics
@@ -767,7 +773,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			return buf.toString("utf8");
 		} finally { closeSync(fd); }
 	}
-	function pinnedGitEnv(dir: string, sourceRoot: string): Record<string, string> | null {
+	function pinnedGitEnv(dir: string, sourceRoot: string): PinnedGitEnv | null {
 		try {
 			const canon = (p: string): string => {
 				try {
@@ -827,7 +833,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			if (version < 2 || version > 4) return bad();
 			let pos = 12;
 			const parts: string[] = [];
-			let prevName = Buffer.alloc(0);
+			let prevName: Buffer = Buffer.alloc(0);
 			for (let i = 0; i < count; i += 1) {
 				if (pos + 40 + hashLen + 2 > buf.length) return bad();
 				const mode = buf.readUInt32BE(pos + 24);
@@ -1419,7 +1425,6 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					}
 					const bases = spec.startsWith("/") ? [spec] : spec.startsWith(".") ? [resolve(dirname(scriptReal), spec)] : bareBases;
 					// F-7: bunfig preloads from the script's dir and every ancestor, plus tsconfig path aliases.
-					let specFound = false;
 					addBunfigPreloads(dirname(scriptReal));
 					if (!spec.startsWith(".") && !spec.startsWith("/")) {
 						const { paths } = tsconfigPathsFor(dirname(scriptReal));
@@ -1433,7 +1438,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 						if (best !== null) {
 							const star = best[0].indexOf("*");
 							const mid = star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
-							for (const t of best[1]) if (tryExpand(t.includes("*") ? t.replace("*", mid) : t)) specFound = true;
+							for (const t of best[1]) tryExpand(t.includes("*") ? t.replace("*", mid) : t);
 						}
 					}
 					for (const base of bases) {
@@ -1461,7 +1466,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 								for (const cand of candidates) if (tryExpand(cand)) found = true;
 							}
 						}
-						if (found) { specFound = true; break; }
+						if (found) break;
 						if (spec.startsWith(".") || spec.startsWith("/")) break;
 					}
 					// F-40: an unfound specifier (optional/peer deps, exports conditions not enumerated) no longer refuses; resolvable targets above are fingerprinted.
@@ -1592,9 +1597,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 	 * the only config) is a successful empty list, not a failure.
 	 * The scratch file is read back through the same still-open fd.
 	 */
-	function fdStamp(fd: number): string | null { try { const s = fstatSync(fd, { bigint: true }); return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; } catch { return null; } }
-function openAnonymousScratchFd(dir: string): number { const flag = (fsConstants as unknown as Record<string, number | undefined>).O_TMPFILE; if (typeof flag === "number") { try { return openSync(dir, flag | fsConstants.O_RDWR, 0o600); } catch { /* fall through to path+unlink */ } } const out = join(dir, "out"); const fd = openSync(out, fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600); try { rmSync(out, { force: true }); } catch { /* fd use still correct */ } return fd; }
-function streamConfigNames(cwd: string, withValues = false): string[] | null {
+	function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		try {
 			// Capture via a pipe (spawnSync buffer), never a scratch
 			// file fd: a same-uid survivor enumerating
@@ -2388,7 +2391,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			// ENOBUFS at the 10MiB pipe cap.
 			const devNullInFd = inFd === undefined ? openSync(devNull, "r") : undefined;
 			const devNullOutFd = outFd === undefined ? openSync(devNull, "w") : undefined;
-			let result: ReturnType<typeof spawnSync<string>>;
+			let result: SpawnSyncReturns<Buffer>;
 			try {
 				// F-3: last-moment recheck immediately before exec, plus
 				// the pure-fs info/attributes binding check (see above).
@@ -2508,18 +2511,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		oid: string;
 		path: string;
 	}
-	function parseLsTreeRecord(raw: string): TreeEntry | null {
-		const tab = raw.indexOf("\t");
-		if (tab < 0) return null;
-		const parts = raw.slice(0, tab).split(" ");
-		if (parts.length !== 3) return null;
-		return {
-			mode: parts[0] as string,
-			type: parts[1] as string,
-			oid: parts[2] as string,
-			path: raw.slice(tab + 1),
-		};
-	}
 	/**
 	 * Leaf entries derived from the pinned commit/tree objects
 	 * themselves, each rehashed against its OID before its contents
@@ -2542,7 +2533,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		const MAX_TREE_ENTRIES = 1_000_000;
 		const MAX_TREE_DEPTH = 1024;
 		const MAX_TREE_BYTES = 256 * 1024 * 1024;
-		const MAX_ENTRY_BYTES = 1024 * 1024;
 		const scratch = mkdtempSync(join(tempRoot, "trex-tree-"));
 		try { chmodSync(scratch, 0o700); } catch { /* mkdtemp is 0700 on POSIX */ }
 		try {
@@ -2840,12 +2830,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	}
 	function fetchBlobToFile(cwd: string, oid: string, scratchDir: string): VerifiedObject | null {
 		return fetchObjectToFile(cwd, "blob", oid, scratchDir);
-	}
-	/** Reads a small text file (symlink target / attrs line source), refusing oversized files instead of buffering them whole. */
-	function readLimitedText(path: string, maxBytes = 4096): string | null {
-		// F-61: fd-bounded read, no stat-then-readFileSync race.
-		const b = readBoundedBuffer(path, maxBytes);
-		return b === null ? null : b.toString("utf8");
 	}
 	/**
 	 * True when a pinned symlink at `relPath` with `target` resolves
@@ -3653,7 +3637,7 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 				// would be transformed separately and double the CR.
 				// The held CR is flushed whole with the remainder at
 				// EOF, preserving a lone trailing CR exactly as
-				// expectedBytes does.
+				// git's own checkout does.
 				while (safe > 0 && pending[safe - 1] === "\r") safe -= 1;
 				if (safe > 0) {
 					sink(Buffer.from(transform(pending.slice(0, safe)), "latin1"));
@@ -4043,23 +4027,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 			eol !== "set"
 		);
 	}
-	/** Worktree bytes for a blob under the pinned tree's attributes (ident/eol only). */
-	function expectedBytes(entry: TreeEntry, blob: Buffer, record: AttrMap): Buffer {
-		const isBinary = blob.subarray(0, 8000).includes(0);
-		const target = conversionTarget(record, isBinary);
-		const applyIdent = identApplies(record, isBinary);
-		if (target === null && !applyIdent) return blob;
-		let text = blob.toString("latin1");
-		if (applyIdent) {
-			text = text.replace(/\$Id(?::[^$\n]*?)?\$/g, () => `$Id: ${entry.oid} $`);
-		}
-		if (target === "crlf") {
-			text = text.replace(/\r\n/g, "\n").replace(/(?<!\r)\n/g, "\r\n");
-		} else if (target === "lf") {
-			text = text.replace(/\r\n/g, "\n");
-		}
-		return Buffer.from(text, "latin1");
-	}
 	function isSafeTreePath(path: string): boolean {
 		if (
 			path.length === 0 ||
@@ -4396,26 +4363,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 	}
 	function pinnedSourceFor(sourceRoot: string): Map<string, string> | undefined {
 		return pinnedSourceLeaves.get(realpathOrResolve(sourceRoot));
-	}
-	/** F-2/F-8: pinned-at-first-acquire source leaf must match; unpinned pins on first use. */
-	function pinSourceLeafOnFirstUse(sourceRoot: string, entry: TreeEntry): void {
-		const key = realpathOrResolve(sourceRoot);
-		let map = pinnedSourceLeaves.get(key);
-		if (map === undefined) {
-			map = new Map();
-			pinnedSourceLeaves.set(key, map);
-		}
-		if (!map.has(entry.path)) {
-			const desc = sourceLeafDescriptor(sourceRoot, entry);
-			// F-1: in anchored mode only a leaf already matching its anchored
-			// blob may be pinned; mismatches fall through to strict checks
-			// instead of being self-baselined. Legacy mode pins as-is.
-			if (
-				expectedHeadSha === undefined ||
-				(entry.mode !== "120000" && desc.startsWith("file:") && desc.endsWith(`:${entry.oid}`))
-			)
-				map.set(entry.path, desc);
-		}
 	}
 	function sourceFileIntact(sourceRoot: string, entry: TreeEntry, convertedDigest: string): boolean {
 		// F-2: never pin on first use inside verifyPristine — that
@@ -4979,8 +4926,6 @@ function streamConfigNames(cwd: string, withValues = false): string[] | null {
 		if (snapWasNull) {
 			const parsedCur: [string, string][] = [];
 			for (const file of [...new Set(stripFiles.map((f) => resolve(f)))]) {
-				let fst: ReturnType<typeof lstatSync>;
-				try { fst = lstatSync(file); } catch { continue; }
 				let ftext: string;
 				try { const fb = readBoundedBuffer(file, 64 * 1024 * 1024); if (fb === null) continue; ftext = fb.toString("utf8"); } catch { continue; }
 				let fsection = "";

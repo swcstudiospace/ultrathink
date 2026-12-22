@@ -28,7 +28,6 @@ import {
 	effectiveOrigins,
 	sealForRecordWithKey,
 	stemOfPath,
-	verifyOriginSeal,
 	verifyOriginSealWithKey,
 } from "../claude/origin-seal.ts";
 

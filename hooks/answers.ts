@@ -6,7 +6,6 @@
  * answers back into this session's clarifications and the saved spec XML.
  * Silent and fail-open.
  */
-import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../src/claude/atomic.ts";
 import { isChildInvocation } from "../src/claude/complete.ts";
 import { installChildReaper } from "../src/resilience/child.ts";

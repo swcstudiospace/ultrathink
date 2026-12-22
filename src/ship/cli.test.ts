@@ -4971,8 +4971,10 @@ describe("session↔PR binding commands", () => {
 		const rec = JSON.parse(readFileSync(bindPath(), "utf8")) as {
 			ship: { history: { pr: Record<string, unknown>; mergedAt?: unknown }[] };
 		};
-		delete rec.ship.history[0].pr.author;
-		delete rec.ship.history[0].mergedAt;
+		const [merged] = rec.ship.history;
+		if (!merged) throw new Error("expected the merged ship in history");
+		delete merged.pr.author;
+		delete merged.mergedAt;
 		writeFileSync(bindPath(), JSON.stringify(rec));
 		// Re-stamp origin seal surgery above invalidated it; find must still
 		// refuse the author-less merged history entry.

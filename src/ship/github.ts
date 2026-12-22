@@ -546,8 +546,9 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 					[...text.matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)]
 						.map((m) => m[1])
 						.filter(
-							(n) =>
-								fields.includes(n!) &&
+							(n): n is string =>
+								n !== undefined &&
+								fields.includes(n) &&
 								// F-15/F-8: required fields are never dropped, named
 								// or not; baseRefName is optional in the result, so
 								// a gh rejecting only it must be able to drop it

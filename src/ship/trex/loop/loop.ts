@@ -65,7 +65,7 @@ import {
 	type Stats,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import * as nodeFs from "node:fs";
 import * as nodeHttp from "node:http";
 import * as nodeHttps from "node:https";
@@ -1058,7 +1058,7 @@ export function clearTrexQuarantineMarker(cwd: string): void {
 					return true;
 				}
 			});
-			if (kept.length * 1 !== raw.split("\n").filter(Boolean).length) writeFileNoFollow(journal, kept.length ? `${kept.join("\n")}\n` : "");
+			if (kept.length * 1 !== raw.split("\n").filter(Boolean).length) writeFileNoFollow(journal, Buffer.from(kept.length ? `${kept.join("\n")}\n` : ""));
 		} catch {
 			/* absent */
 		}
@@ -2069,9 +2069,9 @@ function harvestTrexHostSecretValues(cwd: string = process.cwd()): string[] {
 	{
 		const walkCred = (dir: string, depth: number): void => {
 			if (depth < 0 || files.length > 600) return;
-			let ents: ReturnType<typeof readdirSync> extends infer T ? T : never;
-			try { ents = readdirSync(dir, { withFileTypes: true }) as typeof ents; } catch { return; }
-			for (const e of ents as unknown as Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>) {
+			let ents: Dirent[];
+			try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+			for (const e of ents) {
 				const p = join(dir, e.name);
 				if (e.isDirectory()) walkCred(p, depth - 1);
 				else if (e.isFile() && !files.includes(p)) {
@@ -5752,10 +5752,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const posixTimersBefore = trexPosixTimerIds(); const timerFdBefore = trexTimerFdCount(); const caughtSignalsBefore = trexCaughtSignalMask(); // F-69(new): session baselines for the settle POSIX-timer ledger
 			// F-67: mediation state is declared before setup and restored by an outer finally, so a setup failure cannot poison the driver process.
 			let mediationViolated = "";
-			// F-67: bytes the mediated guards legitimately returned to the fixer (fs reads) or the sanctioned runner handed back (sandbox stdout/stderr) -- subtracted from the /proc/self/io rchar ledger at settle so only unmediated (captured-FFI) reads remain.
-			let sanctionedReadBytes = 0;
-			let sanctionedReadCalls = 0; // F-70 (round 3): mediated-read call count for the syscr ledger below
-			const countSanctionedRead = (v: unknown): void => { sanctionedReadCalls += 1; try { if (typeof v === "string") sanctionedReadBytes += Buffer.byteLength(v); else if (v instanceof Uint8Array) sanctionedReadBytes += v.byteLength; else if (v && typeof v === "object" && typeof (v as { bytesRead?: unknown }).bytesRead === "number") sanctionedReadBytes += (v as { bytesRead: number }).bytesRead; else if (typeof v === "number") sanctionedReadBytes += v; } catch { /* best-effort */ } };
 			// F-69 (overlap): globalThis intrinsic bindings (Date/Buffer/...) snapshotted after mediation patches install (below, like the process object) -- a fixer assignment to globalThis.Date persisted past restore because only prototypes/constructors were snapshot/locked, poisoning later driver clock reads (quarantine marker stamping/TTL). Populated at the process-snapshot point; checked/restored like prototypes.
 			const GLOBAL_BINDING_NAMES = ["Date", "Buffer", "process", "Object", "Function", "Array", "String", "Number", "Boolean", "BigInt", "Symbol", "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Promise", "Proxy", "Reflect", "JSON", "Math", "Intl", "Atomics", "ArrayBuffer", "SharedArrayBuffer", "DataView", "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "fetch", "URL", "URLSearchParams", "TextEncoder", "TextDecoder", "crypto"] as const;
 			let globalBindingSnapshot = new Map<string, PropertyDescriptor>();
@@ -5797,14 +5793,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}
 			};
 			try {
-			savedEnv = { ...process.env };
-			const scrubbedEnv = buildSandboxEnv(savedEnv, config.sandbox.envAllowlist).env;
+			const sessionEnv = { ...process.env };
+			savedEnv = sessionEnv;
+			const scrubbedEnv = buildSandboxEnv(sessionEnv, config.sandbox.envAllowlist).env;
 			for (const k of Object.keys(process.env)) delete process.env[k];
 			Object.assign(process.env, scrubbedEnv);
 			// F-59: block in-process network exfiltration during the fixer session (fetch stub); any attempt voids trust below.
 			origFetch = globalThis.fetch;
 			let fixerFetchAttempted = false;
-			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as typeof fetch;
+			globalThis.fetch = (() => { fixerFetchAttempted = true; return Promise.reject(new Error("network disabled during fixer session")); }) as unknown as typeof fetch;
 			// F-70: mediate the in-process fixer seam for the session only (restored in finally): host-credential fs reads (~/.ssh, ~/.aws, gh hosts, kube/docker/gpg, netrc/npmrc/pypirc) and ALL in-process network/process egress (http/https/net raw sockets/dns/child_process spawns) are refused BEFORE any bytes leave, not merely audited after. Any attempt voids trust into the catch audit/restore path below. Legitimate execution goes through ctx.runSandboxed (the bubblewrap runner's own spawn binding is not the patched module property).
 			type AnyFn = (...a: never[]) => unknown;
 			const patchMod = (obj: Record<string, unknown> | undefined, key: string, fn: AnyFn): void => {
@@ -5834,7 +5831,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const home = homedir().replace(/\\/g, "/");
 				const cands = [s.replace(/\\/g, "/"), s.startsWith("~/") ? `${home}/${s.slice(2)}` : s.replace(/\\/g, "/")];
 				// F-68: any homedir path, any XDG state dir, tmpdir outside cwd, and /proc/<pid>/environ (the pre-scrub env) are credential surface -- not only the listed subdirs.
-				const xdgDirs = [savedEnv.XDG_CONFIG_HOME, savedEnv.XDG_DATA_HOME, savedEnv.XDG_CACHE_HOME, savedEnv.XDG_STATE_HOME].filter((v): v is string => typeof v === "string" && v.length > 0).map((v) => v.replace(/\\/g, "/"));
+				const xdgDirs = [sessionEnv.XDG_CONFIG_HOME, sessionEnv.XDG_DATA_HOME, sessionEnv.XDG_CACHE_HOME, sessionEnv.XDG_STATE_HOME].filter((v): v is string => typeof v === "string" && v.length > 0).map((v) => v.replace(/\\/g, "/"));
 				return cands.some((n) => { const r = resolveGuardPath(n); const special = (/(?:^|\/)\.git\/config$/.test(r) || /(?:^|\/)\.gitconfig$/.test(r) || /(?:^|\/)\.config\/git\/config$/.test(r) || /(?:^|\/)trex-quarantine-journal\.jsonl$/.test(r) || /(?:^|\/)\.loop-persistent-secret/.test(r) || /^\/proc\/\d+\/environ$/.test(r) || /^\/proc\/self\/environ$/.test(r) || /(?:^|\/)\.git\/config$/.test(n) || /(?:^|\/)\.gitconfig$/.test(n)); if (special) return true; if (inFixerCwd(r)) return false; // F-68: checkout under HOME/XDG/tmpdir is not credential surface once realpath-resolved inside cwd
 					return r.startsWith(home) || xdgDirs.some((d) => r.startsWith(resolveGuardPath(d))) || r.startsWith(tmpdir().replace(/\\/g, "/")); });
 			};
@@ -5927,7 +5924,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				}
 			}
 			// F-70/F-72: guard WRITE methods too -- writes to home-dir gitconfig/driver files outside the checkout are outside the tree diff, so refuse them; /tmp and in-cwd writes stay allowed.
-			const fixerCwdReal = (() => { try { return realpathSync(input.cwd); } catch { return input.cwd; } })();
 			const homeOutsideCwd = (p: unknown): boolean => {
 				if (typeof p !== "string" && !(p instanceof URL)) return false;
 				let s = String(p).replace(/^file:\/\//, "");
@@ -6116,7 +6112,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				for (const cf of credTimesBefore.keys()) out.add(cf);
 				// F-71: fingerprint home/XDG-config top-level files (e.g. ~/.bashrc) too -- a captured-handle write there is neither a credential path nor a symlink target, so without this it was undetectable.
 				try { const homeTop = homedir(); for (const e of (origReaddirForAudit(homeTop, { withFileTypes: true }) as unknown) as AuditEnt[]) { const p = join(homeTop, e.name); if (e.isFile() && !inFixerCwd(resolveGuardPath(p))) out.add(p); if (out.size > 4000) break; } } catch { /* no home */ }
-				try { for (const xd of [savedEnv.XDG_CONFIG_HOME].filter((v): v is string => typeof v === "string" && v.length > 0)) for (const e of (origReaddirForAudit(xd, { withFileTypes: true }) as unknown) as AuditEnt[]) { const p = join(xd, e.name); if (e.isFile() && !inFixerCwd(resolveGuardPath(p))) out.add(p); } } catch { /* no xdg config */ }
+				try { for (const xd of [sessionEnv.XDG_CONFIG_HOME].filter((v): v is string => typeof v === "string" && v.length > 0)) for (const e of (origReaddirForAudit(xd, { withFileTypes: true }) as unknown) as AuditEnt[]) { const p = join(xd, e.name); if (e.isFile() && !inFixerCwd(resolveGuardPath(p))) out.add(p); } } catch { /* no xdg config */ }
 				const scanCwd = (dir: string, depth: number): void => {
 					if (depth < 0 || out.size > 4000) return;
 					let ents: AuditEnt[] = [];
@@ -6183,11 +6179,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			try { const bunObj = (globalThis as unknown as { Bun?: Record<string, unknown> }).Bun; if (bunObj) for (const bk of ["spawn", "spawnSync", "$", "dlopen", "connect", "serve", "file", "write"]) { try { const bd = origGetOwnPropertyDescriptors(bunObj)[bk] as PropertyDescriptor | undefined; if (bd && "value" in bd && bd.writable) { origDefineProperty(bunObj, bk, { ...bd, writable: false }); mediationRestore.push(() => { try { origDefineProperty(bunObj, bk, bd); } catch { /* restored */ } }); } } catch { /* best-effort */ } } } catch { /* no Bun */ }
 			// F-67: pre-load bun:ffi and patch its exports so a FRESH import during the session gets the refusal, not the genuine dlopen (patching the Bun.dlopen property alone never touches the bun:ffi module binding); a fresh require of bun:ffi/ffi via createRequire also voids trust.
 			try { const ffiMod = await import("bun:ffi") as unknown as Record<string, unknown>; for (const fn of ["dlopen", "define", "FFIType"]) if (typeof ffiMod[fn] === "function") patchMod(ffiMod, fn, guardNet(`bun:ffi.${fn}`)); } catch { /* no bun:ffi in this runtime */ }
-			// F-67: settle ledgers for a synchronous captured-FFI block (no pid/fd/handle, libc already mapped so maps/thread ledgers see nothing): /proc/self/io rchar (bytes read via syscalls incl. FFI open/read of /proc/self/environ) and /proc/net/snmp Tcp ActiveOpens (sync connect/send/close). Baselines taken after all mediation setup reads; sanctioned mediated reads are subtracted at settle.
+			// F-67: settle ledgers for a synchronous captured-FFI block (no pid/fd/handle, libc already mapped so maps/thread ledgers see nothing): /proc/self/io rchar (bytes read via syscalls incl. FFI open/read of /proc/self/environ) and /proc/net/snmp Tcp ActiveOpens (sync connect/send/close). Baselines taken after all mediation setup reads; only measured driver-owned reads are credited at settle.
 			const ioRcharNow = (): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === "rchar") return Number(v); } } catch { /* no /proc */ } return null; };
 			const ioFieldNow = (field: string): number | null => { try { for (const l of readFileSync("/proc/self/io", "utf8").split("\n")) { const [k, v] = l.trim().split(/\s+/); if (k === field) return Number(v); } } catch { /* no /proc */ } return null; }; // F-70 (round 3): durable per-task kernel counters (syscr/read_bytes) -- a synchronous captured-FFI open/read/sendto block increments these even though no sampler/ledger can interleave mid-block
 			const tcpActiveOpensNow = (): number | null => { try { const lines = readFileSync("/proc/net/snmp", "utf8").split("\n"); for (let i = 0; i + 1 < lines.length; i += 1) { if (lines[i]?.startsWith("Tcp:")) { const names = (lines[i] as string).slice(4).trim().split(/\s+/); const idx = names.indexOf("ActiveOpens"); if (idx < 0) return null; return Number(((lines[i + 1] as string).slice(4).trim().split(/\s+/))[idx]); } } } catch { /* no /proc */ } return null; };
-			sanctionedReadBytes = 0; sanctionedReadCalls = 0; driverReadBytes = 0; driverSyscr = 0; // F-70 (round 3) + F-69 (round 4): driver counters start at the same baselines
+			driverReadBytes = 0; driverSyscr = 0; // F-70 (round 3) + F-69 (round 4): driver counters start at the same baselines
 			const rcharBefore = ioRcharNow(); const tcpOpensBefore = tcpActiveOpensNow(); const syscrBefore = ioFieldNow("syscr"); const readBytesBefore = ioFieldNow("read_bytes"); // F-70 (round 3): settle ledgers for sync captured-FFI reads
 			try {
 				// F-67: invoke the injected fixer closure (closures cannot be serialized to a child) -- env scrub + fetch stub + the mediation above + host-spawn void-trust below, with every edit diff-audited/restored. Previously an unconditional throw here made RESOLVED/RECHECK-after-fix unreachable.
@@ -6496,10 +6492,10 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= L - 1 && budget >
 							const key = (nums[0] as number) ^ (secretBytes[0] as number);
 							if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ key) === secretBytes[i])) return true;
 							// F-68: repeating multi-byte XOR key -- derive each key byte from the secret prefix and verify the whole sequence (single-byte derivation above garbles it).
-							for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } // F-68: key length 2..secret.length-1 -- kl==secret.length derives the key from the whole secret and verifies any sequence trivially
+							for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ (mk[i % kl] as number)) === secretBytes[i])) return true; } // F-68: key length 2..secret.length-1 -- kl==secret.length derives the key from the whole secret and verifies any sequence trivially
 						}
 						// F-68: multi-byte repeating XOR over the DECIMAL sequences above too.
-						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ mk[i % kl]) === secretBytes[i])) return true; } } // F-68: kl<secret.length (kl==length is the trivial identity derivation)
+						for (const seq of seqs) { const nums = seq.split(/[ ,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 255); if (nums.length < secretBytes.length) continue; for (let kl = 2; kl < secretBytes.length; kl += 1) { const mk = Array.from({ length: kl }, (_, i) => (nums[i] as number) ^ (secretBytes[i] as number)); if (nums.slice(0, secretBytes.length).every((n, i) => (n ^ (mk[i % kl] as number)) === secretBytes[i])) return true; } } // F-68: kl<secret.length (kl==length is the trivial identity derivation)
 					}
 				}
 			}
@@ -6849,7 +6845,7 @@ if (L <= 512) { let budget = 1_000_000; for (let kl = 1; kl <= L - 1 && budget >
 									break;
 								}
 							if (ok) return true;
-							for (let kl = 2; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; /* F-68(round4): kl<=sb.length incl. OTP kl==sb.length */ for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ mk[j % kl]) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
+							for (let kl = 2; kl <= sb.length; kl += 1) { const mk = Array.from({ length: kl }, (_, t) => (stream[i + t] as number) ^ (sb[t] as number)); let mok = true; /* F-68(round4): kl<=sb.length incl. OTP kl==sb.length */ for (let j = 0; j < sb.length; j += 1) if (((stream[i + j] as number) ^ (mk[j % kl] as number)) !== sb[j]) { mok = false; break; } if (mok) return true; } // F-68: kl<sb.length only (kl==length verified trivially)
 						}
 						// F-69: decoy-interleaved fragmented XOR (<=3 contiguous ct tokens per chunk) -- bounded-gap (<=4 decoy tokens between ct tokens) subsequence DFS, key lengths 1..8 (< sb.length), deadline fail-closed; consecutive pass above covers longer keys contiguously.
 						if (sb.length <= 512) for (let kl = 1; kl <= sb.length; kl += 1) /* F-67/F-68(round4): no cap; keys to L with decoy gaps audit too, incl. one-time-pad kl==L (fail-closed) */ {

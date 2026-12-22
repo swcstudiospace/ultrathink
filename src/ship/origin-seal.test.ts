@@ -101,13 +101,8 @@ describe("origin seal stamp / verify", () => {
 				),
 			).toBe(false);
 			// F-6: editing only plan body / result / decisions breaks the seal.
-			expect(
-				verifyOriginSeal(
-					{ ...stamped, plan: { task: { repo: "o/r" }, body: "planted" } },
-					"s",
-					dir,
-				),
-			).toBe(false);
+			const plantedPlan = { ...stamped, plan: { task: { repo: "o/r" }, body: "planted" } };
+			expect(verifyOriginSeal(plantedPlan, "s", dir)).toBe(false);
 			expect(
 				verifyOriginSeal({ ...stamped, result: { xml: "planted" } }, "s", dir),
 			).toBe(false);
@@ -124,7 +119,7 @@ describe("origin seal stamp / verify", () => {
 			expect(verifyOriginSeal(withMismatch, "s", dir)).toBe(true);
 			expect(
 				verifyOriginSeal(
-					{ ...withMismatch, repoMismatch: { labelled: "o/r", edited: "o/r" } } as typeof withMismatch,
+					{ ...withMismatch, repoMismatch: { labelled: "o/r", edited: "o/r" } } as unknown as typeof withMismatch,
 					"s",
 					dir,
 				),
