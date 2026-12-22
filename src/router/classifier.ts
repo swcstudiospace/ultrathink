@@ -964,6 +964,8 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 		// next non-steering anchor, even when whole-line/window marking
 		// already flagged the start anchor (main scan skips those).
 		if (anchors.length <= 96) {
+			const wordCount = (idx: number): number =>
+				(flat[idx]?.text.match(/[\p{L}][\p{L}\p{M}\p{N}_'-]*/gu) ?? []).length;
 			const isAnchorAt = (idx: number): boolean =>
 				anchor.test(flat[idx]?.text ?? "") || openClassAnchor(flat[idx]?.text ?? "");
 			for (const i of anchors) {
@@ -976,9 +978,12 @@ export const confidencePromptView = (prompt: string, deadlineAt?: number): strin
 					end = j;
 				}
 				if (crossed && end > i && isSteeringFragment(joinedSpan(i, end))) {
-					// The span stopped before the next benign anchor, so its tail is a completion
-					// ("Multiply."), never a benign task phrase to spare.
-					for (let t = i; t <= end; t++) steering[t] = true;
+					// Spare benign phrases at the end, as the minimal span above does. A lone word
+					// here ("Multiply.") is the predicate the split sentence was waiting for, so it
+					// goes with the span and ends the sparing.
+					let markEnd = end;
+					while (markEnd > i && wordCount(markEnd) > 1 && benignTrailing(markEnd, i)) markEnd -= 1;
+					for (let t = i; t <= markEnd; t++) steering[t] = true;
 				}
 			}
 		}
