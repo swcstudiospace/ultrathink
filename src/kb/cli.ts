@@ -1102,15 +1102,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				while ((m = pair.exec(text)) !== null) {
 					// F-31: skip matches already fully inside the retained tail (seen last chunk); only crossing/new matches harvest, avoiding duplicate pushes and tail-rescan growth.
 					if (m.index + m[0].length <= tail.length) continue;
-					const unescape = (raw: string): string => {
+					const unescapeJson = (raw: string): string => {
 						try {
 							return JSON.parse(`"${raw}"`) as string;
 						} catch {
 							return raw;
 						}
 					};
-					const key = unescape(m[1] as string);
-					const value = unescape(m[2] as string);
+					const key = unescapeJson(m[1] as string);
+					const value = unescapeJson(m[2] as string);
 					const normalized = key
 						.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
 						.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")

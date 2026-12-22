@@ -529,7 +529,7 @@ export function selectorCandidateText(text: string): string {
 			const prevNorm = fragIndex > 0 ? neighbourNorm(allLines[fragIndex - 1] ?? "") : "";
 			const nextNorm =
 				fragIndex < allLines.length - 1 ? neighbourNorm(allLines[fragIndex + 1] ?? "") : "";
-			if (false) return false; // bare digit = step marker ("1."), kept (F-5)
+			// A bare digit is a step marker ("1.") and is kept (F-5).
 			const ovDeclSteerP = (ws: readonly string[]): boolean => {
 				for (let i = 0; i < ws.length; i++) {
 					const w = ws[i]!;

@@ -805,7 +805,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	} catch {
 		/* collection re-checks intactness and fails closed */
 	} // F-67: mint the layer (genesis appends to .git/config) BEFORE capturing the baseline, so the baseline includes the driver's own genesis section and first-process collection is not refused
-	let earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window. F-72: let, re-captured after session seed below
+	const earlyGitSurfaceBaseline = trexGitSurfaceDigest(input.cwd); // F-69: captured after layer mint, still before the ci-suites/TREX window
 	// F-69: origin is validated against the independent driver-supplied repo slug, never adopted from on-disk config alone -- a poisoned remote.origin.url/url.insteadOf present at process start mismatches the expected slug, so the validated map carries the EXPECTED origin and the push-time re-check (curRemotes vs validated) fails closed instead of comparing poisoned against poisoned. No configured origin keeps the legacy empty-map behaviour.
 	const expectedOriginUrl = trexExpectedRemoteUrl(input.repo);
 	const configuredRemoteUrls = trexValidatedRemoteUrls(input.cwd);
@@ -1777,7 +1777,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// TREX finish baseline) and re-verify it post-fix; also pin the first
 	// post-fix tree digest so later post checks must match it exactly.
 	const gitSurfaceDigest = (cwd: string): string | null => trexGitSurfaceDigest(cwd); // F-76: shared resolver only; legacy unreachable hashSurface body removed
-	let gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
+	const gitSurfaceBaseline: string | undefined = earlyGitSurfaceBaseline ?? undefined;
 	let postFixTreeDigest: string | undefined;
 	let finishBaselineVerifiedAtPre = false;
 	// F-69: driver-pid thread count at the verified pre-fix point. A native thread created via captured FFI during the fix window runs under this pid with no JS handle and survives every pid sweep -- its presence at post time (count above the pre-fix baseline) means committed content can still be rewritten after the fix commit, so pinning its tree digest as trusted is refused.
@@ -2962,7 +2962,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 								.filter((p) => p !== "/dev/null")
 								.flatMap((p) => p.split(/[^A-Za-z0-9]+/).filter(Boolean))
 								.map((t) => t.toLowerCase());
-							let ostates = new Set<string>(["0:0:-1"]);
+							const ostates = new Set<string>(["0:0:-1"]);
 							for (let pass = 0; pass <= allToks.length + sn.length; pass += 1) {
 								if (Date.now() > auditDeadline) return true;
 								const beforePass = ostates.size;

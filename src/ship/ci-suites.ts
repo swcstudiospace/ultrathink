@@ -657,7 +657,7 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 				const dbl = s + s;
 				const n = s.length;
 				type RotState = { pos: number; bucket: number; lab: boolean; start: number };
-				let states = new Map<string, RotState>();
+				const states = new Map<string, RotState>();
 				for (let start = 1; start < n; start += 1)
 					states.set(`${start}:0:0`, { pos: start, bucket: 0, lab: false, start });
 				let rotOps = 0;

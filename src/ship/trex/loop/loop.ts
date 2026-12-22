@@ -2810,11 +2810,9 @@ function resolveGitConfigSurface(cwd: string): GitConfigSurface | undefined {
 		}
 	}
 	// F-72: exclude the driver's own quarantine section from the surface fingerprint -- clearTrexQuarantineMarker rewriting .git/config to remove it must never invalidate a baseline captured before the clear.
-	entries
-		.filter((e) => !/^ultrathink\.trex-quarantine-/i.test(e.key))
-		.forEach((e, i) =>
-			fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex")),
-		);
+	const foreign = entries.filter((e) => !/^ultrathink\.trex-quarantine-/i.test(e.key));
+	for (const [i, e] of foreign.entries())
+		fps.set(`git-surface:cfg:${i}:${e.key}`, createHash("sha256").update(e.value).digest("hex"));
 	return { entries, fps, gitDir, commonDir };
 }
 /** F-56/F-57/F-63: fingerprints of the whole git execution surface git resolves: system/global/local/worktree config (in precedence order), recursively included files, last-wins core.hooksPath resolved from cwd, default hooks, and external programs named by dangerous config keys. */
@@ -6610,7 +6608,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				"crypto",
 			] as const;
 			let globalBindingSnapshot = new Map<string, PropertyDescriptor>();
-			let globalBindingLocked = new Set<string>();
+			const globalBindingLocked = new Set<string>();
 			const mediationRestore: Array<() => void> = [];
 			let savedEnv: Record<string, string | undefined> | undefined;
 			let origFetch: typeof fetch | undefined;

@@ -68,7 +68,7 @@ function validatedOutPath(
 	let prefix = cwd; // canonical cwd: a symlinked cwd resolves before the component walk (F-5)
 	for (let i = 0; i < relParts.length; i++) {
 		prefix = join(prefix, relParts[i] as string);
-		let stat;
+		let stat: ReturnType<typeof lstatSync>;
 		try {
 			stat = lstatSync(prefix);
 		} catch {

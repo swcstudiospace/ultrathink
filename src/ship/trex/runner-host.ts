@@ -1159,8 +1159,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				files.add(resolve(p));
 				const stack: [string, number][] = [[resolve(p), 0]];
 				let count = 0;
-				let dirTruncated = false;
-				while (stack.length > 0 && !overflow && !dirTruncated) {
+				while (stack.length > 0 && !overflow) {
 					const [d, depth] = stack.pop() as [string, number];
 					if (depth > 8) {
 						overflow = true;
@@ -6046,7 +6045,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			// their real target; oversized files are read (bounded)
 			// instead of throwing. Only a file that still holds excess
 			// after this pass fails closed at the end check below.
-			let stripTarget = file;
+			const stripTarget = file;
 			const wasSymlink = st.isSymbolicLink();
 			// F-6: a file that cannot be stripped (broken symlink,
 			// oversized, non-file) is recorded unscanned and fails the

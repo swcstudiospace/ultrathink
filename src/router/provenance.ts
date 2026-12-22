@@ -29,11 +29,11 @@
 // proved nothing the identity does not and broke whenever Bun's transpiler
 // inlined a local; no shape a local function can mimic earns it.
 const genuineJevClassify = new WeakSet<object>();
-export const markGenuineJevClassify = (fn: Function): void => {
+export const markGenuineJevClassify = (fn: object): void => {
 	genuineJevClassify.add(fn);
 };
 
-const isPureDelegatingFunction = (fn: Function): boolean => {
+const isPureDelegatingFunction = (fn: object): boolean => {
 	try {
 		// Own `toString` is attacker-controlled: read the real source via
 		// Function.prototype.toString so a benign-looking literal returned
@@ -773,9 +773,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 					continue;
 				}
 				const reflectM = stmt.match(
-					new RegExp(
-						`Reflect\\.apply\\s*\\(\\s*([^,]+),\\s*([A-Za-z_$][\\w$]*)\\s*,\\s*([\\s\\S]*)$`,
-					),
+					/Reflect\.apply\s*\(\s*([^,]+),\s*([A-Za-z_$][\w$]*)\s*,\s*([\s\S]*)$/,
 				);
 				if (
 					reflectM &&
@@ -1111,9 +1109,7 @@ const isPureDelegatingFunction = (fn: Function): boolean => {
 };
 
 export const isPureDelegatingClassify = (fn: unknown): boolean =>
-	typeof fn === "function" &&
-	!genuineJevClassify.has(fn) &&
-	isPureDelegatingFunction(fn as Function);
+	typeof fn === "function" && !genuineJevClassify.has(fn) && isPureDelegatingFunction(fn);
 
 const registeredProvenance = new WeakSet<object>();
 const provenanceBindings = new WeakMap<

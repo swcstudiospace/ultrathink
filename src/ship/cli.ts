@@ -2677,7 +2677,6 @@ function sessionsDirResetProven(
 			return deletionOk && (sidecarNamesAnchored || sidecarNamesExternalOld);
 		}
 		if (candidateReusesAnchored && pinDeletionProven) return false;
-		return deletionOk && (sidecarNamesCandidate || (sidecarNamesAnchored && candidateIsNew));
 		// F-6: on the mismatched-anchor path require boundary deletion proof of
 		// the anchored dir plus the MACed sidecar naming that anchored dir (the
 		// identity writeAnchor actually wrote), or naming this candidate if a
@@ -2685,7 +2684,7 @@ function sessionsDirResetProven(
 		// F-45: a sidecar naming only the OLD anchored dir plus boundary deletion
 		// proof never binds THIS candidate (seals bind stem+content, not dev/ino),
 		// so it must not re-anchor a replacement dir under the genuine key.
-		return false;
+		return deletionOk && (sidecarNamesCandidate || (sidecarNamesAnchored && candidateIsNew));
 	} catch {
 		return false;
 	}
@@ -2710,8 +2709,6 @@ function establishedMarkerPath(lexical: string): string {
 /** F-4: dedicated marker key, separate from the anchor key: knowing/planting the anchor key alone no longer suffices to forge an establishment marker. Production-generated 0600 beside the key+sidecar. */
 function establishedMarkerKeyPath(lexical: string): string {
 	return externalAnchorPath(lexical).replace(/\.dir\.json$/, ".established.key");
-}
-{
 }
 /** F-4: marker keys THIS process generated at establishment (dev/ino+hash pin, cf. trustedAnchorKeys). Only a pinned marker key counts in hasEstablishedMarker: a marker key merely present at the predictable path (planted with a known anchor key + correctly MACed marker before first genuine establishment, or left by a prior process that never established in this one) is adopted by no one and trusted by no one. */
 const productionEstablishedMarkerKeys = new Map<
