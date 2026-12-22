@@ -93,6 +93,11 @@ function states(artefact: TrexLoopArtefact): string[] {
 	return artefact.transitions.map((transition) => transition.to);
 }
 
+/** Why a run ended where it did, so a failing outcome assertion names its cause. */
+function why(artefact: TrexLoopArtefact): string {
+	return JSON.stringify({ transitions: artefact.transitions, errors: artefact.errors });
+}
+
 function expectWellFormedArtefact(artefact: TrexLoopArtefact): void {
 	expect(artefact.kind).toBe("trex-loop-run");
 	expect(artefact.advisory).toBe(true);
@@ -391,7 +396,7 @@ describe("trex full loop fixtures", () => {
 			now: clock(),
 		});
 		expectWellFormedArtefact(artefact);
-		expect(artefact.outcome).toBe("NO_ERRORS");
+		expect(artefact.outcome, why(artefact)).toBe("NO_ERRORS");
 		expect(states(artefact)).toEqual(["SANDBOX_PREPARE", "RUNTIME_CHECK", "NO_ERRORS"]);
 		expect(calls()).toBe(1);
 		expect(artefact.roundsConsumed).toBe(0);
