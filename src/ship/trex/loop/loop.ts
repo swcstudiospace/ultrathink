@@ -53,6 +53,7 @@ import {
 	readlinkSync,
 	readdirSync,
 	realpathSync,
+	statfsSync,
 	statSync,
 	chmodSync,
 	fchmodSync,
@@ -440,7 +441,12 @@ const SNAPSHOT_DEADLINE_MS = 30_000;
 const spoolReuse = new Map<string, string>();
 /** F-48: aggregate spool bytes across all live/reused dirs; beyond the cap a capture is left unset (restore reports it unrestored) instead of filling tmpfs/disk. */
 const spoolDirBytes = new Map<string, number>();
-const SNAPSHOT_MAX_SPOOL_TOTAL_BYTES = 256 * 1024 * 1024;
+/** Equal to the tree bound: a checkout small enough to fingerprint must also be
+ * restorable, or every run in it ends UNRESOLVED. An ordinary install (platform
+ * binaries of a linter and a native module) already passes 256 MiB. */
+const SNAPSHOT_MAX_SPOOL_TOTAL_BYTES = SNAPSHOT_MAX_TOTAL_BYTES;
+/** Room the spool leaves free on its file system, which may be a tmpfs. */
+const SPOOL_FREE_RESERVE_BYTES = 256 * 1024 * 1024;
 const spoolReuseDirs = new Set<string>();
 // F-49: pin counts per spool dir -- eviction must never delete a dir a live
 // loop's snapshots still reference via their spilled maps.
@@ -3491,6 +3497,38 @@ function unpinSpoolDir(dir: string): void {
 	if (n <= 0) spoolDirPins.delete(dir);
 	else spoolDirPins.set(dir, n);
 }
+
+/** Drops the oldest retained spool dir that no live snapshot references; false when there is none. */
+function evictOldestSpoolDir(referenced?: ReadonlySet<string>): boolean {
+	const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d) && !referenced?.has(d));
+	if (oldest === undefined) return false;
+	spoolDirBytes.delete(oldest);
+	spoolReuseDirs.delete(oldest);
+	for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
+	try {
+		rmSync(oldest, { recursive: true, force: true });
+	} catch {
+		/* best-effort */
+	}
+	return true;
+}
+
+/** Whether `bytes` more fit the spool, after dropping material that only an earlier run kept. */
+function makeSpoolRoom(bytes: number, referenced: ReadonlySet<string>): boolean {
+	const fits = (): boolean => {
+		let used = bytes;
+		for (const held of spoolDirBytes.values()) used += held;
+		if (used > SNAPSHOT_MAX_SPOOL_TOTAL_BYTES) return false;
+		try {
+			const disk = statfsSync(tmpdir());
+			return disk.bavail * disk.bsize - bytes >= SPOOL_FREE_RESERVE_BYTES;
+		} catch {
+			return true; // No free-space figure here: a copy that fails still fails closed.
+		}
+	};
+	while (!fits()) if (!evictOldestSpoolDir(referenced)) return false;
+	return true;
+}
 /** F-50: thrown inside synchronous reads/copies when abort/deadline fires. */
 class SnapshotAborted extends Error {
 	constructor() {
@@ -4608,6 +4646,31 @@ async function restorePaths(
  * changes diff (F-30). No walk-position budgets: an unchanged file's
  * fingerprint is identical across snapshots (F-35).
  */
+/** How a snapshot records the target a symlink resolves to. Every capture must
+ * spell it the same way, or a link nobody touched reads as a tamper write. */
+function followedTargetSuffix(target: Stats): string {
+	return `:t:${target.mode}:${target.size}:${target.mtimeMs}:${target.ctimeMs}:${target.ino}:${target.dev}`;
+}
+
+/** Longest step of the kernel clock that stamps files (100 Hz), plus the
+ * millisecond that a runtime which rounds stat times down can lose. */
+const FILE_CLOCK_STEP_MS = 11;
+
+/** Stats a path once its last change lies a whole file-clock step back. Two
+ * writes within one step carry equal mtime and ctime, so a stat taken inside
+ * the step would also describe a same-size write that lands after it. A stamp
+ * well in the future (clock set back, remote file system) is not waited for,
+ * nor is a file that something keeps writing: its next stamp differs anyway. */
+function settledStat(read: () => Stats): Stats {
+	for (let attempt = 0; ; attempt += 1) {
+		const readAt = Date.now();
+		const stat = read();
+		const age = readAt - Math.max(stat.mtimeMs, stat.ctimeMs);
+		if (attempt === 3 || age > FILE_CLOCK_STEP_MS || age < -1_000) return stat;
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FILE_CLOCK_STEP_MS + 1);
+	}
+}
+
 async function snapshotTree(
 	root: string,
 	opts: { captureContents?: boolean; signal?: AbortSignal } = {},
@@ -4682,7 +4745,7 @@ async function snapshotTree(
 				}
 				const p = rel ? `${rel}/${e.name}` : e.name;
 				try {
-					const st = lstatSync(join(dir, e.name));
+					const st = settledStat(() => lstatSync(join(dir, e.name)));
 					parts.push(
 						`${p}:${st.mode}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.dev}:${st.isDirectory() && !st.isSymbolicLink() ? "d" : st.isSymbolicLink() ? "l" : "f"}`,
 					);
@@ -4750,7 +4813,7 @@ async function snapshotTree(
 			seenPaths.add(path);
 			const abs = join(root, path);
 			try {
-				const stat = lstatSync(abs);
+				const stat = settledStat(() => lstatSync(abs));
 				if (stat.isDirectory()) {
 					// F-46: include meta so create-then-delete under dir diffs.
 					fingerprints.set(
@@ -4782,7 +4845,7 @@ async function snapshotTree(
 					// fingerprint even when the target lives outside cwd.
 					let suffix = "";
 					try {
-						const tStat = statSync(abs);
+						const tStat = settledStat(() => statSync(abs));
 						// F-51: ctimeMs included -- a write-through edit (even
 						// same-size with mtime restored via utimes) advances ctime,
 						// which cannot be rolled back, so it diffs and is audited.
@@ -4794,7 +4857,7 @@ async function snapshotTree(
 						suffix =
 							!snapTargetInside(abs) && tStat.isDirectory()
 								? outsideDirFingerprint(abs)
-								: `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}:${tStat.dev}`; // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
+								: followedTargetSuffix(tStat); // F-67/F-69: outside-root file/dir targets fingerprint by stat+listing (ctime catches same-size utimes-restored writes), never a constant.
 						if (
 							opts.captureContents === true &&
 							snapTargetInside(abs) &&
@@ -4844,7 +4907,7 @@ async function snapshotTree(
 											try {
 												const post = statSync(abs);
 												if (post.ino === fst.ino && post.dev === fst.dev)
-													suffix = `:t:${post.mode}:${post.size}:${post.mtimeMs}:${post.ctimeMs}:${post.ino}`;
+													suffix = followedTargetSuffix(post);
 											} catch {
 												/* keep pre-read suffix */
 											}
@@ -4945,17 +5008,19 @@ async function snapshotTree(
 								path,
 								fp.startsWith("h:") ? (fp.split(":").at(-1) as string) : (reusedHash as string),
 							);
-						} else if (
-							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
-							SNAPSHOT_MAX_SPOOL_TOTAL_BYTES
-						) {
-							// F-48: aggregate spool bound hit -- leave uncaptured
-							// (restorePaths reports unrestored, fail closed).
+						} else if (!makeSpoolRoom(stat.size, referencedSpoolDirs)) {
+							// F-48: aggregate spool bound hit, or the disk is nearly
+							// full -- leave uncaptured (restorePaths reports
+							// unrestored, fail closed).
 							truncated = true;
 						} else {
 							try {
-								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
-								referencedSpoolDirs.add(spoolDir);
+								if (spoolDir === undefined) {
+									// Pinned from birth: a walk running beside this one may evict.
+									spoolDir = mkdtempSync(join(tmpdir(), "trex-spool-"));
+									referencedSpoolDirs.add(spoolDir);
+									pinSpoolDir(spoolDir);
+								}
 								const dest = join(spoolDir, `${spilled.size}`);
 								const copiedHash = await copyFileNoFollowYielding(
 									abs,
@@ -4987,19 +5052,8 @@ async function snapshotTree(
 								// references alone must not retain a dir for
 								// the process life -- eviction drops those
 								// map entries so a later snapshot recopies.
-								while (spoolReuseDirs.size > 8) {
-									const oldest = [...spoolReuseDirs].find(
-										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
-									);
-									if (oldest === undefined) break;
-									spoolDirBytes.delete(oldest);
-									spoolReuseDirs.delete(oldest);
-									for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
-									try {
-										rmSync(oldest, { recursive: true, force: true });
-									} catch {
-										/* best-effort */
-									}
+								while (spoolReuseDirs.size > 8 && evictOldestSpoolDir(referencedSpoolDirs)) {
+									// Each pass drops one.
 								}
 							} catch {
 								truncated = true; /* F-52: failed spill copy leaves the file uncaptured, so audits fail closed instead of passing unverified content */
@@ -5510,8 +5564,8 @@ function classify(
 	// explains the failure. PR-controlled stdout/stderr text (e.g. a
 	// forged "bwrap: execvp ..." line + exit 127) is scored, not trusted:
 	// no output-text check here can mint an unscored ENV_GAP. F-54: a
-	// self-SIGKILL arrives via signalNameFromExitCode (exit 137 -> signal),
-	// so it is scored as a signal termination, never an env gap.
+	// self-SIGKILL arrives as a signal (the sandbox reporter sees it), so it
+	// is scored as a signal termination, never an env gap.
 	if (result.execFailed && result.exitCode === 127 && !budgetKilled && !result.signal) {
 		return { kind: "env-gap", result, excerpt };
 	}
@@ -5721,10 +5775,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		runSnapshots.push(s);
 		// F-49: pin every spool dir this snapshot references so concurrent
 		// eviction cannot delete material a later restore still needs.
-		// F-54: reused dirs were already pinned in-walk (once per dir);
-		// pin only this snapshot's own spool dir here, so releaseSnapshot's
-		// single unpin per dir stays balanced.
-		if (s.spoolDir) pinSpoolDir(s.spoolDir);
+		// F-54: the walk pins each dir once, its own and reused ones, which
+		// balances releaseSnapshot's single unpin per dir.
 		return s;
 	};
 	const releaseSnapshot = (s: TreeSnapshot): void => {
@@ -5734,17 +5786,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		for (const d of dirs) unpinSpoolDir(d);
 		// F-49: releasing can make a cached dir evictable -- bound retained
 		// spool dirs here too, not only on the next copy insertion.
-		while (spoolReuseDirs.size > 8) {
-			const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d));
-			if (oldest === undefined) break;
-			spoolDirBytes.delete(oldest);
-			spoolReuseDirs.delete(oldest);
-			for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
-			try {
-				rmSync(oldest, { recursive: true, force: true });
-			} catch {
-				/* best-effort */
-			}
+		while (spoolReuseDirs.size > 8 && evictOldestSpoolDir()) {
+			// Each pass drops one.
 		}
 		s.contents.clear();
 		s.spilled.clear();
