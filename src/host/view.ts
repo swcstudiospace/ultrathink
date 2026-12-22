@@ -1122,29 +1122,71 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			// F-29: tokenise the oracle once per node, not per token.
 			// F-31: adjacent-token bigrams give O(1) membership instead of a full fields.includes scan per sentence (quadratic on forged records).
 			const fieldTokenList = fields.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-			const fieldTokenLists = [node.id, corrOracle, renderedField(isNodeKind(node.kind) ? node.kind : "critique"), renderedField(cleanNode.title), node.degraded ? "true" : "", questionOracle, (Array.isArray(node.dependsOn) ? node.dependsOn : []).filter((d): d is string => typeof d === "string").join(","), renderedField(cleanNode.thinking), renderedField(cleanNode.conclusion), ...(nodes[nodeIndex]?.steps ?? []).map((s) => s.title)].map((f) => norm(typeof f === "string" ? f : "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+			const fieldTokenLists = [
+				node.id,
+				corrOracle,
+				renderedField(isNodeKind(node.kind) ? node.kind : "critique"),
+				renderedField(cleanNode.title),
+				node.degraded ? "true" : "",
+				questionOracle,
+				(Array.isArray(node.dependsOn) ? node.dependsOn : [])
+					.filter((d): d is string => typeof d === "string")
+					.join(","),
+				renderedField(cleanNode.thinking),
+				renderedField(cleanNode.conclusion),
+				...(nodes[nodeIndex]?.steps ?? []).map((s) => s.title),
+			].map(
+				(f) =>
+					norm(typeof f === "string" ? f : "")
+						.toLowerCase()
+						.match(/[\p{L}\p{N}]+/gu) ?? [],
+			);
 			const openingTokenList = [0, 1, 2, 3, 4, 6].flatMap((i) => fieldTokenLists[i] ?? []);
-			const openingMismatch = !tokensContainContiguous(openingTokenList, norm(m[0]!.slice(0, tagEnd)).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-			const subTexts = ["QUESTION", "DEPENDS_ON", "RATIONALE", "CONCLUSION"].flatMap((t) => xmlNamedSections(m[1] ?? "", t).map((s) => norm(s.body)));
-			subTexts.push(norm((m[1] ?? "").replace(/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")));
+			const openingMismatch = !tokensContainContiguous(
+				openingTokenList,
+				norm(m[0]!.slice(0, tagEnd))
+					.toLowerCase()
+					.match(/[\p{L}\p{N}]+/gu) ?? [],
+			);
+			const subTexts = ["QUESTION", "DEPENDS_ON", "RATIONALE", "CONCLUSION"].flatMap((t) =>
+				xmlNamedSections(m[1] ?? "", t).map((s) => norm(s.body)),
+			);
+			subTexts.push(
+				norm(
+					(m[1] ?? "").replace(
+						/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+						" ",
+					),
+				),
+			);
 			const fieldTokens = new Set(fieldTokenList);
 			// F-34: require the whole sentence as a contiguous run in the rendered fields (in NODE xml order); per-token/per-bigram membership let bigrams seeded in separate fields validate a forged sentence no field contains.
 			const sentenceMismatch = (sent: string): boolean => {
 				const toks = sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 				return toks.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, toks);
 			};
-			const sentences = subTexts.join(". ")
-				.split(/(?<=[.!?])\s+/)
-				.map((sent) => sent.trim())
-				.filter(Boolean);
+			const tokensOf = (value: string): string[] =>
+				value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+			// Judge each section body on its own: a genuine node may hold a one-word
+			// question beside a one-word conclusion, and no field contains that pair.
+			const bodies = subTexts.map((body) =>
+				body
+					.split(/(?<=[.!?])\s+/)
+					.map((sent) => sent.trim())
+					.filter(Boolean),
+			);
+			const sentences = bodies.flat();
 			// F-28: consecutive one-word fragments ("Cache. Rewrite. Ship. …") carry no in-sentence bigram and pass token-set membership when each token is seeded in some rendered field -- judge adjacent cross-fragment token pairs against the oracle bigrams so reassembled fragments cannot validate.
-			const sentToks = sentences.map((sent) => sent.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-			const fragSeq = sentToks.filter((t) => t.length >= 1 && t.length <= 2);
-			const fragFlat = fragSeq.flat();
-			const crossFragmentMismatch =
-				fragFlat.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, fragFlat);
+			const crossFragmentMismatch = bodies.some((body) => {
+				const fragments = body
+					.map(tokensOf)
+					.filter((tokens) => tokens.length >= 1 && tokens.length <= 2)
+					.flat();
+				return fragments.length >= 2 && !tokensContainContiguousAny(fieldTokenLists, fragments);
+			});
 			return (
-				openingMismatch || sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
+				openingMismatch ||
+				sentences.some((sent) => /[\p{L}]/u.test(sent) && sentenceMismatch(sent)) ||
 				crossFragmentMismatch ||
 				(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((tok) => !fieldTokens.has(tok))
 			);
@@ -1172,28 +1214,30 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: "";
 		const goalOracle = norm2(renderedGoal);
 		const globalFields = [
-				renderedGoal,
-				// F-28: genuine injectGraphXml outside-NODE text repeats the
-				// original request (ORIGINAL/SCOPE) and workflow wave ids.
-				typeof record.result?.original === "string"
-					? sanitizeInstalledText(selectorCandidateText(record.result.original.slice(0, 262144)))
-					: "",
-				// F-29 (round 2): raw unsanitised goal never seeds this oracle (renderedGoal above does), else a sanitiser-dropped directive in raw goal launders the same sentence in a non-GOAL element.
-				// F-27 (round 2): genuine WAVE attributes (n / parallel) are outside-NODE text too -- seed their tokens.
-				"true false",
-				...levels.flatMap((l, i) => [String(i + 1), ...l.map((n) => n.id)]),
-				...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
-				...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
-			];
+			renderedGoal,
+			// F-28: genuine injectGraphXml outside-NODE text repeats the
+			// original request (ORIGINAL/SCOPE) and workflow wave ids.
+			typeof record.result?.original === "string"
+				? sanitizeInstalledText(selectorCandidateText(record.result.original.slice(0, 262144)))
+				: "",
+			// F-29 (round 2): raw unsanitised goal never seeds this oracle (renderedGoal above does), else a sanitiser-dropped directive in raw goal launders the same sentence in a non-GOAL element.
+			// F-27 (round 2): genuine WAVE attributes (n / parallel) are outside-NODE text too -- seed their tokens.
+			"true false",
+			...levels.flatMap((l, i) => [String(i + 1), ...l.map((n) => n.id)]),
+			...nodes.flatMap((n) => [n.title, n.conclusion ?? "", ...n.steps.map((s) => s.title)]),
+			...clarifications.flatMap((c) => [c.question, c.answer ?? "", c.recommended ?? ""]),
+		];
 		const globalOracle = norm2(globalFields.join(" "));
 		// F-34: keep each rendered field's token list separate -- outside sentences/fragment sequences must occur contiguously within ONE field, not as bigrams assembled across fields.
 		const oracleFieldTokenLists = globalFields.map(
-			(f) => norm2(f).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [],
+			(f) =>
+				norm2(f)
+					.toLowerCase()
+					.match(/[\p{L}\p{N}]+/gu) ?? [],
 		);
 		const oracleFieldBigrams = new Set<string>();
 		for (const list of oracleFieldTokenLists)
-			for (let i = 0; i + 1 < list.length; i++)
-				oracleFieldBigrams.add(`${list[i]} ${list[i + 1]}`);
+			for (let i = 0; i + 1 < list.length; i++) oracleFieldBigrams.add(`${list[i]} ${list[i + 1]}`);
 		// F-26: judge per segment (text/CDATA/comment/each attribute value), not the concatenated outside text, and drop the terminal-punctuation requirement for a segment that is a single unterminated fragment -- a forged <NOTE> sentence without terminal punctuation must not escape; short unterminated tails of multi-sentence segments stay benign.
 		// F-29: tokenise oracle (and goal oracle) once, not per token/segment.
 		let cachedOracle = "";
