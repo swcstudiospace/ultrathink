@@ -1,0 +1,48 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# The Prime Agent host package: src-layout, stdlib only (pyproject.toml
+# declares no dependencies). Native rules_python targets — the native win
+# of this repo's Bazel introduction; the TypeScript engine the bridge
+# spawns stays wrapper-first (see //:bun_test_*).
+
+py_library(
+    name = "prime_agent",
+    srcs = ["src/ultrathink/__init__.py"],
+    imports = ["src"],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["SKILL.md"])
+
+# The repo's own stdlib unittest suite for the bridge (20 tests), run the
+# way its header documents: system python3 against the real tree.
+sh_test(
+    name = "bridge_test",
+    srcs = ["//:bazel/run_bridge_test.sh"],
+    data = [
+        ":SKILL.md",
+        ":bridge_test.py",
+        "//:prime_agent_bridge_data",
+    ],
+)
+
+# The same suite as a native hermetic py_test. Tagged manual: under Bazel
+# the hermetic interpreter path inside the sandbox is ~270 characters, and
+# one test writes a fake-engine script whose shebang is that path verbatim —
+# past the kernel's 256-byte shebang limit, so the fake engine cannot exec
+# and the test fails with "engine did not publish its pid". The suite itself
+# is green (20/20) under its documented invocation above; run this target
+# explicitly on hosts whose Bazel output root keeps the path short.
+py_test(
+    name = "bridge_test_native",
+    srcs = ["bridge_test.py"],
+    main = "bridge_test.py",
+    python_version = "3.13",
+    deps = [":prime_agent"],
+    data = [
+        ":SKILL.md",
+        "//:prime_agent_bridge_data",
+    ],
+    tags = ["manual"],
+)

@@ -1,0 +1,85 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@rules_python//python:defs.bzl", "py_test")
+
+exports_files([
+    "bazel/python_smoke_test.py",
+    "bazel/run_bridge_test.sh",
+    "bazel/run_bun_suite.sh",
+    "bazel/smoke_test.sh",
+])
+
+# Bazel smoke tests for the baseline. Real targets live next to their sources.
+sh_test(
+    name = "bazel_smoke",
+    srcs = ["bazel/smoke_test.sh"],
+    size = "small",
+)
+
+py_test(
+    name = "python_smoke",
+    srcs = ["bazel/python_smoke_test.py"],
+    main = "bazel/python_smoke_test.py",
+    python_version = "3.13",
+)
+
+# The tree the wrapper-first Bun targets run: the whole repository minus the
+# vendored .NET subtree (kb/, excluded in .bazelignore) and build output.
+# Bazel has no Bun ruleset and rules_js does not consume bun.lock, so the
+# Bun suites are wrapped, not re-platformed — see docs/bazel.md.
+filegroup(
+    name = "bun_tree",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "**/node_modules/**",
+            "**/dist/**",
+            # Bazel convenience symlinks into the output tree.
+            "bazel-bin/**",
+            "bazel-out/**",
+            "bazel-testlogs/**",
+            "bazel-ultrathink/**",
+            ".git/**",
+        ],
+    ),
+)
+
+# Files hosts/prime-agent/bridge_test.py copies out of the repository root
+# (it resolves the root from its own path): the launcher, its runner, the
+# hooks manifest and the adapter tree.
+filegroup(
+    name = "prime_agent_bridge_data",
+    srcs = glob(["adapters/**"]) + [
+        "bin/run-bun",
+        "bin/ultrathink-adapter",
+        "hooks/hooks.json",
+    ],
+    visibility = ["//hosts/prime-agent:__pkg__"],
+)
+
+# The services/ Bun suite, run by the repository's own runner
+# (scripts/run-tests.sh) inside a writable copy of the tree.
+# Baseline at introduction (Texas, bun 1.5.0): 2993 pass, 0 fail, 2 skip.
+sh_test(
+    name = "bun_test_services",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["services"],
+    data = [":bun_tree"],
+    size = "large",
+    timeout = "long",
+)
+
+# The src/ Bun suite, same wrapper. Tagged manual at introduction: on hosts
+# without Landlock the trex sandbox suites refuse to run (their runner host
+# requires it), and the suite is baseline-red there — Texas, bun 1.5.0:
+# 10247 pass, 170 fail, 2 errors across 446 files, identical from the
+# estate's own checkout, i.e. pre-existing and unrelated to Bazel. The
+# legacy CI keeps covering it; drop the tag when the baseline is green.
+sh_test(
+    name = "bun_test_src",
+    srcs = ["bazel/run_bun_suite.sh"],
+    args = ["src"],
+    data = [":bun_tree"],
+    size = "large",
+    timeout = "long",
+    tags = ["manual"],
+)
