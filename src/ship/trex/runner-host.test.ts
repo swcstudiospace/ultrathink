@@ -2082,6 +2082,39 @@ describe("CI uplift round-3 fixes (F-1..F-8)", () => {
 		}
 	});
 
+	test("a load hidden between quote characters of a regular expression is still pinned or refused", async () => {
+		const refused = [
+			"const q = /'/; await import(process.argv[1] ?? 'node:path'); const r = /'/;",
+			"const q = /[`]/; await import(process.argv[1] ?? 'node:path'); const r = /[`]/;",
+			"const q = /[/*]/; await import(process.argv[1] ?? 'node:path'); /**/",
+		];
+		// Quoted code is no load, and neither a quote in a regular expression nor a division makes it one.
+		const allowed = [
+			"const code = 'import(name)'; console.log(code.length / 2, 6 / 3);",
+			"const q = /['\"]/; console.log(q.test('it'));",
+		];
+		const sandbox = host();
+		for (const code of refused) {
+			const handle = sandbox.acquire(source, { now: 0 });
+			await expect(
+				sandbox.run(handle, [BUN, "-e", code], { timeoutMs: 10_000, now: 1 }),
+			).rejects.toThrow("transport");
+			try {
+				sandbox.yield(handle);
+			} catch {
+				/* burned handle */
+			}
+			await sandbox.whenIdle();
+		}
+		for (const code of allowed) {
+			const handle = sandbox.acquire(source, { now: 0 });
+			const run = await sandbox.run(handle, [BUN, "-e", code], { timeoutMs: 10_000, now: 1 });
+			expect({ code, exitCode: run.exitCode }).toEqual({ code, exitCode: 0 });
+			sandbox.yield(handle);
+			await sandbox.whenIdle();
+		}
+	});
+
 	test("F-33: readFileSync+eval, Function and vm loads fail closed in scripts and -e code", async () => {
 		const ext = mkdtempSync(join(tmpdir(), "trex-eval-"));
 		try {
