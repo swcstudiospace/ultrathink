@@ -64,13 +64,14 @@ export type ProgressEvent =
 			/** Absent when that provider is not configured: it gets no rows and must not be shown. */
 			linear?: { nodes: [number, number]; steps: [number, number] };
 			notion?: { task: boolean; nodes: [number, number]; steps: [number, number] };
+			plane?: { nodes: [number, number]; steps: [number, number] };
 			error?: string;
 	  }
 	/** One per created or adopted tracker row; `step` absent for the node's own issue. */
 	| {
 			type: "issue";
 			at: number;
-			provider: "linear" | "notion";
+			provider: "linear" | "notion" | "plane";
 			nodeId: string;
 			step?: number;
 			identifier?: string;
@@ -173,7 +174,9 @@ function hasRequiredFields(type: string, value: Record<string, unknown>): boolea
 			return true;
 		case "issue":
 			return (
-				(value.provider === "linear" || value.provider === "notion") &&
+				(value.provider === "linear" ||
+					value.provider === "notion" ||
+					value.provider === "plane") &&
 				isString(value.nodeId) &&
 				isString(value.url)
 			);
