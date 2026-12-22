@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { LinearConfig, NotionConfig, TrackConfig } from "../config.ts";
-import { MAX_TIMER_MS, nonEmpty } from "./fields.ts";
+import type { PlaneConfig } from "../plane/types.ts";
+import { asRecord, intInRange, MAX_TIMER_MS, nonEmpty } from "./fields.ts";
 
 export function mergeNotion(
 	notion: Record<string, unknown> | undefined,
@@ -19,6 +20,40 @@ export function mergeLinear(
 ): LinearConfig {
 	if (!linear) return defaults;
 	return { team: nonEmpty(linear.team, defaults.team) };
+}
+
+/** A Plane workspace slug: one URL path segment. */
+const PLANE_WORKSPACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const MAX_PLANE_PROJECTS = 500;
+
+/**
+ * User layers only: `workspace`, `baseUrl` and `projects` decide where issues are written and which server receives the
+ * API key, so a repository-controlled layer never reaches this function. A malformed value keeps the earlier one; the
+ * URL policy itself is applied where the key is attached (src/plane/settings.ts).
+ */
+export function mergePlane(
+	plane: Record<string, unknown> | undefined,
+	defaults: PlaneConfig,
+): PlaneConfig {
+	if (!plane) return defaults;
+	const workspace = nonEmpty(plane.workspace, defaults.workspace);
+	const projects: Record<string, string> = { ...defaults.projects };
+	for (const [repo, project] of Object.entries(asRecord(plane.projects) ?? {}).slice(
+		0,
+		MAX_PLANE_PROJECTS,
+	)) {
+		if (typeof project !== "string" || project.trim() === "" || repo.trim() === "") continue;
+		projects[repo.trim().toLowerCase()] = project.trim();
+	}
+	return {
+		workspace: PLANE_WORKSPACE.test(workspace) ? workspace : defaults.workspace,
+		baseUrl: nonEmpty(plane.baseUrl, defaults.baseUrl).replace(/\/+$/, ""),
+		appUrl: nonEmpty(plane.appUrl, defaults.appUrl).replace(/\/+$/, ""),
+		projects,
+		inboxProject: nonEmpty(plane.inboxProject, defaults.inboxProject),
+		requestsPerMinute: intInRange(plane.requestsPerMinute, 1, 6000, defaults.requestsPerMinute),
+		timeoutMs: intInRange(plane.timeoutMs, 1000, 120_000, defaults.timeoutMs),
+	};
 }
 
 export function mergeTrack(

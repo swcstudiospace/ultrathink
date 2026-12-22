@@ -142,6 +142,12 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 	),
 	killZero(
 		"plugin",
+		"ULTRATHINK_PLANE",
+		"Set to 0 to send no Plane request in this process, even with plane.workspace set.",
+		"trims",
+	),
+	killZero(
+		"plugin",
 		"ULTRATHINK_TEACH",
 		"Set to 0 to turn Teachable Moments off for this process (no capture, recall or promote).",
 	),
@@ -303,6 +309,16 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"RAGFLOW_API_KEY",
 		"RAGFlow API key, used when no ragflow key is stored. The stored key wins.",
+		{ secret: true },
+	),
+
+	// Plane: src/plane/settings.ts.
+	row(
+		"plugin",
+		"plane",
+		"string",
+		"PLANE_API_KEY",
+		"Plane API key, used when no plane key is stored. The stored key wins.",
 		{ secret: true },
 	),
 
