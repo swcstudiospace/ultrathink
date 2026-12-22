@@ -102,6 +102,7 @@ import {
 } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { escapeRegExp, fillExportStars, fillPathStar } from "../../pattern-text.ts";
 import { type ChildResult, runChild } from "../../resilience/child.ts";
 import {
 	SandboxError,
@@ -1617,12 +1618,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 			)
 				return true;
 			for (const am of text.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*(?:require|import)\b/g)) {
-				if (
-					new RegExp(
-						`\\b${(am[1] as string).replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\s*\\(`,
-					).test(text)
-				)
-					return true;
+				if (new RegExp(`\\b${escapeRegExp(am[1] as string)}\\s*\\(`).test(text)) return true;
 			}
 			if (/\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreateRequire\b/.test(text)) return true;
 			// F-50: process-spawning channels (Worker/fork/execFile/spawn/...)
@@ -1652,12 +1648,11 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					/\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"](?:node:)?(?:child_process|worker_threads)['"]/g,
 				))
 					knownVars.add(km[1] as string);
-				const esc = (s: string): string => s.replace(/\$/g, "\\$&");
 				for (const v of knownVars) {
 					if (
 						new RegExp(
 							"\\b" +
-								esc(v) +
+								escapeRegExp(v) +
 								"\\s*\\.\\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)\\s*\\(",
 						).test(text)
 					)
@@ -1665,7 +1660,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 					if (
 						new RegExp(
 							"\\b" +
-								esc(v) +
+								escapeRegExp(v) +
 								"\\s*\\[\\s*['\"](?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec)['\"]\\s*\\]\\s*\\(",
 						).test(text0)
 					)
@@ -1678,8 +1673,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 				)
 					return true;
 				const aliasInvoked = (alias: string): boolean =>
-					new RegExp("\\b" + esc(alias) + "\\s*\\(").test(text) ||
-					new RegExp("\\bnew\\s+" + esc(alias) + "\\b").test(text);
+					new RegExp("\\b" + escapeRegExp(alias) + "\\s*\\(").test(text) ||
+					new RegExp("\\bnew\\s+" + escapeRegExp(alias) + "\\b").test(text);
 				for (const am of text.matchAll(
 					/\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\.\s*(?:Worker|fork|execFileSync|execFile|spawnSync|spawn|execSync|exec|eval|Function)\b/g,
 				))
@@ -2151,7 +2146,7 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 							const star = best[0].indexOf("*");
 							const mid =
 								star < 0 ? "" : spec.slice(star, spec.length - (best[0].length - star - 1));
-							for (const t of best[1]) tryExpand(t.includes("*") ? t.replace("*", mid) : t);
+							for (const t of best[1]) tryExpand(fillPathStar(t, mid));
 						}
 					}
 					for (const base of bases) {
@@ -2219,7 +2214,8 @@ export function createRunnerSandboxHost(options: RunnerHostOptions = {}): Runner
 											)
 									: [t];
 								// Simpler exact capture substitution:
-								if (t.includes("*") && capture.length > 0) candidates.push(t.replace("*", capture));
+								if (t.includes("*") && capture.length > 0)
+									candidates.push(fillExportStars(t, capture));
 								for (const cand of candidates) if (tryExpand(cand)) found = true;
 							}
 						}
