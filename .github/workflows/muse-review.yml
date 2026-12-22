@@ -239,15 +239,21 @@ jobs:
         run: |
           printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
 
-      # Trusted driver. The driver holds the bot's credentials, so it runs from the
-      # repository's default branch, never from the PR head. The PR checkout above
-      # stays the review target: the driver reads the PR's diff, files and STATE
-      # as data. The base copy lives in an excluded subdirectory so that the PR
+      # Trusted driver. The driver holds the bot's credentials, so it runs from a
+      # pinned commit, never from the PR head. The PR checkout above stays the
+      # review target: the driver reads the PR's diff, files and STATE as data.
+      # The driver copy lives in an excluded subdirectory so that the PR
       # repository's own git operations (status, the fix loop's add) never see it.
-      - name: Check out the trusted driver (default branch)
+      #
+      # The pin is the reviewer this organisation's other repositories run
+      # (branch pin/reviewer-5a16401-waivers; keep that branch). It stands in for
+      # the default branch, whose driver could not read a diff, and was chosen by
+      # the repository owner on 2026-12-23. Move it only to a driver commit that
+      # has graded a pull request.
+      - name: Check out the trusted driver (pinned)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: c197f778745e74c09e8d1b6b810bb0ca454d851d
           path: .trusted-driver
           fetch-depth: 1
           persist-credentials: false
