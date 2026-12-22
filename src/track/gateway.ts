@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { redactSecrets } from "../redact.ts";
 import type { UltrathinkConfig } from "../config.ts";
 import { createMcpClient } from "../mcp/client.ts";
+import { type PlaneDeps, planeConfigured, resolvePlane } from "../plane/settings.ts";
 import type { McpClient } from "../mcp/client.ts";
 import { resolveAuthHeader } from "../mcp/oauth.ts";
 import { storePath as defaultStorePath } from "../mcp/store.ts";
@@ -13,6 +14,8 @@ import type { ThoughtGraph } from "../think/types.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import type { TimerPort } from "../shared.ts";
 import { createTracking, platformTimers, stepKey, type ToolCaller } from "./create.ts";
+import { createPlaneTrackProvider } from "./plane.ts";
+import type { StepMover, TrackProvider } from "./provider.ts";
 import type { TrackPlan, TrackingRefs } from "./types.ts";
 import { notionPageId } from "../mcp/notion-db.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
@@ -119,9 +122,26 @@ function parseRpcBody(text: string): unknown {
 	}
 	return last;
 }
+/** The Plane branch of a run, or the reason there is none. A configured Plane without a key reports itself on the refs. */
+function planeProvider(
+	config: UltrathinkConfig,
+	deps: PlaneDeps,
+): { provider: TrackProvider; ready: boolean } | undefined {
+	if (!planeConfigured(config.plane)) return undefined;
+	const resolved = resolvePlane(config.plane, process.env, deps);
+	if (resolved.ok) return { provider: createPlaneTrackProvider(resolved.service), ready: true };
+	return {
+		ready: false,
+		provider: {
+			id: "plane",
+			create: async ({ fail }) => fail(`plane: ${resolved.detail}`),
+		},
+	};
+}
+
 /**
- * Undefined when neither `linear.team` nor `notion.dataSourceUrl` is configured; an unconfigured provider is never
- * contacted and never reported. For a configured one, a credential lookup that fails (corrupt store, lock, refresh) is
+ * Undefined when neither `linear.team`, `notion.dataSourceUrl` nor `plane.workspace` is configured; an unconfigured
+ * provider is never contacted and never reported. For a configured one, a credential lookup that fails (corrupt store, lock, refresh) is
  * logged and reported on the refs as a credential error, apart from "login required" (no credential at all).
  */
 export function createGatewayTracker(
@@ -137,6 +157,8 @@ export function createGatewayTracker(
 		substrateUrl?: string;
 		/** Surface named on the substrate registration; unset = the substrate server's caller surface. */
 		substrateSurface?: string;
+		/** Test seams of the Plane branch: its state directory, clock and wait. */
+		plane?: PlaneDeps;
 	} = {},
 ): Tracker | undefined {
 	const linearTeam = config.linear.team.trim();
@@ -148,7 +170,8 @@ export function createGatewayTracker(
 	if (dataSource !== "" && notionDataSource === "")
 		log("tracker: notion.dataSourceUrl is not a Notion data source id; Notion tracking is off");
 	const substrateUrl = (deps.substrateUrl ?? process.env.ULTRATHINK_SUBSTRATE_MCP_URL ?? "").trim();
-	if (!linearTeam && !notionDataSource && !substrateUrl) return undefined;
+	if (!linearTeam && !notionDataSource && !substrateUrl && !planeConfigured(config.plane))
+		return undefined;
 	return async ({ plan, graph, existing, degradedNodes, signal, progress, onRef }) => {
 		if (signal?.aborted) return undefined;
 		const clientDeps = { storePath: deps.storePath ?? defaultStorePath(), fetch: deps.fetch };
@@ -211,13 +234,21 @@ export function createGatewayTracker(
 					log(`tracker: ${provider} login required`);
 				}
 			}
+			const plane = planeProvider(config, {
+				storePath: clientDeps.storePath,
+				fetch: deps.fetch,
+				log,
+				...deps.plane,
+			});
+			if (plane && !plane.ready) log("tracker: plane has no usable API key");
 			const substrate = substrateUrl
 				? substrateCaller(substrateUrl, deps.fetch ?? fetch)
 				: undefined;
 			if (
 				linearAuth?.header === undefined &&
 				notionAuth?.header === undefined &&
-				substrate === undefined
+				substrate === undefined &&
+				plane?.ready !== true
 			)
 				return undefined;
 			const linear =
@@ -232,6 +263,7 @@ export function createGatewayTracker(
 				...(linearTeam ? { linearTeam } : {}),
 				...(notionDataSource ? { notionDataSource } : {}),
 				...(substrate ? { substrate } : {}),
+				...(plane ? { providers: [plane.provider] } : {}),
 				...(deps.substrateSurface ? { substrateSurface: deps.substrateSurface } : {}),
 				...(degradedNodes ? { degradedNodes } : {}),
 				...(isCorrelationId(deps.correlationId) ? { correlationId: deps.correlationId } : {}),
@@ -274,14 +306,15 @@ export function trackCommand(
 //
 // The one code path that closes a finished Sub Issue after its work is done. It exists so an agent (or a
 // future hook) never has to guess the order or the gates: the Linear sub-issue moves to Done first, and only
-// then is the Notion step row set to Done. Both gates run before any tracker call, and the parent (node)
-// issue is never addressed: only `linear.steps[key]` / `notion.steps[key]` are touched. Row creation is
+// then is the Notion step row set to Done. Only the trackers the user configured take part, so one of the two
+// is enough. Plane is a third, independent tracker: it closes whether or not the pair could. Both gates run before
+// any Linear or Notion call, and the parent (node) issue is never addressed there: only `linear.steps[key]` / `notion.steps[key]` are touched. Row creation is
 // untouched: this helper never creates a row, it refuses a step whose row is missing.
 
 /** What `closeSubIssue` needs to know about one finished Sub Issue. */
 export interface CloseSubIssueInput {
 	/** The refs `createTracking` recorded: `linear.steps` / `notion.steps` hold the step rows. */
-	readonly refs: Pick<TrackingRefs, "linear" | "notion">;
+	readonly refs: Pick<TrackingRefs, "linear" | "notion" | "plane">;
 	readonly nodeId: string;
 	readonly step: number;
 	/** ISO timestamp for the Notion `Completed` property; defaults to now. */
@@ -311,6 +344,13 @@ export interface CloseSubIssueInput {
 export interface CloseSubIssueDeps {
 	readonly linear?: ToolCaller;
 	readonly notion?: ToolCaller;
+	/** Moves the Plane sub-issue. */
+	readonly plane?: StepMover;
+	/**
+	 * Which trackers the user configured. A configured one without a caller above has no usable credential, which blocks
+	 * the closeout by name; one that is not configured is left out. Absent = the trackers with a caller.
+	 */
+	readonly configured?: { linear?: boolean; notion?: boolean; plane?: boolean };
 	/** Linear workflow-state value that marks an issue done (default `"Done"`). */
 	readonly linearDoneState?: string;
 	/** Field the Linear `save_issue` call sets to move the state (default `"state"`; e.g. `"stateId"`). */
@@ -329,15 +369,30 @@ export type SubIssueCloseoutPlan =
 	| {
 			blocked: false;
 			key: string;
-			linearIdentifier: string;
-			notionPageId: string;
-			notionUrl: string;
+			/** Absent when Linear is not configured. */
+			linearIdentifier?: string;
+			/** Absent, with `notionUrl`, when Notion is not configured. */
+			notionPageId?: string;
+			notionUrl?: string;
 	  }
 	| { blocked: true; key: string; reasons: string[] };
 
+/** The trackers that take part in a closeout: those with a caller and those the config names. */
+function closeoutTrackers(deps: CloseSubIssueDeps): {
+	linear: boolean;
+	notion: boolean;
+	plane: boolean;
+} {
+	return {
+		linear: deps.linear !== undefined || deps.configured?.linear === true,
+		notion: deps.notion !== undefined || deps.configured?.notion === true,
+		plane: deps.plane !== undefined || deps.configured?.plane === true,
+	};
+}
+
 /**
- * Whether `input` may close its Sub Issue: both step rows exist (a missing or blocked
- * tracker row never marks the sub-issue done), and both callers are configured. Returns every blocking
+ * Whether `input` may close its Sub Issue in Linear and Notion: every configured one of the two has the step's row (a
+ * missing or blocked tracker row never marks the sub-issue done) and a caller. Returns every blocking
  * reason, never a bare boolean, so the caller can report why nothing was closed.
  */
 export function planSubIssueCloseout(
@@ -345,33 +400,37 @@ export function planSubIssueCloseout(
 	deps: CloseSubIssueDeps = {},
 ): SubIssueCloseoutPlan {
 	const key = stepKey(input.nodeId, input.step);
+	const on = closeoutTrackers(deps);
 	const reasons: string[] = [];
-	const linearRef = input.refs.linear.steps[key];
-	if (!linearRef?.identifier) reasons.push(`no Linear sub-issue row recorded for ${key}`);
-	const notionUrl = input.refs.notion.steps[key];
+	const linearRef = on.linear ? input.refs.linear.steps[key] : undefined;
+	if (on.linear && !linearRef?.identifier)
+		reasons.push(`no Linear sub-issue row recorded for ${key}`);
+	const notionUrl = on.notion ? input.refs.notion.steps[key] : undefined;
 	const pageId = notionUrl ? notionPageId(notionUrl) : undefined;
-	if (!notionUrl || pageId === undefined) reasons.push(`no Notion step row recorded for ${key}`);
-	if (deps.linear === undefined) reasons.push("Linear is not configured");
-	if (deps.notion === undefined) reasons.push("Notion is not configured");
+	if (on.notion && pageId === undefined) reasons.push(`no Notion step row recorded for ${key}`);
+	if (on.linear && deps.linear === undefined) reasons.push("Linear has no usable login");
+	if (on.notion && deps.notion === undefined) reasons.push("Notion has no usable login");
+	if (!on.linear && !on.notion) reasons.push("neither Linear nor Notion is configured");
 	if (reasons.length > 0) return { blocked: true, key, reasons };
-	const ref = linearRef as NonNullable<typeof linearRef>;
 	return {
 		blocked: false,
 		key,
-		linearIdentifier: ref.identifier,
-		notionPageId: pageId as string,
-		notionUrl: notionUrl as string,
+		...(linearRef ? { linearIdentifier: linearRef.identifier } : {}),
+		...(notionUrl && pageId ? { notionPageId: pageId, notionUrl } : {}),
 	};
 }
 
-/** The closeout result: which step was closed, in which order the two writes happened. */
+/** The closeout result: which step was closed, where, and in which order the writes happened. */
 export interface CloseSubIssueResult {
 	readonly key: string;
-	readonly linearIdentifier: string;
-	readonly notionUrl: string;
-	/** Always `["linear", "notion"]`: the Linear write resolved before the Notion write was issued. */
-	readonly closedInOrder: readonly ["linear", "notion"];
+	readonly linearIdentifier?: string;
+	readonly notionUrl?: string;
+	readonly planeIdentifier?: string;
+	/** Linear before Notion whenever both took part: the Linear write resolved before the Notion write was issued. */
+	readonly closedInOrder: readonly CloseoutTracker[];
 }
+
+type CloseoutTracker = "linear" | "notion" | "plane";
 
 function closeoutError(key: string, message: string): Error {
 	return new Error(`closeSubIssue ${key}: ${message}`);
@@ -380,7 +439,7 @@ function closeoutError(key: string, message: string): Error {
 /**
  * Closes one finished Sub Issue: moves its Linear sub-issue to Done, then sets its Notion step row to
  * `Status`/`Linear State` `"Done"` with `Completed` set. Throws (starting with `closeSubIssue <key>:`) when
- * a step row is missing, a tracker is not configured, or a write fails; a refused or
+ * a configured tracker has no step row or no login, or a write fails; a refused or
  * failed closeout makes no tracker call beyond the one that failed, in particular a failed Linear write
  * leaves the Notion row untouched. The parent (node) issue is never addressed.
  */
@@ -390,28 +449,36 @@ export async function closeSubIssue(
 ): Promise<CloseSubIssueResult> {
 	const plan = planSubIssueCloseout(input, deps);
 	if (plan.blocked) throw closeoutError(plan.key, plan.reasons.join("; "));
-	const linear = deps.linear as ToolCaller;
-	const notion = deps.notion as ToolCaller;
+	const closedInOrder: CloseoutTracker[] = [];
 	// Step 1: the Linear sub-issue itself is marked Done. Only a resolved write earns the Notion update.
-	try {
-		await linear.call(
-			deps.linearTool ?? "save_issue",
-			{
-				id: plan.linearIdentifier,
-				[deps.linearStateField ?? "state"]: deps.linearDoneState ?? "Done",
-			},
-			input.signal,
-		);
-	} catch (error) {
-		throw closeoutError(
-			plan.key,
-			`linear ${plan.linearIdentifier} not marked done: ${error instanceof Error ? error.message : String(error)}`,
-		);
+	if (plan.linearIdentifier !== undefined) {
+		try {
+			await deps.linear?.call(
+				deps.linearTool ?? "save_issue",
+				{
+					id: plan.linearIdentifier,
+					[deps.linearStateField ?? "state"]: deps.linearDoneState ?? "Done",
+				},
+				input.signal,
+			);
+		} catch (error) {
+			throw closeoutError(
+				plan.key,
+				`linear ${plan.linearIdentifier} not marked done: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		closedInOrder.push("linear");
 	}
+	if (plan.notionUrl === undefined)
+		return {
+			key: plan.key,
+			...(plan.linearIdentifier === undefined ? {} : { linearIdentifier: plan.linearIdentifier }),
+			closedInOrder,
+		};
 	// Step 2: the issue is marked done, so the Notion step row may now say Done too.
 	const completedAt = input.completedAt ?? deps.now?.() ?? new Date().toISOString();
 	try {
-		await notion.call(
+		await deps.notion?.call(
 			deps.notionTool ?? "notion-update-page",
 			{
 				[deps.notionPageIdField ?? "page_id"]: plan.notionPageId,
@@ -427,14 +494,14 @@ export async function closeSubIssue(
 	} catch (error) {
 		throw closeoutError(
 			plan.key,
-			`notion step row not marked done (linear ${plan.linearIdentifier} is already Done): ${error instanceof Error ? error.message : String(error)}`,
+			`notion step row not marked done${plan.linearIdentifier === undefined ? "" : ` (linear ${plan.linearIdentifier} is already Done)`}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 	return {
 		key: plan.key,
-		linearIdentifier: plan.linearIdentifier,
+		...(plan.linearIdentifier === undefined ? {} : { linearIdentifier: plan.linearIdentifier }),
 		notionUrl: plan.notionUrl,
-		closedInOrder: ["linear", "notion"],
+		closedInOrder: [...closedInOrder, "notion"],
 	};
 }
 
@@ -446,13 +513,9 @@ export async function closeSubIssue(
 // and it never stays silent: every outcome the host must see, a closure, a hold, or a no-op in an offline or
 // test context with no tracker callers, carries a short text for the agent.
 
-/** One ledger event: written once per closed Sub Issue, after both tracker writes resolved. */
-export interface SubIssueCloseoutLedgerEvent {
-	readonly key: string;
-	readonly linearIdentifier: string;
-	readonly notionUrl: string;
+/** One ledger event: written once per closed Sub Issue, after every tracker write resolved. */
+export interface SubIssueCloseoutLedgerEvent extends CloseSubIssueResult {
 	readonly at: string;
-	readonly closedInOrder: readonly ["linear", "notion"];
 }
 
 /**
@@ -508,10 +571,26 @@ export interface CloseSubIssueProductionDeps extends CloseSubIssueDeps {
 	readonly log?: (message: string) => void;
 }
 
+/** The Plane half of a closeout. Never throws. */
+async function closeInPlane(
+	input: CloseSubIssueInput,
+	deps: CloseSubIssueDeps,
+): Promise<{ ok: true; identifier: string } | { ok: false; reason: string }> {
+	if (!deps.plane) return { ok: false, reason: "Plane has no usable API key" };
+	const key = stepKey(input.nodeId, input.step);
+	if (!input.refs.plane) return { ok: false, reason: `no Plane sub-issue recorded for ${key}` };
+	try {
+		const ref = await deps.plane.complete(input.refs.plane, input.nodeId, input.step, input.signal);
+		return { ok: true, identifier: ref.identifier };
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+	}
+}
+
 /**
  * Produces the production closeout for one finished Sub Issue, without ever throwing:
- * caller availability first (no caller, no writes, just a note), then `planSubIssueCloseout` gates (a blocked
- * plan makes no tracker call at all), then `closeSubIssue` (Linear to Done, then the Notion step row to Done).
+ * configured trackers first (none, no writes, just a note), then the Plane row on its own, then `planSubIssueCloseout`
+ * gates (a blocked plan makes no Linear or Notion call), then `closeSubIssue` (Linear to Done, then the Notion step row to Done).
  * A failed write returns `held` with the failure in `holdText`; the parent (node) issue is never addressed,
  * and a failed Linear write already left the Notion row untouched inside `closeSubIssue`.
  */
@@ -523,17 +602,12 @@ export async function runSubIssueCloseout(
 	const closed = deps.closed ?? new Set<string>();
 	const log = deps.log ?? (() => undefined);
 	if (closed.has(key)) return { status: "already-closed", key };
-	if (deps.linear === undefined || deps.notion === undefined) {
-		const missing = [
-			deps.linear === undefined ? "Linear" : undefined,
-			deps.notion === undefined ? "Notion" : undefined,
-		]
-			.filter((name): name is string => name !== undefined)
-			.join(" and ");
+	const on = closeoutTrackers(deps);
+	if (!on.linear && !on.notion && !on.plane) {
 		return {
 			status: "unavailable",
 			key,
-			note: `Sub-Issue ${key} closeout unavailable: ${missing} tracker is not configured; no tracker call was made`,
+			note: `Sub-Issue ${key} closeout unavailable: no tracker is configured; no tracker call was made`,
 		};
 	}
 	// U5: the reconciler runs first. Unexplained drift for this graph blocks the closeout, it discloses the drift
@@ -565,35 +639,54 @@ export async function runSubIssueCloseout(
 			};
 		}
 	}
-	const plan = planSubIssueCloseout(input, deps);
-	if (plan.blocked) {
-		return {
-			status: "blocked",
-			key: plan.key,
-			reasons: plan.reasons,
-			holdText: `HTIL hold: Sub-Issue ${key} not closed, ${plan.reasons.join("; ")}`,
-		};
+	// Plane does not wait for the pair, nor the pair for Plane: a tracker that is down holds up only its own row.
+	const plane = on.plane ? await closeInPlane(input, deps) : undefined;
+	const alsoPlane =
+		plane === undefined
+			? ""
+			: plane.ok
+				? `; Plane ${plane.identifier} is Done`
+				: `; Plane: ${plane.reason}`;
+	let result: CloseSubIssueResult = { key, closedInOrder: [] };
+	if (on.linear || on.notion) {
+		const plan = planSubIssueCloseout(input, deps);
+		if (plan.blocked) {
+			return {
+				status: "blocked",
+				key: plan.key,
+				reasons: plan.reasons,
+				holdText: `HTIL hold: Sub-Issue ${key} not closed, ${plan.reasons.join("; ")}${alsoPlane}`,
+			};
+		}
+		try {
+			result = await closeSubIssue(input, deps);
+		} catch (error) {
+			const holdText = `HTIL hold: ${error instanceof Error ? error.message : String(error)}${alsoPlane}`;
+			log(holdText);
+			return { status: "held", key, holdText };
+		}
 	}
-	let result: CloseSubIssueResult;
-	try {
-		result = await closeSubIssue(input, deps);
-	} catch (error) {
-		const holdText = `HTIL hold: ${error instanceof Error ? error.message : String(error)}`;
+	if (plane && !plane.ok) {
+		const elsewhere =
+			result.closedInOrder.length > 0
+				? ` (${result.closedInOrder.map((id) => (id === "linear" ? "Linear" : "Notion")).join(" and ")} is Done)`
+				: "";
+		const holdText = `HTIL hold: Sub-Issue ${key} not closed in Plane, ${plane.reason}${elsewhere}`;
 		log(holdText);
 		return { status: "held", key, holdText };
 	}
+	if (plane?.ok)
+		result = {
+			...result,
+			planeIdentifier: plane.identifier,
+			closedInOrder: [...result.closedInOrder, "plane"],
+		};
 	closed.add(key);
 	const at = input.completedAt ?? deps.now?.() ?? new Date().toISOString();
 	let ledgerError: string | undefined;
 	if (deps.onLedgerEvent !== undefined || deps.ledgerPath !== undefined) {
 		try {
-			const event: SubIssueCloseoutLedgerEvent = {
-				key: result.key,
-				linearIdentifier: result.linearIdentifier,
-				notionUrl: result.notionUrl,
-				at,
-				closedInOrder: result.closedInOrder,
-			};
+			const event: SubIssueCloseoutLedgerEvent = { ...result, at };
 			deps.onLedgerEvent?.(event);
 			if (deps.ledgerPath !== undefined) {
 				protectedPathGate.writeProtectedFile(
@@ -604,7 +697,7 @@ export async function runSubIssueCloseout(
 			}
 		} catch (error) {
 			ledgerError = error instanceof Error ? error.message : String(error);
-			log(`closeSubIssue ${key}: ledger event failed after both writes: ${ledgerError}`);
+			log(`closeSubIssue ${key}: ledger event failed after the tracker writes: ${ledgerError}`);
 		}
 	}
 	return {
